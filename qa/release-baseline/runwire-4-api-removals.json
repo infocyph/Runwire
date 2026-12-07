@@ -251,5 +251,8 @@
       "type": "method_signature",
       "symbol": "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerResponseWriter::__construct"
     }
+  ],
+  "addedTypes": [
+    "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerStream"
   ]
 }

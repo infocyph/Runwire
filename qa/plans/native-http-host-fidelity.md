@@ -107,3 +107,7 @@ Extend the real hosted fixture to twenty bounded chunks on RoadRunner (retain Fr
 ### B02.5b — Contain finalized producer disconnects at the host boundary
 
 The application lifecycle deliberately propagates request failures after cleanup. A cancellation checkpoint can therefore throw after a writer has already acknowledged an actual disconnect. Contain only CancelledException with TRANSPORT_CANCELLED matching the completed context and a terminal writer at the RuntimeApplication host boundary. Preserve unconfirmed exceptions, reset failures and native ApplicationLifecycle behavior. Add next-request recovery and negative tests; real hosted producer fixture now throws the cancellation checkpoint exception after recording the CLOSED operation and must still complete and reuse the worker. No new public signatures or suppressions. Hosted verification pending.
+
+### B01.2i — Exact source addition inventory
+
+The source audit at 24840ae reported no unexpected removed/changed declarations but failed its historical zero-addition check, because the new internal RoadRunnerStream state owner is a single intentional addition. Enumerate precisely that type and require exact equality of the addition inventory and count, retaining rejection of every unreviewed addition/removal/change. Keep RoadRunnerSession readonly and avoid folding mutable stream state into its existing immutable dependency owner. All three native push qualification lanes subsequently passed at 2b36c31 (47854437560). Hosted source audit pending at the new head.
