@@ -89,10 +89,10 @@ final class Http2Connection
             peerSettings: $this->peerSettings,
             encoder: $this->encoder,
             flow: $this->flow,
-            streamLookup: fn(int $id): ?Http2Stream => $this->requestStream($id),
-            cleanupClosed: fn(Http2Stream $stream) => $this->cleanupClosed($stream),
-            readyCallback: fn() => $this->handleOutputReady(),
-            activityCallback: fn(Http2Stream $stream) => $this->touch($stream),
+            streamLookup: Closure::fromCallable([$this, 'requestStream']),
+            cleanupClosed: Closure::fromCallable([$this, 'cleanupClosed']),
+            readyCallback: Closure::fromCallable([$this, 'handleOutputReady']),
+            activityCallback: Closure::fromCallable([$this, 'touch']),
             outboundDataCredit: $this->controlBudget->creditOutboundData(...),
         );
 
@@ -104,18 +104,23 @@ final class Http2Connection
             flow: $this->flow,
             output: $this->output,
             handler: $handlerClosure,
-            connectionFailure: fn(ErrorCode $code, string $message) => $this->failConnection($code, $message),
-            rotationRequested: fn() => $this->drain(),
-            streamFailure: fn(StreamError $error) => $this->handleStreamError($error),
-            streamRemoved: fn() => $this->finishDrainIfReady(),
+            connectionFailure: Closure::fromCallable([$this, 'failConnection']),
+            rotationRequested: Closure::fromCallable([$this, 'drain']),
+            streamFailure: Closure::fromCallable([$this, 'handleStreamError']),
+            streamRemoved: Closure::fromCallable([$this, 'finishDrainIfReady']),
         );
         $this->output->setActiveStreamCount(fn(): int => $this->requests->count());
         $connection->onData(fn() => $this->pump());
         $connection->onEof(fn() => $this->handleEof());
         $connection->onClose(fn() => $this->cleanup());
 
+        if ($this->closed) {
+            return;
+        }
         $this->output->sendControl(FrameWriter::settings(PeerSettings::local($limits)));
-        $this->armSettingsAckTimer();
+        if (!$this->closed) {
+            $this->armSettingsAckTimer();
+        }
     }
 
     /**

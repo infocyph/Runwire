@@ -120,7 +120,7 @@ final class Connection
             $loop,
             $limits->idleTimeoutSeconds,
             $limits->lifetimeTimeoutSeconds,
-            fn(CloseReason $reason) => $this->finalize($reason),
+            Closure::fromCallable([$this, 'finalize']),
         );
         if (!stream_set_blocking($stream, false)) {
             throw new RuntimeException('Unable to configure connection stream as non-blocking.');

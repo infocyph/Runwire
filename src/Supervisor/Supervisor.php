@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Supervisor;
 
+use Closure;
 use Infocyph\Runwire\Control\ControlOptions;
 use Infocyph\Runwire\Control\ControlServer;
 use Infocyph\Runwire\Exception\SupervisorException;
@@ -109,27 +110,27 @@ final class Supervisor
         $this->exitReasonCounts = self::reasonCounters();
         $this->reloadCoordinator = new ReloadCoordinator(
             $reloadPolicy ?? new ReloadPolicy(),
-            $this->spawnWorker(...),
-            $this->stopChild(...),
-            $this->emit(...),
-            $this->cancelRestart(...),
-            $this->restartCount(...),
-            $this->now(...),
+            Closure::fromCallable([$this, 'spawnWorker']),
+            Closure::fromCallable([$this, 'stopChild']),
+            Closure::fromCallable([$this, 'emit']),
+            Closure::fromCallable([$this, 'cancelRestart']),
+            Closure::fromCallable([$this, 'restartCount']),
+            Closure::fromCallable([$this, 'now']),
         );
         $this->restartCoordinator = new RestartCoordinator(
             $this->loop,
             $this->reloadCoordinator,
-            $this->spawnWorker(...),
-            $this->emit(...),
-            $this->fail(...),
-            $this->now(...),
+            Closure::fromCallable([$this, 'spawnWorker']),
+            Closure::fromCallable([$this, 'emit']),
+            Closure::fromCallable([$this, 'fail']),
+            Closure::fromCallable([$this, 'now']),
             fn(): bool => $this->stopping,
         );
         $this->workerLifecycleCoordinator = new WorkerLifecycleCoordinator(
             $this->loop,
             $this->reloadCoordinator,
-            $this->emitWorker(...),
-            $this->stopChild(...),
+            Closure::fromCallable([$this, 'emitWorker']),
+            Closure::fromCallable([$this, 'stopChild']),
         );
         $this->autoscaler = new SupervisorAutoscaler(
             $this->loop,
