@@ -2,9 +2,13 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests\Fixtures;
+
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
+use Infocyph\Runwire\Loop\SelectLoop;
+use Throwable;
 
 /** Live-host qualification fixture; never loaded by the production runtime. */
 final class HostDisconnectProbe
@@ -14,6 +18,9 @@ final class HostDisconnectProbe
 
     public function __construct(private readonly bool $nativePhp) {}
 
+    /**
+     * @throws \Throwable
+     */
     public function handle(HttpRequest $request, ResponseWriterInterface $writer): bool
     {
         if (str_ends_with($request->target, '?case=disconnect-evidence')) {
@@ -56,7 +63,9 @@ final class HostDisconnectProbe
                 flush();
                 $this->evidence['abort_before'] = connection_aborted();
             }
-            sleep(2);
+            $loop = new SelectLoop();
+            $loop->delay(2.0, $loop->stop(...));
+            $loop->run();
             $this->evidence['second'] = $writer->write('runwire-probe-end')->state->value;
             if ($this->nativePhp) {
                 $this->evidence['abort_before_flush'] = connection_aborted();

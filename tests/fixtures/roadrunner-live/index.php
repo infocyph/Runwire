@@ -14,6 +14,7 @@ use Infocyph\Runwire\Network\PoolIsolationKey;
 use Infocyph\Runwire\Runtime;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\RuntimeOptions;
+use Infocyph\Runwire\Tests\Fixtures\HostDisconnectProbe;
 
 function roadRunnerFixtureFdCount(): int
 {
@@ -37,7 +38,6 @@ file_put_contents($diagnosticPath, sprintf(
 
 try {
     require dirname(__DIR__, 3) . '/vendor/autoload.php';
-    require dirname(__DIR__) . '/host_disconnect_probe.php';
     $disconnectProbe = new HostDisconnectProbe(false);
 
     $sequence = 0;

@@ -10,6 +10,7 @@ use Infocyph\Runwire\Runtime;
 use Infocyph\Runwire\Runtime\Enum\FrankenPhpMode;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\RuntimeOptions;
+use Infocyph\Runwire\Tests\Fixtures\HostDisconnectProbe;
 
 $autoload = dirname(__DIR__, 3) . '/vendor/autoload.php';
 if (!is_file($autoload)) {
@@ -20,7 +21,6 @@ if (!is_file($autoload)) {
     throw new RuntimeException('Runwire autoloader is unavailable for the live FrankenPHP fixture.');
 }
 require $autoload;
-require dirname($autoload, 2) . '/tests/fixtures/host_disconnect_probe.php';
 $disconnectProbe = new HostDisconnectProbe(true);
 
 // Intentionally one real FrankenPHP worker: a fresh PHP request process would
