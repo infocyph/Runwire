@@ -115,3 +115,7 @@ The source audit at 24840ae reported no unexpected removed/changed declarations 
 ### B01.2j — Final host adapter QA findings
 
 At 25ec218 all seven non-security workflows passed (including Source Audit and all nine real-host acceptance lanes). PHPStan reported one class-string issue, Psalm seven type/throws/internal-boundary issues, Pest one documentation test (three undocumented internal stream methods; 1088 tests passed), and Pint four files. Validate optional host interface/class existence before dynamic reflection, declare propagated exceptions, use public request construction in tests, document the new internal owner methods, and normalize formatting/order. No detector scope changes. All three real RoadRunner adapters stopped after six of twenty chunks, returned CLOSED, propagated a cancellation checkpoint, completed once and retained the worker; all three FrankenPHP lanes also passed. Exact-head QA pending.
+
+### B02.5c — Exact callback counts and repeated production disconnects
+
+At 25ec218 all RoadRunner and FrankenPHP production cancellation lanes passed. Strengthen evidence from boolean/assigned markers to measured terminal and completion callback counts, and repeat the complete connected/disconnected sequence on the same persistent worker. Swoole-family wire regression also exercises the real cancellation checkpoint after recording CLOSED outcomes. Keep the existing sibling and next-request controls. This closes a test-evidence gap; no production behavior or quality gates changed. Hosted verification pending.

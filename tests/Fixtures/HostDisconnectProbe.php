@@ -16,6 +16,10 @@ final class HostDisconnectProbe
     /** @var array<string, bool|int|string|null> */
     private array $evidence = [];
 
+    private int $completionCalls = 0;
+
+    private int $terminalCalls = 0;
+
     public function __construct(private readonly bool $nativePhp) {}
 
     /**
@@ -35,10 +39,13 @@ final class HostDisconnectProbe
             return false;
         }
 
+        $this->completionCalls = 0;
+        $this->terminalCalls = 0;
         $this->evidence = [
             'case' => $control ? 'control' : 'disconnect',
             'pid' => (int) getmypid(),
             'completed' => false,
+            'completion_calls' => 0,
             'chunks' => 0,
             'terminal' => 0,
             'first' => null,
@@ -51,9 +58,10 @@ final class HostDisconnectProbe
             'exception' => null,
         ];
         $writer->onTerminal(function (): void {
-            $this->evidence['terminal'] = 1;
+            $this->evidence['terminal'] = ++$this->terminalCalls;
         });
         $request->context->observeCompletion(function (): void {
+            $this->evidence['completion_calls'] = ++$this->completionCalls;
             $this->evidence['completed'] = true;
         });
 

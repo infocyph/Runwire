@@ -39,6 +39,7 @@ $handler = static function (HttpRequest $request, ResponseWriterInterface $write
             'reason' => $request->context->cancellation->reason()?->value,
             'terminal' => $terminal,
         ], JSON_THROW_ON_ERROR));
+        $request->context->cancellation->throwIfCancelled();
         return;
     }
     if ($request->target === '/sibling') {
