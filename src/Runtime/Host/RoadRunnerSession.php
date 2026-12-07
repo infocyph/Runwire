@@ -18,13 +18,19 @@ use RuntimeException;
  */
 final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
 {
+    private ?RoadRunnerStream $stream;
+
     /**
      * Creates a session around RoadRunner worker and HTTP worker objects.
      */
     public function __construct(
         private object $worker,
         private object $httpWorker,
-    ) {}
+    ) {
+        $this->stream = RoadRunnerStream::supported($worker, $httpWorker)
+            ? new RoadRunnerStream($worker, $httpWorker)
+            : null;
+    }
 
     /**
      * Creates a session from the installed RoadRunner worker runtime.
@@ -55,10 +61,19 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
     /**
      * Sends one HTTP response chunk through RoadRunner.
      * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
+     * @throws \Infocyph\Runwire\Exception\CancelledException
+     * @throws \ReflectionException
+     * @throws \RuntimeException
      */
     #[\Override]
     public function respond(int $status, string $body, array $headers, bool $endOfStream): void
     {
+        if ($this->stream !== null && (!$endOfStream || $this->stream->active())) {
+            $this->stream->respond($status, $body, $headers, $endOfStream);
+
+            return;
+        }
+
         DynamicHostObject::method($this->httpWorker, 'respond')($status, $body, $headers, $endOfStream);
     }
 

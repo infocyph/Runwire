@@ -109,10 +109,13 @@
     "Infocyph\\Runwire\\Runtime",
     "Infocyph\\Runwire\\RuntimeCapabilities",
     "Infocyph\\Runwire\\Runtime\\Driver\\FrankenPhpDriver",
+    "Infocyph\\Runwire\\Runtime\\Driver\\RoadRunnerDriver",
     "Infocyph\\Runwire\\Runtime\\Driver\\SwooleDriver",
     "Infocyph\\Runwire\\Runtime\\Enum\\RuntimeCapability",
     "Infocyph\\Runwire\\Runtime\\Host\\HostProtocolVersion",
     "Infocyph\\Runwire\\Runtime\\Host\\NativePhpResponseWriterFactory",
+    "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerResponseWriter",
+    "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerSession",
     "Infocyph\\Runwire\\Runtime\\Internal\\AdmissionController",
     "Infocyph\\Runwire\\Runtime\\Internal\\NativeTopologyValidator",
     "Infocyph\\Runwire\\Runtime\\Internal\\PortableNativeRuntime",
@@ -242,6 +245,10 @@
     {
       "type": "method_signature",
       "symbol": "Infocyph\\Runwire\\Runtime\\Host\\NativePhpResponseWriterFactory::create"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerResponseWriter::__construct"
     }
   ]
 }

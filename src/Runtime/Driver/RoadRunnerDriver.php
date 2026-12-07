@@ -86,6 +86,7 @@ final class RoadRunnerDriver implements HostDriverInterface
                     $session,
                     $this->options->maxResponseBytes,
                     strtoupper($request->method) === 'HEAD',
+                    $request->context,
                 );
                 $application->handle($request, $writer, completeResponse: true);
                 if (!$application->healthy()) {
