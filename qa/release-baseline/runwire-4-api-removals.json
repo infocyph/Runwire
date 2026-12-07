@@ -93,13 +93,16 @@
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2ClientSession",
     "Infocyph\\Runwire\\Http\\Client\\PooledHttp1Session",
     "Infocyph\\Runwire\\Http\\Enum\\ProtocolVersion",
+    "Infocyph\\Runwire\\Http\\Http1\\Http1ResponseWriter",
     "Infocyph\\Runwire\\Http\\Internal\\RequestHeaderValidator",
+    "Infocyph\\Runwire\\Http\\Internal\\ResponseSemantics",
     "Infocyph\\Runwire\\Metrics\\Enum\\ProtocolMetric",
     "Infocyph\\Runwire\\Metrics\\RuntimeMetrics",
     "Infocyph\\Runwire\\Network\\Internal\\VerifiedOutboundTlsPeers",
     "Infocyph\\Runwire\\Network\\OutboundAddressPolicy",
     "Infocyph\\Runwire\\Runtime",
     "Infocyph\\Runwire\\RuntimeCapabilities",
+    "Infocyph\\Runwire\\Runtime\\Driver\\SwooleDriver",
     "Infocyph\\Runwire\\Runtime\\Enum\\RuntimeCapability",
     "Infocyph\\Runwire\\Runtime\\Host\\HostProtocolVersion",
     "Infocyph\\Runwire\\Runtime\\Internal\\AdmissionController",
@@ -114,7 +117,8 @@
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildSet",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerOwnedResourceCleanup",
     "Infocyph\\Runwire\\Supervisor\\Supervisor",
-    "Infocyph\\Runwire\\Supervisor\\WorkerContext"
+    "Infocyph\\Runwire\\Supervisor\\WorkerContext",
+    "Infocyph\\Runwire\\SwooleOptions"
   ],
   "declarations": [
     {

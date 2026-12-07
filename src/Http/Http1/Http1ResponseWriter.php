@@ -276,7 +276,6 @@ final class Http1ResponseWriter implements ResponseWriterInterface
         return $this->writeBodyChunk($chunk);
     }
 
-
     /**
      * @throws \LogicException
      */

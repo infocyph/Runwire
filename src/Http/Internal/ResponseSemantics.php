@@ -100,7 +100,6 @@ final readonly class ResponseSemantics
         };
     }
 
-
     /**
      * Determine whether HTTP semantics prohibit response content on the wire.
      */

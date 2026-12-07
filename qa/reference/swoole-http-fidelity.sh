@@ -20,7 +20,7 @@ require getenv('RUNWIRE_AUTOLOAD');
 $handler = static function (HttpRequest $request, ResponseWriterInterface $writer): void {
     $payload = json_encode([
         'method' => $request->method,
-        'cookie_present' => $request->headers->first('cookie') === 'probe_session=synthetic',
+        'cookie' => $request->headers->first('cookie'),
         'token_present' => $request->headers->first('x-csrf-token') === 'synthetic-token',
         'origin_present' => $request->headers->first('origin') === 'https://example.test',
     ], JSON_THROW_ON_ERROR);
@@ -28,8 +28,15 @@ $handler = static function (HttpRequest $request, ResponseWriterInterface $write
         '/reject' => 419,
         '/forbidden' => 403,
         '/custom' => 499,
+        '/redirect' => 302,
+        '/empty' => 204,
         default => 200,
     };
+    if ($status === 204) {
+        $writer->start(204);
+        $writer->end();
+        return;
+    }
     $writer->start($status, Headers::fromArray([
         'content-type' => 'application/json',
         'content-length' => (string) strlen($payload),
@@ -59,9 +66,9 @@ for attempt in $(seq 1 40); do
     sleep 0.25
 done
 test "$ready" = true
-for endpoint in accept reject forbidden custom; do
+for endpoint in accept reject forbidden custom redirect empty; do
     curl -sS --max-time 5 -X POST \
-        -H 'Cookie: probe_session=synthetic' \
+        -H 'Cookie: probe_session=a%2Bb; duplicate=1; duplicate=2; empty=' \
         -H 'Origin: https://example.test' \
         -H 'X-CSRF-Token: synthetic-token' \
         -o "evidence/$endpoint.json" \
@@ -74,15 +81,20 @@ python3 - <<'PY'
 import json
 from pathlib import Path
 
-expected = {"accept": 200, "reject": 419, "forbidden": 403, "custom": 499, "missing": 419}
+expected = {"accept": 200, "reject": 419, "forbidden": 403, "custom": 499, "redirect": 302, "empty": 204, "missing": 419}
 failures = []
 for name, status in expected.items():
     actual = int(Path(f"evidence/{name}.status").read_text())
-    data = json.loads(Path(f"evidence/{name}.json").read_text())
-    print(name, actual, data)
+    body = Path(f"evidence/{name}.json").read_text()
     if actual != status:
         failures.append(f"{name}: wire status {actual}, expected {status}")
-    wanted = {"method": "POST", "cookie_present": name != "missing",
+    if name == "empty":
+        if body != "":
+            failures.append("empty: unexpected response body")
+        continue
+    data = json.loads(body)
+    print(name, actual, data)
+    wanted = {"method": "POST", "cookie": None if name == "missing" else "probe_session=a%2Bb; duplicate=1; duplicate=2; empty=",
               "token_present": name != "missing", "origin_present": name != "missing"}
     if data != wanted:
         failures.append(f"{name}: normalized request metadata mismatch")

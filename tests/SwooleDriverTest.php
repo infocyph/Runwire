@@ -359,6 +359,7 @@ it('passes a nonempty reason for application-defined status codes to the native 
     $server = fakeSwooleServer(new FakeSwooleRequest([], [], ''), new FakeSwooleResponse);
     $driver = new SwooleDriver(new SwooleOptions, static fn (): object => $server);
     $driver->run(new RuntimeApplication(static function (HttpRequest $request, ResponseWriterInterface $writer) use ($code): void {
+        expect($request->method)->toBe('GET');
         $writer->start($code);
         $writer->end();
     }));
