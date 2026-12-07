@@ -634,9 +634,7 @@ it('records the native status and explicit reason in the response fixture', func
 });
 
 it('closes the response and cancels only its request on native write or end rejection', function (bool $failEnd): void {
-    $response = new FakeSwooleResponse;
-    $response->failEnd = $failEnd;
-    $response->failWriteAt = $failEnd ? null : 2;
+    $response = new FakeSwooleResponse(failEnd: $failEnd, failWriteAt: $failEnd ? null : 2);
     $server = fakeSwooleServer(new FakeSwooleRequest([], [], ''), $response);
     $driver = new SwooleDriver(new SwooleOptions, static fn (): object => $server);
     $terminal = 0;
@@ -667,3 +665,12 @@ it('closes the response and cancels only its request on native write or end reje
         ->and($response->writes)->toBe($failEnd ? 1 : 2)
         ->and($response->ends)->toBe($failEnd ? 1 : 0);
 })->with([false, true]);
+
+it('exercises the native fixture write and end rejection controls directly', function (): void {
+    $response = new FakeSwooleResponse(failEnd: true, failWriteAt: 2);
+
+    expect($response->write('first'))->toBeTrue()
+        ->and($response->write('second'))->toBeFalse()
+        ->and($response->end())->toBeFalse()
+        ->and($response->chunks)->toBe(['first']);
+});

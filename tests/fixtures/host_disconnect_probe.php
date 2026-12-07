@@ -37,6 +37,7 @@ final class HostDisconnectProbe
             'end' => null,
             'abort_before' => null,
             'abort_after' => null,
+            'abort_before_flush' => null,
             'reason' => null,
             'exception' => null,
         ];
@@ -58,6 +59,7 @@ final class HostDisconnectProbe
             sleep(2);
             $this->evidence['second'] = $writer->write('runwire-probe-end')->state->value;
             if ($this->nativePhp) {
+                $this->evidence['abort_before_flush'] = connection_aborted();
                 flush();
                 $this->evidence['abort_after'] = connection_aborted();
             }
