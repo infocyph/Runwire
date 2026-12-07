@@ -116,12 +116,7 @@ final class Connection
         $this->receiveBuffer = new ByteQueue($bufferBudget);
         $this->sendBuffer = new ByteQueue($bufferBudget);
         $this->callbackOwnership = new ConnectionCallbackOwnership();
-        $this->timeouts = new ConnectionTimeouts(
-            $loop,
-            $limits->idleTimeoutSeconds,
-            $limits->lifetimeTimeoutSeconds,
-            fn(CloseReason $reason) => $this->finalize($reason),
-        );
+        $this->timeouts = self::createTimeouts($this);
         if (!stream_set_blocking($stream, false)) {
             throw new RuntimeException('Unable to configure connection stream as non-blocking.');
         }
@@ -541,6 +536,16 @@ final class Connection
             $this->tcpTransport,
             $this->tcpNoDelayOverride,
             $completion,
+        );
+    }
+
+    private static function createTimeouts(self $owner): ConnectionTimeouts
+    {
+        return new ConnectionTimeouts(
+            $owner->loop,
+            $owner->limits->idleTimeoutSeconds,
+            $owner->limits->lifetimeTimeoutSeconds,
+            $owner->finalize(...),
         );
     }
 

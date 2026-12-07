@@ -19,8 +19,10 @@ use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
+use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Runtime\ApplicationLifecycleHooks;
 use Infocyph\Runwire\Runtime\Driver\SwooleDriver;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\RuntimeApplication;
 use Infocyph\Runwire\Runtime\RuntimeEnvironment;
@@ -249,6 +251,7 @@ it('validates and maps bounded Swoole server settings with generic recycle polic
 
     expect($options->serverSettings(new WorkerRecyclePolicy(maxRequests: 500, jitterRequests: 50)))->toBe([
         'enable_coroutine' => true,
+        'http_parse_cookie' => false,
         'package_max_length' => 65_536,
         'worker_num' => 4,
         'max_request' => 500,
@@ -257,7 +260,7 @@ it('validates and maps bounded Swoole server settings with generic recycle polic
     ]);
 });
 
-it('runs Swoole through the common request and response contract', function (): void {
+it('runs Swoole through the common request and response contract', function (mixed $cookie, ?string $expectedCookie): void {
     $request = new FakeSwooleRequest(
         [
             'request_method' => 'POST',
@@ -273,6 +276,7 @@ it('runs Swoole through the common request and response contract', function (): 
         [
             'content-type' => 'application/json',
             'x-trace-id' => 'trace-42',
+            'Cookie' => $cookie,
         ],
         '{"ok":true}',
     );
@@ -290,6 +294,7 @@ it('runs Swoole through the common request and response contract', function (): 
                 'target' => $request->target,
                 'version' => $request->version,
                 'trace' => $request->headers->first('x-trace-id'),
+                'cookie' => $request->headers->first('cookie'),
                 'peer' => $request->peerAddress,
                 'local' => $request->localAddress,
                 'encrypted' => $request->encrypted,
@@ -330,12 +335,14 @@ it('runs Swoole through the common request and response contract', function (): 
             'target' => '/swoole?page=2',
             'version' => ProtocolVersion::HTTP_2,
             'trace' => 'trace-42',
+            'cookie' => $expectedCookie,
             'peer' => '[2001:db8::8]:43100',
             'local' => '127.0.0.1:9501',
             'encrypted' => true,
             'body' => '{"ok":true}',
         ])
         ->and($response->statuses)->toBe([201])
+        ->and($response->reasons)->toBe(['Created'])
         ->and($response->headers)->toBe([
             ['content-type', 'text/plain'],
             ['set-cookie', 'a=1'],
@@ -348,7 +355,28 @@ it('runs Swoole through the common request and response contract', function (): 
         ->and($server->settings['max_request'])->toBe(100)
         ->and($server->settings['max_request_grace'])->toBe(0)
         ->and($server->settings['open_http2_protocol'])->toBeTrue();
-});
+})->with([
+    'single raw field' => ['session=a%2Bb; other=2', 'session=a%2Bb; other=2'],
+    'ordered raw fields' => [['session=a%2Bb', 'other=2', 'other=3', 'empty='], 'session=a%2Bb; other=2; other=3; empty='],
+    'malformed raw fields' => [['session=a%2Bb', 7], null],
+    'decoded cookie map' => [['session' => 'a+b'], null],
+]);
+
+it('passes a nonempty reason for application-defined status codes to the native host', function (int $code, string $reason): void {
+    $server = fakeSwooleServer(new FakeSwooleRequest([], [], ''), new FakeSwooleResponse);
+    $driver = new SwooleDriver(new SwooleOptions, static fn (): object => $server);
+    $driver->run(new RuntimeApplication(static function (HttpRequest $request, ResponseWriterInterface $writer) use ($code): void {
+        expect($request->method)->toBe('GET');
+        $writer->start($code);
+        $writer->end();
+    }));
+
+    expect($server->response->statuses)->toBe([$code])
+        ->and($server->response->reasons)->toBe([$reason]);
+})->with([
+    [419, 'Page Expired'],
+    [499, 'Status'],
+]);
 
 it('uses the safe current-worker stop path for generic memory or lifetime recycling', function (): void {
     $request = new FakeSwooleRequest([
@@ -600,4 +628,54 @@ it('auto-completes Swoole responses and retires an unhealthy worker after reset 
         ->and($response->ends)->toBe(1)
         ->and($application->healthy())->toBeFalse()
         ->and($server->workerStops)->toBe(1);
+});
+
+it('records the native status and explicit reason in the response fixture', function (): void {
+    $response = new FakeSwooleResponse;
+
+    expect($response->status(419, 'Page Expired'))->toBeTrue()
+        ->and($response->statuses)->toBe([419])
+        ->and($response->reasons)->toBe(['Page Expired']);
+});
+
+it('closes the response and cancels only its request on native write or end rejection', function (bool $failEnd): void {
+    $response = new FakeSwooleResponse(failEnd: $failEnd, failWriteAt: $failEnd ? null : 2);
+    $server = fakeSwooleServer(new FakeSwooleRequest([], [], ''), $response);
+    $driver = new SwooleDriver(new SwooleOptions, static fn (): object => $server);
+    $terminal = 0;
+    $cleanup = 0;
+    $other = \Infocyph\Runwire\RequestContext::standalone();
+    $driver->run(new RuntimeApplication(
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use ($failEnd, &$terminal, $other): void {
+            $writer->onTerminal(static function () use (&$terminal): void {
+                ++$terminal;
+            });
+            expect($writer->write('first')->accepted())->toBeTrue();
+            $result = $failEnd ? $writer->end() : $writer->write('second');
+            expect($result->state)->toBe(WriteState::CLOSED)
+                ->and($writer->isEnded())->toBeTrue()
+                ->and($request->context->cancellation->reason())->toBe(CancellationReason::TRANSPORT_CANCELLED)
+                ->and($other->cancelled())->toBeFalse()
+                ->and($writer->write('unreachable')->state)->toBe(WriteState::CLOSED)
+                ->and($writer->end()->state)->toBe(WriteState::CLOSED);
+        },
+        requestCleanup: static function () use (&$cleanup): void {
+            ++$cleanup;
+        },
+    ));
+
+    expect($terminal)->toBe(1)
+        ->and($cleanup)->toBe(1)
+        ->and($response->chunks)->toBe(['first'])
+        ->and($response->writes)->toBe($failEnd ? 1 : 2)
+        ->and($response->ends)->toBe($failEnd ? 1 : 0);
+})->with([false, true]);
+
+it('exercises the native fixture write and end rejection controls directly', function (): void {
+    $response = new FakeSwooleResponse(failEnd: true, failWriteAt: 2);
+
+    expect($response->write('first'))->toBeTrue()
+        ->and($response->write('second'))->toBeFalse()
+        ->and($response->end())->toBeFalse()
+        ->and($response->chunks)->toBe(['first']);
 });

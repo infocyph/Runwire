@@ -23,7 +23,7 @@ if (getenv('RUNWIRE_SOAK_DIAGNOSTICS') === '1') {
 if (!isset($argc, $argv)) {
     throw new \RuntimeException('CLI arguments are unavailable.');
 }
-if ($argc !== 2) {
+if ($argc !== 2 || !isset($argv[1])) {
     throw new InvalidArgumentException('Usage: php http1_server.php <port>');
 }
 

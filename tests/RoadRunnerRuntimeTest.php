@@ -2,13 +2,16 @@
 
 declare(strict_types=1);
 
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
+use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\RoadRunnerOptions;
 use Infocyph\Runwire\Runtime\Driver\RoadRunnerDriver;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\RoadRunnerResponseWriter;
 use Infocyph\Runwire\Runtime\Host\RoadRunnerSession;
@@ -302,3 +305,56 @@ it('enforces declared Content-Length in RoadRunner response writers', function (
         ->toThrow(LogicException::class, 'shorter than declared Content-Length')
         ->and($session->responses)->toHaveCount(1);
 });
+
+it('closes only the bound RoadRunner request on acknowledged stream cancellation', function (bool $failEnd): void {
+    $session = new class($failEnd) implements RoadRunnerSessionInterface {
+        public int $frames = 0;
+
+        public function __construct(private readonly bool $failEnd) {}
+
+        /**
+         * @throws \LogicException
+         * @throws \Infocyph\Runwire\Exception\CancelledException
+         */
+        #[\Override]
+        public function respond(int $status, string $body, array $headers, bool $endOfStream): void
+        {
+            if ($status !== 200 || $body === 'unreachable' || $headers !== []) {
+                throw new LogicException('Unexpected cancellation fixture response.');
+            }
+            if ($this->failEnd ? $endOfStream : $this->frames === 1) {
+                throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
+            }
+            ++$this->frames;
+        }
+
+        #[\Override]
+        public function stop(): void {}
+
+        #[\Override]
+        public function waitRequest(int $maxRequestBodyBytes): ?HttpRequest
+        {
+            unset($maxRequestBodyBytes);
+
+            return null;
+        }
+    };
+    $context = roadRunnerRuntimeRequest('/cancelled')->context;
+    $other = roadRunnerRuntimeRequest('/other')->context;
+    $writer = new RoadRunnerResponseWriter($session, 64, requestContext: $context);
+    $terminal = 0;
+    $writer->onTerminal(static function () use (&$terminal): void {
+        ++$terminal;
+    });
+
+    expect($writer->write('first')->accepted())->toBeTrue();
+    $result = $failEnd ? $writer->end() : $writer->write('second');
+    expect($result->state)->toBe(WriteState::CLOSED)
+        ->and($writer->isEnded())->toBeTrue()
+        ->and($context->cancellation->reason())->toBe(CancellationReason::TRANSPORT_CANCELLED)
+        ->and($other->cancelled())->toBeFalse()
+        ->and($writer->write('unreachable')->state)->toBe(WriteState::CLOSED)
+        ->and($writer->end()->state)->toBe(WriteState::CLOSED)
+        ->and($session->frames)->toBe(1)
+        ->and($terminal)->toBe(1);
+})->with([false, true]);

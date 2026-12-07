@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\FrankenPhpOptions;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
@@ -10,6 +12,8 @@ use Infocyph\Runwire\Runtime;
 use Infocyph\Runwire\Runtime\Enum\FrankenPhpMode;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\RuntimeOptions;
+use Infocyph\Runwire\Tests\Fixtures\HostDisconnectProbe;
+use RuntimeException;
 
 $autoload = dirname(__DIR__, 3) . '/vendor/autoload.php';
 if (!is_file($autoload)) {
@@ -20,6 +24,7 @@ if (!is_file($autoload)) {
     throw new RuntimeException('Runwire autoloader is unavailable for the live FrankenPHP fixture.');
 }
 require $autoload;
+$disconnectProbe = new HostDisconnectProbe(true);
 
 // Intentionally one real FrankenPHP worker: a fresh PHP request process would
 // reset this counter to one, making lost persistent-worker ownership visible.
@@ -28,7 +33,10 @@ Runtime::create(new RuntimeOptions(
     driver: RuntimeDriver::FRANKENPHP,
     frankenPhp: new FrankenPhpOptions(mode: FrankenPhpMode::WORKER),
 ))->serve(
-    static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled): void {
+    static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled, $disconnectProbe): void {
+        if ($disconnectProbe->handle($request, $writer)) {
+            return;
+        }
         ++$handled;
         $payload = json_encode([
             'method' => $request->method,

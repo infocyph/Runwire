@@ -20,10 +20,9 @@ use Infocyph\Runwire\Http\Internal\RequestHeaderValidator;
  * Development evidence only; CI does not treat noisy microprofiles as release
  * performance certification. Both source trees use this exact same workload.
  */
-$arguments = $_SERVER['argv'] ?? null;
-if (!is_array($arguments) || count($arguments) < 3 || count($arguments) > 4
-    || !is_string($arguments[1] ?? null)
-    || !is_string($arguments[2] ?? null)) {
+/** @var list<string>|null $arguments PHP CLI supplies a list of argument strings. */
+$arguments = PHP_SAPI === 'cli' ? ($_SERVER['argv'] ?? null) : null;
+if (!is_array($arguments) || count($arguments) < 3 || count($arguments) > 4) {
     throw new InvalidArgumentException('Expected source directory, immutable SHA and optional iterations.');
 }
 $source = realpath($arguments[1]);

@@ -30,8 +30,8 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
     /** @var Closure(callable): bool|null */
     private ?Closure $workerRequestHandler;
 
-    /** @var Closure(string): ResponseWriterInterface */
-    private Closure $writerFactory;
+    /** @var Closure(string): ResponseWriterInterface|null */
+    private ?Closure $writerFactory;
 
     /**
      * @param callable(): HttpRequest|null $requestFactory
@@ -47,16 +47,13 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
         private WorkerRecyclePolicy $recyclePolicy = new WorkerRecyclePolicy(),
     ) {
         $hostRequestFactory = new HostRequestFactory();
-        $nativeWriterFactory = new NativePhpResponseWriterFactory();
         $this->requestFactory = $requestFactory === null
             ? static fn(): HttpRequest => $hostRequestFactory->fromGlobals($options->maxRequestBodyBytes)
             : Closure::fromCallable($requestFactory);
         $this->workerRequestHandler = $workerRequestHandler === null
             ? self::nativeWorkerRequestHandler()
             : Closure::fromCallable($workerRequestHandler);
-        $this->writerFactory = $writerFactory === null
-            ? static fn(string $method): ResponseWriterInterface => $nativeWriterFactory->create($method, $options->maxResponseBytes)
-            : Closure::fromCallable($writerFactory);
+        $this->writerFactory = $writerFactory === null ? null : Closure::fromCallable($writerFactory);
     }
 
     /**
@@ -102,10 +99,27 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
         return $handler;
     }
 
+    /**
+     * @throws \RuntimeException
+     * @throws \InvalidArgumentException
+     */
     private function handleCurrentRequest(RuntimeApplicationInterface $application): void
     {
         $request = ($this->requestFactory)();
-        $application->handle($request, ($this->writerFactory)($request->method), completeResponse: true);
+        if ($this->writerFactory !== null) {
+            $application->handle($request, ($this->writerFactory)($request->method), completeResponse: true);
+
+            return;
+        }
+
+        $previous = ignore_user_abort(true);
+
+        try {
+            $writer = new NativePhpResponseWriterFactory()->create($request->method, $this->options->maxResponseBytes, $request->context);
+            $application->handle($request, $writer, completeResponse: true);
+        } finally {
+            ignore_user_abort($previous !== 0);
+        }
     }
 
     private function mode(): FrankenPhpMode
@@ -123,6 +137,8 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
 
     /**
      * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
+     * @throws \RuntimeException
+     * @throws \InvalidArgumentException
      */
     private function runWorker(RuntimeApplicationInterface $application): void
     {

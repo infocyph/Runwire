@@ -140,6 +140,11 @@ the origin's identity. See :doc:`connection-policies-3.0`.
 This does not affect ordinary verified TLS dials.
 
 
+Observed transport rejection on Swoole/OpenSwoole, FrankenPHP and compatible
+RoadRunner streaming workers cancels only the bound request, with cooperative
+producer termination and terminal cleanup. This does not promise an
+asynchronous disconnect signal when the host has not observed transport activity.
+
 PHP-FPM has request-owned execution, FrankenPHP/RoadRunner workers can span
 requests, and Swoole/OpenSwoole own their reactors. No host offers universal
 background file I/O by merely selecting a driver. Process-backed DNS and

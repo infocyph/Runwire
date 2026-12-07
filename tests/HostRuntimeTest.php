@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Infocyph\Runwire\FpmOptions;
 use Infocyph\Runwire\Exception\ApplicationShutdownException;
+use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Exception\RequestLifecycleException;
 use Infocyph\Runwire\FrankenPhpOptions;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
@@ -14,6 +16,7 @@ use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Runtime\Driver\FpmDriver;
 use Infocyph\Runwire\Runtime\Driver\FrankenPhpDriver;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Runtime\Enum\FrankenPhpMode;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\HostRequestFactory;
@@ -342,3 +345,73 @@ it('enforces declared Content-Length in callback response writers', function ():
         ->toThrow(LogicException::class, 'shorter than declared Content-Length')
         ->and($ended)->toBe(0);
 });
+
+it('contains a finalized host transport cancellation without stopping the next request', function (): void {
+    $request = hostRuntimeRequest('/disconnected');
+    $writer = new CallbackResponseWriter(
+        static function (): void {},
+        static function (): void {
+            throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
+        },
+        static function (): void {},
+        64,
+        requestContext: $request->context,
+    );
+    $cleaned = 0;
+    $application = new RuntimeApplication(
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            $writer->end($request->target);
+            $request->context->cancellation->throwIfCancelled();
+        },
+        requestCleanup: static function () use (&$cleaned): void {
+            ++$cleaned;
+        },
+    );
+    $application->start();
+    $application->handle($request, $writer, true);
+    $next = hostRuntimeRequest('/healthy');
+    $chunks = [];
+    $application->handle($next, hostRuntimeWriter($chunks), true);
+
+    expect($request->context->completed())->toBeTrue()
+        ->and($request->context->cancellation->reason())->toBe(CancellationReason::TRANSPORT_CANCELLED)
+        ->and($next->context->completed())->toBeTrue()
+        ->and($chunks)->toBe(['/healthy'])
+        ->and($cleaned)->toBe(2)
+        ->and($application->healthy())->toBeTrue();
+    $application->shutdown();
+});
+
+it('does not swallow unconfirmed cancellation or reset failures', function (bool $resetFails): void {
+    $request = hostRuntimeRequest();
+    $writer = new CallbackResponseWriter(
+        static function (): void {},
+        static function () use ($resetFails): void {
+            if ($resetFails) {
+                throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
+            }
+        },
+        static function (): void {},
+        64,
+        requestContext: $request->context,
+    );
+    $application = new RuntimeApplication(
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            $writer->end($request->target);
+
+            throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
+        },
+        requestCleanup: static function () use ($resetFails): void {
+            if ($resetFails) {
+                throw new RuntimeException('reset failure');
+            }
+        },
+    );
+    $application->start();
+
+    expect(static fn () => $application->handle($request, $writer, true))
+        ->toThrow($resetFails ? RequestLifecycleException::class : CancelledException::class);
+    expect($request->context->completed())->toBeTrue()
+        ->and($application->healthy())->toBe(!$resetFails);
+    $application->shutdown();
+})->with([false, true]);

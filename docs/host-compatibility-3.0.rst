@@ -37,6 +37,55 @@ Host deployment and resource ownership
      - Select-based transport and TLS-dependent paths tested without fork/signal functions
      - No prefork or signal-driven autoscaling promise; subprocess file/DNS work separately requires proc_open and process-pipe support.
 
+Swoole-family HTTP normalization
+--------------------------------
+
+Runwire disables the native cookie parser and preserves raw Cookie bytes on
+the verified HTTP/1.1 host path. When a host exposes a list of raw Cookie
+fields, Runwire joins them in order with a semicolon and a space.
+
+Raw Cookie availability over HTTP/2 depends on the extension. Swoole 6.2.3
+and 6.2.6 consume Cookie fields in their HTTP/2 parser even with native
+cookie parsing disabled. Use HTTP/1.1 on those builds when the application
+requires raw Cookie headers. A parsed cookie map has already lost the
+original wire representation.
+
+The host response adapter supplies a nonempty reason phrase for final
+status codes, including application-defined codes such as 419. The
+application owns cookie interpretation and response policy.
+
+Hosted producer cancellation
+----------------------------
+
+The Swoole-family response adapter treats an observed native write or end
+rejection as a terminal transport failure for that request. The writer returns
+``CLOSED`` and signals ``TRANSPORT_CANCELLED`` on the request context, without
+cancelling sibling requests. Native ``isWritable()`` alone is not a reliable
+remote-disconnect notification: real TCP reset probes returned true while
+subsequent writes and end returned false. This is cooperative cancellation at
+an observed transport operation, not asynchronous detection while a producer
+is suspended or computing without transport interaction. Producers must honor
+write results and cancellation checkpoints.
+
+FrankenPHP observes PHP's native connection-aborted flag after response writes
+and end, and cancels the bound request on an observed abort. The default
+adapter temporarily enables ignore_user_abort during request handling so PHP
+cannot skip request cleanup on a detected disconnect; it restores the prior
+setting in a finally block. No additional flush or polling is performed by
+Runwire. Buffered output and disconnects without further transport activity
+are not guaranteed to be detected. Custom writer factories keep their own
+transport policy. PHP-FPM remains unchanged.
+
+RoadRunner uses the upstream stream-mode worker contract for multi-write
+responses when the installed HTTP worker supports it. A confirmed StreamStop
+is acknowledged once using the upstream protocol, and closes only the bound
+request with TRANSPORT_CANCELLED. One-shot responses retain the ordinary
+response path. With blocking relays, stop notification is cooperative and
+depends on the upstream stream handshake; very short streams may complete
+before a stop is observable. Custom sessions without the stream contract
+retain their own behavior. No raw relay polling or asynchronous disconnect
+promise is made.
+
 Transport and workload features
 -------------------------------
 

@@ -54,11 +54,13 @@ final readonly class ResponseTransfer
     /**
      * @throws \RuntimeException
      */
-    private static function assertAccepted(WriteResult $result): void
+    private static function assertAccepted(CoroutineScope $scope, WriteResult $result): void
     {
         if ($result->accepted()) {
             return;
         }
+
+        $scope->cancellation()->throwIfCancelled();
 
         throw new RuntimeException(sprintf(
             'Response transfer write failed with state "%s".',
@@ -126,7 +128,7 @@ final readonly class ResponseTransfer
             }
             if ($chunk === '') {
                 if (feof($source)) {
-                    self::assertAccepted($writer->end());
+                    self::assertAccepted($scope, $writer->end());
 
                     return $transferred;
                 }
@@ -176,7 +178,7 @@ final readonly class ResponseTransfer
         int &$chunksThisTurn,
     ): void {
         $result = $writer->write($chunk);
-        self::assertAccepted($result);
+        self::assertAccepted($scope, $result);
 
         if ($result->pressured()) {
             self::awaitDrain($scope, $writer);

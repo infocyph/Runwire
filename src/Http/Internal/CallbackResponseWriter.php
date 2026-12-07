@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Internal;
 
 use Closure;
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\WriteResult;
+use Infocyph\Runwire\RequestContext;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use LogicException;
 
@@ -52,6 +55,7 @@ final class CallbackResponseWriter implements ResponseWriterInterface
         callable $endCallback,
         int $maxBodyBytes,
         private readonly bool $headRequest = false,
+        private readonly ?RequestContext $requestContext = null,
     ) {
         if ($maxBodyBytes < 1) {
             throw new InvalidArgumentException('Maximum host response body size must be positive.');
@@ -83,7 +87,13 @@ final class CallbackResponseWriter implements ResponseWriterInterface
 
         $this->assertCompleteLength();
         $this->ended = true;
-        ($this->endCallback)();
+
+        try {
+            ($this->endCallback)();
+        } catch (CancelledException $error) {
+            return $this->closeTransport($error);
+        }
+
         $this->terminal->terminate($this);
 
         return new WriteResult(WriteState::ACCEPTED, 0);
@@ -162,6 +172,7 @@ final class CallbackResponseWriter implements ResponseWriterInterface
     /**
      * Write a bounded response body chunk.
      * @throws \LogicException
+     * @throws \Throwable
      */
     #[\Override]
     public function write(string $chunk): WriteResult
@@ -183,7 +194,12 @@ final class CallbackResponseWriter implements ResponseWriterInterface
             return new WriteResult(WriteState::REJECTED_LIMIT, 0);
         }
 
-        ($this->writeCallback)($chunk);
+        try {
+            ($this->writeCallback)($chunk);
+        } catch (CancelledException $error) {
+            return $this->closeTransport($error);
+        }
+
         $this->bodyBytes += $length;
 
         return new WriteResult(WriteState::ACCEPTED, 0);
@@ -199,6 +215,22 @@ final class CallbackResponseWriter implements ResponseWriterInterface
         }
 
         throw new LogicException('HTTP response body is shorter than declared Content-Length.');
+    }
+
+    /**
+     * @throws \Throwable
+     */
+    private function closeTransport(CancelledException $error): WriteResult
+    {
+        if ($error->reason !== CancellationReason::TRANSPORT_CANCELLED || $this->requestContext === null) {
+            throw $error;
+        }
+
+        $this->ended = true;
+        $this->requestContext->cancel(CancellationReason::TRANSPORT_CANCELLED);
+        $this->terminal->terminate($this);
+
+        return new WriteResult(WriteState::CLOSED, 0);
     }
 
     private function ensureStarted(): WriteResult

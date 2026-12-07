@@ -107,30 +107,9 @@ final class Supervisor
         $this->signalBridge = new SignalBridge($this->loop);
         $this->events = new LifecycleEmitter();
         $this->exitReasonCounts = self::reasonCounters();
-        $this->reloadCoordinator = new ReloadCoordinator(
-            $reloadPolicy ?? new ReloadPolicy(),
-            $this->spawnWorker(...),
-            $this->stopChild(...),
-            $this->emit(...),
-            $this->cancelRestart(...),
-            $this->restartCount(...),
-            $this->now(...),
-        );
-        $this->restartCoordinator = new RestartCoordinator(
-            $this->loop,
-            $this->reloadCoordinator,
-            $this->spawnWorker(...),
-            $this->emit(...),
-            $this->fail(...),
-            $this->now(...),
-            fn(): bool => $this->stopping,
-        );
-        $this->workerLifecycleCoordinator = new WorkerLifecycleCoordinator(
-            $this->loop,
-            $this->reloadCoordinator,
-            $this->emitWorker(...),
-            $this->stopChild(...),
-        );
+        $this->reloadCoordinator = self::createReloadCoordinator($this, $reloadPolicy ?? new ReloadPolicy());
+        $this->restartCoordinator = self::createRestartCoordinator($this);
+        $this->workerLifecycleCoordinator = self::createWorkerLifecycleCoordinator($this);
         $this->autoscaler = new SupervisorAutoscaler(
             $this->loop,
             fn(): bool => $this->stopping || $this->reloadCoordinator->reloading(),
@@ -439,6 +418,42 @@ final class Supervisor
         $this->developmentWatchPolicy = $policy;
 
         return $this;
+    }
+
+    private static function createReloadCoordinator(self $owner, ReloadPolicy $policy): ReloadCoordinator
+    {
+        return new ReloadCoordinator(
+            $policy,
+            $owner->spawnWorker(...),
+            $owner->stopChild(...),
+            $owner->emit(...),
+            $owner->cancelRestart(...),
+            $owner->restartCount(...),
+            $owner->now(...),
+        );
+    }
+
+    private static function createRestartCoordinator(self $owner): RestartCoordinator
+    {
+        return new RestartCoordinator(
+            $owner->loop,
+            $owner->reloadCoordinator,
+            $owner->spawnWorker(...),
+            $owner->emit(...),
+            $owner->fail(...),
+            $owner->now(...),
+            static fn(): bool => $owner->stopping,
+        );
+    }
+
+    private static function createWorkerLifecycleCoordinator(self $owner): WorkerLifecycleCoordinator
+    {
+        return new WorkerLifecycleCoordinator(
+            $owner->loop,
+            $owner->reloadCoordinator,
+            $owner->emitWorker(...),
+            $owner->stopChild(...),
+        );
     }
 
     /** @return array<string, int> */

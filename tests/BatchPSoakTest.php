@@ -58,8 +58,9 @@ it('keeps scheduler state and loop resources bounded across mixed coroutine chur
         $sum = 0;
 
         for ($index = 0; $index < 256; ++$index) {
-            $payload = new stdClass();
-            $payload->value = $index;
+            $payload = new class($index) {
+                public function __construct(public int $value) {}
+            };
             $weakPayloads[] = WeakReference::create($payload);
             $task = $scope->spawn(static fn(): int => $payload->value);
             unset($payload);

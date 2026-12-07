@@ -32,7 +32,7 @@ The project supplies workload, environment and evidence runners:
    php benchmarks/u03_dial_profile.php
    php benchmarks/soak_resource_profile.php
 
-For matched 3.1/4.0 comparisons use the controlled benchmark
+For matched 4.0.1/candidate comparisons use the controlled benchmark
 topology and frozen baseline prepared by
 benchmarks/matched_release_certification.sh, plus the
 benchmarks/release_topology_inventory.py and
@@ -96,7 +96,7 @@ that every deployment has achieved them.
      - Expected gate
      - Executable source
    * - Matched throughput
-     - Five paired 180-second trials
+     - Five paired 180-second trials per A/A and A/B mode; A/A must pass both directions
      - ``benchmarks/matched_release_certification.sh`` and
        ``benchmarks/release_topology_inventory.py``
    * - Sample stability

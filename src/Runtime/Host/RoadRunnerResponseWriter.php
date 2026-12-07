@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Runtime\Host;
 
 use Closure;
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Http\Internal\ResponseTerminalState;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\WriteResult;
+use Infocyph\Runwire\RequestContext;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use LogicException;
 
@@ -43,6 +46,7 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
         private readonly RoadRunnerSessionInterface $session,
         int $maxBodyBytes,
         private readonly bool $headRequest = false,
+        private readonly ?RequestContext $requestContext = null,
     ) {
         if ($maxBodyBytes < 1) {
             throw new InvalidArgumentException('Maximum RoadRunner response body size must be positive.');
@@ -81,15 +85,13 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
 
             $this->bodyBytes += $length;
             $this->assertCompleteLength();
-            $this->finish($finalChunk);
 
-            return new WriteResult(WriteState::ACCEPTED, 0);
+            return $this->finish($finalChunk);
         }
 
         $this->assertCompleteLength();
-        $this->finish('');
 
-        return new WriteResult(WriteState::ACCEPTED, 0);
+        return $this->finish('');
     }
 
     /**
@@ -162,6 +164,7 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
     /**
      * Writes one response body chunk through the RoadRunner session.
      * @throws \LogicException
+     * @throws \Throwable
      */
     #[\Override]
     public function write(string $chunk): WriteResult
@@ -183,10 +186,12 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
             return new WriteResult(WriteState::REJECTED_LIMIT, 0);
         }
 
-        $this->session->respond($this->status, $chunk, $this->headerMap(), false);
-        $this->bodyBytes += $length;
+        $result = $this->send($chunk, false);
+        if ($result->accepted()) {
+            $this->bodyBytes += $length;
+        }
 
-        return new WriteResult(WriteState::ACCEPTED, 0);
+        return $result;
     }
 
     /**
@@ -209,11 +214,15 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
     /**
      * @throws \Throwable
      */
-    private function finish(string $body): void
+    private function finish(string $body): WriteResult
     {
-        $this->session->respond($this->status, $body, $this->headerMap(), true);
-        $this->ended = true;
-        $this->terminal->terminate($this);
+        $result = $this->send($body, true);
+        if ($result->accepted()) {
+            $this->ended = true;
+            $this->terminal->terminate($this);
+        }
+
+        return $result;
     }
 
     /** @return array<string, list<string>> */
@@ -225,6 +234,28 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
         }
 
         return $headers;
+    }
+
+    /**
+     * @throws \Throwable
+     */
+    private function send(string $body, bool $endOfStream): WriteResult
+    {
+        try {
+            $this->session->respond($this->status, $body, $this->headerMap(), $endOfStream);
+        } catch (CancelledException $error) {
+            if ($error->reason !== CancellationReason::TRANSPORT_CANCELLED || $this->requestContext === null) {
+                throw $error;
+            }
+
+            $this->ended = true;
+            $this->requestContext->cancel(CancellationReason::TRANSPORT_CANCELLED);
+            $this->terminal->terminate($this);
+
+            return new WriteResult(WriteState::CLOSED, 0);
+        }
+
+        return new WriteResult(WriteState::ACCEPTED, 0);
     }
 
     private function suppressesBody(): bool

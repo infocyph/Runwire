@@ -29,14 +29,14 @@ composer require infocyph/runwire
 
 Optional runtime capabilities:
 
-| Extension/capability | Enables |
-| --- | --- |
-| `ext-pcntl` + `ext-posix` | native prefork supervision, reload, worker replacement/recycle, signals, control operations, privilege reduction |
-| `ext-event` | scalable native HTTP event-loop backend for prefork workers; SelectLoop remains the fallback |
-| `ext-openssl` | native TLS and HTTP/2 ALPN |
+| Extension/capability                | Enables                                                                                                              |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `ext-pcntl` + `ext-posix`       | native prefork supervision, reload, worker replacement/recycle, signals, control operations, privilege reduction     |
+| `ext-event`                       | scalable native HTTP event-loop backend for prefork workers; SelectLoop remains the fallback                         |
+| `ext-openssl`                     | native TLS and HTTP/2 ALPN                                                                                           |
 | `ext-swoole` / `ext-openswoole` | Swoole/OpenSwoole host runtime integration; select `RuntimeDriver::SWOOLE` explicitly when using this host adapter |
-| `ext-sockets` | optional low-level socket features |
-| OPcache | persistent bytecode caching |
+| `ext-sockets`                     | optional low-level socket features                                                                                   |
+| OPcache                             | persistent bytecode caching                                                                                          |
 
 Without PCNTL/POSIX, native CLI uses Runwire's portable single-process runtime. Prefork-only capabilities are not advertised there.
 
@@ -77,14 +77,14 @@ curl http://127.0.0.1:8080/
 
 `RuntimeDriver::AUTO` detects active hosted environments and native CLI capability. The built-in environment probe recognizes active FrankenPHP, RoadRunner, and FPM hosts; otherwise eligible CLI execution resolves to native Runwire. Merely installing Swoole/OpenSwoole does not mark the process as an active Swoole host, so use explicit `RuntimeDriver::SWOOLE` selection when Runwire should use its Swoole/OpenSwoole host adapter.
 
-| Runtime | Listener/wire owner | Application lifetime | Worker pool |
-| --- | --- | --- | --- |
-| Native prefork | Runwire | persistent | Runwire |
-| Native portable | Runwire | persistent | single process |
-| FPM | web server / FPM | request-scoped from Runwire boundary | host |
-| FrankenPHP | FrankenPHP | host/mode dependent | host |
-| RoadRunner | RoadRunner | persistent | host |
-| Swoole/OpenSwoole | Swoole/OpenSwoole | persistent | host |
+| Runtime           | Listener/wire owner | Application lifetime                 | Worker pool    |
+| ----------------- | ------------------- | ------------------------------------ | -------------- |
+| Native prefork    | Runwire             | persistent                           | Runwire        |
+| Native portable   | Runwire             | persistent                           | single process |
+| FPM               | web server / FPM    | request-scoped from Runwire boundary | host           |
+| FrankenPHP        | FrankenPHP          | host/mode dependent                  | host           |
+| RoadRunner        | RoadRunner          | persistent                           | host           |
+| Swoole/OpenSwoole | Swoole/OpenSwoole   | persistent                           | host           |
 
 Native listeners use:
 
@@ -127,19 +127,30 @@ Either supported Swoole-family extension can back `RuntimeDriver::SWOOLE`. Expli
 
 Do not combine host-owned serving with a competing Runwire listener.
 
+Swoole-family adapters preserve raw Cookie headers on verified HTTP/1.1 hosts
+and numeric final statuses, including application-defined statuses. Raw
+Cookie availability over HTTP/2 depends on the installed extension.
+Swoole/OpenSwoole,
+FrankenPHP and supported RoadRunner streaming workers propagate observed
+transport cancellation to the individual request; producers should honor
+`WriteState::CLOSED` and request cancellation checkpoints. This is cooperative,
+not a guarantee of asynchronous disconnect notification during unrelated work.
+PHP-FPM retains its request-scoped contract. See the
+[host compatibility guide](docs/host-compatibility-3.0.rst) for prerequisites and limits.
+
 ### Portable native contract
 
 Portable native is intentionally not a substitute supervisor:
 
-| Configuration | Portable-native behavior |
-| --- | --- |
-| `workers: 0` or `workers: 1` | One process. |
-| `workers > 1` | Startup error. |
-| Worker recycle threshold enabled | Startup error. |
-| Native control endpoint configured | Startup error. |
-| Development watcher configured | Startup error. |
-| Supervisor lifecycle listener configured | Startup error. |
-| Worker privilege-drop policy configured | Startup error. |
+| Configuration                            | Portable-native behavior |
+| ---------------------------------------- | ------------------------ |
+| `workers: 0` or `workers: 1`         | One process.             |
+| `workers > 1`                          | Startup error.           |
+| Worker recycle threshold enabled         | Startup error.           |
+| Native control endpoint configured       | Startup error.           |
+| Development watcher configured           | Startup error.           |
+| Supervisor lifecycle listener configured | Startup error.           |
+| Worker privilege-drop policy configured  | Startup error.           |
 
 HTTP/1.1, framed TCP/Unix, and UDP remain available when their platform capabilities are present. External supervision owns process restart/replacement.
 
@@ -181,24 +192,24 @@ Runwire can tune a small set of **protocol-internal scheduling decisions** witho
 
 HTTP/1.1 and HTTP/2 both default to `AdaptivePolicyMode::FIXED` in Runwire 4.0. The other modes are explicit opt-ins because a scheduling profile that helps one workload can hurt another, especially during load transitions or at tail latency.
 
-| Mode | Why it exists | Use it when | HTTP/1.1 effect | HTTP/2 effect |
-| --- | --- | --- | --- | --- |
-| `FIXED` | Predictable, release-certified behavior with no load-state transitions. | **Default choice**; use when you want deterministic behavior, have not benchmarked another profile, or operate a mixed/unknown workload. | Keeps the protocol default TCP_NODELAY behavior enabled unless the listener explicitly overrides it. | Uses the full bounded initial-response fast-path budget; otherwise normal multiplexed scheduling applies. |
-| `LATENCY` | Pins the latency-biased state instead of adapting at runtime. | Small interactive responses, RPC-style traffic, or latency-sensitive workloads where repeated measurement shows this profile helps. | Keeps TCP_NODELAY enabled. | Keeps the larger latency-biased one-shot initial-response budget. |
-| `THROUGHPUT` | Pins the throughput-biased state for sustained/bulk work. | Large or sustained transfers where batching/fewer scheduling interruptions improve measured throughput without unacceptable tail latency. | Disables TCP_NODELAY by default so TCP may coalesce small writes; an explicit listener socket setting still wins. | Uses the smaller throughput-profile one-shot budget so larger responses fall back to normal multiplexed scheduling sooner. |
-| `AUTO` | Dynamically moves between latency, balanced, and throughput states as protocol-local pressure changes. | Variable workloads **only after** steady-state and transition benchmarks show it is safe for your deployment. | Samples a bounded set of recent live connections and chooses the NODELAY default for newly attached connections. | Adjusts only the bounded initial-response fast-path budget from queue/stream pressure. |
+| Mode           | Why it exists                                                                                          | Use it when                                                                                                                                    | HTTP/1.1 effect                                                                                                   | HTTP/2 effect                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `FIXED`      | Predictable, release-certified behavior with no load-state transitions.                                | **Default choice**; use when you want deterministic behavior, have not benchmarked another profile, or operate a mixed/unknown workload. | Keeps the protocol default TCP_NODELAY behavior enabled unless the listener explicitly overrides it.              | Uses the full bounded initial-response fast-path budget; otherwise normal multiplexed scheduling applies.                  |
+| `LATENCY`    | Pins the latency-biased state instead of adapting at runtime.                                          | Small interactive responses, RPC-style traffic, or latency-sensitive workloads where repeated measurement shows this profile helps.            | Keeps TCP_NODELAY enabled.                                                                                        | Keeps the larger latency-biased one-shot initial-response budget.                                                          |
+| `THROUGHPUT` | Pins the throughput-biased state for sustained/bulk work.                                              | Large or sustained transfers where batching/fewer scheduling interruptions improve measured throughput without unacceptable tail latency.      | Disables TCP_NODELAY by default so TCP may coalesce small writes; an explicit listener socket setting still wins. | Uses the smaller throughput-profile one-shot budget so larger responses fall back to normal multiplexed scheduling sooner. |
+| `AUTO`       | Dynamically moves between latency, balanced, and throughput states as protocol-local pressure changes. | Variable workloads **only after** steady-state and transition benchmarks show it is safe for your deployment.                            | Samples a bounded set of recent live connections and chooses the NODELAY default for newly attached connections.  | Adjusts only the bounded initial-response fast-path budget from queue/stream pressure.                                     |
 
 `AUTO` uses integer EWMA smoothing, low/high watermarks, and sustained-sample dwell to avoid rapid state flapping. The internal `BALANCED` state is not a separate public mode; it is one state AUTO may select.
 
 Important boundaries:
 
-| Area | Contract |
-| --- | --- |
-| Hard limits | Scheduling policy **never raises** body, header, frame, stream, connection, queue, flow-control, HPACK, WebSocket, or lifecycle limits. |
-| H1 application point | NODELAY policy is chosen when a connection is attached; existing connections are not retroactively retuned. |
-| H1 precedence | Explicit listener `tcp_nodelay` configuration overrides the protocol policy. |
-| H2 scope | Policy affects only the bounded initial-response optimization; normal flow control, multiplexing, fairness, and backpressure remain unchanged. |
-| Constructor default | Standalone `new AdaptiveProtocolPolicy()` defaults to `AUTO`; protocol option objects intentionally supply Runwire 4.0 `FIXED` defaults. |
+| Area                 | Contract                                                                                                                                       |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hard limits          | Scheduling policy **never raises** body, header, frame, stream, connection, queue, flow-control, HPACK, WebSocket, or lifecycle limits.  |
+| H1 application point | NODELAY policy is chosen when a connection is attached; existing connections are not retroactively retuned.                                    |
+| H1 precedence        | Explicit listener `tcp_nodelay` configuration overrides the protocol policy.                                                                 |
+| H2 scope             | Policy affects only the bounded initial-response optimization; normal flow control, multiplexing, fairness, and backpressure remain unchanged. |
+| Constructor default  | Standalone `new AdaptiveProtocolPolicy()` defaults to `AUTO`; protocol option objects intentionally supply Runwire 4.0 `FIXED` defaults. |
 
 Use non-default modes only with representative repeated measurements that include throughput, p95/p99 latency, CPU/RSS, backpressure, fairness, and load transitions. See [configuration reference](docs/configuration-reference-3.0.rst) and [production operations](docs/production-operations-3.0.rst) for configuration and deployment guidance.
 
@@ -305,10 +316,10 @@ Runwire does **not** make arbitrary blocking PHP APIs asynchronous.
 
 Runtime and request state are separated by lifetime:
 
-| Context | Lifetime | Contains |
-| --- | --- | --- |
+| Context            | Lifetime                    | Contains                                                                                                                                             |
+| ------------------ | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `RuntimeContext` | Worker/application lifetime | Driver/mode; worker slot/generation/PID; persistence/concurrency; listener/event-loop/worker-pool ownership; resolved capabilities; runtime metrics. |
-| `RequestContext` | Request lifetime | Request ID; monotonic start/deadline; cancellation token; bounded request attributes; owning `RuntimeContext`. |
+| `RequestContext` | Request lifetime            | Request ID; monotonic start/deadline; cancellation token; bounded request attributes; owning `RuntimeContext`.                                     |
 
 Framework integrations should use capability checks instead of driver-name branching for generic behavior:
 
@@ -396,14 +407,14 @@ See the security guide before exposing process execution to application-controll
 
 Repository benchmark artifacts are regression/workload evidence, not a universal runtime ranking.
 
-| Comparison dimension | Keep equivalent |
-| --- | --- |
-| Platform | Hardware/runner class and OS. |
-| Runtime | PHP/runtime and extension versions. |
-| Transport | Protocol and TLS configuration. |
-| Topology | Worker count and concurrency. |
-| Workload | Request/response shape, payload, reuse, and pressure profile. |
-| Measurement | Warmup, duration, trials, and instrumentation. |
+| Comparison dimension | Keep equivalent                                               |
+| -------------------- | ------------------------------------------------------------- |
+| Platform             | Hardware/runner class and OS.                                 |
+| Runtime              | PHP/runtime and extension versions.                           |
+| Transport            | Protocol and TLS configuration.                               |
+| Topology             | Worker count and concurrency.                                 |
+| Workload             | Request/response shape, payload, reuse, and pressure profile. |
+| Measurement          | Warmup, duration, trials, and instrumentation.                |
 
 Report throughput together with p50/p95/p99 latency, errors, CPU, and RSS.
 
@@ -431,12 +442,12 @@ Runwire is protected by [PHPForge](https://github.com/infocyph/PHPForge), which 
   <a href="https://github.com/infocyph/Runwire/issues/new?template=question.yml">Question</a> •
   <a href="https://github.com/infocyph/Runwire/issues/new?template=ci_failure.yml">CI failure</a><br />
   <span title="Pull request templates" aria-label="Pull request templates">🔀</span>
-  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&amp;template=PULL_REQUEST_TEMPLATE.md">General</a> •
-  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&amp;template=bug_fix.md">Bug fix</a> •
-  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&amp;template=feature.md">Feature</a> •
-  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&amp;template=refactor.md">Refactor</a> •
-  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&amp;template=performance.md">Performance</a> •
-  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&amp;template=security_reliability.md">Security &amp; reliability</a> •
-  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&amp;template=documentation.md">Documentation</a> •
-  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&amp;template=maintenance.md">Maintenance</a>
+  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&template=PULL_REQUEST_TEMPLATE.md">General</a> •
+  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&template=bug_fix.md">Bug fix</a> •
+  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&template=feature.md">Feature</a> •
+  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&template=refactor.md">Refactor</a> •
+  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&template=performance.md">Performance</a> •
+  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&template=security_reliability.md">Security & reliability</a> •
+  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&template=documentation.md">Documentation</a> •
+  <a href="https://github.com/infocyph/Runwire/compare/main...HEAD?quick_pull=1&template=maintenance.md">Maintenance</a>
 </div>

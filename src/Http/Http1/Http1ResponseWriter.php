@@ -276,39 +276,6 @@ final class Http1ResponseWriter implements ResponseWriterInterface
         return $this->writeBodyChunk($chunk);
     }
 
-    private static function reasonPhrase(int $status): string
-    {
-        return match ($status) {
-            200 => 'OK',
-            201 => 'Created',
-            202 => 'Accepted',
-            204 => 'No Content',
-            205 => 'Reset Content',
-            206 => 'Partial Content',
-            301 => 'Moved Permanently',
-            302 => 'Found',
-            304 => 'Not Modified',
-            400 => 'Bad Request',
-            401 => 'Unauthorized',
-            403 => 'Forbidden',
-            404 => 'Not Found',
-            405 => 'Method Not Allowed',
-            408 => 'Request Timeout',
-            413 => 'Content Too Large',
-            414 => 'URI Too Long',
-            417 => 'Expectation Failed',
-            426 => 'Upgrade Required',
-            429 => 'Too Many Requests',
-            431 => 'Request Header Fields Too Large',
-            500 => 'Internal Server Error',
-            501 => 'Not Implemented',
-            502 => 'Bad Gateway',
-            503 => 'Service Unavailable',
-            504 => 'Gateway Timeout',
-            default => 'Status',
-        };
-    }
-
     /**
      * @throws \LogicException
      */
@@ -486,7 +453,7 @@ final class Http1ResponseWriter implements ResponseWriterInterface
      */
     private function serializeHead(int $status, array $fields): string
     {
-        $statusLine = 'HTTP/1.1 ' . $status . ' ' . self::reasonPhrase($status) . "\r\n";
+        $statusLine = 'HTTP/1.1 ' . $status . ' ' . ResponseSemantics::reasonPhrase($status) . "\r\n";
         $parts = [$statusLine];
         $bytes = strlen($statusLine);
 

@@ -8,6 +8,7 @@ use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
 use Infocyph\Runwire\Http\ResponseTransfer;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Loop\LoopInterface;
@@ -173,3 +174,40 @@ function runwireResponseTransferTestSocketPair(): array
 
     return [$pair[0], $pair[1]];
 }
+
+it('propagates request cancellation from a host response rejection and releases the transfer source', function (bool $failEnd): void {
+    $runtime = new CoroutineRuntime(new SelectLoop());
+    $context = RequestContext::standalone();
+    $source = responseTransferSource('abcdefgh');
+    $chunks = [];
+    $ends = 0;
+    $writer = new CallbackResponseWriter(
+        static function (): void {},
+        static function (string $chunk) use ($failEnd, &$chunks): void {
+            if (!$failEnd && $chunks !== []) {
+                throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
+            }
+            $chunks[] = $chunk;
+        },
+        static function () use (&$ends): void {
+            ++$ends;
+
+            throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
+        },
+        64,
+        requestContext: $context,
+    );
+
+    expect(static function () use ($runtime, $context, $source, $writer): void {
+        $runtime->runRequest(
+            $context,
+            static fn(CoroutineScope $scope): int => ResponseTransfer::stream($scope, $source, $writer, chunkBytes: 4),
+        );
+    })->toThrow(CancelledException::class, 'transport_cancelled');
+
+    expect($chunks)->toBe($failEnd ? ['abcd', 'efgh'] : ['abcd'])
+        ->and($ends)->toBe($failEnd ? 1 : 0)
+        ->and($context->cancellation->reason())->toBe(CancellationReason::TRANSPORT_CANCELLED)
+        ->and($writer->isEnded())->toBeTrue()
+        ->and(get_resource_type($source))->toBe('Unknown');
+})->with([false, true]);

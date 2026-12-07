@@ -53,15 +53,18 @@ jobs:
           taskset -c "$(jq -r '.server_cpu' build/release-cpu-affinity.json)" true
           taskset -c "$(jq -r '.client_cpu' build/release-cpu-affinity.json)" true
 
-      - name: Capture reproducible published 3.0 benchmark runner topology
+      - name: Capture reproducible published 4.0.1 benchmark runner topology
         shell: bash
         run: |
           set -euo pipefail
           python3 benchmarks/release_topology_inventory.py > build/release-topology-inventory.json
           jq -e '.schema == "runwire-comparator-topology-v1"
-            and .published_baseline == "054737bc6a8d4025a8d05fabb8ad390f66ee47ae"
+            and .published_baseline == "97b3be57f5d1c3f502cee685bc5ee8a9cc9a49cf"
             and .candidate_source == env.GITHUB_SHA
             and .experiment.paired_trials == 5
+            and .experiment.comparison_modes == ["aa", "ab"]
+            and .experiment.same_runner_calibration == true
+            and .experiment.regression_budget_percent == 2
             and .experiment.trial_seconds == 180
             and .experiment.warmup_seconds == 30
             and .experiment.soak_seconds == 1800

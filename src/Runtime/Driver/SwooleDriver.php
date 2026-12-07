@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Runtime\Driver;
 
 use Closure;
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Exception\RuntimeUnavailableException;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
+use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\DynamicHostObject;
 use Infocyph\Runwire\Runtime\Host\HostDriverInterface;
@@ -157,7 +160,7 @@ final class SwooleDriver implements HostDriverInterface
 
     /**
      * @param array<string, mixed> $headers
-     * @return array<string, string|list<string>>
+     * @return array<string, string>
      */
     private static function headers(array $headers): array
     {
@@ -166,8 +169,15 @@ final class SwooleDriver implements HostDriverInterface
             if ($name === '') {
                 continue;
             }
+            $name = strtolower($name);
             if (is_string($value) || is_int($value) || is_float($value)) {
-                $normalized[strtolower($name)] = (string) $value;
+                $normalized[$name] = (string) $value;
+            } elseif ($name === 'cookie' && is_array($value) && $value !== [] && array_is_list($value)) {
+                // HTTP/2 permits Cookie field splitting. Preserve the raw values in wire order.
+                $fields = array_filter($value, is_string(...));
+                if (count($fields) === count($value)) {
+                    $normalized[$name] = implode('; ', $fields);
+                }
             }
         }
 
@@ -268,7 +278,7 @@ final class SwooleDriver implements HostDriverInterface
                 try {
                     $application->handle(
                         $normalized,
-                        $this->writer($response, $normalized->method),
+                        $this->writer($response, $normalized),
                         completeResponse: true,
                     );
                     $completed = true;
@@ -409,7 +419,7 @@ final class SwooleDriver implements HostDriverInterface
      * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
      */
-    private function writer(object $response, string $method): ResponseWriterInterface
+    private function writer(object $response, HttpRequest $request): ResponseWriterInterface
     {
         $status = DynamicHostObject::method($response, 'status');
         $header = DynamicHostObject::method($response, 'header');
@@ -418,7 +428,7 @@ final class SwooleDriver implements HostDriverInterface
 
         return new CallbackResponseWriter(
             static function (int $code, Headers $headers) use ($status, $header): void {
-                if ($status($code) === false) {
+                if ($status($code, ResponseSemantics::reasonPhrase($code)) === false) {
                     throw new RuntimeException('Swoole/OpenSwoole rejected the HTTP response status.');
                 }
                 foreach ($headers->fields() as $field) {
@@ -429,16 +439,17 @@ final class SwooleDriver implements HostDriverInterface
             },
             static function (string $chunk) use ($write): void {
                 if ($write($chunk) === false) {
-                    throw new RuntimeException('Swoole/OpenSwoole failed to write the HTTP response body.');
+                    throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
                 }
             },
             static function () use ($end): void {
                 if ($end() === false) {
-                    throw new RuntimeException('Swoole/OpenSwoole failed to finish the HTTP response.');
+                    throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
                 }
             },
             $this->options->maxResponseBytes,
-            strtoupper($method) === 'HEAD',
+            strtoupper($request->method) === 'HEAD',
+            $request->context,
         );
     }
 }

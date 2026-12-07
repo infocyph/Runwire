@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
@@ -14,6 +16,9 @@ use Infocyph\Runwire\Network\PoolIsolationKey;
 use Infocyph\Runwire\Runtime;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\RuntimeOptions;
+use Infocyph\Runwire\Tests\Fixtures\HostDisconnectProbe;
+use RuntimeException;
+use Throwable;
 
 function roadRunnerFixtureFdCount(): int
 {
@@ -37,12 +42,16 @@ file_put_contents($diagnosticPath, sprintf(
 
 try {
     require dirname(__DIR__, 3) . '/vendor/autoload.php';
+    $disconnectProbe = new HostDisconnectProbe(false);
 
     $sequence = 0;
     $previousTempPath = null;
     $lastRequestFds = null;
     Runtime::create(new RuntimeOptions(driver: RuntimeDriver::ROADRUNNER))->serve(
-        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$sequence, &$previousTempPath, &$lastRequestFds): void {
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$sequence, &$previousTempPath, &$lastRequestFds, $disconnectProbe): void {
+            if ($disconnectProbe->handle($request, $writer)) {
+                return;
+            }
             ++$sequence;
             $priorClean = $previousTempPath === null || !file_exists($previousTempPath);
             $beforeFds = roadRunnerFixtureFdCount();
