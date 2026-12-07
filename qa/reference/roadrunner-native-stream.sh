@@ -21,15 +21,45 @@ declare(strict_types=1);
 use Infocyph\Runwire\Loop\SelectLoop;
 use Spiral\RoadRunner\Http\Exception\StreamStoppedException;
 use Spiral\RoadRunner\Http\HttpWorker;
+use Spiral\RoadRunner\Message\Command\StreamStop;
+use Spiral\RoadRunner\Payload;
 use Spiral\RoadRunner\Worker;
 
 require getenv('RUNWIRE_AUTOLOAD');
-$http = new HttpWorker(Worker::create());
+$worker = Worker::create();
+$http = new HttpWorker($worker);
 $evidence = [];
 while (($request = $http->waitRequest()) !== null) {
     $path = parse_url($request->uri, PHP_URL_PATH);
     if ($path === '/evidence') {
         $http->respond(200, json_encode($evidence, JSON_THROW_ON_ERROR), ['content-type' => ['application/json']]);
+        continue;
+    }
+    if ($path === '/push') {
+        $evidence = ['pid' => getmypid(), 'produced' => 0, 'stopped' => false, 'finally' => 0, 'returned' => false];
+        $streamWorker = $worker->withStreamMode();
+        $streamHttp = new HttpWorker($streamWorker);
+        try {
+            for ($index = 0; $index < 20; ++$index) {
+                if ($streamWorker->getPayload(StreamStop::class) !== null) {
+                    $streamWorker->respond(new Payload(''));
+                    $evidence['stopped'] = true;
+                    break;
+                }
+                $streamHttp->respond(200, 'native-chunk-' . $index . "\n", ['content-type' => ['application/octet-stream']], false);
+                ++$evidence['produced'];
+                $loop = new SelectLoop();
+                $loop->delay(0.1, $loop->stop(...));
+                $loop->run();
+            }
+            if (!$evidence['stopped']) {
+                $streamHttp->respond(200, '', [], true);
+            }
+        } finally {
+            ++$evidence['finally'];
+            unset($streamHttp, $streamWorker);
+        }
+        $evidence['returned'] = true;
         continue;
     }
     if ($path !== '/stream') {
@@ -105,31 +135,38 @@ def request(path):
     finally:
         conn.close()
 
-body = request("/stream")
-if body != b"".join(f"native-chunk-{i}\n".encode() for i in range(20)):
-    raise SystemExit("Native generator connected control did not deliver every chunk")
-control = json.loads(request("/evidence"))
-print("RR_NATIVE_STREAM_CONTROL", json.dumps(control, sort_keys=True))
-if control.get("produced") != 20 or control.get("stopped") or control.get("finally") != 1 or not control.get("returned"):
-    raise SystemExit("Native generator connected control did not finish correctly")
+def qualify(path, label):
+    body = request(path)
+    if body != b"".join(f"native-chunk-{i}\n".encode() for i in range(20)):
+        raise SystemExit(f"{label} connected control did not deliver every chunk")
+    control = json.loads(request("/evidence"))
+    print(f"{label}_CONTROL", json.dumps(control, sort_keys=True))
+    if control.get("produced") != 20 or control.get("stopped") or control.get("finally") != 1 or not control.get("returned"):
+        raise SystemExit(f"{label} connected control did not finish correctly")
 
-with socket.create_connection(("127.0.0.1", port), timeout=3) as peer:
-    peer.sendall(b"GET /stream HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-    received = b""
-    while b"native-chunk-0" not in received:
-        chunk = peer.recv(4096)
-        if not chunk:
-            raise RuntimeError("Native generator did not start streaming")
-        received += chunk
-        if len(received) > 65536:
-            raise RuntimeError("Unexpected generator response")
-    peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    with socket.create_connection(("127.0.0.1", port), timeout=3) as peer:
+        peer.sendall(f"GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
+        received = b""
+        while b"native-chunk-0" not in received:
+            chunk = peer.recv(4096)
+            if not chunk:
+                raise RuntimeError(f"{label} did not start streaming")
+            received += chunk
+            if len(received) > 65536:
+                raise RuntimeError(f"Unexpected {label} response")
+        peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
 
-time.sleep(2.3)
-disconnect = json.loads(request("/evidence"))
-print("RR_NATIVE_STREAM_DISCONNECT", json.dumps(disconnect, sort_keys=True))
-if request("/health") != b"healthy":
-    raise SystemExit("Native generator worker did not recover")
-# The recorded stream-stop signal and same-worker identity decide whether a
-# production bridge can safely rely on this particular installed host.
+    time.sleep(2.3)
+    disconnect = json.loads(request("/evidence"))
+    print(f"{label}_DISCONNECT", json.dumps(disconnect, sort_keys=True))
+    if request("/health") != b"healthy":
+        raise SystemExit(f"{label} worker did not recover")
+    if disconnect.get("pid") != control.get("pid") or not disconnect.get("stopped") or not disconnect.get("returned") or disconnect.get("finally") != 1 or not 0 < disconnect.get("produced", 0) < 20:
+        raise SystemExit(f"{label} did not prove same-worker stream-stop: {disconnect!r}")
+
+
+qualify("/stream", "RR_NATIVE_STREAM")
+qualify("/push", "RR_NATIVE_PUSH")
+# Repeat the push path after cancellation to check stream-mode state isolation.
+qualify("/push", "RR_NATIVE_PUSH_REPEAT")
 PY
