@@ -18,11 +18,11 @@ Investigate independently for RoadRunner, FrankenPHP and Swoole. Do not claim su
  
 ## B01.2 — Analyzer remediation
 
-Pending: PHPStan 29 and Psalm 13 findings per PHP 8.4/8.5/8.6 at 404439f. Review actual initialization, typing, CLI trust boundaries, TLS ALPN metadata and executor delay bounds; retain all detectors. Verify same-toolchain base comparison where needed. No suppression or scope reduction.
+Initial baseline: PHPStan 29 and Psalm 13 findings per PHP 8.4/8.5/8.6 at 404439f. Closed at 3843019: all three analysis lanes and six QA lanes passed, zero open review threads (47860842396). Review actual initialization, typing, CLI trust boundaries, TLS ALPN metadata and executor delay bounds; retain all detectors. Verify same-toolchain base comparison where needed. No suppression or scope reduction.
 
 ## B02 qualification checklist
 
-Pending: independent host contracts, per-request cancellation ownership, producer wakeup, terminal state, cleanup, concurrent-request isolation and subsequent-request health. Distinguish observed write failure from asynchronous remote disconnect. Reuse RequestContext and RequestFinalizer; no worker-wide cancellation for individual disconnects.
+Verified at 3843019: independent host contracts, cancellation on observed transport operations, terminal state, exact cleanup, concurrent Swoole sibling isolation and repeated persistent-worker reuse (47860841400, 47860841544). Asynchronous notification while suspended without transport activity is explicitly not promised. Distinguish observed write failure from asynchronous remote disconnect. Reuse RequestContext and RequestFinalizer; no worker-wide cancellation for individual disconnects.
 
 ### B01.2a — Typed QA state and benchmark trust boundaries
 
@@ -123,3 +123,25 @@ At 25ec218 all RoadRunner and FrankenPHP production cancellation lanes passed. S
 ### B01.2k — Final propagated host exception contract
 
 At eea3cbd all seven non-security workflows passed; Security & Standards passed all six stable/lowest QA lanes (including Pest, Pint and Rector), all three benchmarks and clean install. The only remaining reported analyzer error on each of PHP 8.4/8.5/8.6 was MissingThrowsDocblock at RoadRunnerSession::respond calling RoadRunnerStream::respond. PHPStan passed. Declare the existing propagated Throwable contract without changing execution or swallowing errors. Hosted exact-head verification pending (run 47859058305 is the preceding evidence). The extended B02.5c real-host regressions passed on all supported lanes at eea3cbd (47859057496 and 47859057445). No suppression or gate changes.
+
+## B03 — Scoped final engineering review
+
+Reviewed the production delta from published 4.0.1 (`97b3be57f5d1c3f502cee685bc5ee8a9cc9a49cf`) to `3843019` against PHPForge's 13 sections. All eight routine workflows passed at that head; no unresolved review threads.
+
+| Section | Review and evidence | Status |
+| --- | --- | --- |
+| Engineering scope | Cookie/status fidelity, observed transport cancellation and required QA corrections; no retired protocols restored. | Reviewed |
+| Tooling and workflow | One batch per commit; all PHP 8.4–8.6 analysis and stable/lowest QA lanes green; existing detectors retained. | Verified |
+| Performance | One new internal stream owner; reflection only on optional host creation/stop acknowledgement; dynamic host calls on streaming path. Native ordinary request path is not evidence of hosted-stream throughput. | B04 pending |
+| Runtime compatibility | Source migration audit green; optional trailing context arguments preserve old callers; no session interface change; live host support matrix green. | Reviewed/verified |
+| Types and control flow | PHPStan/Psalm zero; transport cancellation is distinct from ordinary errors and unconfirmed cancellation; reset failure remains fatal. | Verified |
+| Structure | STRUCT-04: RoadRunnerStream owns a mutable upstream stream clone and stop handshake independently of readonly session dependencies; no new public extension contract. | Reviewed |
+| Request processing | Raw cookies and custom final statuses preserved; terminal state and scope cancellation exercised in live probes. | Verified |
+| Collections and memory | No unbounded queue added; transfer resource released in finally; repeated worker reuse verified; sustained memory growth remains a soak gate. | B05 pending |
+| Security | Existing header validation and taint gates retained; local evidence path validator reused; no new trust bypass or cryptographic protocol change. | Reviewed/verified |
+| Data/external services/cache | No DB or cache subsystem changes; RoadRunner IPC contract verified through upstream public API, not raw relay reads. | Reviewed |
+| Events/logging/observability | Terminal and completion callbacks counted; no production per-chunk logging introduced. | Verified |
+| Dependencies/config/loading | Optional hosts remain optional, dev fixtures excluded from archive, package/clean install gates green. | Verified |
+| Runtime/deployment/operations | Request-local cancellation, same-worker recovery, no global disconnect cancellation; no publication or merge. | Verified; frozen release gate pending |
+
+Review is limited to the remediation delta and its relevant contracts, not a new exhaustive audit of every source file. HTTP/2-specific hosted cookie normalization and disconnect without a subsequent transport checkpoint are not established by these HTTP/1 wire probes. Retain historical 3.1 API migration audit; use 4.0.1 for current performance regression qualification. B04/B05 require separate exact-candidate measurements before declaring release certification complete.
