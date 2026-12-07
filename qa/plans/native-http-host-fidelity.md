@@ -119,3 +119,7 @@ At 25ec218 all seven non-security workflows passed (including Source Audit and a
 ### B02.5c — Exact callback counts and repeated production disconnects
 
 At 25ec218 all RoadRunner and FrankenPHP production cancellation lanes passed. Strengthen evidence from boolean/assigned markers to measured terminal and completion callback counts, and repeat the complete connected/disconnected sequence on the same persistent worker. Swoole-family wire regression also exercises the real cancellation checkpoint after recording CLOSED outcomes. Keep the existing sibling and next-request controls. This closes a test-evidence gap; no production behavior or quality gates changed. Hosted verification pending.
+
+### B01.2k — Final propagated host exception contract
+
+At eea3cbd all seven non-security workflows passed; Security & Standards passed all six stable/lowest QA lanes (including Pest, Pint and Rector), all three benchmarks and clean install. The only remaining reported analyzer error on each of PHP 8.4/8.5/8.6 was MissingThrowsDocblock at RoadRunnerSession::respond calling RoadRunnerStream::respond. PHPStan passed. Declare the existing propagated Throwable contract without changing execution or swallowing errors. Hosted exact-head verification pending (run 47859058305 is the preceding evidence). The extended B02.5c real-host regressions passed on all supported lanes at eea3cbd (47859057496 and 47859057445). No suppression or gate changes.

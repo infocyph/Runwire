@@ -64,6 +64,7 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
      * @throws \Infocyph\Runwire\Exception\CancelledException
      * @throws \ReflectionException
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     #[\Override]
     public function respond(int $status, string $body, array $headers, bool $endOfStream): void
