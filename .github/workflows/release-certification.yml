@@ -672,7 +672,7 @@ jobs:
               package_published: false,
               comparison: $matched,
               soak_1800s: $soak,
-              standalone_composer_php84_php85: $consumer,
+              standalone_composer_php84_php85_php86: $consumer,
               phpforge_release_guard: $phpforge,
               certification_ready: (
                 $precheck == "success" and

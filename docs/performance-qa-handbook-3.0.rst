@@ -72,7 +72,8 @@ For each matched protocol/workload cell, capture at least:
 * peer correctness, TLS/ALPN result and any retried requests;
 * git SHA, tooling versions, OS/kernel, payload sizes and tuning flags.
 
-The release methodology requires **five paired 180-second comparisons**,
+The release methodology requires **five paired 180-second comparisons per mode**
+(A/A and then A/B),
 both baseline and candidate throughput coefficient-of-variation below
 **2.5%**, a 30-second warmup before every trial, and strict p95/p99,
 RSS, successful RPS and correctness gates.

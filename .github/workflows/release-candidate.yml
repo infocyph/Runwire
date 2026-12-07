@@ -62,6 +62,9 @@ jobs:
             and .published_baseline == "97b3be57f5d1c3f502cee685bc5ee8a9cc9a49cf"
             and .candidate_source == env.GITHUB_SHA
             and .experiment.paired_trials == 5
+            and .experiment.comparison_modes == ["aa", "ab"]
+            and .experiment.same_runner_calibration == true
+            and .experiment.regression_budget_percent == 2
             and .experiment.trial_seconds == 180
             and .experiment.warmup_seconds == 30
             and .experiment.soak_seconds == 1800

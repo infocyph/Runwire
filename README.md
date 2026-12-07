@@ -127,6 +127,15 @@ Either supported Swoole-family extension can back `RuntimeDriver::SWOOLE`. Expli
 
 Do not combine host-owned serving with a competing Runwire listener.
 
+Hosted HTTP adapters preserve Swoole-family raw cookie headers and numeric final
+statuses, including application-defined statuses. Swoole/OpenSwoole,
+FrankenPHP and supported RoadRunner streaming workers propagate observed
+transport cancellation to the individual request; producers should honor
+`WriteState::CLOSED` and request cancellation checkpoints. This is cooperative,
+not a guarantee of asynchronous disconnect notification during unrelated work.
+PHP-FPM retains its request-scoped contract. See the
+[host compatibility guide](docs/host-compatibility-3.0.rst) for prerequisites and limits.
+
 ### Portable native contract
 
 Portable native is intentionally not a substitute supervisor:

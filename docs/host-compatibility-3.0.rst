@@ -47,6 +47,9 @@ nonempty reason phrase for final status codes, including application-defined
 codes such as 419. The application owns cookie interpretation and response
 policy.
 
+Hosted producer cancellation
+----------------------------
+
 The Swoole-family response adapter treats an observed native write or end
 rejection as a terminal transport failure for that request. The writer returns
 ``CLOSED`` and signals ``TRANSPORT_CANCELLED`` on the request context, without

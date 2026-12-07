@@ -46,6 +46,9 @@ def main():
         "experiment": {
             "warmup_seconds": 30,
             "paired_trials": 5,
+            "comparison_modes": ["aa", "ab"],
+            "same_runner_calibration": True,
+            "regression_budget_percent": 2,
             "trial_seconds": 180,
             "baseline_and_candidate_share_server_cpu": True,
             "soak_seconds": 1800,

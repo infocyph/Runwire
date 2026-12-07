@@ -96,7 +96,7 @@ that every deployment has achieved them.
      - Expected gate
      - Executable source
    * - Matched throughput
-     - Five paired 180-second trials
+     - Five paired 180-second trials per A/A and A/B mode; A/A must pass both directions
      - ``benchmarks/matched_release_certification.sh`` and
        ``benchmarks/release_topology_inventory.py``
    * - Sample stability
