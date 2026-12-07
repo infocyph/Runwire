@@ -103,3 +103,7 @@ At 2b36c31 the PHP 8.4 and 8.6 real-host jobs verified the upstream push equival
 ### B02.3f — RoadRunner adapter regression and capability boundary
 
 Extend the real hosted fixture to twenty bounded chunks on RoadRunner (retain FrankenPHP two-chunk control), require the complete connected body, confirmed first chunk before reset, partial accepted chunk count, CLOSED on subsequent write/end, TRANSPORT_CANCELLED, terminal notification, request completion and same worker after disconnect. Add fake-session write/end cancellation cases and document blocking-relay handshake limitations and one-shot compatibility. Hosted verification pending.
+
+### B02.5b — Contain finalized producer disconnects at the host boundary
+
+The application lifecycle deliberately propagates request failures after cleanup. A cancellation checkpoint can therefore throw after a writer has already acknowledged an actual disconnect. Contain only CancelledException with TRANSPORT_CANCELLED matching the completed context and a terminal writer at the RuntimeApplication host boundary. Preserve unconfirmed exceptions, reset failures and native ApplicationLifecycle behavior. Add next-request recovery and negative tests; real hosted producer fixture now throws the cancellation checkpoint exception after recording the CLOSED operation and must still complete and reuse the worker. No new public signatures or suppressions. Hosted verification pending.

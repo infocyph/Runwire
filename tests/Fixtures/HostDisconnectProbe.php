@@ -69,6 +69,7 @@ final class HostDisconnectProbe
                 $this->writeRemaining($writer);
             }
             $this->evidence['end'] = $writer->end()->state->value;
+            $request->context->cancellation->throwIfCancelled();
         } catch (Throwable $error) {
             $this->evidence['exception'] = $error::class;
 

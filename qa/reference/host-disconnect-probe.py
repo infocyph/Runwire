@@ -72,7 +72,7 @@ if path == "/index.php":
     expected = {
         "case": "disconnect", "first": "accepted", "second": "closed",
         "end": "closed", "reason": "transport_cancelled", "completed": True,
-        "exception": None, "abort_before_flush": 1, "chunks": 1, "terminal": 1,
+        "exception": "Infocyph\\Runwire\\Exception\\CancelledException", "abort_before_flush": 1, "chunks": 1, "terminal": 1,
     }
     if any(evidence.get(key) != value for key, value in expected.items()):
         raise SystemExit(f"FrankenPHP cancellation mismatch: {evidence!r}")
@@ -81,7 +81,7 @@ else:
     expected = {
         "case": "disconnect", "first": "accepted", "second": "closed",
         "end": "closed", "reason": "transport_cancelled", "completed": True,
-        "exception": None, "terminal": 1,
+        "exception": "Infocyph\\Runwire\\Exception\\CancelledException", "terminal": 1,
     }
     if not early_chunk or evidence.get("pid") != control.get("pid") or not 0 < evidence.get("chunks", 0) < chunk_count:
         raise SystemExit(f"RoadRunner did not stop the same-worker producer: {evidence!r}")

@@ -116,6 +116,7 @@
     "Infocyph\\Runwire\\Runtime\\Host\\NativePhpResponseWriterFactory",
     "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerResponseWriter",
     "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerSession",
+    "Infocyph\\Runwire\\Runtime\\Host\\RuntimeApplication",
     "Infocyph\\Runwire\\Runtime\\Internal\\AdmissionController",
     "Infocyph\\Runwire\\Runtime\\Internal\\NativeTopologyValidator",
     "Infocyph\\Runwire\\Runtime\\Internal\\PortableNativeRuntime",

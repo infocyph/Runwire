@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Runtime\Host;
 
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Metrics\RuntimeMetricsSnapshot;
@@ -82,7 +83,18 @@ final readonly class RuntimeApplication implements RuntimeApplicationInterface
         ResponseWriterInterface $writer,
         bool $completeResponse = false,
     ): void {
-        $this->lifecycle->handle($request, $writer, $completeResponse);
+        try {
+            $this->lifecycle->handle($request, $writer, $completeResponse);
+        } catch (CancelledException $error) {
+            if ($error->reason !== CancellationReason::TRANSPORT_CANCELLED
+                || $request->context->cancellation->reason() !== $error->reason
+                || !$request->context->completed()
+                || !$writer->isEnded()
+            ) {
+                throw $error;
+            }
+            // A confirmed, finalized client disconnect is not a host worker failure.
+        }
     }
 
     /**
