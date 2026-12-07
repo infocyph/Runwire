@@ -40,5 +40,9 @@ it('warms both revisions before every full measured trial and reports failed com
     $workflow = file_get_contents(dirname(__DIR__) . '/.github/workflows/release-certification.yml');
     \PHPUnit\Framework\Assert::assertIsString($workflow);
     expect($workflow)->toContain('RUNWIRE_COMPARISON_MODE: aa', 'release-certification/matched/aa', 'release-certification/matched/ab');
-    expect(strpos($workflow, 'release-certification/matched/aa'))->toBeLessThan(strpos($workflow, 'release-certification/matched/ab'));
+    $calibrationPosition = strpos($workflow, 'release-certification/matched/aa');
+    $comparisonPosition = strpos($workflow, 'release-certification/matched/ab');
+    \PHPUnit\Framework\Assert::assertIsInt($calibrationPosition);
+    \PHPUnit\Framework\Assert::assertIsInt($comparisonPosition);
+    expect($calibrationPosition)->toBeLessThan($comparisonPosition);
 });
