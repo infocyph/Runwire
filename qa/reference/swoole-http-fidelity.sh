@@ -17,7 +17,35 @@ use Infocyph\Runwire\SwooleOptions;
 
 require getenv('RUNWIRE_AUTOLOAD');
 
-$handler = static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+$coroutineClass = extension_loaded('swoole') ? 'Swoole\\Coroutine' : 'OpenSwoole\\Coroutine';
+$handler = static function (HttpRequest $request, ResponseWriterInterface $writer) use ($coroutineClass): void {
+    if ($request->target === '/disconnect') {
+        $terminal = 0;
+        $writer->onTerminal(static function () use (&$terminal): void {
+            ++$terminal;
+        });
+        $request->context->observeCompletion(static function (): void {
+            file_put_contents('evidence/disconnect-completed', "complete\n", FILE_APPEND);
+        });
+        $first = $writer->write('runwire-disconnect-start');
+        $coroutineClass::sleep(1);
+        $second = $writer->write('runwire-disconnect-end');
+        $later = $writer->end();
+        file_put_contents('evidence/disconnect.json', json_encode([
+            'first' => $first->state->value,
+            'second' => $second->state->value,
+            'later' => $later->state->value,
+            'ended' => $writer->isEnded(),
+            'reason' => $request->context->cancellation->reason()?->value,
+            'terminal' => $terminal,
+        ], JSON_THROW_ON_ERROR));
+        return;
+    }
+    if ($request->target === '/sibling') {
+        $coroutineClass::sleep(2);
+        $writer->end($request->context->cancelled() ? 'cancelled' : 'healthy');
+        return;
+    }
     $payload = json_encode([
         'method' => $request->method,
         'cookie' => $request->headers->first('cookie'),
@@ -102,3 +130,49 @@ for name, status in expected.items():
 if failures:
     raise SystemExit("\n".join(failures))
 PY
+python3 - <<'PY'
+import http.client
+import socket
+import struct
+import time
+from pathlib import Path
+import json
+
+with socket.create_connection(("127.0.0.1", 18792), timeout=3) as peer:
+    peer.sendall(b"GET /disconnect HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    received = b""
+    while b"runwire-disconnect-start" not in received:
+        chunk = peer.recv(4096)
+        if not chunk:
+            raise RuntimeError("Runwire disconnect fixture did not start")
+        received += chunk
+        if len(received) > 65536:
+            raise RuntimeError("Unexpected Runwire disconnect response")
+    peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+
+sibling = http.client.HTTPConnection("127.0.0.1", 18792, timeout=5)
+try:
+    sibling.request("GET", "/sibling")
+    response = sibling.getresponse()
+    body = response.read()
+    if response.status != 200 or body != b"healthy":
+        raise SystemExit(f"Sibling request was affected: {response.status} {body!r}")
+finally:
+    sibling.close()
+
+for _ in range(40):
+    if Path("evidence/disconnect-completed").is_file():
+        break
+    time.sleep(0.1)
+actual = json.loads(Path("evidence/disconnect.json").read_text())
+expected = {
+    "first": "accepted", "second": "closed", "later": "closed",
+    "ended": True, "reason": "transport_cancelled", "terminal": 1,
+}
+print("RUNWIRE_DISCONNECT", json.dumps(actual, sort_keys=True))
+if actual != expected:
+    raise SystemExit(f"Runwire transport cancellation mismatch: {actual!r}")
+if Path("evidence/disconnect-completed").read_text() != "complete\n":
+    raise SystemExit("Runwire request did not complete exactly once")
+PY
+curl -fsS --max-time 5 http://127.0.0.1:18792/health >/dev/null
