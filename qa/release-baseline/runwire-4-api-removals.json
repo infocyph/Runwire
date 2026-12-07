@@ -107,9 +107,11 @@
     "Infocyph\\Runwire\\Network\\OutboundAddressPolicy",
     "Infocyph\\Runwire\\Runtime",
     "Infocyph\\Runwire\\RuntimeCapabilities",
+    "Infocyph\\Runwire\\Runtime\\Driver\\FrankenPhpDriver",
     "Infocyph\\Runwire\\Runtime\\Driver\\SwooleDriver",
     "Infocyph\\Runwire\\Runtime\\Enum\\RuntimeCapability",
     "Infocyph\\Runwire\\Runtime\\Host\\HostProtocolVersion",
+    "Infocyph\\Runwire\\Runtime\\Host\\NativePhpResponseWriterFactory",
     "Infocyph\\Runwire\\Runtime\\Internal\\AdmissionController",
     "Infocyph\\Runwire\\Runtime\\Internal\\NativeTopologyValidator",
     "Infocyph\\Runwire\\Runtime\\Internal\\PortableNativeRuntime",
@@ -235,6 +237,10 @@
       "type": "method_signature",
       "symbol": "Infocyph\\Runwire\\Http\\Internal\\CallbackResponseWriter::__construct",
       "before": "public function __construct( callable $startCallback, callable $writeCallback, callable $endCallback, int $maxBodyBytes, private readonly bool $headRequest = false, )"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Runtime\\Host\\NativePhpResponseWriterFactory::create"
     }
   ]
 }

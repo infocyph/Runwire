@@ -65,6 +65,17 @@ print("HOST_DISCONNECT", json.dumps({
     "first_chunk_observed": early_chunk,
     "evidence": evidence,
 }, sort_keys=True))
+if path == "/index.php":
+    if not early_chunk or evidence.get("pid") != control.get("pid"):
+        raise SystemExit("FrankenPHP disconnect did not exercise the same streaming worker")
+    expected = {
+        "case": "disconnect", "first": "accepted", "second": "closed",
+        "end": "closed", "reason": "transport_cancelled", "completed": True,
+        "exception": None, "abort_before_flush": 1,
+    }
+    if any(evidence.get(key) != value for key, value in expected.items()):
+        raise SystemExit(f"FrankenPHP cancellation mismatch: {evidence!r}")
+
 status, body = request("after-disconnect")
 if status != 200 or not isinstance(json.loads(body), dict):
     raise SystemExit("Subsequent normal host request failed")

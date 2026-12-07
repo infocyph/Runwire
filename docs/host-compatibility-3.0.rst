@@ -57,6 +57,15 @@ an observed transport operation, not asynchronous detection while a producer
 is suspended or computing without transport interaction. Producers must honor
 write results and cancellation checkpoints.
 
+FrankenPHP observes PHP's native connection-aborted flag after response writes
+and end, and cancels the bound request on an observed abort. The default
+adapter temporarily enables ignore_user_abort during request handling so PHP
+cannot skip request cleanup on a detected disconnect; it restores the prior
+setting in a finally block. No additional flush or polling is performed by
+Runwire. Buffered output and disconnects without further transport activity
+are not guaranteed to be detected. Custom writer factories keep their own
+transport policy. PHP-FPM remains unchanged.
+
 Transport and workload features
 -------------------------------
 

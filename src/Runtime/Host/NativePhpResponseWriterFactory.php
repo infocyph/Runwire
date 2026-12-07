@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Runtime\Host;
 
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
+use Infocyph\Runwire\RequestContext;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use RuntimeException;
 
 /**
@@ -19,12 +22,14 @@ final class NativePhpResponseWriterFactory
      * @throws \RuntimeException
      * @throws \InvalidArgumentException
      */
-    public function create(string $method, int $maxBodyBytes): CallbackResponseWriter
+    public function create(string $method, int $maxBodyBytes, ?RequestContext $requestContext = null): CallbackResponseWriter
     {
         $output = fopen('php://output', 'wb');
         if (!is_resource($output)) {
             throw new RuntimeException('Unable to open the host response output stream.');
         }
+
+        $observeAbort = $requestContext !== null;
 
         return new CallbackResponseWriter(
             static function (int $status, Headers $headers): void {
@@ -33,21 +38,30 @@ final class NativePhpResponseWriterFactory
                     header(self::validatedHeaderLine($field), false);
                 }
             },
-            static function (string $chunk) use ($output): void {
+            static function (string $chunk) use ($output, $observeAbort): void {
                 $remaining = $chunk;
                 while ($remaining !== '') {
                     $written = fwrite($output, $remaining);
+                    if ($observeAbort && connection_aborted() !== 0) {
+                        fclose($output);
+
+                        throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
+                    }
                     if ($written === false || $written === 0) {
                         throw new RuntimeException('Unable to write the complete host response body.');
                     }
                     $remaining = substr($remaining, $written);
                 }
             },
-            static function () use ($output): void {
+            static function () use ($output, $observeAbort): void {
                 fclose($output);
+                if ($observeAbort && connection_aborted() !== 0) {
+                    throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
+                }
             },
             $maxBodyBytes,
             strtoupper($method) === 'HEAD',
+            $requestContext,
         );
     }
 

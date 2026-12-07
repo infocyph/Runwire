@@ -52,7 +52,6 @@ final class HostDisconnectProbe
             $this->evidence['completed'] = true;
         });
 
-        $previous = $this->nativePhp ? ignore_user_abort(true) : null;
         try {
             $writer->start(200, Headers::fromArray([
                 'content-type' => 'application/octet-stream',
@@ -69,7 +68,6 @@ final class HostDisconnectProbe
             $this->evidence['second'] = $writer->write('runwire-probe-end')->state->value;
             if ($this->nativePhp) {
                 $this->evidence['abort_before_flush'] = connection_aborted();
-                flush();
                 $this->evidence['abort_after'] = connection_aborted();
             }
             $this->evidence['end'] = $writer->end()->state->value;
@@ -79,9 +77,6 @@ final class HostDisconnectProbe
             throw $error;
         } finally {
             $this->evidence['reason'] = $request->context->cancellation->reason()?->value;
-            if ($previous !== null) {
-                ignore_user_abort($previous !== 0);
-            }
             error_log('RUNWIRE_HOST_DISCONNECT ' . json_encode($this->evidence, JSON_THROW_ON_ERROR));
         }
 
