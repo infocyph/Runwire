@@ -83,3 +83,7 @@ At bcfea0b all three hosted lanes showed connection_aborted=1 after the write it
 ### B02.3c — Independent RoadRunner generator stream-stop contract
 
 Add an isolated second real RoadRunner process using the installed upstream HttpWorker generator API, not the Runwire string adapter. A connected control must yield all 20 chunks, unwind once and return. A TCP-reset client receives the first chunk before disconnect; capture the upstream StreamStoppedException, number of produced chunks, generator finally count, respond return and persistent-worker PID, and verify a subsequent healthy request. Upstream worker v3.8.2 uses stream-mode ping/pong for blocking relays (every five frames), so a single subsequent write cannot establish the signal. Record observed results without preselecting support. No raw IPC reading or new production bridge before evidence. Hosted qualification pending.
+
+### B02.5a — Producer cancellation and source ownership
+
+When a response operation rejects a chunk or end, preserve the request scope's cancellation exception before falling back to the ordinary write-failure exception. Successful transfer path unchanged; the existing finally still releases the source. Add write/end rejection tests through CallbackResponseWriter and a real CoroutineRuntime request scope; assert reason propagation, exact accepted chunks, closed writer and released source. No public signatures changed. Hosted verification pending.

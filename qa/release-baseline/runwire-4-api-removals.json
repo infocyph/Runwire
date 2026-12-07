@@ -98,6 +98,7 @@
     "Infocyph\\Runwire\\Http\\Internal\\CallbackResponseWriter",
     "Infocyph\\Runwire\\Http\\Internal\\RequestHeaderValidator",
     "Infocyph\\Runwire\\Http\\Internal\\ResponseSemantics",
+    "Infocyph\\Runwire\\Http\\ResponseTransfer",
     "Infocyph\\Runwire\\Metrics\\Enum\\ProtocolMetric",
     "Infocyph\\Runwire\\Metrics\\RuntimeMetrics",
     "Infocyph\\Runwire\\Network\\Connection",
