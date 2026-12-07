@@ -622,3 +622,11 @@ it('auto-completes Swoole responses and retires an unhealthy worker after reset 
         ->and($application->healthy())->toBeFalse()
         ->and($server->workerStops)->toBe(1);
 });
+
+it('records the native status and explicit reason in the response fixture', function (): void {
+    $response = new FakeSwooleResponse;
+
+    expect($response->status(419, 'Page Expired'))->toBeTrue()
+        ->and($response->statuses)->toBe([419])
+        ->and($response->reasons)->toBe(['Page Expired']);
+});

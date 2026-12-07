@@ -42,18 +42,23 @@ foreach ([
         $loop = null;
         $dialer = null;
         $state = new class {
-            public ?Http2MultiplexConnection $owner = null;
-
-            public int $ready = 0;
-
-            /** @var array<string, array{int, ?string}> */
-            public array $headers = [];
-
             /** @var array<string, string> */
             public array $bodies = [];
 
             /** @var array<string, ?Throwable> */
             public array $errors = [];
+
+            /** @var array<string, array{int, ?string}> */
+            public array $headers = [];
+
+            public ?Http2MultiplexConnection $owner = null;
+
+            public int $ready = 0;
+
+            public function close(): void
+            {
+                $this->owner?->close();
+            }
         };
         $watchdog = null;
         $process = null;
@@ -219,14 +224,14 @@ foreach ([
             Assert::assertInstanceOf(Http2MultiplexConnection::class, $state->owner);
             Assert::assertSame(0, $state->owner->activeCount());
         } finally {
-            $state->owner?->close();
+            $state->close();
             $dialer?->close();
             if ($loop instanceof SelectLoop && $watchdog !== null) {
                 $loop->cancel($watchdog);
             }
             if (is_resource($process)) {
-                $state = proc_get_status($process);
-                if ($state['running']) {
+                $processState = proc_get_status($process);
+                if ($processState['running']) {
                     proc_terminate($process);
                 }
             }

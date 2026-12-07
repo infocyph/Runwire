@@ -2,7 +2,7 @@
 
 ## B01 — Cookie and status fidelity
 
-Foundation [Swoole control](https://github.com/infocyph/Foundation/actions/runs/47836675766/job/146689663900) and [OpenSwoole control](https://github.com/infocyph/Foundation/actions/runs/47836675766/job/146689663835) reproduce missing raw Cookie headers in both hosts and 419 becoming 200 on OpenSwoole with published Runwire 4.0.1 only. No Foundation or Webrick installation. Disable host cookie parsing; centralize nonempty status reasons across native and Swoole writers. Preserve raw bytes, numeric statuses and existing header validation. Add unit controls and real-host wire acceptance to the existing Swoole matrix. SEC/COMPAT/STRUCT/FLOW-02: source correction committed; hosted validation pending. No release or merge.
+Foundation [Swoole control](https://github.com/infocyph/Foundation/actions/runs/47836675766/job/146689663900) and [OpenSwoole control](https://github.com/infocyph/Foundation/actions/runs/47836675766/job/146689663835) reproduce missing raw Cookie headers in both hosts and 419 becoming 200 on OpenSwoole with published Runwire 4.0.1 only. No Foundation or Webrick installation. Disable host cookie parsing; centralize nonempty status reasons across native and Swoole writers. Preserve raw bytes, numeric statuses and existing header validation. Add unit controls and real-host wire acceptance to the existing Swoole matrix. SEC/COMPAT/STRUCT/FLOW-02: source correction committed; original and expanded real-host wire regressions passed at 49e0590 (47843552759). No release or merge.
 
 ## B02 — Producer cancellation
 
@@ -14,7 +14,7 @@ Investigate independently for RoadRunner, FrankenPHP and Swoole. Do not claim su
 - FLOW-02 / EXEC-02: reconcile the four reviewed changed source types in the 3.1-to-4.0 migration inventory without changing detector scope or declaration policy; correct formatting and assert the request method in the custom-status test.
 - REQUEST / SEC: exercise percent-encoded, duplicate-name and empty cookie values on the real host, plus redirect and bodyless status. HTTP/2 cookie fidelity remains pending separate native qualification.
 - STRUCT / PERF: reuse the existing status mapping; no new hot-path abstraction or per-request work in this batch.
-- Evidence: changes staged for hosted CI; no new-head pass claimed. Dynamic fake method review and analyzer failures remain open.
+- Evidence: source audit and expanded real-host regressions passed at 49e0590 (47843552807, 47843552759). Dynamic fake method review and analyzer failures remain open.
  
 ## B01.2 — Analyzer remediation
 
@@ -27,3 +27,7 @@ Pending: independent host contracts, per-request cancellation ownership, produce
 ### B01.2a — Typed QA state and benchmark trust boundaries
 
 FLOW-02 / TYPE-01: replace mixed by-reference independent HTTP/2 test state with typed test-local state; retain assertions and peer cleanup; type soak payload and bounds and validate CLI argument presence. SEC / REQUEST: reuse the existing approved local evidence-path validator at the comparative reader, test wrapper rejection, and use hash_equals for the WebSocket proof. Existing taint policy unchanged. No production-path changes. Precreate wire response evidence for legitimate empty responses. Hosted verification pending; remaining readonly initialization, TLS metadata, HPACK CLI validation, bounded executor delay and fake-method review are not closed.
+
+### B01.2b — Follow-up type and lifecycle corrections
+
+At 49e0590 seven of eight workflows passed; Security & Standards reported 17 PHPStan and 12 Psalm diagnostics on PHP 8.5, with Pint reporting one ordering issue. FLOW-02 / TYPE-01: correct fixture property ordering and exception-path cleanup, initialize the soak payload via its constructor, keep integer batch indices explicit, model extension-provided ALPN metadata, and directly exercise fake status behavior. OPS / COMPAT: initialize the HTTP/2 SETTINGS timer before control-frame transmission can synchronously close the transport; preserve all public signatures. Reconcile reviewed changed types in migration inventory. Hosted verification pending. Readonly callback ownership, HPACK CLI and executor delay findings still require further work.

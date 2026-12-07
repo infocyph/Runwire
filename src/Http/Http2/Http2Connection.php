@@ -61,7 +61,7 @@ final class Http2Connection
 
     private bool $settingsAcked = false;
 
-    private ?int $settingsAckTimer;
+    private ?int $settingsAckTimer = null;
 
     /**
      * @param callable(HttpRequest, Http2ResponseWriter): void $handler
