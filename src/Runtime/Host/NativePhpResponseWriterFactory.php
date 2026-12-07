@@ -39,19 +39,7 @@ final class NativePhpResponseWriterFactory
                 }
             },
             static function (string $chunk) use ($output, $observeAbort): void {
-                $remaining = $chunk;
-                while ($remaining !== '') {
-                    $written = fwrite($output, $remaining);
-                    if ($observeAbort && connection_aborted() !== 0) {
-                        fclose($output);
-
-                        throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
-                    }
-                    if ($written === false || $written === 0) {
-                        throw new RuntimeException('Unable to write the complete host response body.');
-                    }
-                    $remaining = substr($remaining, $written);
-                }
+                self::writeChunk($output, $chunk, $observeAbort);
             },
             static function () use ($output, $observeAbort): void {
                 fclose($output);
@@ -63,6 +51,26 @@ final class NativePhpResponseWriterFactory
             strtoupper($method) === 'HEAD',
             $requestContext,
         );
+    }
+
+    /**
+     * @param resource $output
+     * @throws \RuntimeException
+     */
+    private static function writeChunk(mixed $output, string $chunk, bool $observeAbort): void
+    {
+        while ($chunk !== '') {
+            $written = fwrite($output, $chunk);
+            if ($observeAbort && connection_aborted() !== 0) {
+                fclose($output);
+
+                throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
+            }
+            if ($written === false || $written === 0) {
+                throw new RuntimeException('Unable to write the complete host response body.');
+            }
+            $chunk = substr($chunk, $written);
+        }
     }
 
     /**

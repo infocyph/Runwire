@@ -99,6 +99,10 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
         return $handler;
     }
 
+    /**
+     * @throws \RuntimeException
+     * @throws \InvalidArgumentException
+     */
     private function handleCurrentRequest(RuntimeApplicationInterface $application): void
     {
         $request = ($this->requestFactory)();
@@ -110,11 +114,7 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
 
         $previous = ignore_user_abort(true);
         try {
-            $writer = new NativePhpResponseWriterFactory()->create(
-                $request->method,
-                $this->options->maxResponseBytes,
-                $request->context,
-            );
+            $writer = new NativePhpResponseWriterFactory()->create($request->method, $this->options->maxResponseBytes, $request->context);
             $application->handle($request, $writer, completeResponse: true);
         } finally {
             ignore_user_abort($previous !== 0);
@@ -136,6 +136,8 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
 
     /**
      * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
+     * @throws \RuntimeException
+     * @throws \InvalidArgumentException
      */
     private function runWorker(RuntimeApplicationInterface $application): void
     {

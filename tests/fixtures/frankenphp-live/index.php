@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\FrankenPhpOptions;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
@@ -11,6 +13,7 @@ use Infocyph\Runwire\Runtime\Enum\FrankenPhpMode;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\RuntimeOptions;
 use Infocyph\Runwire\Tests\Fixtures\HostDisconnectProbe;
+use RuntimeException;
 
 $autoload = dirname(__DIR__, 3) . '/vendor/autoload.php';
 if (!is_file($autoload)) {
