@@ -23,12 +23,13 @@ def request(case):
 
 
 status, body = request("disconnect-control")
-if status != 200 or body != b"runwire-probe-startrunwire-probe-end":
+chunk_count = 2 if path == "/index.php" else 20
+if status != 200 or body != b"runwire-probe-start" + b"runwire-probe-end" * (chunk_count - 1):
     raise SystemExit(f"Connected control failed: {status} {body!r}")
 status, body = request("disconnect-evidence")
 control = json.loads(body)
 print("HOST_CONTROL", json.dumps(control, sort_keys=True))
-if status != 200 or not control.get("completed") or any(
+if status != 200 or not control.get("completed") or control.get("chunks") != chunk_count or control.get("terminal") != 1 or any(
     control.get(key) != "accepted" for key in ("first", "second", "end")
 ):
     raise SystemExit("Connected control did not complete the Runwire response")
@@ -71,14 +72,25 @@ if path == "/index.php":
     expected = {
         "case": "disconnect", "first": "accepted", "second": "closed",
         "end": "closed", "reason": "transport_cancelled", "completed": True,
-        "exception": None, "abort_before_flush": 1,
+        "exception": None, "abort_before_flush": 1, "chunks": 1, "terminal": 1,
     }
     if any(evidence.get(key) != value for key, value in expected.items()):
         raise SystemExit(f"FrankenPHP cancellation mismatch: {evidence!r}")
+
+else:
+    expected = {
+        "case": "disconnect", "first": "accepted", "second": "closed",
+        "end": "closed", "reason": "transport_cancelled", "completed": True,
+        "exception": None, "terminal": 1,
+    }
+    if not early_chunk or evidence.get("pid") != control.get("pid") or not 0 < evidence.get("chunks", 0) < chunk_count:
+        raise SystemExit(f"RoadRunner did not stop the same-worker producer: {evidence!r}")
+    if any(evidence.get(key) != value for key, value in expected.items()):
+        raise SystemExit(f"RoadRunner cancellation mismatch: {evidence!r}")
 
 status, body = request("after-disconnect")
 if status != 200 or not isinstance(json.loads(body), dict):
     raise SystemExit("Subsequent normal host request failed")
 
-# Do not mistake absence of evidence, successful IPC writes, or buffering
-# for remote-disconnect notification. Capability decisions follow this probe.
+if json.loads(body).get("pid") != control.get("pid"):
+    raise SystemExit("Host replaced the worker after disconnect")

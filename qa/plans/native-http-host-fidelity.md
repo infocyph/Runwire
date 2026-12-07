@@ -99,3 +99,7 @@ Native generator stop was verified on all three PHP lanes at f21bc10. Independen
 ### B02.3e — RoadRunner production push-stream adapter
 
 At 2b36c31 the PHP 8.4 and 8.6 real-host jobs verified the upstream push equivalent (six of twenty chunks before stop, repeated twice with the same worker and exact cleanup; run 47854437560). Promote the proven public stream-mode API: lazily allocate one native stream clone only on a non-final body write; reuse it until end or error; check StreamStop and acknowledge with the upstream empty payload before mapping confirmed stop to request cancellation. One-shot and unsupported/injected host paths retain the existing response operation. No raw relay reads, Fiber bridge or additional event loop. RoadRunnerResponseWriter accepts a trailing optional context and returns CLOSED on confirmed cancellation; existing session interface unchanged. Exact-head real adapter and QA verification still required. PHP 8.5 push qualification was running when this decision was made.
+
+### B02.3f — RoadRunner adapter regression and capability boundary
+
+Extend the real hosted fixture to twenty bounded chunks on RoadRunner (retain FrankenPHP two-chunk control), require the complete connected body, confirmed first chunk before reset, partial accepted chunk count, CLOSED on subsequent write/end, TRANSPORT_CANCELLED, terminal notification, request completion and same worker after disconnect. Add fake-session write/end cancellation cases and document blocking-relay handshake limitations and one-shot compatibility. Hosted verification pending.

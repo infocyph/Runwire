@@ -39,6 +39,8 @@ final class HostDisconnectProbe
             'case' => $control ? 'control' : 'disconnect',
             'pid' => (int) getmypid(),
             'completed' => false,
+            'chunks' => 0,
+            'terminal' => 0,
             'first' => null,
             'second' => null,
             'end' => null,
@@ -48,6 +50,9 @@ final class HostDisconnectProbe
             'reason' => null,
             'exception' => null,
         ];
+        $writer->onTerminal(function (): void {
+            $this->evidence['terminal'] = 1;
+        });
         $request->context->observeCompletion(function (): void {
             $this->evidence['completed'] = true;
         });
@@ -57,18 +62,11 @@ final class HostDisconnectProbe
                 'content-type' => 'application/octet-stream',
                 'cache-control' => 'no-transform',
             ]));
-            $this->evidence['first'] = $writer->write('runwire-probe-start')->state->value;
-            if ($this->nativePhp) {
-                flush();
-                $this->evidence['abort_before'] = connection_aborted();
-            }
-            $loop = new SelectLoop();
-            $loop->delay(2.0, $loop->stop(...));
-            $loop->run();
-            $this->evidence['second'] = $writer->write('runwire-probe-end')->state->value;
-            if ($this->nativePhp) {
-                $this->evidence['abort_before_flush'] = connection_aborted();
-                $this->evidence['abort_after'] = connection_aborted();
+            $first = $writer->write('runwire-probe-start');
+            $this->evidence['first'] = $first->state->value;
+            if ($first->accepted()) {
+                $this->evidence['chunks'] = 1;
+                $this->writeRemaining($writer);
             }
             $this->evidence['end'] = $writer->end()->state->value;
         } catch (Throwable $error) {
@@ -81,5 +79,35 @@ final class HostDisconnectProbe
         }
 
         return true;
+    }
+
+    /**
+     * @throws \Throwable
+     */
+    private function writeRemaining(ResponseWriterInterface $writer): void
+    {
+        if ($this->nativePhp) {
+            flush();
+            $this->evidence['abort_before'] = connection_aborted();
+        }
+
+        $count = $this->nativePhp ? 2 : 20;
+        for ($index = 1; $index < $count; ++$index) {
+            $loop = new SelectLoop();
+            $loop->delay($this->nativePhp ? 2.0 : 0.1, $loop->stop(...));
+            $loop->run();
+            $result = $writer->write('runwire-probe-end');
+            $this->evidence['second'] = $result->state->value;
+            if (!$result->accepted()) {
+                break;
+            }
+
+            $this->evidence['chunks'] = $index + 1;
+        }
+
+        if ($this->nativePhp) {
+            $this->evidence['abort_before_flush'] = connection_aborted();
+            $this->evidence['abort_after'] = connection_aborted();
+        }
     }
 }

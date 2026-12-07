@@ -66,6 +66,16 @@ Runwire. Buffered output and disconnects without further transport activity
 are not guaranteed to be detected. Custom writer factories keep their own
 transport policy. PHP-FPM remains unchanged.
 
+RoadRunner uses the upstream stream-mode worker contract for multi-write
+responses when the installed HTTP worker supports it. A confirmed StreamStop
+is acknowledged once using the upstream protocol, and closes only the bound
+request with TRANSPORT_CANCELLED. One-shot responses retain the ordinary
+response path. With blocking relays, stop notification is cooperative and
+depends on the upstream stream handshake; very short streams may complete
+before a stop is observable. Custom sessions without the stream contract
+retain their own behavior. No raw relay polling or asynchronous disconnect
+promise is made.
+
 Transport and workload features
 -------------------------------
 
