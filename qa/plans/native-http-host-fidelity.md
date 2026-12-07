@@ -35,3 +35,7 @@ At 49e0590 seven of eight workflows passed; Security & Standards reported 17 PHP
 ### B01.2c — CLI and authenticated fixture delay
 
 TYPE-01: CLI argv is a PHP-provided list of strings; retain arity and source/revision/iteration validation while removing redundant checks. SEC / OPS: keep the authenticated executor fixture delay in 0–2000 ms and use a monotonic deadline with fixed millisecond sleep quanta, so input never supplies a raw sleep duration. The delay is a fixture operation, not the normal executor path. Recompute existing reviewed sanitizer file digests only after checking old hashes; no escape added or expanded. Hosted verification pending; constructor ownership diagnostics remain open.
+
+### B02.1 — Native Swoole-family disconnect evidence
+
+REQUEST / OPS / EXEC-02: add a separate real-native control and TCP reset probe to the existing Swoole/OpenSwoole matrix. Capture native writability (if available), first and subsequent write results, end result or exception after the client received the first chunk and reset the connection. Require a successful connected control, confirmed first write and subsequent healthy request; do not preselect a disconnect result. This is native API qualification only, not proof of Runwire producer cancellation or HTTP/2 stream cancellation. RoadRunner and FrankenPHP independent qualification remains open. Hosted evidence pending.

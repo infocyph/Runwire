@@ -147,6 +147,10 @@ jobs:
         shell: bash
         run: bash qa/reference/swoole-http-fidelity.sh
 
+      - name: Probe native response behavior after a client disconnect
+        shell: bash
+        run: bash qa/reference/swoole-disconnect-probe.sh
+
       - name: Verify multiworker application ownership and shutdown
         shell: bash
         run: php tests/fixtures/swoole_worker_acceptance.php
