@@ -40,12 +40,19 @@ Host deployment and resource ownership
 Swoole-family HTTP normalization
 --------------------------------
 
-Runwire disables the native cookie parser so the original Cookie header is
-available in normalized HTTP request headers, rather than reconstructing it
-from an already decoded host cookie map. The host response adapter supplies a
-nonempty reason phrase for final status codes, including application-defined
-codes such as 419. The application owns cookie interpretation and response
-policy.
+Runwire disables the native cookie parser and preserves raw Cookie bytes on
+the verified HTTP/1.1 host path. When a host exposes a list of raw Cookie
+fields, Runwire joins them in order with a semicolon and a space.
+
+Raw Cookie availability over HTTP/2 depends on the extension. Swoole 6.2.3
+and 6.2.6 consume Cookie fields in their HTTP/2 parser even with native
+cookie parsing disabled. Use HTTP/1.1 on those builds when the application
+requires raw Cookie headers. A parsed cookie map has already lost the
+original wire representation.
+
+The host response adapter supplies a nonempty reason phrase for final
+status codes, including application-defined codes such as 419. The
+application owns cookie interpretation and response policy.
 
 Hosted producer cancellation
 ----------------------------

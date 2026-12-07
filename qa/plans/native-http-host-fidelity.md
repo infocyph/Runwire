@@ -15,7 +15,7 @@ Investigate independently for RoadRunner, FrankenPHP and Swoole. Do not claim su
 - REQUEST / SEC: exercise percent-encoded, duplicate-name and empty cookie values on the real host, plus redirect and bodyless status. HTTP/2 cookie fidelity remains pending separate native qualification.
 - STRUCT / PERF: reuse the existing status mapping; no new hot-path abstraction or per-request work in this batch.
 - Evidence: source audit and expanded real-host regressions passed at 49e0590 (47843552807, 47843552759). Dynamic fake method review and analyzer failures remain open.
- 
+
 ## B01.2 — Analyzer remediation
 
 Initial baseline: PHPStan 29 and Psalm 13 findings per PHP 8.4/8.5/8.6 at 404439f. Closed at 3843019: all three analysis lanes and six QA lanes passed, zero open review threads (47860842396). Review actual initialization, typing, CLI trust boundaries, TLS ALPN metadata and executor delay bounds; retain all detectors. Verify same-toolchain base comparison where needed. No suppression or scope reduction.

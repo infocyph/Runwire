@@ -160,7 +160,7 @@ final class SwooleDriver implements HostDriverInterface
 
     /**
      * @param array<string, mixed> $headers
-     * @return array<string, string|list<string>>
+     * @return array<string, string>
      */
     private static function headers(array $headers): array
     {
@@ -169,8 +169,15 @@ final class SwooleDriver implements HostDriverInterface
             if ($name === '') {
                 continue;
             }
+            $name = strtolower($name);
             if (is_string($value) || is_int($value) || is_float($value)) {
-                $normalized[strtolower($name)] = (string) $value;
+                $normalized[$name] = (string) $value;
+            } elseif ($name === 'cookie' && is_array($value) && $value !== [] && array_is_list($value)) {
+                // HTTP/2 permits Cookie field splitting. Preserve the raw values in wire order.
+                $fields = array_filter($value, is_string(...));
+                if (count($fields) === count($value)) {
+                    $normalized[$name] = implode('; ', $fields);
+                }
             }
         }
 

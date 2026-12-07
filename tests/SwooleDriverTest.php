@@ -260,7 +260,7 @@ it('validates and maps bounded Swoole server settings with generic recycle polic
     ]);
 });
 
-it('runs Swoole through the common request and response contract', function (): void {
+it('runs Swoole through the common request and response contract', function (mixed $cookie, ?string $expectedCookie): void {
     $request = new FakeSwooleRequest(
         [
             'request_method' => 'POST',
@@ -276,7 +276,7 @@ it('runs Swoole through the common request and response contract', function (): 
         [
             'content-type' => 'application/json',
             'x-trace-id' => 'trace-42',
-            'cookie' => 'session=a%2Bb; other=2',
+            'Cookie' => $cookie,
         ],
         '{"ok":true}',
     );
@@ -335,7 +335,7 @@ it('runs Swoole through the common request and response contract', function (): 
             'target' => '/swoole?page=2',
             'version' => ProtocolVersion::HTTP_2,
             'trace' => 'trace-42',
-            'cookie' => 'session=a%2Bb; other=2',
+            'cookie' => $expectedCookie,
             'peer' => '[2001:db8::8]:43100',
             'local' => '127.0.0.1:9501',
             'encrypted' => true,
@@ -355,7 +355,12 @@ it('runs Swoole through the common request and response contract', function (): 
         ->and($server->settings['max_request'])->toBe(100)
         ->and($server->settings['max_request_grace'])->toBe(0)
         ->and($server->settings['open_http2_protocol'])->toBeTrue();
-});
+})->with([
+    'single raw field' => ['session=a%2Bb; other=2', 'session=a%2Bb; other=2'],
+    'ordered raw fields' => [['session=a%2Bb', 'other=2', 'other=3', 'empty='], 'session=a%2Bb; other=2; other=3; empty='],
+    'malformed raw fields' => [['session=a%2Bb', 7], null],
+    'decoded cookie map' => [['session' => 'a+b'], null],
+]);
 
 it('passes a nonempty reason for application-defined status codes to the native host', function (int $code, string $reason): void {
     $server = fakeSwooleServer(new FakeSwooleRequest([], [], ''), new FakeSwooleResponse);

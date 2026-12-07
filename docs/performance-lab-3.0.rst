@@ -47,7 +47,7 @@ not connection attempts or client-side writes.
      - Process file I/O + socket + autoscale interleaving and loop fairness
      - Filesystem-only throughput
    * - Matched performance
-     - Five paired 180s old/new trials, CV and strict p99/RSS/RPS gates
+     - Five paired 180s trials each for A/A and A/B, with CV, p95, p99, RSS and RPS gates
      - Five-second AUTO/FIXED diagnostics
    * - Resource soak
      - Full 1800-second process-tree CPU/RSS/FD/GC/OPcache soak
@@ -104,40 +104,43 @@ memory along with socket latency and worker autoscale changes:
 
 These commands are short diagnostics, not full sustained resource checks.
 
-Five paired 180-second baseline comparisons
---------------------------------------------
+Paired 180-second calibration and release comparisons
+------------------------------------------------------
 
 Repository matched-pair runner
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The repository already provides a guarded end-to-end comparator:
 ``benchmarks/matched_release_certification.sh``. It expects
-**three** arguments: a complete published 3.1 source checkout,
-a complete frozen 4.0 candidate checkout and an output directory.
-Do not pass the same source directory for both versions.
+**three** arguments: a complete published 4.0.1 source checkout,
+a separate frozen candidate checkout and an output directory.
+Run A/A first on the same runner. It compares two instances of the
+published baseline in both directions. Run A/B after calibration passes.
 
-For example, from the Runwire repository root, substitute a reviewed
-immutable 4.0 SHA for ``<candidate-SHA>``:
+From the Runwire repository root, substitute the reviewed candidate SHA
+for ``<candidate-SHA>`` in the commands below.
 
 .. code-block:: console
 
-   git worktree add --detach /tmp/runwire-3.1 refs/tags/3.1
-   git worktree add --detach /tmp/runwire-4.0 <candidate-SHA>
-   cd /tmp/runwire-3.1
-   composer install --no-dev --no-interaction --prefer-dist --no-progress
-   cd /tmp/runwire-4.0
-   composer install --no-dev --no-interaction --prefer-dist --no-progress
-   export RUNWIRE_BASELINE_BUILD="$(git -C /tmp/runwire-3.1 rev-parse HEAD)"
-   export RUNWIRE_CANDIDATE_BUILD="$(git rev-parse HEAD)"
-   bash benchmarks/matched_release_certification.sh /tmp/runwire-3.1 /tmp/runwire-4.0 benchmark-results/matched
+   git worktree add --detach /tmp/runwire-baseline refs/tags/4.0.1
+   git worktree add --detach /tmp/runwire-candidate <candidate-SHA>
+   composer install --working-dir=/tmp/runwire-baseline --no-dev --no-interaction --prefer-dist --no-progress
+   composer install --working-dir=/tmp/runwire-candidate --no-dev --no-interaction --prefer-dist --no-progress
+   export RUNWIRE_BASELINE_BUILD="$(git -C /tmp/runwire-baseline rev-parse HEAD)"
+   export RUNWIRE_CANDIDATE_BUILD="$(git -C /tmp/runwire-candidate rev-parse HEAD)"
+   RUNWIRE_COMPARISON_MODE=aa bash /tmp/runwire-candidate/benchmarks/matched_release_certification.sh \
+       /tmp/runwire-baseline /tmp/runwire-candidate benchmark-results/matched/aa &&
+   RUNWIRE_COMPARISON_MODE=ab bash /tmp/runwire-candidate/benchmarks/matched_release_certification.sh \
+       /tmp/runwire-baseline /tmp/runwire-candidate benchmark-results/matched/ab
 
 The shell harness validates OPcache enabled for CLI, Linux CPU affinity
 using distinct physical client/server cores, exact runtime hashes, a
 30-second warmup before each trial, 5 alternating baseline/candidate pairs
 lasting 180 seconds each, full successful-response correctness and
-the candidate-versus-baseline regression comparison. It emits separate
-raw trial JSON, both summaries and ``comparison.json``; a failed
-correctness/variance/budget gate exits nonzero.
+the release regression budget of 2% for median successful throughput.
+Each mode emits raw trial JSON, both summaries and ``comparison.json``.
+A/A also emits ``reverse-comparison.json``. A failed correctness,
+variance or regression gate exits nonzero.
 
 Do **not** substitute diagnostic 5-second scripts, a shared saturated
 client/server CPU, a baseline from the wrong package revision or an
@@ -161,9 +164,8 @@ For each required protocol/workload cell:
 #. Apply the frozen release p95/p99/RSS/RPS regression budgets.
 #. Archive the raw logs, script hashes and measurement artifacts.
 
-A convenience script that accepts 180 as a duration is **not** on its
-own an old-versus-new paired certification. The published 3.1 baseline
-source must actually be checked out and exercised.
+Certification requires both the same-runner calibration and the
+comparison against the actual published 4.0.1 checkout.
 
 Continuous 1800-second process-tree soak
 -----------------------------------------
