@@ -20,6 +20,8 @@ if (!is_file($autoload)) {
     throw new RuntimeException('Runwire autoloader is unavailable for the live FrankenPHP fixture.');
 }
 require $autoload;
+require dirname($autoload, 2) . '/tests/fixtures/host_disconnect_probe.php';
+$disconnectProbe = new HostDisconnectProbe(true);
 
 // Intentionally one real FrankenPHP worker: a fresh PHP request process would
 // reset this counter to one, making lost persistent-worker ownership visible.
@@ -28,7 +30,10 @@ Runtime::create(new RuntimeOptions(
     driver: RuntimeDriver::FRANKENPHP,
     frankenPhp: new FrankenPhpOptions(mode: FrankenPhpMode::WORKER),
 ))->serve(
-    static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled): void {
+    static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled, $disconnectProbe): void {
+        if ($disconnectProbe->handle($request, $writer)) {
+            return;
+        }
         ++$handled;
         $payload = json_encode([
             'method' => $request->method,

@@ -37,12 +37,17 @@ file_put_contents($diagnosticPath, sprintf(
 
 try {
     require dirname(__DIR__, 3) . '/vendor/autoload.php';
+    require dirname(__DIR__) . '/host_disconnect_probe.php';
+    $disconnectProbe = new HostDisconnectProbe(false);
 
     $sequence = 0;
     $previousTempPath = null;
     $lastRequestFds = null;
     Runtime::create(new RuntimeOptions(driver: RuntimeDriver::ROADRUNNER))->serve(
-        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$sequence, &$previousTempPath, &$lastRequestFds): void {
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$sequence, &$previousTempPath, &$lastRequestFds, $disconnectProbe): void {
+            if ($disconnectProbe->handle($request, $writer)) {
+                return;
+            }
             ++$sequence;
             $priorClean = $previousTempPath === null || !file_exists($previousTempPath);
             $beforeFds = roadRunnerFixtureFdCount();

@@ -119,6 +119,7 @@ jobs:
           ' "$out/request-1.json" "$out/request-2.json" "$out/request-3.json"
 
           echo "Real FrankenPHP worker: persistent PID, sequential generation, fresh HTTP request context PASS"
+          python3 qa/reference/host-disconnect-probe.py "$port" /index.php
 
   roadrunner-worker:
     name: "Real RoadRunner worker - PHP ${{ matrix.php-version }}"
@@ -269,6 +270,7 @@ jobs:
             exit 1
           fi
           echo "Real RoadRunner persistent PHP ${{ matrix.php-version }} worker PASS"
+          python3 qa/reference/host-disconnect-probe.py "$port" /rr
 
   fpm-request:
     name: "Real PHP-FPM request scope - PHP ${{ matrix.php-version }}"
