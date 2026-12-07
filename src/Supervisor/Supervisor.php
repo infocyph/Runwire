@@ -108,29 +108,38 @@ final class Supervisor
         $this->signalBridge = new SignalBridge($this->loop);
         $this->events = new LifecycleEmitter();
         $this->exitReasonCounts = self::reasonCounters();
+        $spawnWorkerBinding = [$this, 'spawnWorker'];
+        $stopChildBinding = [$this, 'stopChild'];
+        $emitBinding = [$this, 'emit'];
+        $cancelRestartBinding = [$this, 'cancelRestart'];
+        $restartCountBinding = [$this, 'restartCount'];
+        $nowBinding = [$this, 'now'];
+        $failBinding = [$this, 'fail'];
+        $emitWorkerBinding = [$this, 'emitWorker'];
+
         $this->reloadCoordinator = new ReloadCoordinator(
             $reloadPolicy ?? new ReloadPolicy(),
-            Closure::fromCallable([$this, 'spawnWorker']),
-            Closure::fromCallable([$this, 'stopChild']),
-            Closure::fromCallable([$this, 'emit']),
-            Closure::fromCallable([$this, 'cancelRestart']),
-            Closure::fromCallable([$this, 'restartCount']),
-            Closure::fromCallable([$this, 'now']),
+            Closure::fromCallable($spawnWorkerBinding),
+            Closure::fromCallable($stopChildBinding),
+            Closure::fromCallable($emitBinding),
+            Closure::fromCallable($cancelRestartBinding),
+            Closure::fromCallable($restartCountBinding),
+            Closure::fromCallable($nowBinding),
         );
         $this->restartCoordinator = new RestartCoordinator(
             $this->loop,
             $this->reloadCoordinator,
-            Closure::fromCallable([$this, 'spawnWorker']),
-            Closure::fromCallable([$this, 'emit']),
-            Closure::fromCallable([$this, 'fail']),
-            Closure::fromCallable([$this, 'now']),
+            Closure::fromCallable($spawnWorkerBinding),
+            Closure::fromCallable($emitBinding),
+            Closure::fromCallable($failBinding),
+            Closure::fromCallable($nowBinding),
             fn(): bool => $this->stopping,
         );
         $this->workerLifecycleCoordinator = new WorkerLifecycleCoordinator(
             $this->loop,
             $this->reloadCoordinator,
-            Closure::fromCallable([$this, 'emitWorker']),
-            Closure::fromCallable([$this, 'stopChild']),
+            Closure::fromCallable($emitWorkerBinding),
+            Closure::fromCallable($stopChildBinding),
         );
         $this->autoscaler = new SupervisorAutoscaler(
             $this->loop,

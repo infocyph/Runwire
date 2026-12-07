@@ -83,16 +83,25 @@ final class Http2Connection
         $this->flow = new FlowController();
         $this->controlBudget = new ControlFrameBudget($loop, $limits->maxControlFramesPerSecond);
 
+        $requestStreamBinding = [$this, 'requestStream'];
+        $cleanupClosedBinding = [$this, 'cleanupClosed'];
+        $handleOutputReadyBinding = [$this, 'handleOutputReady'];
+        $touchBinding = [$this, 'touch'];
+        $failConnectionBinding = [$this, 'failConnection'];
+        $drainBinding = [$this, 'drain'];
+        $handleStreamErrorBinding = [$this, 'handleStreamError'];
+        $finishDrainIfReadyBinding = [$this, 'finishDrainIfReady'];
+
         $this->output = new ResponseScheduler(
             connection: $connection,
             limits: $limits,
             peerSettings: $this->peerSettings,
             encoder: $this->encoder,
             flow: $this->flow,
-            streamLookup: Closure::fromCallable([$this, 'requestStream']),
-            cleanupClosed: Closure::fromCallable([$this, 'cleanupClosed']),
-            readyCallback: Closure::fromCallable([$this, 'handleOutputReady']),
-            activityCallback: Closure::fromCallable([$this, 'touch']),
+            streamLookup: Closure::fromCallable($requestStreamBinding),
+            cleanupClosed: Closure::fromCallable($cleanupClosedBinding),
+            readyCallback: Closure::fromCallable($handleOutputReadyBinding),
+            activityCallback: Closure::fromCallable($touchBinding),
             outboundDataCredit: $this->controlBudget->creditOutboundData(...),
         );
 
@@ -104,10 +113,10 @@ final class Http2Connection
             flow: $this->flow,
             output: $this->output,
             handler: $handlerClosure,
-            connectionFailure: Closure::fromCallable([$this, 'failConnection']),
-            rotationRequested: Closure::fromCallable([$this, 'drain']),
-            streamFailure: Closure::fromCallable([$this, 'handleStreamError']),
-            streamRemoved: Closure::fromCallable([$this, 'finishDrainIfReady']),
+            connectionFailure: Closure::fromCallable($failConnectionBinding),
+            rotationRequested: Closure::fromCallable($drainBinding),
+            streamFailure: Closure::fromCallable($handleStreamErrorBinding),
+            streamRemoved: Closure::fromCallable($finishDrainIfReadyBinding),
         );
         $this->output->setActiveStreamCount(fn(): int => $this->requests->count());
         $connection->onData(fn() => $this->pump());
@@ -117,10 +126,8 @@ final class Http2Connection
         if ($this->closed) {
             return;
         }
+        $this->armSettingsAckTimer();
         $this->output->sendControl(FrameWriter::settings(PeerSettings::local($limits)));
-        if (!$this->closed) {
-            $this->armSettingsAckTimer();
-        }
     }
 
     /**

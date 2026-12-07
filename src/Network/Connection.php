@@ -116,11 +116,13 @@ final class Connection
         $this->receiveBuffer = new ByteQueue($bufferBudget);
         $this->sendBuffer = new ByteQueue($bufferBudget);
         $this->callbackOwnership = new ConnectionCallbackOwnership();
+        $finalizeBinding = [$this, 'finalize'];
+
         $this->timeouts = new ConnectionTimeouts(
             $loop,
             $limits->idleTimeoutSeconds,
             $limits->lifetimeTimeoutSeconds,
-            Closure::fromCallable([$this, 'finalize']),
+            Closure::fromCallable($finalizeBinding),
         );
         if (!stream_set_blocking($stream, false)) {
             throw new RuntimeException('Unable to configure connection stream as non-blocking.');

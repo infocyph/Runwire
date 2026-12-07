@@ -47,3 +47,7 @@ PHPStan 2.4.0 ClassPropertiesNode::getMethodsCalledFromConstructor traverses met
 ### B02.1a — Native probe compatibility
 
 At 2a3d87e, both Swoole lanes passed: the connected control returned true for both writes and end; after TCP reset, isWritable still returned true, but second write and end returned false (run 47846108622). All three OpenSwoole lanes failed in the probe itself because strict native Coroutine::sleep accepts an integer on those builds. Use the shared integer-second contract; retain the wire reset, control and health assertions. Do not infer OpenSwoole disconnect behavior from Swoole. Exact-head evidence pending.
+
+### B01.2e — Reconcile analyzer and Rector constraints
+
+At 2a3d87e the 15 readonly diagnostics and previous security taints were absent; PHP 8.5 reported five PHPStan and two Psalm diagnostics, with all ordinary QA checks except Rector passing. Explicitly separate callable references from conversion to closures to retain the proven deferred-owner model without triggering Rector's literal callable rewrite. Type the PHP CLI argv boundary, iterate bounded soak batches without mixed loop counters, and arm the SETTINGS timer before the initial write so the registered close observer cancels it on synchronous failure. Update existing HPACK integrity hash; no detector changes. Hosted verification pending.

@@ -91,7 +91,7 @@ function runwireSoakHttp1(int $requests): array
             $batchEnd = $requests;
         }
         $wire = '';
-        for ($index = (int) $batchStart; $index < $batchEnd; ++$index) {
+        foreach (range($batchStart, $batchEnd - 1) as $index) {
             $wire .= sprintf(
                 "GET /soak/%d HTTP/1.1\r\nHost: example.test\r\n%s\r\n",
                 $index,

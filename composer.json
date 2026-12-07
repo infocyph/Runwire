@@ -208,7 +208,7 @@
                         "reason": "Reviewed canonical checkout class-name and source-file containment before explicit HPACK profile loading.",
                         "security": {
                             "sanitizer": "benchmarks/u08_hpack_source_profile.php",
-                            "sha256": "f6658f29e79ddb54e1be45ef360a65a3faf9a46f717f3f42313dbd074d0f70c2",
+                            "sha256": "eeec3e57b25d598eeb0cce3ba5e5f32dd95ba9c6a3cccbbcc4fa47cc356f09d9",
                             "tests": [
                                 "tests/SourceProfileClassFileTest.php"
                             ]
