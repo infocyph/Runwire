@@ -271,6 +271,10 @@ jobs:
           fi
           echo "Real RoadRunner persistent PHP ${{ matrix.php-version }} worker PASS"
           python3 qa/reference/host-disconnect-probe.py "$port" /rr
+          kill -TERM "$rr_pid"
+          wait "$rr_pid" || true
+          rr_pid=""
+          bash qa/reference/roadrunner-native-stream.sh "$rr" "$port"
 
   fpm-request:
     name: "Real PHP-FPM request scope - PHP ${{ matrix.php-version }}"
