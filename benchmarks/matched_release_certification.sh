@@ -16,6 +16,21 @@ candidate_build="${RUNWIRE_CANDIDATE_BUILD:?Exact candidate identity required}"
 [[ "$baseline_build" =~ ^[0-9a-f]{40}$ && "$candidate_build" =~ ^[0-9a-f]{40}$ && "$baseline_build" != "$candidate_build" ]]
 test "$(git -C "$baseline_dir" rev-parse HEAD)" = "$baseline_build"
 test "$(git -C "$candidate_dir" rev-parse HEAD)" = "$candidate_build"
+comparison_mode="${RUNWIRE_COMPARISON_MODE:-ab}"
+candidate_server_dir="$candidate_dir"
+baseline_label="4.0.1-baseline"
+candidate_label="4.0.x-candidate"
+case "$comparison_mode" in
+  aa)
+    candidate_server_dir="$baseline_dir"
+    candidate_build="$baseline_build"
+    baseline_label="4.0.1-control-a"
+    candidate_label="4.0.1-control-b"
+    ;;
+  ab) ;;
+  *) echo "Unknown comparison mode: $comparison_mode" >&2; exit 2 ;;
+esac
+printf '%s\n' "$comparison_mode" > "$output_dir/comparison-mode.txt"
 php_version="$(php -r 'echo PHP_VERSION;')"
 extension_versions="$(php -r '
 $extensions = ["pcntl", "posix", "event", "Zend OPcache"];
@@ -185,7 +200,7 @@ if [ "$candidate_port" = "$baseline_port" ]; then
   echo "Candidate and baseline cannot share a listening port." >&2
   exit 1
 fi
-start_server "$candidate_dir" "$candidate_port" "$output_dir/candidate-server.log"
+start_server "$candidate_server_dir" "$candidate_port" "$output_dir/candidate-server.log"
 candidate_pid="$LAST_PID"
 wait_ready "$candidate_port" "$candidate_pid" "$output_dir/candidate-server.log"
 
@@ -201,11 +216,11 @@ for trial in 1 2 3 4 5; do
   candidate_result="$output_dir/candidate-trial-$trial.json"
 
   if [ $((trial % 2)) -eq 1 ]; then
-    run_evidence "3.1-baseline" "$baseline_port" "$baseline_pid" "$baseline_build" 30 180 "$baseline_result"
-    run_evidence "4.0.x-candidate" "$candidate_port" "$candidate_pid" "$candidate_build" 30 180 "$candidate_result"
+    run_evidence "$baseline_label" "$baseline_port" "$baseline_pid" "$baseline_build" 30 180 "$baseline_result"
+    run_evidence "$candidate_label" "$candidate_port" "$candidate_pid" "$candidate_build" 30 180 "$candidate_result"
   else
-    run_evidence "4.0.x-candidate" "$candidate_port" "$candidate_pid" "$candidate_build" 30 180 "$candidate_result"
-    run_evidence "3.1-baseline" "$baseline_port" "$baseline_pid" "$baseline_build" 30 180 "$baseline_result"
+    run_evidence "$candidate_label" "$candidate_port" "$candidate_pid" "$candidate_build" 30 180 "$candidate_result"
+    run_evidence "$baseline_label" "$baseline_port" "$baseline_pid" "$baseline_build" 30 180 "$baseline_result"
   fi
 
   baseline_trials+=("$baseline_result")
@@ -229,3 +244,14 @@ if [ "$comparison_status" -ne 0 ]; then
   exit "$comparison_status"
 fi
 jq -e '.budget_enforced == true and .passed == true' "$output_dir/comparison.json" >/dev/null
+
+# A/A must pass in both directions; a one-sided improvement is also noise.
+if [ "$comparison_mode" = "aa" ]; then
+  reverse_status=0
+  php "$candidate_dir/benchmarks/regression_compare.php" \
+    "$output_dir/candidate-summary.json" "$output_dir/baseline-summary.json" \
+    > "$output_dir/reverse-comparison.json" || reverse_status=$?
+  cat "$output_dir/reverse-comparison.json"
+  test "$reverse_status" -eq 0
+  jq -e '.budget_enforced == true and .passed == true' "$output_dir/reverse-comparison.json" >/dev/null
+fi

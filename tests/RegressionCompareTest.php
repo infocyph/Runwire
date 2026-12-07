@@ -154,3 +154,11 @@ it('rejects an excessive p95 regression even when p99 and throughput pass', func
         ->and($run['report']['throughput_passed'])->toBeTrue()
         ->and($run['report']['passed'])->toBeFalse();
 });
+
+it('enforces the two percent sustained throughput regression budget', function (float $rps, bool $passed): void {
+    $run = releaseCompareRun(releaseCompareFixture('4.0.1'), releaseCompareFixture('candidate', $rps));
+
+    expect($run['report']['regression_budget_percent'])->toEqual(2.0)
+        ->and($run['report']['passed'])->toBe($passed)
+        ->and($run['exit'] === 0)->toBe($passed);
+})->with([[980.0, true], [979.0, false]]);

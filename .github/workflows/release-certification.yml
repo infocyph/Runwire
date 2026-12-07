@@ -1,6 +1,6 @@
 name: "Release Certification"
 
-# Intentionally opt-in: a 30-minute soak and 5 x 180-second paired comparison
+# Intentionally opt-in: a 30-minute soak and full A/A then A/B paired comparisons
 # are run for a selected final candidate, never on routine PR synchronize.
 # A new commit does not silently cancel an earlier manual certification run.
 
@@ -23,7 +23,8 @@ permissions:
   contents: read
 
 env:
-  BASELINE_TAG: '3.1'
+  BASELINE_TAG: '4.0.1'
+  PUBLISHED_BASELINE_SHA: '97b3be57f5d1c3f502cee685bc5ee8a9cc9a49cf'
   CANDIDATE_SHA: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
 
 jobs:
@@ -42,6 +43,7 @@ jobs:
           set -euo pipefail
           revision="$(git ls-remote --exit-code https://github.com/infocyph/Runwire "refs/tags/${BASELINE_TAG}^{}" | cut -f1)"
           [[ "$revision" =~ ^[0-9a-f]{40}$ && "$revision" != "${CANDIDATE_SHA,,}" ]]
+          test "$revision" = "$PUBLISHED_BASELINE_SHA"
           printf 'sha=%s\n' "$revision" >> "$GITHUB_OUTPUT"
           printf 'Published %s baseline: %s\n' "$BASELINE_TAG" "$revision" >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout immutable candidate
@@ -77,7 +79,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'release-certification'
     needs: release-preflight
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 100
     env:
       BASELINE_SHA: ${{ needs.release-preflight.outputs.baseline_sha }}
 
@@ -102,7 +104,7 @@ jobs:
           }
           printf 'Frozen 4.0 candidate: %s\n' "$actual"
 
-      - name: Checkout published 3.1 baseline
+      - name: Checkout published 4.0.1 baseline
         uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.BASELINE_TAG }}
@@ -216,13 +218,21 @@ jobs:
             > "$output/structural-footprint-comparison.json"
           jq -e '.modes | length == 3' "$output/structural-footprint-comparison.json" >/dev/null
 
+      - name: Run same-runner full A/A calibration
+        shell: bash
+        env:
+          RUNWIRE_BASELINE_BUILD: ${{ needs.release-preflight.outputs.baseline_sha }}
+          RUNWIRE_CANDIDATE_BUILD: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
+          RUNWIRE_COMPARISON_MODE: aa
+        run: bash candidate/benchmarks/matched_release_certification.sh baseline candidate release-certification/matched/aa
+
       - name: Run matched sustained comparison
         shell: bash
         env:
           RUNWIRE_BASELINE_BUILD: ${{ needs.release-preflight.outputs.baseline_sha }}
           RUNWIRE_CANDIDATE_BUILD: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
         run: |
-          bash candidate/benchmarks/matched_release_certification.sh             baseline candidate release-certification/matched
+          bash candidate/benchmarks/matched_release_certification.sh baseline candidate release-certification/matched/ab
 
       - name: Upload matched performance evidence
         if: always()

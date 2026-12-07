@@ -52,9 +52,11 @@ Test pyramid
 Frozen baseline protocol
 ------------------------
 
-The 4.0 release-certification workflow compares published Runwire **3.1**
-(tag ``3.1`` at commit ``970e6f05f1ae5b5082cd3b4a329116d1d7a42325``)
-against one **frozen** 4.0 candidate SHA. Run the same PHP major/minor,
+The current release-certification workflow compares published Runwire **4.0.1**
+(tag ``4.0.1`` at commit ``97b3be57f5d1c3f502cee685bc5ee8a9cc9a49cf``)
+against one **frozen** candidate SHA. It first runs a full A/A control on the
+same runner, then A/B only if both directions of the A/A comparison pass.
+The maximum sustained successful-throughput regression is 2%. Run the same PHP major/minor,
 extensions, CPU/RAM quotas, network topology, TLS policy, request
 payload distribution and independent peers. Use controlled warmup and
 record environmental metadata with every run.
