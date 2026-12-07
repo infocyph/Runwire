@@ -280,7 +280,10 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
                 if (!is_int($milliseconds) || $milliseconds < 0 || $milliseconds > 2_000) {
                     throw new InvalidArgumentException('Worker fixture delay must be 0–2000 ms.');
                 }
-                usleep($milliseconds * 1_000);
+                $deadline = hrtime(true) + $milliseconds * 1_000_000;
+                while (hrtime(true) < $deadline) {
+                    usleep(1_000);
+                }
 
                 return $milliseconds;
             })($arguments),

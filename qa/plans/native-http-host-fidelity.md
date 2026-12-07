@@ -31,3 +31,7 @@ FLOW-02 / TYPE-01: replace mixed by-reference independent HTTP/2 test state with
 ### B01.2b — Follow-up type and lifecycle corrections
 
 At 49e0590 seven of eight workflows passed; Security & Standards reported 17 PHPStan and 12 Psalm diagnostics on PHP 8.5, with Pint reporting one ordering issue. FLOW-02 / TYPE-01: correct fixture property ordering and exception-path cleanup, initialize the soak payload via its constructor, keep integer batch indices explicit, model extension-provided ALPN metadata, and directly exercise fake status behavior. OPS / COMPAT: initialize the HTTP/2 SETTINGS timer before control-frame transmission can synchronously close the transport; preserve all public signatures. Reconcile reviewed changed types in migration inventory. Hosted verification pending. Readonly callback ownership, HPACK CLI and executor delay findings still require further work.
+
+### B01.2c — CLI and authenticated fixture delay
+
+TYPE-01: CLI argv is a PHP-provided list of strings; retain arity and source/revision/iteration validation while removing redundant checks. SEC / OPS: keep the authenticated executor fixture delay in 0–2000 ms and use a monotonic deadline with fixed millisecond sleep quanta, so input never supplies a raw sleep duration. The delay is a fixture operation, not the normal executor path. Recompute existing reviewed sanitizer file digests only after checking old hashes; no escape added or expanded. Hosted verification pending; constructor ownership diagnostics remain open.
