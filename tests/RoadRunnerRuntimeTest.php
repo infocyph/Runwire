@@ -9,7 +9,6 @@ use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Network\Enum\WriteState;
-use Infocyph\Runwire\RequestContext;
 use Infocyph\Runwire\RoadRunnerOptions;
 use Infocyph\Runwire\Runtime\Driver\RoadRunnerDriver;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
@@ -313,6 +312,10 @@ it('closes only the bound RoadRunner request on acknowledged stream cancellation
 
         public function __construct(private readonly bool $failEnd) {}
 
+        /**
+         * @throws \LogicException
+         * @throws \Infocyph\Runwire\Exception\CancelledException
+         */
         #[\Override]
         public function respond(int $status, string $body, array $headers, bool $endOfStream): void
         {
@@ -336,8 +339,8 @@ it('closes only the bound RoadRunner request on acknowledged stream cancellation
             return null;
         }
     };
-    $context = RequestContext::standalone();
-    $other = RequestContext::standalone();
+    $context = roadRunnerRuntimeRequest('/cancelled')->context;
+    $other = roadRunnerRuntimeRequest('/other')->context;
     $writer = new RoadRunnerResponseWriter($session, 64, requestContext: $context);
     $terminal = 0;
     $writer->onTerminal(static function () use (&$terminal): void {

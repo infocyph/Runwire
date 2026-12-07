@@ -85,10 +85,12 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
 
             $this->bodyBytes += $length;
             $this->assertCompleteLength();
+
             return $this->finish($finalChunk);
         }
 
         $this->assertCompleteLength();
+
         return $this->finish('');
     }
 

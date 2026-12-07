@@ -21,19 +21,25 @@ final class RoadRunnerStream
 
     private ?object $worker = null;
 
+    /** Creates a stream owner for the existing native worker and HTTP adapter. */
     public function __construct(
         private readonly object $baseWorker,
         private readonly object $baseHttp,
     ) {}
 
+    /** Checks whether the installed upstream host provides the stream contract. */
     public static function supported(object $worker, object $http): bool
     {
-        return is_a($worker, self::hostClass('StreamWorkerInterface'))
+        $interface = self::hostClass('StreamWorkerInterface');
+
+        return interface_exists($interface)
+            && is_a($worker, $interface)
             && $http::class === self::hostClass('Http', 'HttpWorker')
             && class_exists(self::hostClass('Message', 'Command', 'StreamStop'))
             && class_exists(self::hostClass('Payload'));
     }
 
+    /** Reports whether a response currently owns a native stream clone. */
     public function active(): bool
     {
         return $this->worker !== null;
@@ -45,6 +51,7 @@ final class RoadRunnerStream
      * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
      * @throws \ReflectionException
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     public function respond(int $status, string $body, array $headers, bool $endOfStream): void
     {
@@ -63,10 +70,16 @@ final class RoadRunnerStream
         }
     }
 
+    private static function hostClass(string ...$parts): string
+    {
+        return implode('\\', ['Spiral', 'RoadRunner', ...$parts]);
+    }
+
     /**
      * @throws \Infocyph\Runwire\Exception\CancelledException
      * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
      * @throws \ReflectionException
+     * @throws \RuntimeException
      */
     private function acknowledgeStop(object $worker): void
     {
@@ -75,7 +88,12 @@ final class RoadRunnerStream
         }
 
         // The upstream generator adapter acknowledges the stop with an empty payload.
-        $payload = new ReflectionClass(self::hostClass('Payload'))->newInstance('');
+        $payloadClass = self::hostClass('Payload');
+        if (!class_exists($payloadClass)) {
+            throw new RuntimeException('RoadRunner stream acknowledgement payload is unavailable.');
+        }
+
+        $payload = new ReflectionClass($payloadClass)->newInstance('');
         DynamicHostObject::method($worker, 'respond')($payload);
 
         throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
@@ -103,10 +121,5 @@ final class RoadRunnerStream
     {
         $this->http = null;
         $this->worker = null;
-    }
-
-    private static function hostClass(string ...$parts): string
-    {
-        return implode('\\', ['Spiral', 'RoadRunner', ...$parts]);
     }
 }
