@@ -83,41 +83,8 @@ final class Http2Connection
         $this->flow = new FlowController();
         $this->controlBudget = new ControlFrameBudget($loop, $limits->maxControlFramesPerSecond);
 
-        $requestStreamBinding = [$this, 'requestStream'];
-        $cleanupClosedBinding = [$this, 'cleanupClosed'];
-        $handleOutputReadyBinding = [$this, 'handleOutputReady'];
-        $touchBinding = [$this, 'touch'];
-        $failConnectionBinding = [$this, 'failConnection'];
-        $drainBinding = [$this, 'drain'];
-        $handleStreamErrorBinding = [$this, 'handleStreamError'];
-        $finishDrainIfReadyBinding = [$this, 'finishDrainIfReady'];
-
-        $this->output = new ResponseScheduler(
-            connection: $connection,
-            limits: $limits,
-            peerSettings: $this->peerSettings,
-            encoder: $this->encoder,
-            flow: $this->flow,
-            streamLookup: Closure::fromCallable($requestStreamBinding),
-            cleanupClosed: Closure::fromCallable($cleanupClosedBinding),
-            readyCallback: Closure::fromCallable($handleOutputReadyBinding),
-            activityCallback: Closure::fromCallable($touchBinding),
-            outboundDataCredit: $this->controlBudget->creditOutboundData(...),
-        );
-
-        $this->requests = new RequestStreamProcessor(
-            loop: $loop,
-            connection: $connection,
-            limits: $limits,
-            peerSettings: $this->peerSettings,
-            flow: $this->flow,
-            output: $this->output,
-            handler: $handlerClosure,
-            connectionFailure: Closure::fromCallable($failConnectionBinding),
-            rotationRequested: Closure::fromCallable($drainBinding),
-            streamFailure: Closure::fromCallable($handleStreamErrorBinding),
-            streamRemoved: Closure::fromCallable($finishDrainIfReadyBinding),
-        );
+        $this->output = self::createOutput($this);
+        $this->requests = self::createRequests($this, $handlerClosure);
         $this->output->setActiveStreamCount(fn(): int => $this->requests->count());
         $connection->onData(fn() => $this->pump());
         $connection->onEof(fn() => $this->handleEof());
@@ -179,6 +146,46 @@ final class Http2Connection
     public function lastClientStreamId(): int
     {
         return $this->requests->lastClientStreamId();
+    }
+
+    /**
+     * @throws \LogicException
+     */
+    private static function createOutput(self $owner): ResponseScheduler
+    {
+        return new ResponseScheduler(
+            connection: $owner->connection,
+            limits: $owner->limits,
+            peerSettings: $owner->peerSettings,
+            encoder: $owner->encoder,
+            flow: $owner->flow,
+            streamLookup: $owner->requestStream(...),
+            cleanupClosed: $owner->cleanupClosed(...),
+            readyCallback: $owner->handleOutputReady(...),
+            activityCallback: $owner->touch(...),
+            outboundDataCredit: $owner->controlBudget->creditOutboundData(...),
+        );
+    }
+
+    /**
+     * @param Closure(HttpRequest, Http2ResponseWriter): void $handler
+     * @throws \InvalidArgumentException
+     */
+    private static function createRequests(self $owner, Closure $handler): RequestStreamProcessor
+    {
+        return new RequestStreamProcessor(
+            loop: $owner->loop,
+            connection: $owner->connection,
+            limits: $owner->limits,
+            peerSettings: $owner->peerSettings,
+            flow: $owner->flow,
+            output: $owner->output,
+            handler: $handler,
+            connectionFailure: $owner->failConnection(...),
+            rotationRequested: $owner->drain(...),
+            streamFailure: $owner->handleStreamError(...),
+            streamRemoved: $owner->finishDrainIfReady(...),
+        );
     }
 
     /**

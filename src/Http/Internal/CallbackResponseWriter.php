@@ -87,11 +87,13 @@ final class CallbackResponseWriter implements ResponseWriterInterface
 
         $this->assertCompleteLength();
         $this->ended = true;
+
         try {
             ($this->endCallback)();
         } catch (CancelledException $error) {
             return $this->closeTransport($error);
         }
+
         $this->terminal->terminate($this);
 
         return new WriteResult(WriteState::ACCEPTED, 0);
@@ -170,6 +172,7 @@ final class CallbackResponseWriter implements ResponseWriterInterface
     /**
      * Write a bounded response body chunk.
      * @throws \LogicException
+     * @throws \Throwable
      */
     #[\Override]
     public function write(string $chunk): WriteResult
@@ -196,6 +199,7 @@ final class CallbackResponseWriter implements ResponseWriterInterface
         } catch (CancelledException $error) {
             return $this->closeTransport($error);
         }
+
         $this->bodyBytes += $length;
 
         return new WriteResult(WriteState::ACCEPTED, 0);

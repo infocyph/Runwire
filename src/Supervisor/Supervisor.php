@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Supervisor;
 
-use Closure;
 use Infocyph\Runwire\Control\ControlOptions;
 use Infocyph\Runwire\Control\ControlServer;
 use Infocyph\Runwire\Exception\SupervisorException;
@@ -108,39 +107,9 @@ final class Supervisor
         $this->signalBridge = new SignalBridge($this->loop);
         $this->events = new LifecycleEmitter();
         $this->exitReasonCounts = self::reasonCounters();
-        $spawnWorkerBinding = [$this, 'spawnWorker'];
-        $stopChildBinding = [$this, 'stopChild'];
-        $emitBinding = [$this, 'emit'];
-        $cancelRestartBinding = [$this, 'cancelRestart'];
-        $restartCountBinding = [$this, 'restartCount'];
-        $nowBinding = [$this, 'now'];
-        $failBinding = [$this, 'fail'];
-        $emitWorkerBinding = [$this, 'emitWorker'];
-
-        $this->reloadCoordinator = new ReloadCoordinator(
-            $reloadPolicy ?? new ReloadPolicy(),
-            Closure::fromCallable($spawnWorkerBinding),
-            Closure::fromCallable($stopChildBinding),
-            Closure::fromCallable($emitBinding),
-            Closure::fromCallable($cancelRestartBinding),
-            Closure::fromCallable($restartCountBinding),
-            Closure::fromCallable($nowBinding),
-        );
-        $this->restartCoordinator = new RestartCoordinator(
-            $this->loop,
-            $this->reloadCoordinator,
-            Closure::fromCallable($spawnWorkerBinding),
-            Closure::fromCallable($emitBinding),
-            Closure::fromCallable($failBinding),
-            Closure::fromCallable($nowBinding),
-            fn(): bool => $this->stopping,
-        );
-        $this->workerLifecycleCoordinator = new WorkerLifecycleCoordinator(
-            $this->loop,
-            $this->reloadCoordinator,
-            Closure::fromCallable($emitWorkerBinding),
-            Closure::fromCallable($stopChildBinding),
-        );
+        $this->reloadCoordinator = self::createReloadCoordinator($this, $reloadPolicy ?? new ReloadPolicy());
+        $this->restartCoordinator = self::createRestartCoordinator($this);
+        $this->workerLifecycleCoordinator = self::createWorkerLifecycleCoordinator($this);
         $this->autoscaler = new SupervisorAutoscaler(
             $this->loop,
             fn(): bool => $this->stopping || $this->reloadCoordinator->reloading(),
@@ -449,6 +418,42 @@ final class Supervisor
         $this->developmentWatchPolicy = $policy;
 
         return $this;
+    }
+
+    private static function createReloadCoordinator(self $owner, ReloadPolicy $policy): ReloadCoordinator
+    {
+        return new ReloadCoordinator(
+            $policy,
+            $owner->spawnWorker(...),
+            $owner->stopChild(...),
+            $owner->emit(...),
+            $owner->cancelRestart(...),
+            $owner->restartCount(...),
+            $owner->now(...),
+        );
+    }
+
+    private static function createRestartCoordinator(self $owner): RestartCoordinator
+    {
+        return new RestartCoordinator(
+            $owner->loop,
+            $owner->reloadCoordinator,
+            $owner->spawnWorker(...),
+            $owner->emit(...),
+            $owner->fail(...),
+            $owner->now(...),
+            static fn(): bool => $owner->stopping,
+        );
+    }
+
+    private static function createWorkerLifecycleCoordinator(self $owner): WorkerLifecycleCoordinator
+    {
+        return new WorkerLifecycleCoordinator(
+            $owner->loop,
+            $owner->reloadCoordinator,
+            $owner->emitWorker(...),
+            $owner->stopChild(...),
+        );
     }
 
     /** @return array<string, int> */
