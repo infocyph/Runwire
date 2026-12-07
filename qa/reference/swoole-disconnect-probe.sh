@@ -19,7 +19,7 @@ $server->on('Request', static function (object $request, object $response) use (
 
     $observe = static fn (): ?bool => method_exists($response, 'isWritable') ? $response->isWritable() : null;
     $result = ['before' => $observe(), 'first_write' => $response->write('runwire-probe-start')];
-    $coroutineClass::sleep(0.5);
+    $coroutineClass::sleep(1);
     $result['after'] = $observe();
     try {
         $result['second_write'] = $response->write('runwire-probe-end');
