@@ -41,7 +41,20 @@ foreach ([
         file_put_contents($config, "[req]\ndistinguished_name=req_dn\nreq_extensions=v3_req\n[req_dn]\n[v3_req]\nsubjectAltName=IP:127.0.0.1,DNS:localhost\n");
         $loop = null;
         $dialer = null;
-        $owner = null;
+        $state = new class {
+            public ?Http2MultiplexConnection $owner = null;
+
+            public int $ready = 0;
+
+            /** @var array<string, array{int, ?string}> */
+            public array $headers = [];
+
+            /** @var array<string, string> */
+            public array $bodies = [];
+
+            /** @var array<string, ?Throwable> */
+            public array $errors = [];
+        };
         $watchdog = null;
         $process = null;
         $pipes = [];
@@ -98,10 +111,6 @@ foreach ([
 
             $loop = new SelectLoop();
             $dialer = new Dialer($loop);
-            $headers = [];
-            $bodies = [];
-            $errors = [];
-            $ready = 0;
             $watchdog = $loop->delay(7.0, static function () use ($loop): void {
                 $loop->stop();
             });
@@ -110,34 +119,27 @@ foreach ([
                 static function (?Connection $connection, ?Throwable $failure) use (
                     $loop,
                     $port,
-                    &$owner,
-                    &$ready,
-                    &$headers,
-                    &$bodies,
-                    &$errors,
+                    $state,
                     $mode,
                 ): void {
                     if ($connection === null || $failure !== null) {
-                        $errors['dial'] = $failure ?? new RuntimeException('Missing TLS connection.');
+                        $state->errors['dial'] = $failure ?? new RuntimeException('Missing TLS connection.');
                         $loop->stop();
 
                         return;
                     }
                     Assert::assertTrue($connection->isEncrypted());
                     Assert::assertSame('h2', $connection->negotiatedProtocol());
-                    $owner = new Http2MultiplexConnection(
+                    $state->owner = new Http2MultiplexConnection(
                         $loop,
                         $connection,
                         static function (Http2MultiplexConnection $transport) use (
-                            &$ready,
-                            &$headers,
-                            &$bodies,
-                            &$errors,
+                            $state,
                             $loop,
                             $port,
                             $mode,
                         ): void {
-                            ++$ready;
+                            ++$state->ready;
                             $firstStreamId = 0;
                             foreach (['one', 'two'] as $path) {
                                 $streamId = $transport->request(
@@ -148,18 +150,18 @@ foreach ([
                                             ? RequestDeadline::afterSeconds(0.5, hrtime(true))
                                             : null,
                                     ),
-                                    static function (int $status, Headers $received) use (&$headers, $path, $mode): void {
+                                    static function (int $status, Headers $received) use ($state, $path, $mode): void {
                                         if ($mode === 'head' && $path === 'one') {
                                             Assert::assertSame('4096', $received->first('content-length'));
                                         }
-                                        $headers[$path] = [$status, $received->first('x-reference-server')];
+                                        $state->headers[$path] = [$status, $received->first('x-reference-server')];
                                     },
-                                    static function (string $chunk) use (&$bodies, $path): void {
-                                        $bodies[$path] = ($bodies[$path] ?? '') . $chunk;
+                                    static function (string $chunk) use ($state, $path): void {
+                                        $state->bodies[$path] = ($state->bodies[$path] ?? '') . $chunk;
                                     },
-                                    static function (?Throwable $error) use (&$errors, $path, $loop): void {
-                                        $errors[$path] = $error;
-                                        if (array_key_exists('one', $errors) && array_key_exists('two', $errors)) {
+                                    static function (?Throwable $error) use ($state, $path, $loop): void {
+                                        $state->errors[$path] = $error;
+                                        if (array_key_exists('one', $state->errors) && array_key_exists('two', $state->errors)) {
                                             $loop->stop();
                                         }
                                     },
@@ -174,50 +176,50 @@ foreach ([
                         },
                         maxConcurrentStreams: 2,
                     );
-                    $owner->start();
+                    $state->owner->start();
                 },
                 new DialOptions(tls: new TlsClientOptions('127.0.0.1', caFile: $cert, alpnProtocols: ['h2'])),
             );
             $loop->run();
-            Assert::assertSame(1, $ready);
-            Assert::assertCount(2, $errors);
-            if (!array_key_exists('one', $errors) || !array_key_exists('two', $errors)) {
+            Assert::assertSame(1, $state->ready);
+            Assert::assertCount(2, $state->errors);
+            if (!array_key_exists('one', $state->errors) || !array_key_exists('two', $state->errors)) {
                 throw new RuntimeException('Multiplex reference did not complete both requested streams.');
-            };
+            }
             if (in_array($mode, ['cancel', 'deadline', 'reset'], true)) {
-                Assert::assertInstanceOf(RuntimeException::class, $errors['one']);
+                Assert::assertInstanceOf(RuntimeException::class, $state->errors['one']);
                 if ($mode === 'deadline') {
-                    Assert::assertStringContainsString('deadline', $errors['one']->getMessage());
+                    Assert::assertStringContainsString('deadline', $state->errors['one']->getMessage());
                 } elseif ($mode === 'reset') {
-                    Assert::assertStringContainsString('RST_STREAM', $errors['one']->getMessage());
+                    Assert::assertStringContainsString('RST_STREAM', $state->errors['one']->getMessage());
                 }
-                Assert::assertNull($errors['two']);
-                Assert::assertSame(['two' => [200, 'hyper-h2-multiplex']], $headers);
-                Assert::assertSame(['two' => 'hyper-h2-second'], $bodies);
+                Assert::assertNull($state->errors['two']);
+                Assert::assertSame(['two' => [200, 'hyper-h2-multiplex']], $state->headers);
+                Assert::assertSame(['two' => 'hyper-h2-second'], $state->bodies);
             } elseif ($mode === 'goaway') {
-                Assert::assertNull($errors['one']);
-                Assert::assertInstanceOf(RuntimeException::class, $errors['two']);
-                Assert::assertStringContainsString('GOAWAY', $errors['two']->getMessage());
-                Assert::assertSame(['one' => [200, 'hyper-h2-multiplex']], $headers);
-                Assert::assertSame(['one' => 'hyper-h2-first'], $bodies);
+                Assert::assertNull($state->errors['one']);
+                Assert::assertInstanceOf(RuntimeException::class, $state->errors['two']);
+                Assert::assertStringContainsString('GOAWAY', $state->errors['two']->getMessage());
+                Assert::assertSame(['one' => [200, 'hyper-h2-multiplex']], $state->headers);
+                Assert::assertSame(['one' => 'hyper-h2-first'], $state->bodies);
             } else {
-                Assert::assertNull($errors['one']);
-                Assert::assertNull($errors['two']);
+                Assert::assertNull($state->errors['one']);
+                Assert::assertNull($state->errors['two']);
                 Assert::assertSame([
                     'two' => [200, 'hyper-h2-multiplex'],
                     'one' => [200, 'hyper-h2-multiplex'],
-                ], $headers);
+                ], $state->headers);
                 Assert::assertSame(match ($mode) {
                     'flow' => ['two' => str_repeat('3', 131_072), 'one' => str_repeat('1', 131_072)],
                     'head' => ['two' => 'hyper-h2-second'],
                     'slow' => ['two' => 'slow-second', 'one' => 'hyper-h2-first'],
                     default => ['two' => 'hyper-h2-second', 'one' => 'hyper-h2-first'],
-                }, $bodies);
+                }, $state->bodies);
             }
-            Assert::assertInstanceOf(Http2MultiplexConnection::class, $owner);
-            Assert::assertSame(0, $owner->activeCount());
+            Assert::assertInstanceOf(Http2MultiplexConnection::class, $state->owner);
+            Assert::assertSame(0, $state->owner->activeCount());
         } finally {
-            $owner?->close();
+            $state->owner?->close();
             $dialer?->close();
             if ($loop instanceof SelectLoop && $watchdog !== null) {
                 $loop->cancel($watchdog);

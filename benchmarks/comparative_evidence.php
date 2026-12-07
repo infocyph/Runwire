@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/cli_local_paths.php';
+
 const REQUIRED_STRING_FIELDS = [
     'runtime',
     'runtime_version',
@@ -119,11 +121,13 @@ function evidenceExtensions(mixed $value, string $path): array
  */
 function loadEvidence(string $path): array
 {
-    if (!is_file($path) || !is_readable($path)) {
+    $path = runwireBenchmarkReadablePath($path);
+    $contents = file_get_contents($path);
+    if ($contents === false) {
         throw new RuntimeException(sprintf('Evidence file "%s" is not readable.', $path));
     }
 
-    $decoded = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+    $decoded = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
     if (!is_array($decoded)) {
         throw new RuntimeException(sprintf('Evidence file "%s" must contain a JSON object.', $path));
     }

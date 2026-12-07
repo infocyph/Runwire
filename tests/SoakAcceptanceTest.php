@@ -86,7 +86,10 @@ function runwireSoakHttp1(int $requests): array
 
     $batchSize = 32;
     for ($batchStart = 0; $batchStart < $requests; $batchStart += $batchSize) {
-        $batchEnd = min($requests, $batchStart + $batchSize);
+        $batchEnd = $batchStart + $batchSize;
+        if ($batchEnd > $requests) {
+            $batchEnd = $requests;
+        }
         $wire = '';
         for ($index = $batchStart; $index < $batchEnd; ++$index) {
             $wire .= sprintf(
@@ -101,8 +104,8 @@ function runwireSoakHttp1(int $requests): array
             throw new RuntimeException('HTTP/1.1 soak client could not write its bounded request batch.');
         }
         $loop->delay(0.1, static function () use ($loop): void {
-    $loop->stop();
-});
+            $loop->stop();
+        });
         $loop->run();
     }
 

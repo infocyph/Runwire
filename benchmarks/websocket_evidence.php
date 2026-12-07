@@ -55,7 +55,7 @@ function wsConnect(int $port): mixed
         [$name, $value] = $parts;
         $headers[strtolower(trim($name))] = trim($value);
     }
-    if (($headers['sec-websocket-accept'] ?? '') !== $expected) {
+    if (!hash_equals($expected, $headers['sec-websocket-accept'] ?? '')) {
         fclose($socket);
 
         throw new WebSocketEvidenceProtocolFailure('Server returned an invalid Sec-WebSocket-Accept value.');

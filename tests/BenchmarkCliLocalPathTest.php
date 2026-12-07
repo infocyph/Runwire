@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/benchmarks/cli_local_paths.php';
+require_once dirname(__DIR__) . '/benchmarks/comparative_evidence.php';
 
 it('accepts regular local benchmark evidence and refuses stream wrappers', function (): void {
     $path = tempnam(sys_get_temp_dir(), 'runwire-cli-source-');
@@ -119,4 +120,8 @@ it('loads a validated source checkout Composer entry point from the CLI boundary
         rmdir($vendor);
         rmdir($root);
     }
+});
+
+it('rejects stream-wrapper input at the comparative evidence reader', function (): void {
+    expect(fn () => \loadEvidence('data://text/plain,%7B%7D'))->toThrow(\RuntimeException::class, 'Benchmark evidence must be a local filesystem path.');
 });

@@ -67,6 +67,7 @@ for attempt in $(seq 1 40); do
 done
 test "$ready" = true
 for endpoint in accept reject forbidden custom redirect empty; do
+    : > "evidence/$endpoint.json"
     curl -sS --max-time 5 -X POST \
         -H 'Cookie: probe_session=a%2Bb; duplicate=1; duplicate=2; empty=' \
         -H 'Origin: https://example.test' \

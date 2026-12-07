@@ -23,3 +23,7 @@ Pending: PHPStan 29 and Psalm 13 findings per PHP 8.4/8.5/8.6 at 404439f. Review
 ## B02 qualification checklist
 
 Pending: independent host contracts, per-request cancellation ownership, producer wakeup, terminal state, cleanup, concurrent-request isolation and subsequent-request health. Distinguish observed write failure from asynchronous remote disconnect. Reuse RequestContext and RequestFinalizer; no worker-wide cancellation for individual disconnects.
+
+### B01.2a — Typed QA state and benchmark trust boundaries
+
+FLOW-02 / TYPE-01: replace mixed by-reference independent HTTP/2 test state with typed test-local state; retain assertions and peer cleanup; type soak payload and bounds and validate CLI argument presence. SEC / REQUEST: reuse the existing approved local evidence-path validator at the comparative reader, test wrapper rejection, and use hash_equals for the WebSocket proof. Existing taint policy unchanged. No production-path changes. Precreate wire response evidence for legitimate empty responses. Hosted verification pending; remaining readonly initialization, TLS metadata, HPACK CLI validation, bounded executor delay and fake-method review are not closed.
