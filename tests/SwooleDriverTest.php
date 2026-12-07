@@ -19,8 +19,10 @@ use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
+use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Runtime\ApplicationLifecycleHooks;
 use Infocyph\Runwire\Runtime\Driver\SwooleDriver;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\RuntimeApplication;
 use Infocyph\Runwire\Runtime\RuntimeEnvironment;
@@ -630,3 +632,38 @@ it('records the native status and explicit reason in the response fixture', func
         ->and($response->statuses)->toBe([419])
         ->and($response->reasons)->toBe(['Page Expired']);
 });
+
+it('closes the response and cancels only its request on native write or end rejection', function (bool $failEnd): void {
+    $response = new FakeSwooleResponse;
+    $response->failEnd = $failEnd;
+    $response->failWriteAt = $failEnd ? null : 2;
+    $server = fakeSwooleServer(new FakeSwooleRequest([], [], ''), $response);
+    $driver = new SwooleDriver(new SwooleOptions, static fn (): object => $server);
+    $terminal = 0;
+    $cleanup = 0;
+    $other = \Infocyph\Runwire\RequestContext::standalone();
+    $driver->run(new RuntimeApplication(
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use ($failEnd, &$terminal, $other): void {
+            $writer->onTerminal(static function () use (&$terminal): void {
+                ++$terminal;
+            });
+            expect($writer->write('first')->accepted())->toBeTrue();
+            $result = $failEnd ? $writer->end() : $writer->write('second');
+            expect($result->state)->toBe(WriteState::CLOSED)
+                ->and($writer->isEnded())->toBeTrue()
+                ->and($request->context->cancellation->reason())->toBe(CancellationReason::TRANSPORT_CANCELLED)
+                ->and($other->cancelled())->toBeFalse()
+                ->and($writer->write('unreachable')->state)->toBe(WriteState::CLOSED)
+                ->and($writer->end()->state)->toBe(WriteState::CLOSED);
+        },
+        requestCleanup: static function () use (&$cleanup): void {
+            ++$cleanup;
+        },
+    ));
+
+    expect($terminal)->toBe(1)
+        ->and($cleanup)->toBe(1)
+        ->and($response->chunks)->toBe(['first'])
+        ->and($response->writes)->toBe($failEnd ? 1 : 2)
+        ->and($response->ends)->toBe($failEnd ? 1 : 0);
+})->with([false, true]);

@@ -95,6 +95,7 @@
     "Infocyph\\Runwire\\Http\\Enum\\ProtocolVersion",
     "Infocyph\\Runwire\\Http\\Http1\\Http1ResponseWriter",
     "Infocyph\\Runwire\\Http\\Http2\\Http2Connection",
+    "Infocyph\\Runwire\\Http\\Internal\\CallbackResponseWriter",
     "Infocyph\\Runwire\\Http\\Internal\\RequestHeaderValidator",
     "Infocyph\\Runwire\\Http\\Internal\\ResponseSemantics",
     "Infocyph\\Runwire\\Metrics\\Enum\\ProtocolMetric",
@@ -229,6 +230,11 @@
     {
       "type": "method_signature",
       "symbol": "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2ClientMultiplexSession::cancel"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Http\\Internal\\CallbackResponseWriter::__construct",
+      "before": "public function __construct( callable $startCallback, callable $writeCallback, callable $endCallback, int $maxBodyBytes, private readonly bool $headRequest = false, )"
     }
   ]
 }

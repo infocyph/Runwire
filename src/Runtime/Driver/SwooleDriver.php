@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Runtime\Driver;
 
 use Closure;
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Exception\RuntimeUnavailableException;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
@@ -12,6 +13,7 @@ use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\DynamicHostObject;
 use Infocyph\Runwire\Runtime\Host\HostDriverInterface;
@@ -269,7 +271,7 @@ final class SwooleDriver implements HostDriverInterface
                 try {
                     $application->handle(
                         $normalized,
-                        $this->writer($response, $normalized->method),
+                        $this->writer($response, $normalized),
                         completeResponse: true,
                     );
                     $completed = true;
@@ -410,7 +412,7 @@ final class SwooleDriver implements HostDriverInterface
      * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
      */
-    private function writer(object $response, string $method): ResponseWriterInterface
+    private function writer(object $response, HttpRequest $request): ResponseWriterInterface
     {
         $status = DynamicHostObject::method($response, 'status');
         $header = DynamicHostObject::method($response, 'header');
@@ -430,16 +432,17 @@ final class SwooleDriver implements HostDriverInterface
             },
             static function (string $chunk) use ($write): void {
                 if ($write($chunk) === false) {
-                    throw new RuntimeException('Swoole/OpenSwoole failed to write the HTTP response body.');
+                    throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
                 }
             },
             static function () use ($end): void {
                 if ($end() === false) {
-                    throw new RuntimeException('Swoole/OpenSwoole failed to finish the HTTP response.');
+                    throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
                 }
             },
             $this->options->maxResponseBytes,
-            strtoupper($method) === 'HEAD',
+            strtoupper($request->method) === 'HEAD',
+            $request->context,
         );
     }
 }

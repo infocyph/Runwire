@@ -11,6 +11,10 @@ final class FakeSwooleResponse
 
     public int $ends = 0;
 
+    public bool $failEnd = false;
+
+    public ?int $failWriteAt = null;
+
     /** @var list<array{0: string, 1: string}> */
     public array $headers = [];
 
@@ -20,11 +24,13 @@ final class FakeSwooleResponse
     /** @var list<int> */
     public array $statuses = [];
 
+    public int $writes = 0;
+
     public function end(): bool
     {
         ++$this->ends;
 
-        return true;
+        return !$this->failEnd;
     }
 
     public function header(string $name, string $value): bool
@@ -44,6 +50,10 @@ final class FakeSwooleResponse
 
     public function write(string $chunk): bool
     {
+        ++$this->writes;
+        if ($this->writes === $this->failWriteAt) {
+            return false;
+        }
         $this->chunks[] = $chunk;
 
         return true;
