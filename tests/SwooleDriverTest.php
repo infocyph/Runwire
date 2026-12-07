@@ -249,6 +249,7 @@ it('validates and maps bounded Swoole server settings with generic recycle polic
 
     expect($options->serverSettings(new WorkerRecyclePolicy(maxRequests: 500, jitterRequests: 50)))->toBe([
         'enable_coroutine' => true,
+        'http_parse_cookie' => false,
         'package_max_length' => 65_536,
         'worker_num' => 4,
         'max_request' => 500,
@@ -273,6 +274,7 @@ it('runs Swoole through the common request and response contract', function (): 
         [
             'content-type' => 'application/json',
             'x-trace-id' => 'trace-42',
+            'cookie' => 'session=a%2Bb; other=2',
         ],
         '{"ok":true}',
     );
@@ -290,6 +292,7 @@ it('runs Swoole through the common request and response contract', function (): 
                 'target' => $request->target,
                 'version' => $request->version,
                 'trace' => $request->headers->first('x-trace-id'),
+                'cookie' => $request->headers->first('cookie'),
                 'peer' => $request->peerAddress,
                 'local' => $request->localAddress,
                 'encrypted' => $request->encrypted,
@@ -330,12 +333,14 @@ it('runs Swoole through the common request and response contract', function (): 
             'target' => '/swoole?page=2',
             'version' => ProtocolVersion::HTTP_2,
             'trace' => 'trace-42',
+            'cookie' => 'session=a%2Bb; other=2',
             'peer' => '[2001:db8::8]:43100',
             'local' => '127.0.0.1:9501',
             'encrypted' => true,
             'body' => '{"ok":true}',
         ])
         ->and($response->statuses)->toBe([201])
+        ->and($response->reasons)->toBe(['Created'])
         ->and($response->headers)->toBe([
             ['content-type', 'text/plain'],
             ['set-cookie', 'a=1'],
@@ -349,6 +354,21 @@ it('runs Swoole through the common request and response contract', function (): 
         ->and($server->settings['max_request_grace'])->toBe(0)
         ->and($server->settings['open_http2_protocol'])->toBeTrue();
 });
+
+it('passes a nonempty reason for application-defined status codes to the native host', function (int $code, string $reason): void {
+    $server = fakeSwooleServer(new FakeSwooleRequest([], [], ''), new FakeSwooleResponse);
+    $driver = new SwooleDriver(new SwooleOptions, static fn (): object => $server);
+    $driver->run(new RuntimeApplication(static function (HttpRequest $request, ResponseWriterInterface $writer) use ($code): void {
+        $writer->start($code);
+        $writer->end();
+    }));
+
+    expect($server->response->statuses)->toBe([$code])
+        ->and($server->response->reasons)->toBe([$reason]);
+})->with([
+    [419, 'Page Expired'],
+    [499, 'Status'],
+]);
 
 it('uses the safe current-worker stop path for generic memory or lifetime recycling', function (): void {
     $request = new FakeSwooleRequest([

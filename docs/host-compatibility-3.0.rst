@@ -37,6 +37,16 @@ Host deployment and resource ownership
      - Select-based transport and TLS-dependent paths tested without fork/signal functions
      - No prefork or signal-driven autoscaling promise; subprocess file/DNS work separately requires proc_open and process-pipe support.
 
+Swoole-family HTTP normalization
+--------------------------------
+
+Runwire disables the native cookie parser so the original Cookie header is
+available in normalized HTTP request headers, rather than reconstructing it
+from an already decoded host cookie map. The host response adapter supplies a
+nonempty reason phrase for final status codes, including application-defined
+codes such as 419. The application owns cookie interpretation and response
+policy.
+
 Transport and workload features
 -------------------------------
 

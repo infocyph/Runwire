@@ -65,6 +65,42 @@ final readonly class ResponseSemantics
         return $lengths[0] ?? null;
     }
 
+    /** Return a nonempty reason phrase, including for application-defined final statuses. */
+    public static function reasonPhrase(int $status): string
+    {
+        return match ($status) {
+            200 => 'OK',
+            201 => 'Created',
+            202 => 'Accepted',
+            204 => 'No Content',
+            205 => 'Reset Content',
+            206 => 'Partial Content',
+            301 => 'Moved Permanently',
+            302 => 'Found',
+            304 => 'Not Modified',
+            400 => 'Bad Request',
+            401 => 'Unauthorized',
+            403 => 'Forbidden',
+            404 => 'Not Found',
+            405 => 'Method Not Allowed',
+            408 => 'Request Timeout',
+            413 => 'Content Too Large',
+            414 => 'URI Too Long',
+            417 => 'Expectation Failed',
+            419 => 'Page Expired',
+            426 => 'Upgrade Required',
+            429 => 'Too Many Requests',
+            431 => 'Request Header Fields Too Large',
+            500 => 'Internal Server Error',
+            501 => 'Not Implemented',
+            502 => 'Bad Gateway',
+            503 => 'Service Unavailable',
+            504 => 'Gateway Timeout',
+            default => 'Status',
+        };
+    }
+
+
     /**
      * Determine whether HTTP semantics prohibit response content on the wire.
      */

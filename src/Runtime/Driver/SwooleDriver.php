@@ -10,6 +10,7 @@ use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
+use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\DynamicHostObject;
@@ -418,7 +419,7 @@ final class SwooleDriver implements HostDriverInterface
 
         return new CallbackResponseWriter(
             static function (int $code, Headers $headers) use ($status, $header): void {
-                if ($status($code) === false) {
+                if ($status($code, ResponseSemantics::reasonPhrase($code)) === false) {
                     throw new RuntimeException('Swoole/OpenSwoole rejected the HTTP response status.');
                 }
                 foreach ($headers->fields() as $field) {

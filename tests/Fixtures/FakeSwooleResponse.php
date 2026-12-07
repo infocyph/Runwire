@@ -14,6 +14,9 @@ final class FakeSwooleResponse
     /** @var list<array{0: string, 1: string}> */
     public array $headers = [];
 
+    /** @var list<string> */
+    public array $reasons = [];
+
     /** @var list<int> */
     public array $statuses = [];
 
@@ -31,9 +34,10 @@ final class FakeSwooleResponse
         return true;
     }
 
-    public function status(int $status): bool
+    public function status(int $status, string $reason = ''): bool
     {
         $this->statuses[] = $status;
+        $this->reasons[] = $reason;
 
         return true;
     }
