@@ -36,22 +36,54 @@ $check($directResult->exitCode === 7, sprintf('Direct subprocess exit status did
 $timeout = $direct->arguments(['-r', 'usleep(3000000);'])->timeout(0.2)->terminationGrace(0.01);
 $check($runner->run($timeout)->terminationReason === TerminationReason::TIMEOUT, 'Direct subprocess timeout failed.');
 
-if (PHP_OS_FAMILY === 'Windows') {
+$expectRejected = static function (Command $command) use ($runner): void {
     try {
-        $runner->run(Command::executable(PHP_BINARY, ['-r', 'exit(0);']));
-        throw new RuntimeException('Windows pipe request did not fail closed.');
+        $runner->run($command);
     } catch (ProcessStartException) {
-        // Native PHP cannot select proc_open pipes on Windows.
+        return;
     }
-    $check($runner->run($direct)->exitCode === 7, 'Unsupported Windows mode corrupted subsequent direct execution.');
-} else {
-    $command = Command::executable(PHP_BINARY, ['-r', 'echo stream_get_contents(STDIN);'])->stdin('portable');
-    $check($runner->run($command)->stdout === 'portable', 'POSIX pipe transfer failed.');
+
+    throw new RuntimeException('Unsupported pipe request did not fail closed.');
+};
+
+if ($windows) {
+    $expectRejected($direct->stdin('must not block'));
+    $check($runner->run($direct)->exitCode === 7, 'Rejected input corrupted subsequent execution.');
+}
+
+if (!$windows || PHP_VERSION_ID >= 80500) {
+    $output = $direct->output(IoMode::CAPTURE, IoMode::CAPTURE);
+    $captured = $runner->run($output->arguments(['-r', 'fwrite(STDOUT,str_repeat("a",131072));fwrite(STDERR,str_repeat("b",131072));']));
+    $check($captured->successful() && $captured->stdout === str_repeat('a', 131_072) && $captured->stderr === str_repeat('b', 131_072), 'Dual output capture was incomplete.');
+    $received = '';
+    $stream = $runner->run(
+        $output->arguments(['-r', 'echo "first";flush();usleep(100000);echo "second";'])->output(IoMode::CAPTURE_AND_STREAM, IoMode::NULL),
+        static function (string $chunk) use (&$received): void {
+            $received .= $chunk;
+        },
+    );
+    $check($stream->successful() && $stream->stdout === 'firstsecond' && $received === 'firstsecond', 'Combined capture and streaming failed.');
     $idle = $runner->run(
-        Command::executable(PHP_BINARY, ['-r', 'usleep(3000000);'])->terminationGrace(0.01),
+        $output->arguments(['-r', 'usleep(3000000);'])->terminationGrace(0.01),
         control: new ProcessControl(idleTimeoutSeconds: 0.2),
     );
-    $check($idle->terminationReason === TerminationReason::IDLE_TIMEOUT, 'POSIX idle deadline failed.');
+    $check($idle->terminationReason === TerminationReason::IDLE_TIMEOUT && $idle->durationSeconds < 2.5, 'Silent output pipe exceeded idle supervision budget.');
+    $limited = $runner->run($output->arguments(['-r', 'while(true){echo str_repeat("x",4096);}'])->maxOutputBytes(4096)->timeout(3.0)->terminationGrace(0.01));
+    $check($limited->terminationReason === TerminationReason::OUTPUT_LIMIT && strlen($limited->stdout) <= 4096, 'Output limit failed.');
+    $cancelCalls = 0;
+    $cancelledOutput = $runner->run(
+        $output->arguments(['-r', 'usleep(3000000);'])->terminationGrace(0.01),
+        control: new ProcessControl(cancelled: static function () use (&$cancelCalls): bool {
+            return ++$cancelCalls >= 3;
+        }),
+    );
+    $check($cancelledOutput->terminationReason === TerminationReason::CANCELLED && $cancelledOutput->durationSeconds < 2.5, 'Silent output cancellation failed.');
+    if (!$windows) {
+        $command = $output->arguments(['-r', 'echo stream_get_contents(STDIN);'])->stdin('portable');
+        $check($runner->run($command)->stdout === 'portable', 'POSIX pipe transfer failed.');
+    }
+} else {
+    $expectRejected($direct->output(IoMode::CAPTURE, IoMode::CAPTURE));
 }
 
 $calls = 0;

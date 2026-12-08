@@ -219,7 +219,10 @@ final readonly class ProcessRunner
         }
 
         foreach ($pipes as $pipe) {
-            if (!stream_set_blocking($pipe, false)) {
+            if (PHP_OS_FAMILY === 'Windows') {
+                // PHP 8.5+ can select read-only pipes; perform one native read per readiness event.
+                stream_set_chunk_size($pipe, 1);
+            } elseif (!stream_set_blocking($pipe, false)) {
                 throw new ProcessStartException('Unable to configure a child-process pipe as non-blocking.');
             }
         }
@@ -263,11 +266,16 @@ final readonly class ProcessRunner
     {
         $this->validateConsumer($command->stdoutMode, $stdoutConsumer, 'stdout');
         $this->validateConsumer($command->stderrMode, $stderrConsumer, 'stderr');
-        if (PHP_OS_FAMILY === 'Windows'
-            && ($command->stdin !== null
-                || !in_array($command->stdoutMode, [IoMode::INHERIT, IoMode::NULL], true)
+        if (PHP_OS_FAMILY !== 'Windows') {
+            return;
+        }
+        if ($command->stdin !== null) {
+            throw new ProcessStartException('Bounded writable subprocess pipes are not supported on Windows; inherit or discard stdin.');
+        }
+        if (PHP_VERSION_ID < 80500
+            && (!in_array($command->stdoutMode, [IoMode::INHERIT, IoMode::NULL], true)
                 || !in_array($command->stderrMode, [IoMode::INHERIT, IoMode::NULL], true))) {
-            throw new ProcessStartException('Bounded subprocess pipes are not supported on Windows; select inherited or null standard streams.');
+            throw new ProcessStartException('Bounded subprocess output pipes on Windows require PHP 8.5 or newer.');
         }
     }
 }

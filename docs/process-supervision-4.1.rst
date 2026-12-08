@@ -91,10 +91,14 @@ descendants, reparenting before discovery, and PID identity races cannot be
 universally controlled by portable PHP. Do not treat this as sandboxing.
 Interactive input preserves terminal ownership rather than isolating a group.
 
-PHP cannot reliably select proc_open pipes on Windows. The candidate rejects
-pipe-backed execution there before launch; inherited or null descriptors are
-the intended direct-child scope. Full Windows pipe and descendant-tree parity
-is not implemented. Platform correctness remains subject to hosted tests.
+Windows PHP 8.4 supports only inherited or null standard descriptors.
+PHP 8.5 and newer provide read-only pipe readiness polling; Runwire uses
+that capability for stdout/stderr capture and streaming, subject to hosted
+qualification. Writable subprocess stdin pipes are rejected on all Windows
+versions; use inherited stdin or the null device. Windows descendant-tree
+ownership is not implemented: termination targets the direct child only.
+See the `PHP 8.5 Windows migration notes <https://www.php.net/manual/en/migration85.windows-support.php>`_
+for the upstream read-only restriction.
 Windows PHP subprocesses may require SystemRoot to initialize extensions
 such as cURL. Grant only that environment key in ProcessPolicy and use
 Command::inheritEnvironment() explicitly; the runner never inherits the
