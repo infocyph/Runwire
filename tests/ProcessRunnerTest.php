@@ -252,6 +252,8 @@ it('records terminate-policy overflow even after the child has exited', function
         $termination->observeOutputLimit($handle, Command::executable(PHP_BINARY), true, false);
         expect($termination->reason())->toBe(TerminationReason::OUTPUT_LIMIT)
             ->and($termination->deadlines(100))->toBe([null, null, null, 100]);
+        $termination->request($handle, Command::executable(PHP_BINARY), TerminationReason::TIMEOUT, 2, false);
+        expect($termination->reason())->toBe(TerminationReason::OUTPUT_LIMIT);
     } finally {
         $handle->close(wait: false);
     }
