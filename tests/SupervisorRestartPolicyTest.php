@@ -492,22 +492,30 @@ it('treats unplanned normal completion as failure rather than silently recycling
 
 it('restores the exact original two-argument signal callback without wrapping it', function (): void {
     $loop = new SelectLoop();
+    $outer = new SignalBridge($loop);
     $bridge = new SignalBridge($loop);
     $original = pcntl_signal_get_handler(SIGTERM);
     $originalAsync = pcntl_async_signals();
-    $handler = static function (int $signal, array $info): void {};
+    $received = [];
+    $handler = static function (int $signal, array $info) use (&$received): void {
+        $received[] = [$signal, $info];
+    };
     try {
+        $outer->open(static function (): void {});
         expect(pcntl_signal(SIGTERM, $handler))->toBeTrue();
         try {
-            $bridge->open(static function (array $signals): void {});
+            $bridge->open(static function (): void {});
         } finally {
             $bridge->close();
         }
         expect(pcntl_signal_get_handler(SIGTERM))->toBe($handler)
-            ->and(pcntl_async_signals())->toBe($originalAsync)
-            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+            ->and(pcntl_async_signals())->toBeTrue()
+            ->and($received)->toBe([])
+            ->and($loop->diagnostics()->readWatchers)->toBe(1);
     } finally {
-        pcntl_signal(SIGTERM, $original);
-        pcntl_async_signals($originalAsync);
+        $outer->close();
     }
+    expect(pcntl_signal_get_handler(SIGTERM))->toBe($original)
+        ->and(pcntl_async_signals())->toBe($originalAsync)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0);
 });

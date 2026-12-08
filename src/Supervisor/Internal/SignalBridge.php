@@ -22,9 +22,10 @@ final class SignalBridge
     private ?bool $previousAsyncSignals = null;
 
     /**
-     * Original handlers are opaque native callables; never invoke or wrap them.
+     * Original handlers are opaque native values; never invoke or wrap them.
+     * A native callback may be represented by a function name.
      *
-     * @var array<int, int|callable>
+     * @var array<int, int|string|callable>
      */
     private array $previousHandlers = [];
 
@@ -194,6 +195,12 @@ final class SignalBridge
     {
         $failure = null;
         foreach ($this->previousHandlers as $signal => $handler) {
+            if (is_string($handler) && !is_callable($handler)) {
+                $failure ??= new SupervisorException(sprintf('Unable to restore signal handler for signal %d.', $signal));
+
+                continue;
+            }
+
             // Restore the opaque handler accepted by PCNTL, without invoking it.
             /**
              * @phpstan-var int|callable $previous
