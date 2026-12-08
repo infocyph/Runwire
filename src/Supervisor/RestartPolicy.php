@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Supervisor;
 
+use Infocyph\Runwire\Supervisor\Enum\RestartBackoffMode;
 use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
 use InvalidArgumentException;
 
 /**
- * Defines worker restart budgets and exponential backoff behavior.
+ * Defines worker restart budgets and bounded backoff behavior.
  */
 final readonly class RestartPolicy
 {
@@ -22,6 +23,7 @@ final readonly class RestartPolicy
         public float $initialBackoffSeconds = 0.05,
         public float $maxBackoffSeconds = 5.0,
         public RestartBudgetMode $budgetMode = RestartBudgetMode::GROUP_ROLLING,
+        public RestartBackoffMode $backoffMode = RestartBackoffMode::EXPONENTIAL,
     ) {
         if ($maxRestarts < 0) {
             throw new InvalidArgumentException('Restart budget cannot be negative.');
@@ -41,12 +43,20 @@ final readonly class RestartPolicy
     }
 
     /**
-     * Return the bounded exponential backoff delay for a restart attempt.
+     * Return the bounded backoff delay for a restart attempt.
      */
     public function backoffForAttempt(int $attempt): float
     {
         if ($attempt <= 0 || $this->initialBackoffSeconds === 0.0) {
             return 0.0;
+        }
+
+        if ($this->backoffMode === RestartBackoffMode::LINEAR) {
+            if ((float) $attempt >= $this->maxBackoffSeconds / $this->initialBackoffSeconds) {
+                return $this->maxBackoffSeconds;
+            }
+
+            return min($this->maxBackoffSeconds, $this->initialBackoffSeconds * (float) $attempt);
         }
 
         $exponent = min($attempt - 1, 30);
