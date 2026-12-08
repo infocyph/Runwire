@@ -7,7 +7,6 @@ namespace Infocyph\Runwire\Process\Internal;
 use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Throwable;
-    private bool $previousAsync = false;
 
 /**
  * Owns opt-in parent interruption handlers for one synchronous process run.
@@ -16,6 +15,8 @@ use Throwable;
  */
 final class ProcessSignals
 {
+    private bool $previousAsync = false;
+
     /** @var array<int, int> */
     private array $previousHandlers = [];
 

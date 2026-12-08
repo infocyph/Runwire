@@ -8,6 +8,12 @@ use Closure;
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use InvalidArgumentException;
+
+/**
+ * Optional per-invocation subprocess supervision controls.
+ */
+final readonly class ProcessControl
+{
     /** @var (Closure(): bool)|null */
     public ?Closure $heartbeat;
 
@@ -15,11 +21,6 @@ use InvalidArgumentException;
 
     public ?int $idleTimeoutNanoseconds;
 
-/**
- * Optional per-invocation subprocess supervision controls.
- */
-final readonly class ProcessControl
-{
     /** @var (Closure(): bool)|null */
     private ?Closure $cancelled;
 

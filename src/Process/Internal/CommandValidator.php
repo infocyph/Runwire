@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Process\Internal;
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\ProcessPolicy;
+
 /**
  * Validates process commands against the configured execution policy.
  */

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 namespace Infocyph\Runwire\Process\Internal;
+
 /**
  * Terminates owned child processes and their isolated POSIX process groups when available.
  *

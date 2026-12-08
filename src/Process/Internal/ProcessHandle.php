@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Process\Internal;
 use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Internal\MonotonicTime;
+
 /**
  * Owns a child-process resource and its termination lifecycle.
  */

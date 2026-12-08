@@ -112,3 +112,5 @@ No release claim based on merely adding APIs. Hosted Runwire-local regression mu
 - RW-P08A correction 3: reduce environment-validation and trusted-search nesting, split interval validation and identity-checked group/descendant signalling, preserve all ceilings and policy checks. Windows PHP 8.5/8.6 still failed fast-exit after the first status correction on 07c7e1ed; acceptance now prints observed exit/reason/signal to isolate the native cause. Hosted revalidation pending; platform blocker remains open.
 
 - RW-P08A correction 4: normalized changed process classes to PHPForge PER member ordering, import ordering and statement spacing. Hosted Pint remains authoritative; no style rule altered. Source Audit and Sphinx succeeded on ae2508f4 (48035182547, 48035182641).
+
+- RW-P08A correction 4a: fixed the member-order transform's class-header boundary before qualification. Rebuilt ordering from b939e6f4 source without moving declaration headers or changing behavior; exact hosted checks remain required.

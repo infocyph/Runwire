@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Process\Internal;
 
 use Closure;
 use Infocyph\Runwire\Exception\ProcessException;
+
 /**
  * Normalizes process stdin from strings, streams, or callable producers.
  */

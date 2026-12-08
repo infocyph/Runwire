@@ -17,6 +17,7 @@ use Infocyph\Runwire\Process\Internal\ProcessHandle;
 use Infocyph\Runwire\Process\Internal\ProcessIo;
 use Infocyph\Runwire\Process\Internal\ProcessSignals;
 use Throwable;
+
 /**
  * Executes validated child-process commands with bounded I/O and termination handling.
  */
