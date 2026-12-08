@@ -387,7 +387,8 @@ it('restores parent signal handlers and records interruption independently of th
 
 it('rejects opt-in signal handling when an existing custom handler owns the signal', function (): void {
     $previous = pcntl_signal_get_handler(SIGTERM);
-    $handler = static function (int $signal): void {};
+    \PHPUnit\Framework\Assert::assertTrue(is_int($previous) || is_callable($previous));
+    $handler = static function (): void {};
     pcntl_signal(SIGTERM, $handler);
     try {
         expect(fn () => processRunner()->run(
@@ -542,33 +543,19 @@ it('preserves a throwing lifecycle probe and reaps the direct child', function (
 });
 
 it('rejects use of an inherited process handle after fork', function (): void {
-    if (!function_exists('pcntl_fork')) {
-        expect(function_exists('pcntl_fork'))->toBeFalse();
-
-        return;
-    }
-    $child = proc_open([PHP_BINARY, '-r', 'usleep(3000000);'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-    \PHPUnit\Framework\Assert::assertIsResource($child);
-    $handle = new ProcessHandle($child);
-    try {
-        $fork = pcntl_fork();
-        if ($fork === 0) {
-            try {
-                $handle->abort();
-            } catch (\Infocyph\Runwire\Exception\ProcessException) {
-                exit(0);
-            }
-            exit(1);
-        }
-        expect($fork)->toBeGreaterThan(0);
-        pcntl_waitpid($fork, $status);
-        expect(pcntl_wifexited($status))->toBeTrue()
-            ->and(pcntl_wexitstatus($status))->toBe(0)
-            ->and(proc_get_status($handle->resource())['running'])->toBeTrue();
-    } finally {
-        $handle->abort();
-        $handle->close();
-    }
+    $script = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+        . ' $child = proc_open([PHP_BINARY, "-r", "usleep(3000000);"], [0=>["file","/dev/null","r"],1=>["file","/dev/null","w"],2=>["file","/dev/null","w"]], $pipes);'
+        . ' if (!is_resource($child)) { exit(2); }'
+        . ' $handle = new \Infocyph\Runwire\Process\Internal\ProcessHandle($child);'
+        . ' try { $fork = pcntl_fork();'
+        . ' if ($fork === 0) { try { $handle->abort(); } catch (\Infocyph\Runwire\Exception\ProcessException) { exit(0); } exit(1); }'
+        . ' if ($fork < 0) { exit(3); }'
+        . ' pcntl_waitpid($fork, $status);'
+        . ' echo json_encode([pcntl_wifexited($status),pcntl_wexitstatus($status),proc_get_status($handle->resource())["running"]]);'
+        . ' } finally { $handle->abort(); $handle->close(); }';
+    $result = processRunner()->run(Command::executable(PHP_BINARY, ['-r', $script]));
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('[true,0,true]');
 });
 
 it('resolves a basename only through explicit trusted executable directories', function (): void {

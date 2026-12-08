@@ -80,6 +80,7 @@ final class ProcessTermination
 
     /**
      * Begin bounded termination after output exceeds its configured ceiling.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
      * @throws \Infocyph\Runwire\Exception\ProcessStartException
      * @throws \InvalidArgumentException
      * @throws \OverflowException
@@ -96,6 +97,7 @@ final class ProcessTermination
 
     /**
      * Record the first termination cause and initiate bounded escalation if the child is active.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
      * @throws \Infocyph\Runwire\Exception\ProcessStartException
      * @throws \InvalidArgumentException
      * @throws \OverflowException

@@ -255,7 +255,6 @@ final readonly class ProcessRunner
      */
     private function execute(PreparedCommand $prepared, ProcessHandle $process, array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr, ?ProcessControl $control, ?ProcessSignals $signals): ProcessResult
     {
-        $child = $process->resource();
         $command = $prepared->command;
         $startedAt = MonotonicTime::nowNanoseconds();
         $deadline = $control?->unlimitedTimeout === true ? null : MonotonicTime::deadlineAfterSeconds($startedAt, $command->timeoutSeconds);
@@ -275,7 +274,7 @@ final readonly class ProcessRunner
 
         while (true) {
             $now = MonotonicTime::nowNanoseconds();
-            $status = proc_get_status($child);
+            $status = $process->status();
             $running = $status['running'];
             if (!$running) {
                 $terminalStatus ??= $status;
@@ -520,6 +519,7 @@ final readonly class ProcessRunner
 
     /**
      * @param array<int, resource> $pipes
+     * @param-out array<int, resource> $pipes
      * @param-out ProcessHandle $handle
      * @throws \Infocyph\Runwire\Exception\ProcessStartException
      * @throws \Throwable
@@ -534,10 +534,11 @@ final readonly class ProcessRunner
             2 => $this->outputDescriptor($command->stderrMode, 'STDERR'),
         ];
         $pipes = [];
+        $openedPipes = [];
         $process = proc_open(
             $prepared->argv,
             $descriptors,
-            $pipes,
+            $openedPipes,
             $prepared->cwd,
             $prepared->environment,
             ['bypass_shell' => true],
@@ -548,6 +549,11 @@ final readonly class ProcessRunner
         }
 
         $handle = new ProcessHandle($process, isolateGroup: !$command->inheritInput);
+        foreach ($openedPipes as $index => $pipe) {
+            if (is_int($index)) {
+                $pipes[$index] = $pipe;
+            }
+        }
 
         foreach ($pipes as $pipe) {
             if (!stream_set_blocking($pipe, false)) {

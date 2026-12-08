@@ -51,12 +51,18 @@ final readonly class ProcessTerminator
     }
 
     /** @param array<int, string> $tracked */
-    private static function discover(int $root, array &$tracked): void
+    private static function discover(?int $root, array &$tracked): void
     {
-        $queue = [$root];
-        $seen = [$root => true];
+        $queue = array_keys($tracked);
+        if ($root !== null) {
+            $queue[] = $root;
+        }
+        $seen = array_fill_keys($queue, true);
         for ($offset = 0; isset($queue[$offset]) && count($tracked) < self::MAX_TRACKED_DESCENDANTS; ++$offset) {
             $parent = $queue[$offset];
+            if (isset($tracked[$parent]) && !self::matches($parent, $tracked[$parent])) {
+                continue;
+            }
             foreach (self::directChildren($parent) as $child) {
                 if (isset($seen[$child])) {
                     continue;
@@ -120,6 +126,7 @@ final readonly class ProcessTerminator
         return $stat !== null && $stat['start'] === $identity && !in_array($stat['state'], ['Z', 'X'], true);
     }
 
+    /** @param positive-int $limit */
     private static function readProc(string $path, int $limit): ?string
     {
         if (PHP_OS_FAMILY !== 'Linux' || !is_readable($path)) {
@@ -146,14 +153,7 @@ final readonly class ProcessTerminator
         $descendantsSignalled = true;
         if ($pid !== null && $pid > 1 && function_exists('posix_kill')) {
             self::hasLiveDescendants($tracked);
-            if ($running) {
-                self::discover($pid, $tracked);
-            }
-            foreach ($tracked as $child => $identity) {
-                if (self::matches($child, $identity)) {
-                    self::discover($child, $tracked);
-                }
-            }
+            self::discover($running ? $pid : null, $tracked);
             foreach (array_reverse($tracked, true) as $child => $identity) {
                 if (self::matches($child, $identity) && !posix_kill($child, $signal) && self::matches($child, $identity)) {
                     $descendantsSignalled = false;

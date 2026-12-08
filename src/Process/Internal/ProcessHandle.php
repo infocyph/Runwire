@@ -31,6 +31,9 @@ final class ProcessHandle
     /** @var array<int, string> */
     private array $trackedDescendants = [];
 
+    /** @var array{command: string, pid: int, running: bool, signaled: bool, stopped: bool, exitcode: int, termsig: int, stopsig: int}|null */
+    private ?array $terminalStatus = null;
+
     /** @var resource|null */
     private mixed $resource;
 
@@ -42,7 +45,7 @@ final class ProcessHandle
     {
         $this->ownerPid = self::registryOwner();
         $this->resource = $resource;
-        $status = proc_get_status($resource);
+        $status = $this->status();
         $this->pid = $status['pid'] > 1 ? $status['pid'] : null;
         $this->processGroup = $isolateGroup && $this->isolateProcessGroup();
         ++self::$active;
@@ -160,6 +163,25 @@ final class ProcessHandle
         }
 
         return $this->resource;
+    }
+
+    /**
+     * Preserve the first terminal status, including fast exits during construction.
+     * @return array{command: string, pid: int, running: bool, signaled: bool, stopped: bool, exitcode: int, termsig: int, stopsig: int}
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function status(): array
+    {
+        $resource = $this->resource();
+        if ($this->terminalStatus !== null) {
+            return $this->terminalStatus;
+        }
+        $status = proc_get_status($resource);
+        if (!$status['running']) {
+            $this->terminalStatus = $status;
+        }
+
+        return $status;
     }
 
     /**
