@@ -38,6 +38,10 @@ final class ProcessTermination
      */
     public function deadlines(?int $postExitDeadline): array
     {
+        if ($postExitDeadline !== null) {
+            return [null, null, null, $postExitDeadline];
+        }
+
         $executionDeadline = $this->terminationDeadline === null ? $this->executionDeadline : null;
         $terminationDeadline = $this->postKillDeadline === null ? $this->terminationDeadline : null;
 
@@ -91,15 +95,17 @@ final class ProcessTermination
     {
         if (!$overflowed
             || $command->overflowPolicy !== OutputOverflowPolicy::TERMINATE
-            || $this->terminationDeadline !== null
-            || !$running) {
+            || $this->reason !== TerminationReason::EXITED) {
+            return;
+        }
+        $this->reason = TerminationReason::OUTPUT_LIMIT;
+        if (!$running) {
             return;
         }
         if (!$process->terminateGracefully()) {
             throw new ProcessStartException('Unable to terminate child process after output-limit overflow.');
         }
 
-        $this->reason = TerminationReason::OUTPUT_LIMIT;
         $this->terminationDeadline = MonotonicTime::addNanoseconds(
             MonotonicTime::nowNanoseconds(),
             MonotonicTime::secondsToNanoseconds($command->terminationGraceSeconds),

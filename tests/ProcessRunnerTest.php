@@ -7,6 +7,8 @@ use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\Enum\IoMode;
 use Infocyph\Runwire\Process\Enum\OutputOverflowPolicy;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
+use Infocyph\Runwire\Process\Internal\ProcessHandle;
+use Infocyph\Runwire\Process\Internal\ProcessTermination;
 use Infocyph\Runwire\Process\ProcessPolicy;
 use Infocyph\Runwire\Process\ProcessRunner;
 
@@ -234,4 +236,30 @@ it('rejects an already closed stdin resource without corrupting subsequent runs'
     expect(fn () => Command::executable(PHP_BINARY, ['-r', 'echo stream_get_contents(STDIN);'])->stdin($closed))
         ->toThrow(InvalidArgumentException::class);
     expect($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "ready";']))->stdout)->toBe('ready');
+});
+
+it('records terminate-policy overflow even after the child has exited', function (): void {
+    $child = proc_open(
+        [PHP_BINARY, '-r', 'exit(0);'],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+        $pipes,
+    );
+    \PHPUnit\Framework\Assert::assertIsResource($child);
+    $handle = new ProcessHandle($child);
+    try {
+        $handle->close();
+        $termination = new ProcessTermination(new ProcessPolicy(), 1);
+        $termination->observeOutputLimit($handle, Command::executable(PHP_BINARY), true, false);
+        expect($termination->reason())->toBe(TerminationReason::OUTPUT_LIMIT)
+            ->and($termination->deadlines(100))->toBe([null, null, null, 100]);
+    } finally {
+        $handle->close(wait: false);
+    }
+});
+
+it('never reports successful execution after terminate-policy overflow', function (): void {
+    $result = processRunner()->run(Command::executable(PHP_BINARY, ['-r', 'echo "overflow";'])->maxOutputBytes(1));
+    expect($result->terminationReason)->toBe(TerminationReason::OUTPUT_LIMIT)
+        ->and($result->successful())->toBeFalse()
+        ->and($result->stdout)->toBe('o');
 });

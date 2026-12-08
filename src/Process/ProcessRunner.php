@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Process;
 
 use Closure;
+use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Process\Enum\IoMode;
@@ -106,11 +107,17 @@ final readonly class ProcessRunner
         }
     }
 
-    /** @param array<int, resource> $pipes */
+    /**
+     * @param array<int, resource> $pipes
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
     private function consumeOutput(array &$pipes, int $index, OutputSink $sink, int $limit, int &$accepted): bool
     {
         $chunk = fread($pipes[$index], self::IO_CHUNK_BYTES);
-        if ($chunk === false || ($chunk === '' && feof($pipes[$index]))) {
+        if ($chunk === false) {
+            throw new ProcessException('Unable to read child-process output.');
+        }
+        if ($chunk === '' && feof($pipes[$index])) {
             $this->closePipe($pipes, $index);
 
             return false;
@@ -310,6 +317,7 @@ final readonly class ProcessRunner
     /**
      * @param array<array-key, resource> $read
      * @param array<int, resource> $pipes
+     * @throws \Infocyph\Runwire\Exception\ProcessException
      */
     private function readOutputs(array $read, array &$pipes, OutputSink $stdout, OutputSink $stderr, int $limit, int &$accepted): bool
     {
