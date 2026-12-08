@@ -79,8 +79,8 @@ final readonly class ProcessRunner
         }
 
         if ($control?->idleTimeoutNanoseconds !== null
-            && $command->stdoutMode !== IoMode::CAPTURE && $command->stdoutMode !== IoMode::STREAM
-            && $command->stderrMode !== IoMode::CAPTURE && $command->stderrMode !== IoMode::STREAM
+            && $command->stdoutMode !== IoMode::CAPTURE && $command->stdoutMode !== IoMode::STREAM && $command->stdoutMode !== IoMode::CAPTURE_AND_STREAM
+            && $command->stderrMode !== IoMode::CAPTURE && $command->stderrMode !== IoMode::STREAM && $command->stderrMode !== IoMode::CAPTURE_AND_STREAM
             && $command->stdin === null) {
             throw new ProcessStartException('Idle timeout requires at least one observable process stream.');
         }
@@ -171,19 +171,27 @@ final readonly class ProcessRunner
         if ($lastActivityAt !== null) {
             $lastActivityAt = MonotonicTime::nowNanoseconds();
         }
-        if ($streamLimit !== null && $sink->mode === IoMode::STREAM) {
-            $allowed = min(strlen($chunk), max(0, $streamLimit - $streamAccepted));
-            $sink->consume($chunk, $allowed);
-            $streamAccepted += $allowed;
+        $length = strlen($chunk);
+        if ($streamLimit !== null && ($sink->mode === IoMode::STREAM || $sink->mode === IoMode::CAPTURE_AND_STREAM)) {
+            $streamAllowed = min($length, $streamLimit - $streamAccepted);
+            $streamAccepted += $streamAllowed;
+            if ($sink->mode === IoMode::STREAM) {
+                $sink->consume($chunk, $streamAllowed);
 
-            return $allowed < strlen($chunk);
+                return $streamAllowed < $length;
+            }
+
+            $allowed = min($length, $limit - $accepted);
+            $accepted += $allowed;
+            $sink->consume($chunk, $allowed, $streamAllowed);
+
+            return $allowed < $length || $streamAllowed < $length;
         }
-        $remaining = max(0, $limit - $accepted);
-        $allowed = min(strlen($chunk), $remaining);
-        $sink->consume($chunk, $allowed);
+        $allowed = min($length, $limit - $accepted);
         $accepted += $allowed;
+        $sink->consume($chunk, $allowed);
 
-        return $allowed < strlen($chunk);
+        return $allowed < $length;
     }
 
     /**
@@ -348,7 +356,7 @@ final readonly class ProcessRunner
     private function outputDescriptor(IoMode $mode, string $inherit): mixed
     {
         return match ($mode) {
-            IoMode::CAPTURE, IoMode::STREAM => ['pipe', 'w'],
+            IoMode::CAPTURE, IoMode::STREAM, IoMode::CAPTURE_AND_STREAM => ['pipe', 'w'],
             IoMode::INHERIT => $this->inheritedStream($inherit),
             IoMode::NULL => ['file', self::nullDevice(), 'w'],
         };
@@ -518,8 +526,8 @@ final readonly class ProcessRunner
      */
     private function validateConsumer(IoMode $mode, ?callable $consumer, string $stream): void
     {
-        if ($mode === IoMode::STREAM && $consumer === null) {
-            throw new ProcessStartException(sprintf('%s STREAM mode requires a consumer callback.', $stream));
+        if (($mode === IoMode::STREAM || $mode === IoMode::CAPTURE_AND_STREAM) && $consumer === null) {
+            throw new ProcessStartException(sprintf('%s streaming mode requires a consumer callback.', $stream));
         }
     }
 

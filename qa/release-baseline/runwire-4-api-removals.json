@@ -107,6 +107,7 @@
     "Infocyph\\Runwire\\Network\\Internal\\VerifiedOutboundTlsPeers",
     "Infocyph\\Runwire\\Network\\OutboundAddressPolicy",
     "Infocyph\\Runwire\\Process\\Command",
+    "Infocyph\\Runwire\\Process\\Enum\\IoMode",
     "Infocyph\\Runwire\\Process\\Enum\\TerminationReason",
     "Infocyph\\Runwire\\Process\\Internal\\CommandValidator",
     "Infocyph\\Runwire\\Process\\Internal\\OutputSink",
@@ -301,6 +302,12 @@
       "symbol": "Infocyph\\Runwire\\Process\\Internal\\OutputSink::__construct",
       "before": "public function __construct( private readonly IoMode $mode, private readonly ?Closure $consumer, )",
       "after": "public function __construct( public readonly IoMode $mode, private readonly ?Closure $consumer, )"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Process\\Internal\\OutputSink::consume",
+      "before": "public function consume(string $chunk, int $acceptedBytes): void",
+      "after": "public function consume(string $chunk, int $acceptedBytes, ?int $streamAcceptedBytes = null): void"
     }
   ],
   "addedTypes": [

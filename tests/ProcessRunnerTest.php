@@ -443,3 +443,33 @@ it('keeps separate finite capture and stream ceilings inside the aggregate polic
         ->and($result->stderr)->toBe('ok')
         ->and($result->stdoutTruncated)->toBeTrue();
 });
+
+it('captures and streams the same output through one sink', function (): void {
+    $received = '';
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo "abcdef";'])
+        ->output(IoMode::CAPTURE_AND_STREAM, IoMode::NULL);
+    $result = processRunner()->run($command, static function (string $chunk) use (&$received): void {
+        $received .= $chunk;
+    });
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('abcdef')
+        ->and($received)->toBe('abcdef');
+});
+
+it('continues forwarding output after bounded capture truncation', function (): void {
+    $received = '';
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo "abcdef";'])
+        ->output(IoMode::CAPTURE_AND_STREAM, IoMode::NULL)
+        ->maxOutputBytes(2)->overflowPolicy(OutputOverflowPolicy::TRUNCATE);
+    $result = processRunner(['allowUnlimitedStreaming' => true])->run(
+        $command,
+        static function (string $chunk) use (&$received): void {
+            $received .= $chunk;
+        },
+        control: new ProcessControl(unlimitedStreaming: true),
+    );
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('ab')
+        ->and($received)->toBe('abcdef')
+        ->and($result->stdoutTruncated)->toBeTrue();
+});

@@ -35,7 +35,7 @@ final class OutputSink
     }
 
     /**
-     * Returns output captured by CAPTURE mode.
+     * Returns the retained output for a capturing mode.
      */
     public function capture(): string
     {
@@ -45,29 +45,20 @@ final class OutputSink
     /**
      * Consumes an output chunk and records the accepted prefix.
      */
-    public function consume(string $chunk, int $acceptedBytes): void
+    public function consume(string $chunk, int $acceptedBytes, ?int $streamAcceptedBytes = null): void
     {
         $length = strlen($chunk);
         $this->bytes += min($length, PHP_INT_MAX - $this->bytes);
 
-        if ($acceptedBytes < $length) {
+        $streamBytes = $streamAcceptedBytes ?? $acceptedBytes;
+        if ($acceptedBytes < $length || $streamBytes < $length) {
             $this->truncated = true;
         }
-
-        if ($acceptedBytes <= 0) {
-            return;
+        if ($acceptedBytes > 0 && ($this->mode === IoMode::CAPTURE || $this->mode === IoMode::CAPTURE_AND_STREAM)) {
+            $this->capture .= $acceptedBytes === $length ? $chunk : substr($chunk, 0, $acceptedBytes);
         }
-
-        $accepted = $acceptedBytes === $length ? $chunk : substr($chunk, 0, $acceptedBytes);
-
-        if ($this->mode === IoMode::CAPTURE) {
-            $this->capture .= $accepted;
-
-            return;
-        }
-
-        if ($this->mode === IoMode::STREAM && $this->consumer !== null) {
-            ($this->consumer)($accepted);
+        if ($streamBytes > 0 && ($this->mode === IoMode::STREAM || $this->mode === IoMode::CAPTURE_AND_STREAM) && $this->consumer !== null) {
+            ($this->consumer)($streamBytes === $length ? $chunk : substr($chunk, 0, $streamBytes));
         }
     }
 
