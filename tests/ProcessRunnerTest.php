@@ -280,6 +280,7 @@ it('does not launch an already cancelled command', function (): void {
     expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
         ->and($result->exitCode)->toBeNull()
         ->and($result->stdoutBytes)->toBe(0)
+        ->and($result->interruptionSignal)->toBeNull()
         ->and($result->successful())->toBeFalse();
 });
 
@@ -361,6 +362,11 @@ it('requires explicit policy permission for inherited standard input', function 
 });
 
 it('inherits all three standard streams without capturing or allocating a terminal', function (): void {
+    $interactive = Command::executable(PHP_BINARY)->interactive();
+    expect($interactive->inheritInput)->toBeTrue()
+        ->and($interactive->stdoutMode)->toBe(IoMode::INHERIT)
+        ->and($interactive->stderrMode)->toBe(IoMode::INHERIT);
+
     $code = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
         . ' $runner = new \Infocyph\Runwire\Process\ProcessRunner(new \Infocyph\Runwire\Process\ProcessPolicy(allowInheritedInput: true));'
         . ' $command = \Infocyph\Runwire\Process\Command::executable(PHP_BINARY, ["-r", "echo stream_get_contents(STDIN); fwrite(STDERR, \"err\");"])->interactive();'
@@ -635,4 +641,84 @@ it('gives cancellation priority over a due lease renewal without spawning', func
         ->and($result->exitCode)->toBeNull()
         ->and($result->stdout)->toBe('')
         ->and($renewals)->toBe(0);
+});
+
+it('preserves all stdin bytes while the child writes output and reads input in small chunks', function (): void {
+    $input = str_repeat('runwire-input-0123456789', 16_384);
+    $script = <<<'PHP'
+fwrite(STDERR, str_repeat('e', 131072));
+$data = '';
+while (!feof(STDIN)) {
+    $chunk = fread(STDIN, 1024);
+    if ($chunk === false) { exit(2); }
+    $data .= $chunk;
+    usleep(100);
+}
+echo $data;
+PHP;
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', $script])->stdin($input)->timeout(5.0),
+    );
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe($input)
+        ->and($result->stderr)->toBe(str_repeat('e', 131_072));
+});
+
+it('observes cancellation with pending input when the child does not read stdin', function (): void {
+    $source = new CancellationSource(RequestDeadline::afterSeconds(0.15, hrtime(true)));
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'usleep(3000000);'])->stdin(str_repeat('i', 524_288))->timeout(4.0)->terminationGrace(0.01),
+        control: new ProcessControl(token: $source->token()),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($result->timedOut())->toBeFalse()
+        ->and($result->durationSeconds)->toBeLessThan(3.0);
+});
+
+it('reaps the child when a streaming consumer throws with input pending', function (): void {
+    $marker = tempnam(sys_get_temp_dir(), 'runwire-output-pid-');
+    \PHPUnit\Framework\Assert::assertIsString($marker);
+    try {
+        $command = Command::executable(PHP_BINARY, ['-r', 'file_put_contents($argv[1],(string)getmypid());echo "ready";flush();usleep(4000000);', $marker])
+            ->stdin(str_repeat('i', 524_288))->output(IoMode::STREAM, IoMode::CAPTURE)->terminationGrace(0.01);
+        $runner = processRunner();
+        expect(fn () => $runner->run($command, static function (string $chunk): void {
+            throw new LogicException('Streaming observer failed: ' . $chunk);
+        }))->toThrow(LogicException::class, 'Streaming observer failed: ready');
+        $pid = (int) file_get_contents($marker);
+        expect($pid)->toBeGreaterThan(1);
+        if (function_exists('posix_kill')) {
+            expect(posix_kill($pid, 0))->toBeFalse();
+        }
+        expect($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "next";']))->stdout)->toBe('next');
+    } finally {
+        unlink($marker);
+    }
+});
+
+it('reaps the interactive child when a lifecycle callback throws', function (): void {
+    $marker = tempnam(sys_get_temp_dir(), 'runwire-interactive-pid-');
+    \PHPUnit\Framework\Assert::assertIsString($marker);
+    try {
+        $command = Command::executable(PHP_BINARY, ['-r', 'file_put_contents($argv[1],(string)getmypid());usleep(4000000);', $marker])->interactive();
+        $runner = processRunner(['allowInheritedInput' => true]);
+        $control = new ProcessControl(
+            heartbeat: static function () use ($marker): bool {
+                if ((int) file_get_contents($marker) > 1) {
+                    throw new LogicException('Interactive lease failed.');
+                }
+
+                return true;
+            },
+            heartbeatIntervalSeconds: 0.025,
+        );
+        expect(fn () => $runner->run($command, control: $control))->toThrow(LogicException::class, 'Interactive lease failed.');
+        $pid = (int) file_get_contents($marker);
+        expect($pid)->toBeGreaterThan(1);
+        if (function_exists('posix_kill')) {
+            expect(posix_kill($pid, 0))->toBeFalse();
+        }
+    } finally {
+        unlink($marker);
+    }
 });

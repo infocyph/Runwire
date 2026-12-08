@@ -114,7 +114,7 @@ final class ProcessHandle
      * @throws \InvalidArgumentException
      * @throws \OverflowException
      */
-    public function awaitStopped(float $seconds): bool
+    public function awaitStopped(float $seconds): void
     {
         $this->assertOwner();
         $deadline = MonotonicTime::deadlineAfterSeconds(MonotonicTime::nowNanoseconds(), $seconds);
@@ -122,12 +122,10 @@ final class ProcessHandle
             && (proc_get_status($this->resource)['running'] || $this->hasLiveDescendants())) {
             $remaining = $deadline - MonotonicTime::nowNanoseconds();
             if ($remaining <= 0) {
-                return false;
+                return;
             }
             usleep(min(10_000, (int) ceil($remaining / 1_000)));
         }
-
-        return true;
     }
 
     /**
