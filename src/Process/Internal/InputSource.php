@@ -6,7 +6,6 @@ namespace Infocyph\Runwire\Process\Internal;
 
 use Closure;
 use Infocyph\Runwire\Exception\ProcessException;
-
 /**
  * Normalizes process stdin from strings, streams, or callable producers.
  */
@@ -161,6 +160,7 @@ final class InputSource
 
             return true;
         }, E_WARNING | E_NOTICE);
+
         try {
             $written = fwrite($pipe, $buffer);
         } finally {
@@ -176,6 +176,7 @@ final class InputSource
 
             throw new ProcessException('Unable to write child-process input.');
         }
+
         return $written;
     }
 

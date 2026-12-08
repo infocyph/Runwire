@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 namespace Infocyph\Runwire\Process\Internal;
-
 /**
  * Terminates owned child processes and their isolated POSIX process groups when available.
  *
@@ -50,6 +49,35 @@ final readonly class ProcessTerminator
         return $tracked !== [];
     }
 
+    private static function childIdentity(int $child, int $parent): ?string
+    {
+        $stat = self::stat($child);
+        if ($stat === null || $stat['parent'] !== $parent || in_array($stat['state'], ['Z', 'X'], true)) {
+            return null;
+        }
+
+        return $stat['start'];
+    }
+
+    /** @return list<int> */
+    private static function directChildren(int $pid): array
+    {
+        $content = self::readProc(sprintf('/proc/%d/task/%d/children', $pid, $pid), 65_536);
+        if ($content === null || trim($content) === '') {
+            return [];
+        }
+
+        $children = [];
+        foreach (preg_split('/\s+/', trim($content)) ?: [] as $value) {
+            $child = (int) $value;
+            if ($child > 1) {
+                $children[] = $child;
+            }
+        }
+
+        return $children;
+    }
+
     /** @param array<int, string> $tracked */
     private static function discover(?int $root, array &$tracked): void
     {
@@ -81,33 +109,57 @@ final readonly class ProcessTerminator
         }
     }
 
-    private static function childIdentity(int $child, int $parent): ?string
+    private static function matches(int $pid, string $identity): bool
     {
-        $stat = self::stat($child);
-        if ($stat === null || $stat['parent'] !== $parent || in_array($stat['state'], ['Z', 'X'], true)) {
+        $stat = self::stat($pid);
+
+        return $stat !== null && $stat['start'] === $identity && !in_array($stat['state'], ['Z', 'X'], true);
+    }
+
+    /** @param positive-int $limit */
+    private static function readProc(string $path, int $limit): ?string
+    {
+        if (PHP_OS_FAMILY !== 'Linux' || !is_readable($path)) {
             return null;
         }
 
-        return $stat['start'];
-    }
+        set_error_handler(static fn (int $severity): bool => $severity === E_WARNING);
 
-    /** @return list<int> */
-    private static function directChildren(int $pid): array
-    {
-        $content = self::readProc(sprintf('/proc/%d/task/%d/children', $pid, $pid), 65_536);
-        if ($content === null || trim($content) === '') {
-            return [];
+        try {
+            $content = file_get_contents($path, false, null, 0, $limit);
+        } finally {
+            restore_error_handler();
         }
 
-        $children = [];
-        foreach (preg_split('/\s+/', trim($content)) ?: [] as $value) {
-            $child = (int) $value;
-            if ($child > 1) {
-                $children[] = $child;
+        return is_string($content) ? $content : null;
+    }
+
+    /** @param resource $process */
+    private static function running(mixed $process): bool
+    {
+        return proc_get_status($process)['running'];
+    }
+
+    /** @param array<int, string> $tracked */
+    private static function signalDescendants(array $tracked, int $signal): bool
+    {
+        $signalled = true;
+        foreach (array_reverse($tracked, true) as $child => $identity) {
+            if (self::matches($child, $identity) && !posix_kill($child, $signal) && self::matches($child, $identity)) {
+                $signalled = false;
             }
         }
 
-        return $children;
+        return $signalled;
+    }
+
+    /**
+     * @param resource $process
+     */
+    private static function signalGroup(mixed $process, int $pid, int $signal): bool
+    {
+        return function_exists('posix_getpgid') && posix_getpgid($pid) === $pid
+            && self::running($process) && posix_kill(-$pid, $signal);
     }
 
     /** @return array{parent: int, start: string, state: string}|null */
@@ -127,30 +179,6 @@ final readonly class ProcessTerminator
         }
 
         return ['parent' => (int) $fields[1], 'start' => $fields[19], 'state' => $fields[0]];
-    }
-
-    private static function matches(int $pid, string $identity): bool
-    {
-        $stat = self::stat($pid);
-
-        return $stat !== null && $stat['start'] === $identity && !in_array($stat['state'], ['Z', 'X'], true);
-    }
-
-    /** @param positive-int $limit */
-    private static function readProc(string $path, int $limit): ?string
-    {
-        if (PHP_OS_FAMILY !== 'Linux' || !is_readable($path)) {
-            return null;
-        }
-
-        set_error_handler(static fn (int $severity): bool => $severity === E_WARNING);
-        try {
-            $content = file_get_contents($path, false, null, 0, $limit);
-        } finally {
-            restore_error_handler();
-        }
-
-        return is_string($content) ? $content : null;
     }
 
     /**
@@ -175,33 +203,5 @@ final readonly class ProcessTerminator
         }
 
         return proc_terminate($process, $signal) && $descendantsSignalled;
-    }
-
-    /** @param resource $process */
-    private static function running(mixed $process): bool
-    {
-        return proc_get_status($process)['running'];
-    }
-
-    /**
-     * @param resource $process
-     */
-    private static function signalGroup(mixed $process, int $pid, int $signal): bool
-    {
-        return function_exists('posix_getpgid') && posix_getpgid($pid) === $pid
-            && self::running($process) && posix_kill(-$pid, $signal);
-    }
-
-    /** @param array<int, string> $tracked */
-    private static function signalDescendants(array $tracked, int $signal): bool
-    {
-        $signalled = true;
-        foreach (array_reverse($tracked, true) as $child => $identity) {
-            if (self::matches($child, $identity) && !posix_kill($child, $signal) && self::matches($child, $identity)) {
-                $signalled = false;
-            }
-        }
-
-        return $signalled;
     }
 }

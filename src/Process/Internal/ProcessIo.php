@@ -7,7 +7,6 @@ namespace Infocyph\Runwire\Process\Internal;
 use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Process\Enum\IoMode;
-
 /**
  * Owns the nonblocking pipe pump and its per-invocation byte budgets.
  *
@@ -21,9 +20,9 @@ final class ProcessIo
 
     private int $outputAccepted = 0;
 
-    private int $streamAccepted = 0;
-
     private string $stdinBuffer = '';
+
+    private int $streamAccepted = 0;
 
     public function __construct(
         private readonly InputSource $input,
@@ -34,21 +33,6 @@ final class ProcessIo
         ?int $startedAt,
     ) {
         $this->lastActivityAt = $startedAt;
-    }
-
-    /**
-     * @param array<int, resource> $pipes
-     * @throws \Throwable
-     */
-    public function pump(array &$pipes, int $micros): bool
-    {
-        $this->primeInput($this->input, $this->stdinBuffer, $pipes);
-        [$read, $write, $inputResourceId] = $this->selectSets($pipes, $this->input, $this->stdinBuffer);
-        $this->waitForIo($read, $write, $micros);
-        $this->readInputResource($read, $inputResourceId, $this->input, $this->stdinBuffer);
-        $this->writeInput($write, $pipes, $this->stdinBuffer, $this->input, $this->lastActivityAt);
-
-        return $this->readOutputs($read, $pipes, $this->stdout, $this->stderr, $this->limit, $this->outputAccepted, $this->lastActivityAt, $this->streamLimit, $this->streamAccepted);
     }
 
     /** @param array<int, resource> $pipes */
@@ -67,6 +51,21 @@ final class ProcessIo
         foreach (array_keys($pipes) as $index) {
             self::closePipe($pipes, $index);
         }
+    }
+
+    /**
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    public function pump(array &$pipes, int $micros): bool
+    {
+        $this->primeInput($this->input, $this->stdinBuffer, $pipes);
+        [$read, $write, $inputResourceId] = $this->selectSets($pipes, $this->input, $this->stdinBuffer);
+        $this->waitForIo($read, $write, $micros);
+        $this->readInputResource($read, $inputResourceId, $this->input, $this->stdinBuffer);
+        $this->writeInput($write, $pipes, $this->stdinBuffer, $this->input, $this->lastActivityAt);
+
+        return $this->readOutputs($read, $pipes, $this->stdout, $this->stderr, $this->limit, $this->outputAccepted, $this->lastActivityAt, $this->streamLimit, $this->streamAccepted);
     }
 
     /** The producer may release an input handle between event-loop iterations. */
@@ -235,6 +234,7 @@ final class ProcessIo
 
             return true;
         }, E_WARNING);
+
         try {
             $result = stream_select($read, $write, $except, $seconds, $remainingMicros);
         } finally {

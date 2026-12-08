@@ -7,7 +7,6 @@ namespace Infocyph\Runwire\Process\Internal;
 use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Internal\MonotonicTime;
-
 /**
  * Owns a child-process resource and its termination lifecycle.
  */
@@ -15,12 +14,12 @@ final class ProcessHandle
 {
     private const int MAX_OWNED_HANDLES = 64;
 
-    private static ?int $registryOwner = null;
-
     private static int $active = 0;
 
     /** @var list<array{resource: resource|closed-resource, pid: ?int, process_group: bool, tracked: array<int, string>}> */
     private static array $detached = [];
+
+    private static ?int $registryOwner = null;
 
     private readonly int $ownerPid;
 
@@ -28,14 +27,14 @@ final class ProcessHandle
 
     private readonly bool $processGroup;
 
-    /** @var array<int, string> */
-    private array $trackedDescendants = [];
+    /** @var resource|null */
+    private mixed $resource;
 
     /** @var array{command: string, pid: int, running: bool, signaled: bool, stopped: bool, exitcode: int, termsig: int, stopsig: int}|null */
     private ?array $terminalStatus = null;
 
-    /** @var resource|null */
-    private mixed $resource;
+    /** @var array<int, string> */
+    private array $trackedDescendants = [];
 
     /**
      * @param resource $resource
@@ -109,13 +108,25 @@ final class ProcessHandle
     }
 
     /**
-     * Reports whether a previously identified descendant remains live.
+     * Wait only within the configured post-kill budget for owned children to stop.
      * @throws \Infocyph\Runwire\Exception\ProcessException
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
      */
-    public function hasLiveDescendants(): bool
+    public function awaitStopped(float $seconds): bool
     {
         $this->assertOwner();
-        return ProcessTerminator::hasLiveDescendants($this->trackedDescendants);
+        $deadline = MonotonicTime::deadlineAfterSeconds(MonotonicTime::nowNanoseconds(), $seconds);
+        while (is_resource($this->resource)
+            && (proc_get_status($this->resource)['running'] || $this->hasLiveDescendants())) {
+            $remaining = $deadline - MonotonicTime::nowNanoseconds();
+            if ($remaining <= 0) {
+                return false;
+            }
+            usleep(min(10_000, (int) ceil($remaining / 1_000)));
+        }
+
+        return true;
     }
 
     /**
@@ -149,6 +160,17 @@ final class ProcessHandle
         --self::$active;
 
         return proc_close($resource);
+    }
+
+    /**
+     * Reports whether a previously identified descendant remains live.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function hasLiveDescendants(): bool
+    {
+        $this->assertOwner();
+
+        return ProcessTerminator::hasLiveDescendants($this->trackedDescendants);
     }
 
     /**
@@ -198,28 +220,6 @@ final class ProcessHandle
         return ProcessTerminator::graceful($this->resource, $this->pid, $this->processGroup, $this->trackedDescendants);
     }
 
-    /**
-     * Wait only within the configured post-kill budget for owned children to stop.
-     * @throws \Infocyph\Runwire\Exception\ProcessException
-     * @throws \InvalidArgumentException
-     * @throws \OverflowException
-     */
-    public function awaitStopped(float $seconds): bool
-    {
-        $this->assertOwner();
-        $deadline = MonotonicTime::deadlineAfterSeconds(MonotonicTime::nowNanoseconds(), $seconds);
-        while (is_resource($this->resource)
-            && (proc_get_status($this->resource)['running'] || $this->hasLiveDescendants())) {
-            $remaining = $deadline - MonotonicTime::nowNanoseconds();
-            if ($remaining <= 0) {
-                return false;
-            }
-            usleep(min(10_000, (int) ceil($remaining / 1_000)));
-        }
-
-        return true;
-    }
-
     /** @throws \Infocyph\Runwire\Exception\ProcessException */
     private static function registryOwner(): int
     {
@@ -255,7 +255,7 @@ final class ProcessHandle
             return false;
         }
 
-        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
+        set_error_handler(static fn (int $severity): bool => $severity === E_WARNING);
 
         try {
             return posix_setpgid($this->pid, $this->pid) || posix_getpgid($this->pid) === $this->pid;

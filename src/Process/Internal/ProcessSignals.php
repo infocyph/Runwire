@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Process\Internal;
 use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Throwable;
+    private bool $previousAsync = false;
 
 /**
  * Owns opt-in parent interruption handlers for one synchronous process run.
@@ -18,9 +19,39 @@ final class ProcessSignals
     /** @var array<int, int> */
     private array $previousHandlers = [];
 
-    private bool $previousAsync = false;
-
     private ?int $received = null;
+
+    /**
+     * Restore the previous process-wide signal state.
+     * @throws \Throwable
+     */
+    public function close(): void
+    {
+        if ($this->previousHandlers === []) {
+            return;
+        }
+
+        $failure = null;
+        foreach ($this->previousHandlers as $signal => $handler) {
+            try {
+                if (!pcntl_signal($signal, $handler)) {
+                    $failure ??= new ProcessException('Unable to restore parent process signal handler.');
+                }
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+
+        try {
+            pcntl_async_signals($this->previousAsync);
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
+        $this->previousHandlers = [];
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
 
     /**
      * Install handlers only when the process has no custom signal owner.
@@ -43,6 +74,7 @@ final class ProcessSignals
 
         $this->previousHandlers = $handlers;
         $this->previousAsync = pcntl_async_signals();
+
         try {
             pcntl_async_signals(true);
             foreach (array_keys($this->previousHandlers) as $signal) {
@@ -67,36 +99,5 @@ final class ProcessSignals
     public function received(): ?int
     {
         return $this->received;
-    }
-
-    /**
-     * Restore the previous process-wide signal state.
-     * @throws \Throwable
-     */
-    public function close(): void
-    {
-        if ($this->previousHandlers === []) {
-            return;
-        }
-
-        $failure = null;
-        foreach ($this->previousHandlers as $signal => $handler) {
-            try {
-                if (!pcntl_signal($signal, $handler)) {
-                    $failure ??= new ProcessException('Unable to restore parent process signal handler.');
-                }
-            } catch (Throwable $error) {
-                $failure ??= $error;
-            }
-        }
-        try {
-            pcntl_async_signals($this->previousAsync);
-        } catch (Throwable $error) {
-            $failure ??= $error;
-        }
-        $this->previousHandlers = [];
-        if ($failure !== null) {
-            throw $failure;
-        }
     }
 }

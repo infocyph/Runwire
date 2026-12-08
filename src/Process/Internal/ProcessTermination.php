@@ -11,7 +11,6 @@ use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\Enum\OutputOverflowPolicy;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
 use Infocyph\Runwire\Process\ProcessPolicy;
-
 /**
  * Tracks and enforces the bounded child-process termination sequence.
  */
@@ -96,6 +95,14 @@ final class ProcessTermination
     }
 
     /**
+     * Return the terminal reason selected by the termination sequence.
+     */
+    public function reason(): TerminationReason
+    {
+        return $this->reason;
+    }
+
+    /**
      * Record the first termination cause and initiate bounded escalation if the child is active.
      * @throws \Infocyph\Runwire\Exception\ProcessException
      * @throws \Infocyph\Runwire\Exception\ProcessStartException
@@ -120,13 +127,4 @@ final class ProcessTermination
             MonotonicTime::secondsToNanoseconds($command->terminationGraceSeconds),
         );
     }
-
-    /**
-     * Return the terminal reason selected by the termination sequence.
-     */
-    public function reason(): TerminationReason
-    {
-        return $this->reason;
-    }
-
 }

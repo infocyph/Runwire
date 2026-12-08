@@ -12,12 +12,11 @@ use Infocyph\Runwire\Process\Internal\CommandValidator;
 use Infocyph\Runwire\Process\Internal\InputSource;
 use Infocyph\Runwire\Process\Internal\OutputSink;
 use Infocyph\Runwire\Process\Internal\PreparedCommand;
-use Infocyph\Runwire\Process\Internal\ProcessHandle;
-use Infocyph\Runwire\Process\Internal\ProcessSignals;
 use Infocyph\Runwire\Process\Internal\ProcessExecution;
+use Infocyph\Runwire\Process\Internal\ProcessHandle;
 use Infocyph\Runwire\Process\Internal\ProcessIo;
+use Infocyph\Runwire\Process\Internal\ProcessSignals;
 use Throwable;
-
 /**
  * Executes validated child-process commands with bounded I/O and termination handling.
  */
@@ -86,46 +85,6 @@ final readonly class ProcessRunner
         }
     }
 
-    /**
-     * @param array<int, resource> $pipes
-     * @throws \Throwable
-     */
-    private function finishRun(InputSource $input, array &$pipes, ?ProcessHandle $handle, ?ProcessSignals $signals, ?Throwable $primary): void
-    {
-        $failure = $primary;
-        if ($primary !== null && $handle !== null) {
-            try {
-                $handle->abort();
-                $handle->awaitStopped($this->policy->postKillWaitSeconds);
-            } catch (Throwable) {
-                // The original process failure remains primary; remaining cleanup must still run.
-            }
-        }
-        try {
-            $input->close();
-        } catch (Throwable $cleanupFailure) {
-            $failure ??= $cleanupFailure;
-        }
-        try {
-            ProcessIo::closePipes($pipes);
-        } catch (Throwable $cleanupFailure) {
-            $failure ??= $cleanupFailure;
-        }
-        try {
-            $handle?->close(wait: false);
-        } catch (Throwable $cleanupFailure) {
-            $failure ??= $cleanupFailure;
-        }
-        try {
-            $signals?->close();
-        } catch (Throwable $cleanupFailure) {
-            $failure ??= $cleanupFailure;
-        }
-        if ($primary === null && $failure !== null) {
-            throw $failure;
-        }
-    }
-
     private static function closure(?callable $consumer): ?Closure
     {
         return $consumer === null ? null : Closure::fromCallable($consumer);
@@ -150,16 +109,47 @@ final readonly class ProcessRunner
     }
 
     /**
-     * @return resource|array{0: string, 1: string, 2?: string}
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
      */
-    private function outputDescriptor(IoMode $mode, string $inherit): mixed
+    private function finishRun(InputSource $input, array &$pipes, ?ProcessHandle $handle, ?ProcessSignals $signals, ?Throwable $primary): void
     {
-        return match ($mode) {
-            IoMode::CAPTURE, IoMode::STREAM, IoMode::CAPTURE_AND_STREAM => ['pipe', 'w'],
-            IoMode::INHERIT => $this->inheritedStream($inherit),
-            IoMode::NULL => ['file', self::nullDevice(), 'w'],
-        };
+        $failure = $primary;
+        if ($primary !== null && $handle !== null) {
+            try {
+                $handle->abort();
+                $handle->awaitStopped($this->policy->postKillWaitSeconds);
+            } catch (Throwable) {
+                // The original process failure remains primary; remaining cleanup must still run.
+            }
+        }
+
+        try {
+            $input->close();
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+
+        try {
+            ProcessIo::closePipes($pipes);
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+
+        try {
+            $handle?->close(wait: false);
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+
+        try {
+            $signals?->close();
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+        if ($primary === null && $failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -174,6 +164,19 @@ final readonly class ProcessRunner
         }
 
         return $stream;
+    }
+
+    /**
+     * @return resource|array{0: string, 1: string, 2?: string}
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    private function outputDescriptor(IoMode $mode, string $inherit): mixed
+    {
+        return match ($mode) {
+            IoMode::CAPTURE, IoMode::STREAM, IoMode::CAPTURE_AND_STREAM => ['pipe', 'w'],
+            IoMode::INHERIT => $this->inheritedStream($inherit),
+            IoMode::NULL => ['file', self::nullDevice(), 'w'],
+        };
     }
 
     /**

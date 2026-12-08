@@ -7,7 +7,6 @@ namespace Infocyph\Runwire\Process\Internal;
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\ProcessPolicy;
-
 /**
  * Validates process commands against the configured execution policy.
  */
@@ -150,44 +149,6 @@ final readonly class CommandValidator
     }
 
     /**
-     * @return array<string, string>
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     */
-    private function inheritedEnvironment(): array
-    {
-        if ($this->policy->inheritedEnvironmentKeys === []) {
-            throw new ProcessStartException('Environment inheritance requires explicitly granted keys.');
-        }
-
-        $inherited = [];
-        foreach ($this->policy->inheritedEnvironmentKeys as $key) {
-            $value = getenv($key);
-            if ($value !== false) {
-                $inherited[$key] = $value;
-            }
-        }
-
-        return $inherited;
-    }
-
-    /**
-     * @param array<string, true> $allowed
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     */
-    private function validateEnvironmentEntry(string $name, string $value, array $allowed): void
-    {
-        if ($name === '' || str_contains($name, '=') || str_contains($name, "\0")) {
-            throw new ProcessStartException(sprintf('Invalid environment variable name "%s".', $name));
-        }
-        if (!isset($allowed[$name])) {
-            throw new ProcessStartException(sprintf('Environment variable "%s" is not allowed.', $name));
-        }
-        if (str_contains($value, "\0") || strlen($value) > $this->policy->maxEnvironmentValueBytes) {
-            throw new ProcessStartException(sprintf('Environment variable "%s" exceeds policy.', $name));
-        }
-    }
-
-    /**
      * @throws \Infocyph\Runwire\Exception\ProcessStartException
      */
     private function executable(string $executable): string
@@ -215,6 +176,38 @@ final readonly class CommandValidator
         }
 
         throw new ProcessStartException(sprintf('Executable "%s" is not allowed by process policy.', $executable));
+    }
+
+    /**
+     * @return array<string, string>
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    private function inheritedEnvironment(): array
+    {
+        if ($this->policy->inheritedEnvironmentKeys === []) {
+            throw new ProcessStartException('Environment inheritance requires explicitly granted keys.');
+        }
+
+        $inherited = [];
+        foreach ($this->policy->inheritedEnvironmentKeys as $key) {
+            $value = getenv($key);
+            if ($value !== false) {
+                $inherited[$key] = $value;
+            }
+        }
+
+        return $inherited;
+    }
+
+    private function inside(string $path, string $root): bool
+    {
+        if ($root === DIRECTORY_SEPARATOR) {
+            return str_starts_with($path, DIRECTORY_SEPARATOR);
+        }
+
+        $root = rtrim($root, DIRECTORY_SEPARATOR);
+
+        return $path === $root || str_starts_with($path, $root . DIRECTORY_SEPARATOR);
     }
 
     private function isAbsolute(string $path): bool
@@ -274,20 +267,26 @@ final readonly class CommandValidator
         return null;
     }
 
+    /**
+     * @param array<string, true> $allowed
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    private function validateEnvironmentEntry(string $name, string $value, array $allowed): void
+    {
+        if ($name === '' || str_contains($name, '=') || str_contains($name, "\0")) {
+            throw new ProcessStartException(sprintf('Invalid environment variable name "%s".', $name));
+        }
+        if (!isset($allowed[$name])) {
+            throw new ProcessStartException(sprintf('Environment variable "%s" is not allowed.', $name));
+        }
+        if (str_contains($value, "\0") || strlen($value) > $this->policy->maxEnvironmentValueBytes) {
+            throw new ProcessStartException(sprintf('Environment variable "%s" exceeds policy.', $name));
+        }
+    }
+
     private function validBasename(string $name): bool
     {
         return $name !== '' && $name !== '.' && $name !== '..'
             && !str_contains($name, '/') && !str_contains($name, '\\') && !str_contains($name, ':');
-    }
-
-    private function inside(string $path, string $root): bool
-    {
-        if ($root === DIRECTORY_SEPARATOR) {
-            return str_starts_with($path, DIRECTORY_SEPARATOR);
-        }
-
-        $root = rtrim($root, DIRECTORY_SEPARATOR);
-
-        return $path === $root || str_starts_with($path, $root . DIRECTORY_SEPARATOR);
     }
 }
