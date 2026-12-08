@@ -216,3 +216,55 @@ it('does not spawn workers when a starting observer stops the supervisor', funct
         ->and($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('preserves parent callback failure and restores signal ownership after draining children', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $failure = new RuntimeException('parent callback failed');
+    $originalAsync = pcntl_async_signals();
+    $originalTerm = pcntl_signal_get_handler(SIGTERM);
+    $pids = [];
+    $supervisor->onEvent(static function (SupervisorEvent $event) use ($loop, $failure, &$pids): void {
+        if ($event->type === SupervisorEventType::WORKER_READY && $event->pid !== null) {
+            $pids[] = $event->pid;
+            $loop->defer(static function () use ($failure): void {
+                throw $failure;
+            });
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        'callback-failure',
+        1,
+        static function (WorkerContext $context): void {
+            while (!$context->stopping()) {
+                usleep(1_000);
+            }
+        },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    try {
+        try {
+            $supervisor->run();
+
+            throw new LogicException('Expected original parent callback failure.');
+        } catch (RuntimeException $caught) {
+            expect($caught)->toBe($failure);
+        }
+        expect($pids)->toHaveCount(1)
+            ->and(pcntl_async_signals())->toBe($originalAsync)
+            ->and(pcntl_signal_get_handler(SIGTERM))->toBe($originalTerm)
+            ->and($supervisor->status()->workerCount)->toBe(0)
+            ->and($supervisor->status()->running)->toBeFalse();
+        foreach ($pids as $pid) {
+            expect(pcntl_waitpid($pid, $status, WNOHANG))->toBe(-1)
+                ->and(pcntl_get_last_error())->toBe(PCNTL_ECHILD);
+        }
+    } finally {
+        $loop->cancel($watchdog);
+    }
+    expect($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});

@@ -19,9 +19,9 @@ final class SignalBridge
     /** @var array<int, bool> */
     private array $pending = [];
 
-    private bool $previousAsyncSignals = false;
+    private ?bool $previousAsyncSignals = null;
 
-    /** @var array<int, callable|int|string> */
+    /** @var array<int, callable|int> */
     private array $previousHandlers = [];
 
     /** @var resource|null */
@@ -39,20 +39,26 @@ final class SignalBridge
 
     /**
      * Restore prior signal handlers and release wake-channel resources.
-     * @throws \Infocyph\Runwire\Exception\SupervisorException
+     * @throws \Throwable
      */
     public function close(): void
     {
-        $this->restoreHandlers();
-
-        if ($this->watcherId !== null) {
-            $this->loop->cancel($this->watcherId);
-            $this->watcherId = null;
-        }
-
-        $this->closeStreams();
+        $failure = ShutdownCoordinator::cleanup(
+            null,
+            $this->restoreHandlers(...),
+            function (): void {
+                if ($this->watcherId !== null) {
+                    $this->loop->cancel($this->watcherId);
+                    $this->watcherId = null;
+                }
+            },
+            $this->closeStreams(...),
+        );
         $this->pending = [];
         $this->consumer = null;
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -141,7 +147,11 @@ final class SignalBridge
         };
 
         foreach ([SIGTERM, SIGINT, SIGHUP, SIGCHLD] as $signal) {
-            $this->previousHandlers[$signal] = pcntl_signal_get_handler($signal);
+            $previous = pcntl_signal_get_handler($signal);
+            if (!is_int($previous) && !is_callable($previous)) {
+                throw new SupervisorException('Cannot restore an unsupported previous signal handler.');
+            }
+            $this->previousHandlers[$signal] = $previous;
             if (!pcntl_signal($signal, $handler)) {
                 throw new SupervisorException(sprintf(
                     'Unable to install supervisor signal handler for signal %d.',
@@ -182,19 +192,22 @@ final class SignalBridge
      */
     private function restoreHandlers(): void
     {
-        if ($this->previousHandlers === []) {
-            return;
-        }
-
+        $failure = null;
         foreach ($this->previousHandlers as $signal => $handler) {
-            if (!is_int($handler) && !is_callable($handler)) {
-                throw new SupervisorException('Cannot restore an unsupported previous signal handler.');
+            if (!pcntl_signal($signal, $handler)) {
+                $failure ??= new SupervisorException(sprintf('Unable to restore signal handler for signal %d.', $signal));
             }
-            pcntl_signal($signal, $handler);
         }
 
         $this->previousHandlers = [];
-        pcntl_async_signals($this->previousAsyncSignals);
+        if ($this->previousAsyncSignals !== null) {
+            pcntl_async_signals($this->previousAsyncSignals);
+            $this->previousAsyncSignals = null;
+        }
+
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     private function wake(): void
