@@ -282,9 +282,16 @@
       "symbol": "Infocyph\\Runwire\\Process\\ProcessRunner::run",
       "before": "public function run(Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null): ProcessResult",
       "after": "public function run(Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null, ?ProcessControl $control = null): ProcessResult"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Process\\ProcessResult::__construct",
+      "before": "public function __construct( public ?int $exitCode, public string $stdout, public string $stderr, public int $stdoutBytes, public int $stderrBytes, public bool $stdoutTruncated, public bool $stderrTruncated, public TerminationReason $terminationReason, public ?int $terminationSignal, public float $durationSeconds, )",
+      "after": "public function __construct( public ?int $exitCode, public string $stdout, public string $stderr, public int $stdoutBytes, public int $stderrBytes, public bool $stdoutTruncated, public bool $stderrTruncated, public TerminationReason $terminationReason, public ?int $terminationSignal, public float $durationSeconds, public ?int $interruptionSignal = null, )"
     }
   ],
   "addedTypes": [
+    "Infocyph\\Runwire\\Process\\Internal\\ProcessSignals",
     "Infocyph\\Runwire\\Process\\ProcessControl",
     "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerStream"
   ]

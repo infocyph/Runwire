@@ -6,6 +6,8 @@ use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
 use Infocyph\Runwire\Process\Internal\ProcessHandle;
 use Infocyph\Runwire\Process\ProcessRunner;
+use Infocyph\Runwire\Process\ProcessControl;
+use Infocyph\Runwire\Exception\ProcessStartException;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -55,5 +57,15 @@ if (!is_resource($process)) {
 $handle = new ProcessHandle($process);
 $handle->abort();
 $handle->close();
+
+try {
+    $runner->run(Command::executable(PHP_BINARY, ['-r', 'exit(0);']), control: new ProcessControl(handleSignals: true));
+    $fail('Explicit parent signal handling unexpectedly succeeded without PCNTL.');
+} catch (ProcessStartException) {
+    // Optional signal handling must fail explicitly without affecting portable execution.
+}
+if (!$runner->run(Command::executable(PHP_BINARY, ['-r', 'exit(0);']))->successful()) {
+    $fail('Portable runner became unusable after unsupported signal handling.');
+}
 
 fwrite(STDOUT, "portable-process-runner-ok\n");

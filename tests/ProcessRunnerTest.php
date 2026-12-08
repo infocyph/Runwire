@@ -370,3 +370,32 @@ it('inherits all three standard streams without capturing or allocating a termin
         ->and($result->stdout)->toBe('inherited')
         ->and($result->stderr)->toBe('err');
 });
+
+it('restores parent signal handlers and records interruption independently of the child signal', function (): void {
+    $code = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+        . ' pcntl_async_signals(false); pcntl_signal(SIGINT, SIG_IGN);'
+        . ' $runner = new \Infocyph\Runwire\Process\ProcessRunner();'
+        . ' $calls = 0; $control = new \Infocyph\Runwire\Process\ProcessControl(cancelled: static function () use (&$calls): bool {'
+        . ' if (++$calls === 2) { posix_kill(getmypid(), SIGINT); } return false; }, handleSignals: true);'
+        . ' $command = \Infocyph\Runwire\Process\Command::executable(PHP_BINARY, ["-r", "usleep(2000000);"])->terminationGrace(0.01);'
+        . ' $result = $runner->run($command, control: $control);'
+        . ' echo json_encode([$result->terminationReason->value, $result->interruptionSignal, pcntl_signal_get_handler(SIGINT) === SIG_IGN, pcntl_async_signals()]);';
+    $result = processRunner()->run(Command::executable(PHP_BINARY, ['-r', $code]));
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('["interrupted",2,true,false]');
+});
+
+it('rejects opt-in signal handling when an existing custom handler owns the signal', function (): void {
+    $previous = pcntl_signal_get_handler(SIGTERM);
+    $handler = static function (int $signal): void {};
+    pcntl_signal(SIGTERM, $handler);
+    try {
+        expect(fn () => processRunner()->run(
+            Command::executable(PHP_BINARY, ['-r', 'exit(0);']),
+            control: new ProcessControl(handleSignals: true),
+        ))->toThrow(ProcessStartException::class);
+        expect(pcntl_signal_get_handler(SIGTERM))->toBe($handler);
+    } finally {
+        pcntl_signal(SIGTERM, $previous);
+    }
+});

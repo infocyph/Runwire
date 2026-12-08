@@ -25,6 +25,7 @@ final readonly class ProcessResult
         public TerminationReason $terminationReason,
         public ?int $terminationSignal,
         public float $durationSeconds,
+        public ?int $interruptionSignal = null,
     ) {}
 
     /**

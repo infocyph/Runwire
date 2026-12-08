@@ -17,6 +17,8 @@ enum TerminationReason: string
 
     case IDLE_TIMEOUT = 'idle_timeout';
 
+    case INTERRUPTED = 'interrupted';
+
     case OUTPUT_LIMIT = 'output_limit';
 
     case TIMEOUT = 'timeout';

@@ -38,6 +38,7 @@ final readonly class ProcessControl
         ?callable $heartbeat = null,
         float $heartbeatIntervalSeconds = 1.0,
         ?float $idleTimeoutSeconds = null,
+        public bool $handleSignals = false,
     ) {
         $this->cancelled = $cancelled === null ? null : Closure::fromCallable($cancelled);
         if (!is_finite($heartbeatIntervalSeconds) || $heartbeatIntervalSeconds <= 0.0) {

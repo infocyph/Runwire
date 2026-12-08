@@ -15,6 +15,7 @@ use Infocyph\Runwire\Process\Internal\InputSource;
 use Infocyph\Runwire\Process\Internal\OutputSink;
 use Infocyph\Runwire\Process\Internal\PreparedCommand;
 use Infocyph\Runwire\Process\Internal\ProcessHandle;
+use Infocyph\Runwire\Process\Internal\ProcessSignals;
 use Infocyph\Runwire\Process\Internal\ProcessTermination;
 use Throwable;
 
@@ -77,21 +78,30 @@ final readonly class ProcessRunner
         $input = new InputSource($command->stdin, $this->policy->maxStdinBytes);
         $handle = null;
         $pipes = [];
+        $signals = null;
 
         try {
+            if ($control?->handleSignals === true) {
+                $signals = new ProcessSignals();
+                $signals->open();
+            }
             $stdout = new OutputSink($command->stdoutMode, self::closure($stdoutConsumer));
             $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
             [$handle, $pipes] = $this->start($prepared);
 
-            return $this->execute($prepared, $handle, $pipes, $input, $stdout, $stderr, $control);
+            return $this->execute($prepared, $handle, $pipes, $input, $stdout, $stderr, $control, $signals);
         } catch (Throwable $exception) {
             $handle?->abort();
 
             throw $exception;
         } finally {
-            $input->close();
-            $this->closePipes($pipes);
-            $handle?->close(wait: false);
+            try {
+                $input->close();
+                $this->closePipes($pipes);
+                $handle?->close(wait: false);
+            } finally {
+                $signals?->close();
+            }
         }
     }
 
@@ -178,7 +188,7 @@ final readonly class ProcessRunner
      * @throws \Infocyph\Runwire\Exception\ProcessException
      * @throws \Throwable
      */
-    private function execute(PreparedCommand $prepared, ProcessHandle $process, array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr, ?ProcessControl $control): ProcessResult
+    private function execute(PreparedCommand $prepared, ProcessHandle $process, array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr, ?ProcessControl $control, ?ProcessSignals $signals): ProcessResult
     {
         $child = $process->resource();
         $command = $prepared->command;
@@ -207,6 +217,9 @@ final readonly class ProcessRunner
                 $terminalStatus ??= $status;
             }
 
+            if ($signals?->received() !== null) {
+                $termination->request($process, $command, TerminationReason::INTERRUPTED, $now, $running);
+            }
             if ($running && $control !== null && $termination->reason() === TerminationReason::EXITED) {
                 if ($control->isCancelled($now)) {
                     $termination->request($process, $command, TerminationReason::CANCELLED, MonotonicTime::nowNanoseconds(), true);
@@ -254,6 +267,7 @@ final readonly class ProcessRunner
                     $supervising ? $idleDeadline : null,
                     ...$termination->deadlines($postExitDeadline),
                 ),
+                $signals,
             );
             $this->readInputResource($read, $inputResourceId, $input, $stdinBuffer);
             $this->writeInput($write, $pipes, $stdinBuffer, $input, $lastActivityAt);
@@ -283,6 +297,7 @@ final readonly class ProcessRunner
             terminationReason: $termination->reason(),
             terminationSignal: $signal === 0 ? null : $signal,
             durationSeconds: (MonotonicTime::nowNanoseconds() - $startedAt) / MonotonicTime::NANOSECONDS_PER_SECOND,
+            interruptionSignal: $termination->reason() === TerminationReason::INTERRUPTED ? $signals?->received() : null,
         );
     }
 
@@ -498,7 +513,7 @@ final readonly class ProcessRunner
      * @param array<array-key, resource> $read
      * @param array<array-key, resource> $write
      */
-    private function waitForIo(array &$read, array &$write, int $micros): void
+    private function waitForIo(array &$read, array &$write, int $micros, ?ProcessSignals $signals): void
     {
         if ($read === [] && $write === []) {
             if ($micros > 0) {
@@ -510,7 +525,16 @@ final readonly class ProcessRunner
         $except = null;
         $seconds = intdiv($micros, 1_000_000);
         $remainingMicros = $micros % 1_000_000;
-        $result = stream_select($read, $write, $except, $seconds, $remainingMicros);
+        if ($signals !== null) {
+            set_error_handler(static fn (int $severity, string $message): bool => $severity === E_WARNING && str_contains($message, 'Interrupted system call'));
+        }
+        try {
+            $result = stream_select($read, $write, $except, $seconds, $remainingMicros);
+        } finally {
+            if ($signals !== null) {
+                restore_error_handler();
+            }
+        }
         if ($result === false) {
             usleep(1_000);
             $read = [];
