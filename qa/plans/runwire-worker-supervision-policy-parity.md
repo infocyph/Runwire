@@ -46,7 +46,7 @@ One logical batch = one commit; update tracker in that commit. GitHub-hosted Act
 | RW-WP06 | Implemented; hosted verification pending | Audit and fix confirmed supervisor lifecycle, exception precedence, signal ownership, bounded cleanup and foreign PID issues |
 | RW-WP07 | Existing lifecycle APIs retained; regression verification pending | Validate existing readiness/stop/recycle and timer APIs for consumer usage; add only proven missing native primitive |
 | RW-WP08 | Expanded regression coverage; hosted verification pending | Hosted real-child and multi-slot regression tests, legacy/default compatibility, reload/autoscale/background/HTTP controls |
-| RW-WP09 | Open | All applicable PHPForge rules, docs/migration, package exports, mandatory CI and review threads; no performance claim without measurement |
+| RW-WP09 | Documentation and package scope updated; final audit/CI pending | All applicable PHPForge rules, docs/migration, package exports, mandatory CI and review threads; no performance claim without measurement |
 | RW-WP10 | Open | Release-ready review; remove transient tracker only after archiving evidence; published version decision and consumer handoff |
 
 ## Engineering evidence checklist (initial)
@@ -97,3 +97,5 @@ One logical batch = one commit; update tracker in that commit. GitHub-hosted Act
 - RW-WP06/08 timing follow-up: validate actual maximum reachable restart delay, readiness/shutdown deadlines and rolling-window representability at WorkerGroup construction before forking; slot-consecutive mode does not convert an unused window. Existing pure RestartPolicy arithmetic remains available. Reject previously unusable extreme finite configurations early; use MonotonicTime rather than new conversion code. Regression covers all four duration boundaries. Source inventory updated for WorkerGroup. Hosted proof pending.
 
 - RW-WP08: real-child tests now explicitly cover legacy shared group budget, zero-budget manual replacement rejection retaining the original PID (nonfatal typed reason counter), and unplanned normal return counting as failure rather than free recycle. Existing native foreign-PID, reload, autoscale, network and background-worker suites remain enabled; no additional exit-classification option justified by the explicit requestRecycle contract. Full hosted results still pending.
+
+- RW-WP09 docs: README and native supervision handbook distinguish prefork policies from ProcessRunner, document opt-in constructor and typed exhaustion, streak/reset and nonfatal replacement rules, parent timer ownership, bounded cleanup limits and no queue-specific guarantees. Feature inventory points to new tests. Existing .gitattributes already excludes qa, tests, docs and tools from distribution; no package/dependency edits required. Performance/benchmark qualification remains deferred; no measured RPM claim. Full engineering checklist and exact-head green CI still pending.

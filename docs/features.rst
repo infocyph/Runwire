@@ -210,7 +210,7 @@ validate the actual behavior. Start with
      - ``tests/AsyncFileSystemTest.php``
    * - Native supervisor/autoscale
      - :doc:`supervision-handbook-3.0`
-     - ``tests/SupervisorTest.php``
+     - ``tests/SupervisorTest.php``, ``tests/RestartPolicyTest.php`` and ``tests/SupervisorRestartPolicyTest.php``
    * - Hosted runtimes
      - :doc:`host-compatibility-3.0`
      - Real Hosted Runtime Acceptance workflow

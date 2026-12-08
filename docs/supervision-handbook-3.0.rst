@@ -106,6 +106,95 @@ The `SupervisorEventType` catalog provides granular lifecycle events.
 See :doc:`runtime-lifecycle-3.0` for owner responsibilities and
 inspect the public policy and event declarations for exact signatures.
 
+Opt-in consecutive restart budgets
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The default remains a group-wide rolling time window and exponential
+backoff. Existing constructor arguments and exception catch types remain
+valid. A queue-worker application can instead opt in to independent
+per-slot consecutive crash accounting and linear delay:
+
+.. code-block:: php
+
+   use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
+   use Infocyph\Runwire\Supervisor\Enum\RestartBackoffMode;
+   use Infocyph\Runwire\Supervisor\RestartPolicy;
+
+   $policy = new RestartPolicy(
+       maxRestarts: 5,
+       initialBackoffSeconds: 0.25,
+       maxBackoffSeconds: 1.25,
+       budgetMode: RestartBudgetMode::SLOT_CONSECUTIVE,
+       backoffMode: RestartBackoffMode::LINEAR,
+   );
+
+Each stable slot may reserve five consecutive crash restarts. The sixth
+unplanned failure exhausts that slot's budget. No wall-clock or rolling
+window expiration applies to the consecutive mode. Linear delay is
+initial delay multiplied by the attempt, capped at the configured maximum.
+Zero budget prohibits crash restarts; zero delay schedules them without
+a backoff delay.
+
+A current child explicitly calling ``WorkerContext::requestRecycle()``
+and completing cleanly resets its own streak if it has no overlapping
+replacement or predecessor. Readiness alone, unplanned returns, crashes,
+forced exits, failed replacement startup, administrative reload and
+scale-in/out do not reset the streak. Stable slot IDs retain their streak
+across administrative scale changes. Public cumulative restart counts and
+reason counters are not reset. Do not use ``exit()`` or arbitrary signals
+as substitutes for the explicit recycle contract.
+
+Fatal failure reporting
+~~~~~~~~~~~~~~~~~~~~~~~
+
+The exception class and existing message/code/previous constructor are
+unchanged. Use nullable typed metadata instead of parsing message text:
+
+.. code-block:: php
+
+   use Infocyph\Runwire\Exception\SupervisorException;
+   use Infocyph\Runwire\Supervisor\Enum\WorkerExitReason;
+
+   try {
+       $supervisor->run();
+   } catch (SupervisorException $failure) {
+       if ($failure->reason === WorkerExitReason::RESTART_BUDGET_EXHAUSTED) {
+           // The fatal failure identifies the affected group and slot.
+           $group = $failure->group;
+           $slot = $failure->slot;
+       }
+
+       throw $failure;
+   }
+
+A failed overlapping replacement may exhaust a budget while the current
+worker remains serving. Such a recoverable event increments the existing
+reason counter but does not throw a fatal exhaustion exception. Counters
+alone cannot distinguish a fatal failure from a rejected replacement.
+
+Parent lifecycle and bounded shutdown
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The caller can register a bounded parent-loop timer for lease renewal or
+stop polling; cancel that timer when stopping and in its own finalization.
+Call ``Supervisor::stop()`` for cooperative drain, not the event loop's
+``stop()`` directly. A parent timer callback that must drain gracefully
+should capture its own failure, cancel its timer, request supervisor stop,
+then rethrow the captured failure after ``run()`` returns. Uncaught callback
+failures terminate supervision and trigger bounded forced cleanup.
+The supervisor does not treat idle polls as completed requests or provide
+a queue lease/settlement guarantee.
+
+The supervisor tracks only owned child PIDs and cancels pending restart
+timers on stop. If child notifications are lost, shutdown-only polling
+continues through the configured maximum group grace plus one second,
+then bounded forced cleanup waits at most another second under normal
+kernel scheduling. A force request shortens rather than extends the
+deadline. Arbitrary user callbacks or blocked kernel operations cannot
+be preempted by an event-loop deadline; unreaped children are reported
+as failure rather than a successful shutdown. The parent restores its
+signal handlers and preserves the originating exception during cleanup.
+
 Autoscaling is real native process scaling
 ------------------------------------------
 
