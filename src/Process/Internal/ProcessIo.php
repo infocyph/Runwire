@@ -17,24 +17,21 @@ final class ProcessIo
 {
     private const int IO_CHUNK_BYTES = 65_536;
 
-    public ?int $lastActivityAt;
-
     private int $outputAccepted = 0;
 
     private string $stdinBuffer = '';
 
     private int $streamAccepted = 0;
 
+    /** Creates the per-run pipe pump and its output budgets. */
     public function __construct(
         private readonly InputSource $input,
         public readonly OutputSink $stdout,
         public readonly OutputSink $stderr,
         private readonly int $limit,
         private readonly ?int $streamLimit,
-        ?int $startedAt,
-    ) {
-        $this->lastActivityAt = $startedAt;
-    }
+        public ?int $lastActivityAt,
+    ) {}
 
     /** @param array<int, resource> $pipes */
     public static function closePipe(array &$pipes, int $index): void

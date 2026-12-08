@@ -92,20 +92,30 @@ final readonly class ProcessTerminator
             if (isset($tracked[$parent]) && !self::matches($parent, $tracked[$parent])) {
                 continue;
             }
-            foreach (self::directChildren($parent) as $child) {
-                if (isset($seen[$child])) {
-                    continue;
-                }
-                $seen[$child] = true;
-                $identity = self::childIdentity($child, $parent);
-                if ($identity === null) {
-                    continue;
-                }
-                $tracked[$child] = $identity;
-                $queue[] = $child;
-                if (count($tracked) >= self::MAX_TRACKED_DESCENDANTS) {
-                    return;
-                }
+            self::discoverChildren($parent, $queue, $seen, $tracked);
+        }
+    }
+
+    /**
+     * @param list<int> $queue
+     * @param array<int, true> $seen
+     * @param array<int, string> $tracked
+     */
+    private static function discoverChildren(int $parent, array &$queue, array &$seen, array &$tracked): void
+    {
+        foreach (self::directChildren($parent) as $child) {
+            if (isset($seen[$child])) {
+                continue;
+            }
+            $seen[$child] = true;
+            $identity = self::childIdentity($child, $parent);
+            if ($identity === null) {
+                continue;
+            }
+            $tracked[$child] = $identity;
+            $queue[] = $child;
+            if (count($tracked) >= self::MAX_TRACKED_DESCENDANTS) {
+                return;
             }
         }
     }
@@ -124,7 +134,7 @@ final readonly class ProcessTerminator
             return null;
         }
 
-        set_error_handler(static fn (int $severity): bool => $severity === E_WARNING);
+        set_error_handler(static fn (int $severity) : bool => $severity === E_WARNING);
 
         try {
             $content = file_get_contents($path, false, null, 0, $limit);
@@ -146,8 +156,11 @@ final readonly class ProcessTerminator
     {
         $signalled = true;
         foreach (array_reverse($tracked, true) as $child => $identity) {
-            if (self::matches($child, $identity) && !posix_kill($child, $signal) && self::matches($child, $identity)) {
-                $signalled = false;
+            if (self::matches($child, $identity) && !posix_kill($child, $signal)) {
+                $after = self::stat($child);
+                if ($after !== null && $after['start'] === $identity && !in_array($after['state'], ['Z', 'X'], true)) {
+                    $signalled = false;
+                }
             }
         }
 

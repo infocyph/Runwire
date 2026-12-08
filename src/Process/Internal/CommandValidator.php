@@ -252,11 +252,8 @@ final readonly class CommandValidator
             $name .= '.exe';
         }
         foreach ($this->policy->executableSearchDirectories as $directory) {
-            if (!$this->isAbsolute($directory)) {
-                throw new ProcessStartException('Executable search roots must be absolute.');
-            }
-            $root = realpath($directory);
-            if ($root === false || !is_dir($root)) {
+            $root = $this->searchRoot($directory);
+            if ($root === null) {
                 continue;
             }
             $resolved = $this->resolveExecutable(rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $name);
@@ -266,6 +263,17 @@ final readonly class CommandValidator
         }
 
         return null;
+    }
+
+    /** @throws \Infocyph\Runwire\Exception\ProcessStartException */
+    private function searchRoot(string $directory): ?string
+    {
+        if (!$this->isAbsolute($directory)) {
+            throw new ProcessStartException('Executable search roots must be absolute.');
+        }
+        $root = realpath($directory);
+
+        return $root !== false && is_dir($root) ? $root : null;
     }
 
     /**

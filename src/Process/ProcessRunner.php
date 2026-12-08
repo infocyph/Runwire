@@ -76,7 +76,7 @@ final readonly class ProcessRunner
             $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
             $this->start($prepared, $handle, $pipes);
 
-            return (new ProcessExecution($this->policy, $command, $handle, $control, $signals))->execute($pipes, $input, $stdout, $stderr);
+            return new ProcessExecution($this->policy, $command, $handle, $control, $signals)->execute($pipes, $input, $stdout, $stderr);
         } catch (Throwable $exception) {
             $failure = $exception;
 
@@ -212,11 +212,7 @@ final readonly class ProcessRunner
         }
 
         $handle = new ProcessHandle($process, isolateGroup: !$command->inheritInput);
-        foreach ($openedPipes as $index => $pipe) {
-            if (is_int($index)) {
-                $pipes[$index] = $pipe;
-            }
-        }
+        $pipes = $openedPipes;
 
         foreach ($pipes as $pipe) {
             if (!stream_set_blocking($pipe, false)) {

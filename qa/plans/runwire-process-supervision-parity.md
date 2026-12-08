@@ -117,3 +117,5 @@ No release claim based on merely adding APIs. Hosted Runwire-local regression mu
 
 - RW-P09A: added combined quiet worker lease loss during backpressured stdin, subsequent independent run, and pre-launch cancellation priority over lease renewal. These are Runwire-local consumer-shaped regressions only; actual Foundation and Omnibus migrations remain deferred.
 - Remaining gates: exact-head PHPStan/Psalm, Pint/PHPCS and tests, Windows direct exit failure on prior PHP 8.5/8.6 runs, platform/full tree limits, 13-section evidence and release qualification. Performance/benchmark execution intentionally deferred; do not claim release-ready or speed improvement.
+
+- RW-P08A.5: exact 47ca360 hosted analysis reduced to six PHPStan and two Psalm errors; Pest 1123 passed, one missing constructor docblock, Pint two style findings and Rector two transformations. Corrected search/descendant complexity, input return contract, redundant descriptor/type assertions, constructor documentation/promotion and PHP 8.4 new-call syntax. Recheck all mandatory gates; Windows remains separate.

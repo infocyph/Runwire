@@ -140,7 +140,6 @@ final class InputSource
     /**
      * Write a pending input chunk; null means the child closed its input pipe.
      * @param resource $pipe
-     * @return int<0, max>|null
      * @throws \Infocyph\Runwire\Exception\ProcessException
      */
     public function write(mixed $pipe, string $buffer): ?int

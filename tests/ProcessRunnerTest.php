@@ -387,7 +387,6 @@ it('restores parent signal handlers and records interruption independently of th
 
 it('rejects opt-in signal handling when an existing custom handler owns the signal', function (): void {
     $previous = pcntl_signal_get_handler(SIGTERM);
-    \PHPUnit\Framework\Assert::assertTrue(is_int($previous) || is_callable($previous));
     $handler = static function (): void {};
     pcntl_signal(SIGTERM, $handler);
     try {
@@ -397,7 +396,7 @@ it('rejects opt-in signal handling when an existing custom handler owns the sign
         ))->toThrow(ProcessStartException::class);
         expect(pcntl_signal_get_handler(SIGTERM))->toBe($handler);
     } finally {
-        pcntl_signal(SIGTERM, $previous);
+        pcntl_signal(SIGTERM, is_int($previous) ? $previous : Closure::fromCallable($previous));
     }
 });
 
