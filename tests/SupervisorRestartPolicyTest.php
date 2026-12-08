@@ -193,3 +193,26 @@ it('preserves the existing supervisor exception constructor contract', function 
         ->and($failure->group)->toBeNull()
         ->and($failure->slot)->toBeNull();
 });
+
+it('does not spawn workers when a starting observer stops the supervisor', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $spawned = 0;
+    $supervisor->onEvent(static function (SupervisorEvent $event) use ($supervisor, &$spawned): void {
+        if ($event->type === SupervisorEventType::SUPERVISOR_STARTING) {
+            $supervisor->stop();
+        }
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            ++$spawned;
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks('stop-starting', 2, static function (): void {}));
+
+    $supervisor->run();
+
+    expect($spawned)->toBe(0)
+        ->and($supervisor->status()->running)->toBeFalse()
+        ->and($supervisor->status()->workerCount)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});

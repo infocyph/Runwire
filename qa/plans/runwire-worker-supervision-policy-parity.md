@@ -43,7 +43,7 @@ One logical batch = one commit; update tracker in that commit. GitHub-hosted Act
 | RW-WP03 | Implemented; hosted verification pending | Linear bounded backoff with overflow-safe timing; preserve default exponential behavior |
 | RW-WP04 | Implemented for clean self-recycle; additional hosted cases pending | Reset consecutive policy on confirmed clean planned retirement; generation/reload/autoscale and exit classification proof |
 | RW-WP05 | Implemented; hosted verification pending | Typed fatal restart exhaustion; existing catch/message compatibility and nonfatal distinction |
-| RW-WP06 | Open | Audit and fix confirmed supervisor lifecycle, exception precedence, signal ownership, bounded cleanup and foreign PID issues |
+| RW-WP06 | In progress; startup ownership fixed, shutdown verification pending | Audit and fix confirmed supervisor lifecycle, exception precedence, signal ownership, bounded cleanup and foreign PID issues |
 | RW-WP07 | Open | Validate existing readiness/stop/recycle and timer APIs for consumer usage; add only proven missing native primitive |
 | RW-WP08 | Open | Hosted real-child and multi-slot regression tests, legacy/default compatibility, reload/autoscale/background/HTTP controls |
 | RW-WP09 | Open | All applicable PHPForge rules, docs/migration, package exports, mandatory CI and review threads; no performance claim without measurement |
@@ -85,3 +85,5 @@ One logical batch = one commit; update tracker in that commit. GitHub-hosted Act
 - RW-WP05 audit follow-up: hosted Source Audit [48076085078](https://github.com/infocyph/Runwire/actions/runs/48076085078/job/147511350093) failed only the exact 3.1-to-current inventory comparison: three newly changed source types, two added enum types, and one additive RestartPolicy constructor declaration. Enumerated precisely those observed changes with full before/after signatures; no audit workflow relaxation or baseline revision change. Transport-removal gate passed. Rerun pending at new head; mandatory CI not yet green.
 
 - RW-WP05 QA follow-up: f154c1c Source Audit and six other hosted workflows passed. Security & Standards 48076308701 failed six QA lanes on Pint ordered_class_elements and three analysis lanes on Supervisor complexity 81/80. Moved the clean-retirement decision into the existing restart policy owner and sorted its method; no threshold/skip changes. Fresh evidence pending.
+
+- RW-WP06A: record forked PID and readiness stream before watcher/timer registration can fail; cleanup can now see a partially initialized child with zero handle sentinels. Stop requested from STARTING or SPAWNED observers prevents further initial forks. Added starting-stop regression. Existing signal restoration and shutdown deadlines require follow-up; hosted proof pending.

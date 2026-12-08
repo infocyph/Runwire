@@ -298,9 +298,12 @@ final class Supervisor
         $this->running = true;
         $this->startedAtNs = (int) hrtime(true);
         $this->startedAtUnix = microtime(true);
-        $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STARTING, $this->now()));
-
         try {
+            $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STARTING, $this->now()));
+            if ($this->stopping) {
+                return;
+            }
+
             if ($this->controlOptions !== null) {
                 $this->controlServer = new ControlServer($this->controlOptions);
                 $this->controlServer->open($this->loop, $this);
@@ -773,6 +776,10 @@ final class Supervisor
     private function spawnInitialWorkers(): void
     {
         foreach (ChildSet::slots($this->groups) as [$group, $slot]) {
+            if ($this->stopping) {
+                return;
+            }
+
             $this->spawnWorker($group, $slot, $this->reloadCoordinator->generation(), 0, null, true);
         }
     }
@@ -816,14 +823,28 @@ final class Supervisor
         }
 
         fclose($childReady);
-        $readyWatcherId = $this->loop->onReadable(
+        $record = new ChildRecord(
+            group: $group,
+            slot: $slot,
+            pid: $pid,
+            generation: $generation,
+            restartCount: $restartCount,
+            startedAtNs: (int) hrtime(true),
+            readyStream: $parentReady,
+            readyWatcherId: 0,
+            readyTimerId: 0,
+            replacesPid: $replacesPid,
+            recycleReplacement: $recycleReplacement,
+        );
+        $this->children[$pid] = $record;
+        $record->readyWatcherId = $this->loop->onReadable(
             $parentReady,
             function ($stream) use ($pid): void {
                 $this->handleReadyStream($pid, $stream);
             },
         );
         $timeout = $readyTimeoutSeconds ?? $group->readyTimeoutSeconds;
-        $readyTimerId = $this->loop->delay(
+        $record->readyTimerId = $this->loop->delay(
             $timeout,
             function () use ($pid): void {
                 $record = $this->children[$pid] ?? null;
@@ -837,20 +858,6 @@ final class Supervisor
                 posix_kill($pid, SIGKILL);
             },
         );
-        $record = new ChildRecord(
-            group: $group,
-            slot: $slot,
-            pid: $pid,
-            generation: $generation,
-            restartCount: $restartCount,
-            startedAtNs: (int) hrtime(true),
-            readyStream: $parentReady,
-            readyWatcherId: $readyWatcherId,
-            readyTimerId: $readyTimerId,
-            replacesPid: $replacesPid,
-            recycleReplacement: $recycleReplacement,
-        );
-        $this->children[$pid] = $record;
         $this->emit(new SupervisorEvent(
             SupervisorEventType::WORKER_SPAWNED,
             $this->now(),
