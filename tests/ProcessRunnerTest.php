@@ -599,3 +599,44 @@ it('handles early child stdin closure without masking a normal exit', function (
     expect($result->successful())->toBeTrue()
         ->and($result->stdout)->toBe('ok');
 });
+
+it('supervises a quiet worker lease while stdin is backpressured', function (): void {
+    $renewals = 0;
+    $runner = processRunner();
+    $control = new ProcessControl(
+        heartbeat: static function () use (&$renewals): bool {
+            return ++$renewals < 3;
+        },
+        heartbeatIntervalSeconds: 0.025,
+        idleTimeoutSeconds: 2.0,
+    );
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(4000000);'])
+        ->stdin(str_repeat('x', 524_288))
+        ->timeout(3.0)
+        ->terminationGrace(0.01);
+
+    $result = $runner->run($command, control: $control);
+    expect($result->terminationReason)->toBe(TerminationReason::HEARTBEAT_LOST)
+        ->and($result->successful())->toBeFalse()
+        ->and($renewals)->toBe(3)
+        ->and($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "next";']))->stdout)->toBe('next');
+});
+
+it('gives cancellation priority over a due lease renewal without spawning', function (): void {
+    $renewals = 0;
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'echo "must-not-run";']),
+        control: new ProcessControl(
+            cancelled: static fn (): bool => true,
+            heartbeat: static function () use (&$renewals): bool {
+                ++$renewals;
+
+                return false;
+            },
+        ),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($result->exitCode)->toBeNull()
+        ->and($result->stdout)->toBe('')
+        ->and($renewals)->toBe(0);
+});
