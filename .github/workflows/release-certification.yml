@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_sha:
-        description: "Exact 40-character Runwire 4.0 release candidate SHA (never default to main)"
+        description: "Exact 40-character Runwire 4.1 release candidate SHA (never default to main)"
         required: true
         type: string
   pull_request:
@@ -64,6 +64,7 @@ jobs:
           test -s docs/index.rst
           test -s docs/features.rst
           test ! -d docs/plans
+          test ! -d qa/plans
           if find .github/workflows -maxdepth 1 -name 'c[0-9]*.yml' -print -quit | grep -q .; then
             echo "::error::Development-only batch workflows remain."
             exit 1
@@ -102,7 +103,7 @@ jobs:
             echo "::error::Checkout revision does not match frozen candidate SHA."
             exit 1
           }
-          printf 'Frozen 4.0 candidate: %s\n' "$actual"
+          printf 'Frozen 4.1 candidate: %s\n' "$actual"
 
       - name: Checkout published 4.0.1 baseline
         uses: actions/checkout@v7
@@ -267,7 +268,7 @@ jobs:
             echo "::error::Checkout revision does not match frozen candidate SHA."
             exit 1
           }
-          printf 'Frozen 4.0 candidate: %s\n' "$actual"
+          printf 'Frozen 4.1 candidate: %s\n' "$actual"
 
 
       - name: Setup release PHP runtime
@@ -337,7 +338,7 @@ jobs:
             sleep 0.02
           done
 
-          export RUNWIRE_RUNTIME_VERSION="4.0.x-candidate"
+          export RUNWIRE_RUNTIME_VERSION="4.1.x-candidate"
           export RUNWIRE_RUNTIME_BUILD="$RUNWIRE_CANDIDATE_BUILD"
           export RUNWIRE_PHP_VERSION="$(php -r 'echo PHP_VERSION;')"
           export RUNWIRE_INSTRUMENTATION="release-certification-soak"
@@ -467,16 +468,16 @@ jobs:
             "name": "runwire/standalone-release-smoke",
             "type": "project",
             "repositories": [
-              {"type": "path", "url": "../package", "options": {"symlink": false, "versions": {"infocyph/runwire": "4.0.x-dev"}}}
+              {"type": "path", "url": "../package", "options": {"symlink": false, "versions": {"infocyph/runwire": "4.1.x-dev"}}}
             ],
-            "require": {"infocyph/runwire": "4.0.x-dev"},
+            "require": {"infocyph/runwire": "4.1.x-dev"},
             "minimum-stability": "dev",
             "prefer-stable": true
           }
           JSON
           composer install --working-dir="$workspace/consumer" --no-interaction --no-progress --prefer-dist --no-scripts --no-plugins
           composer show --working-dir="$workspace/consumer" --format=json infocyph/runwire \
-            | jq -e '.versions | index("4.0.x-dev") != null' >/dev/null
+            | jq -e '.versions | index("4.1.x-dev") != null' >/dev/null
           composer check-platform-reqs --working-dir="$workspace/consumer" --no-dev
           cmp runwire/src/RuntimeOptions.php "$workspace/consumer/vendor/infocyph/runwire/src/RuntimeOptions.php"
           cmp runwire/composer.json "$workspace/consumer/vendor/infocyph/runwire/composer.json"
@@ -602,7 +603,7 @@ jobs:
             echo "::error::Checkout revision does not match frozen candidate SHA."
             exit 1
           }
-          printf 'Frozen 4.0 candidate: %s\n' "$actual"
+          printf 'Frozen 4.1 candidate: %s\n' "$actual"
 
 
       - name: Setup release-analysis runtime

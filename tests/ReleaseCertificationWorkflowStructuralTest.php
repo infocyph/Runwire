@@ -12,7 +12,7 @@ it('requires a clean source tree and a pinned candidate checkout', function (): 
         throw new RuntimeException('Release certification must contain a preflight section.');
     }
     $preflight = explode('  matched-performance:', $preflightSections[1], 2)[0];
-    expect($preflight)->toContain('test ! -d docs/plans')
+    expect($preflight)->toContain('test ! -d docs/plans', 'test ! -d qa/plans')
         ->toContain('test "$(git rev-parse HEAD)" = "${CANDIDATE_SHA,,}"')
         ->toContain('exit 1');
     $matchedSections = explode('  matched-performance:', $workflow, 2);
@@ -33,7 +33,7 @@ it('warms both revisions before every full measured trial and reports failed com
     expect($script)->toContain('for trial in 1 2 3 4 5; do')
         ->and(substr_count($script, '"$baseline_build" 30 180'))->toBe(2)
         ->and(substr_count($script, '"$candidate_build" 30 180'))->toBe(2)
-        ->and($script)->toContain('4.0.x-candidate', 'comparison_status=$?', 'exit "$comparison_status"')
+        ->and($script)->toContain('4.1.x-candidate', 'comparison_status=$?', 'exit "$comparison_status"')
         ->toContain('cat "$output_dir/comparison.json"', '.budget_enforced == true and .passed == true')
         ->toContain('candidate_server_dir="$baseline_dir"', 'candidate_build="$baseline_build"', 'reverse-comparison.json');
 

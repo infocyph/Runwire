@@ -36,13 +36,17 @@ final readonly class CommandValidator
             throw new ProcessStartException('Command output limit exceeds the process policy ceiling.');
         }
 
+        if ($command->inheritInput && !$this->policy->allowInheritedInput) {
+            throw new ProcessStartException('Inherited stdin is not allowed by process policy.');
+        }
+
         if (is_string($command->stdin) && strlen($command->stdin) > $this->policy->maxStdinBytes) {
             throw new ProcessStartException('stdin exceeds the process policy byte limit.');
         }
 
         $executable = $this->executable($command->executable);
         $arguments = $this->arguments($command->arguments, strlen($executable) + 1);
-        $environment = $this->environment($command->environment);
+        $environment = $this->environment($command->environment, $command->inheritEnvironment);
         $cwd = $this->cwd($command->cwd);
 
         return new PreparedCommand(
@@ -96,6 +100,9 @@ final readonly class CommandValidator
             return null;
         }
 
+        if (str_contains($cwd, "\0")) {
+            throw new ProcessStartException('Working directory cannot contain NUL bytes.');
+        }
         $resolved = realpath($cwd);
         if ($resolved === false || !is_dir($resolved)) {
             throw new ProcessStartException(sprintf('Working directory "%s" does not exist.', $cwd));
@@ -116,28 +123,23 @@ final readonly class CommandValidator
      * @return array<string, string>
      * @throws \Infocyph\Runwire\Exception\ProcessStartException
      */
-    private function environment(array $environment): array
+    private function environment(array $environment, bool $inherit): array
     {
+        if ($inherit) {
+            $environment = array_replace($this->inheritedEnvironment(), $environment);
+        }
         if (count($environment) > $this->policy->maxEnvironmentCount) {
             throw new ProcessStartException('Environment entry count exceeds the process policy limit.');
         }
 
         $allowed = array_fill_keys($this->policy->allowedEnvironmentKeys, true);
         $totalBytes = 0;
+        if (PHP_OS_FAMILY === 'Windows' && count(array_unique(array_map(strtolower(...), array_keys($environment)))) !== count($environment)) {
+            throw new ProcessStartException('Environment variable names must be unique on Windows.');
+        }
 
         foreach ($environment as $name => $value) {
-            if ($name === '' || str_contains($name, '=') || str_contains($name, "\0")) {
-                throw new ProcessStartException(sprintf('Invalid environment variable name "%s".', $name));
-            }
-
-            if (!isset($allowed[$name])) {
-                throw new ProcessStartException(sprintf('Environment variable "%s" is not allowed.', $name));
-            }
-
-            if (str_contains($value, "\0") || strlen($value) > $this->policy->maxEnvironmentValueBytes) {
-                throw new ProcessStartException(sprintf('Environment variable "%s" exceeds policy.', $name));
-            }
-
+            $this->validateEnvironmentEntry($name, $value, $allowed);
             $totalBytes += strlen($name) + strlen($value) + 2;
             if ($totalBytes > $this->policy->maxEnvironmentBytes) {
                 throw new ProcessStartException('Combined environment exceeds the process policy byte limit.');
@@ -152,13 +154,14 @@ final readonly class CommandValidator
      */
     private function executable(string $executable): string
     {
-        if (!str_starts_with($executable, DIRECTORY_SEPARATOR)) {
-            throw new ProcessStartException('Executable path must be absolute.');
+        if (str_contains($executable, "\0")) {
+            throw new ProcessStartException('Executable path cannot contain NUL bytes.');
         }
-
-        $resolved = realpath($executable);
-        if ($resolved === false || !is_file($resolved) || !is_executable($resolved)) {
-            throw new ProcessStartException(sprintf('Executable "%s" is unavailable or not executable.', $executable));
+        $resolved = $this->isAbsolute($executable)
+            ? $this->resolveExecutable($executable)
+            : $this->searchExecutable($executable);
+        if ($resolved === null) {
+            throw new ProcessStartException(sprintf('Executable "%s" is unavailable or outside trusted search roots.', $executable));
         }
 
         $allowed = $this->policy->allowedExecutables;
@@ -176,6 +179,27 @@ final readonly class CommandValidator
         throw new ProcessStartException(sprintf('Executable "%s" is not allowed by process policy.', $executable));
     }
 
+    /**
+     * @return array<string, string>
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    private function inheritedEnvironment(): array
+    {
+        if ($this->policy->inheritedEnvironmentKeys === []) {
+            throw new ProcessStartException('Environment inheritance requires explicitly granted keys.');
+        }
+
+        $inherited = [];
+        foreach ($this->policy->inheritedEnvironmentKeys as $key) {
+            $value = getenv($key, local_only: true);
+            if ($value !== false) {
+                $inherited[$key] = $value;
+            }
+        }
+
+        return $inherited;
+    }
+
     private function inside(string $path, string $root): bool
     {
         if ($root === DIRECTORY_SEPARATOR) {
@@ -185,5 +209,93 @@ final readonly class CommandValidator
         $root = rtrim($root, DIRECTORY_SEPARATOR);
 
         return $path === $root || str_starts_with($path, $root . DIRECTORY_SEPARATOR);
+    }
+
+    private function isAbsolute(string $path): bool
+    {
+        if (PHP_OS_FAMILY !== 'Windows') {
+            return str_starts_with($path, '/');
+        }
+
+        $path = str_replace('\\', '/', $path);
+        if (str_starts_with($path, '//?/') || str_starts_with($path, '//./')) {
+            return false;
+        }
+
+        return preg_match('~^[A-Za-z]:/~D', $path) === 1
+            || preg_match('~^//[^/]+/[^/]+(?:/|$)~D', $path) === 1;
+    }
+
+    private function resolveExecutable(string $path): ?string
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $normalized = str_replace('\\', '/', $path);
+            $suffix = preg_match('~^[A-Za-z]:/~D', $normalized) === 1 ? substr($normalized, 2) : $normalized;
+            if (str_contains($suffix, ':') || !str_ends_with(strtolower($normalized), '.exe')) {
+                return null;
+            }
+        }
+
+        $resolved = realpath($path);
+
+        return $resolved !== false && is_file($resolved) && is_executable($resolved) ? $resolved : null;
+    }
+
+    /** @throws \Infocyph\Runwire\Exception\ProcessStartException */
+    private function searchExecutable(string $name): ?string
+    {
+        if (!$this->validBasename($name) || $this->policy->executableSearchDirectories === []) {
+            throw new ProcessStartException('Executable path must be absolute unless a trusted basename search is configured.');
+        }
+
+        if (PHP_OS_FAMILY === 'Windows' && !str_ends_with(strtolower($name), '.exe')) {
+            $name .= '.exe';
+        }
+        foreach ($this->policy->executableSearchDirectories as $directory) {
+            $root = $this->searchRoot($directory);
+            if ($root === null) {
+                continue;
+            }
+            $resolved = $this->resolveExecutable(rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $name);
+            if ($resolved !== null && $this->inside($resolved, $root)) {
+                return $resolved;
+            }
+        }
+
+        return null;
+    }
+
+    /** @throws \Infocyph\Runwire\Exception\ProcessStartException */
+    private function searchRoot(string $directory): ?string
+    {
+        if (!$this->isAbsolute($directory)) {
+            throw new ProcessStartException('Executable search roots must be absolute.');
+        }
+        $root = realpath($directory);
+
+        return $root !== false && is_dir($root) ? $root : null;
+    }
+
+    /**
+     * @param array<string, true> $allowed
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    private function validateEnvironmentEntry(string $name, string $value, array $allowed): void
+    {
+        if ($name === '' || str_contains($name, '=') || str_contains($name, "\0")) {
+            throw new ProcessStartException(sprintf('Invalid environment variable name "%s".', $name));
+        }
+        if (!isset($allowed[$name])) {
+            throw new ProcessStartException(sprintf('Environment variable "%s" is not allowed.', $name));
+        }
+        if (str_contains($value, "\0") || strlen($value) > $this->policy->maxEnvironmentValueBytes) {
+            throw new ProcessStartException(sprintf('Environment variable "%s" exceeds policy.', $name));
+        }
+    }
+
+    private function validBasename(string $name): bool
+    {
+        return $name !== '' && $name !== '.' && $name !== '..'
+            && !str_contains($name, '/') && !str_contains($name, '\\') && !str_contains($name, ':');
     }
 }

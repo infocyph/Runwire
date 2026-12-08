@@ -30,14 +30,18 @@ final class ProcessTermination
      */
     public function __construct(
         private readonly ProcessPolicy $policy,
-        private readonly int $executionDeadline,
+        private readonly ?int $executionDeadline,
     ) {}
 
     /**
      * @return array{0: ?int, 1: ?int, 2: ?int, 3: ?int}
      */
-    public function deadlines(?int $postExitDeadline): array
+    public function deadlines(?int $postExitDeadline, bool $treeActive = false): array
     {
+        if ($postExitDeadline !== null && !$treeActive) {
+            return [null, null, null, $postExitDeadline];
+        }
+
         $executionDeadline = $this->terminationDeadline === null ? $this->executionDeadline : null;
         $terminationDeadline = $this->postKillDeadline === null ? $this->terminationDeadline : null;
 
@@ -59,18 +63,11 @@ final class ProcessTermination
         if ($this->postKillDeadline !== null && $now >= $this->postKillDeadline) {
             throw new ProcessException('Child process remained running after the force-termination deadline.');
         }
-        if ($this->terminationDeadline === null && $now >= $this->executionDeadline) {
-            if (!$process->terminateGracefully()) {
-                throw new ProcessStartException('Unable to terminate timed-out child process.');
-            }
-            $this->reason = TerminationReason::TIMEOUT;
-            $this->terminationDeadline = MonotonicTime::addNanoseconds(
-                $now,
-                MonotonicTime::secondsToNanoseconds($command->terminationGraceSeconds),
-            );
+        if ($this->reason === TerminationReason::EXITED && $this->executionDeadline !== null && $now >= $this->executionDeadline) {
+            $this->request($process, $command, TerminationReason::TIMEOUT, $now, $running);
         }
         if (!$this->killSent && $this->terminationDeadline !== null && $now >= $this->terminationDeadline) {
-            if (!self::force($process)) {
+            if (!$process->abort()) {
                 throw new ProcessStartException('Unable to force-terminate child process.');
             }
             $this->killSent = true;
@@ -83,6 +80,7 @@ final class ProcessTermination
 
     /**
      * Begin bounded termination after output exceeds its configured ceiling.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
      * @throws \Infocyph\Runwire\Exception\ProcessStartException
      * @throws \InvalidArgumentException
      * @throws \OverflowException
@@ -91,19 +89,10 @@ final class ProcessTermination
     {
         if (!$overflowed
             || $command->overflowPolicy !== OutputOverflowPolicy::TERMINATE
-            || $this->terminationDeadline !== null
-            || !$running) {
+            || $this->reason !== TerminationReason::EXITED) {
             return;
         }
-        if (!$process->terminateGracefully()) {
-            throw new ProcessStartException('Unable to terminate child process after output-limit overflow.');
-        }
-
-        $this->reason = TerminationReason::OUTPUT_LIMIT;
-        $this->terminationDeadline = MonotonicTime::addNanoseconds(
-            MonotonicTime::nowNanoseconds(),
-            MonotonicTime::secondsToNanoseconds($command->terminationGraceSeconds),
-        );
+        $this->request($process, $command, TerminationReason::OUTPUT_LIMIT, MonotonicTime::nowNanoseconds(), $running);
     }
 
     /**
@@ -115,16 +104,28 @@ final class ProcessTermination
     }
 
     /**
+     * Record the first termination cause and initiate bounded escalation if the child is active.
      * @throws \Infocyph\Runwire\Exception\ProcessException
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
      */
-    private static function force(ProcessHandle $process): bool
+    public function request(ProcessHandle $process, Command $command, TerminationReason $reason, int $now, bool $running): void
     {
-        $resource = $process->resource();
-        $status = proc_get_status($resource);
-        if (!$status['running']) {
-            return true;
+        if ($this->reason !== TerminationReason::EXITED) {
+            return;
+        }
+        $this->reason = $reason;
+        if (!$running) {
+            return;
+        }
+        if (!$process->terminateGracefully()) {
+            throw new ProcessStartException('Unable to terminate child process.');
         }
 
-        return $process->abort();
+        $this->terminationDeadline = MonotonicTime::addNanoseconds(
+            $now,
+            MonotonicTime::secondsToNanoseconds($command->terminationGraceSeconds),
+        );
     }
 }

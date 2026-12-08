@@ -1,0 +1,291 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Infocyph\Runwire\Process\Internal;
+
+use Infocyph\Runwire\Exception\ProcessException;
+use Infocyph\Runwire\Internal\MonotonicTime;
+use Infocyph\Runwire\Process\Enum\IoMode;
+
+/**
+ * Owns the nonblocking pipe pump and its per-invocation byte budgets.
+ *
+ * @internal
+ */
+final class ProcessIo
+{
+    private const int IO_CHUNK_BYTES = 65_536;
+
+    private int $outputAccepted = 0;
+
+    private string $stdinBuffer = '';
+
+    private int $streamAccepted = 0;
+
+    /** Creates the per-run pipe pump and its output budgets. */
+    public function __construct(
+        private readonly InputSource $input,
+        public readonly OutputSink $stdout,
+        public readonly OutputSink $stderr,
+        private readonly int $limit,
+        private readonly ?int $streamLimit,
+        public ?int $lastActivityAt,
+    ) {}
+
+    /** @param array<int, resource> $pipes */
+    public static function closePipe(array &$pipes, int $index): void
+    {
+        $pipe = $pipes[$index] ?? null;
+        unset($pipes[$index]);
+        if (is_resource($pipe)) {
+            fclose($pipe);
+        }
+    }
+
+    /** @param array<int, resource> $pipes */
+    public static function closePipes(array &$pipes): void
+    {
+        foreach (array_keys($pipes) as $index) {
+            self::closePipe($pipes, $index);
+        }
+    }
+
+    /**
+     * Discard pending stdin and close its pipe while leaving output pipes open.
+     * @param array<int, resource> $pipes
+     */
+    public function closeInput(array &$pipes): void
+    {
+        $this->stdinBuffer = '';
+        self::closePipe($pipes, 0);
+    }
+
+    /**
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    public function pump(array &$pipes, int $micros): bool
+    {
+        $this->primeInput($this->input, $this->stdinBuffer, $pipes);
+        [$read, $write, $inputResourceId] = $this->selectSets($pipes, $this->input, $this->stdinBuffer);
+        $this->waitForIo($read, $write, $micros);
+        $this->readInputResource($read, $inputResourceId, $this->input, $this->stdinBuffer);
+        $this->writeInput($write, $pipes, $this->stdinBuffer, $this->input, $this->lastActivityAt);
+
+        return $this->readOutputs($read, $pipes, $this->stdout, $this->stderr, $this->limit, $this->outputAccepted, $this->lastActivityAt, $this->streamLimit, $this->streamAccepted);
+    }
+
+    /** The producer may release an input handle between event-loop iterations. */
+    private static function isOpenResource(mixed $resource): bool
+    {
+        return is_resource($resource);
+    }
+
+    /**
+     * @param array<int, resource> $pipes
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    private function consumeOutput(array &$pipes, int $index, OutputSink $sink, int $limit, int &$accepted, ?int &$lastActivityAt, ?int $streamLimit, int &$streamAccepted): bool
+    {
+        $chunk = fread($pipes[$index], self::IO_CHUNK_BYTES);
+        if ($chunk === false) {
+            throw new ProcessException('Unable to read child-process output.');
+        }
+        if ($chunk === '' && feof($pipes[$index])) {
+            self::closePipe($pipes, $index);
+
+            return false;
+        }
+        if ($chunk === '') {
+            return false;
+        }
+        if ($lastActivityAt !== null) {
+            $lastActivityAt = MonotonicTime::nowNanoseconds();
+        }
+        $length = strlen($chunk);
+        if ($streamLimit !== null && ($sink->mode === IoMode::STREAM || $sink->mode === IoMode::CAPTURE_AND_STREAM)) {
+            $streamAllowed = min($length, $streamLimit - $streamAccepted);
+            $streamAccepted += $streamAllowed;
+            if ($sink->mode === IoMode::STREAM) {
+                $sink->consume($chunk, $streamAllowed);
+
+                return $streamAllowed < $length;
+            }
+
+            $allowed = min($length, $limit - $accepted);
+            $accepted += $allowed;
+            $sink->consume($chunk, $allowed, $streamAllowed);
+
+            return $allowed < $length || $streamAllowed < $length;
+        }
+        $allowed = min($length, $limit - $accepted);
+        $accepted += $allowed;
+        $sink->consume($chunk, $allowed);
+
+        return $allowed < $length;
+    }
+
+    /**
+     * @param array<int, resource> $pipes
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    private function primeInput(InputSource $input, string &$buffer, array &$pipes): void
+    {
+        if (!isset($pipes[0]) || $buffer !== '' || $input->isResource()) {
+            return;
+        }
+        $chunk = $input->pull(self::IO_CHUNK_BYTES);
+        if ($chunk === null) {
+            self::closePipe($pipes, 0);
+
+            return;
+        }
+        $buffer = $chunk;
+    }
+
+    /**
+     * @param array<array-key, resource> $read
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    private function readInputResource(array $read, ?int $inputResourceId, InputSource $input, string &$buffer): void
+    {
+        if ($inputResourceId === null || $buffer !== '') {
+            return;
+        }
+        foreach ($read as $resource) {
+            if (get_resource_id($resource) !== $inputResourceId) {
+                continue;
+            }
+            $buffer = $input->pull(self::IO_CHUNK_BYTES) ?? '';
+
+            return;
+        }
+    }
+
+    /**
+     * @param array<array-key, resource> $read
+     * @param array<int, resource> $pipes
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    private function readOutputs(array $read, array &$pipes, OutputSink $stdout, OutputSink $stderr, int $limit, int &$accepted, ?int &$lastActivityAt, ?int $streamLimit, int &$streamAccepted): bool
+    {
+        $overflowed = false;
+        foreach ([1 => $stdout, 2 => $stderr] as $index => $sink) {
+            if (!isset($pipes[$index]) || !in_array($pipes[$index], $read, true)) {
+                continue;
+            }
+            $exceeded = $this->consumeOutput($pipes, $index, $sink, $limit, $accepted, $lastActivityAt, $streamLimit, $streamAccepted);
+            $overflowed = $overflowed || $exceeded;
+        }
+
+        return $overflowed;
+    }
+
+    /**
+     * @param array<int, resource|closed-resource> $pipes
+     * @return array{0: list<resource>, 1: list<resource>, 2: ?int}
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    private function selectSets(array $pipes, InputSource $input, string $stdinBuffer): array
+    {
+        $read = [];
+        foreach ([1, 2] as $index) {
+            if (isset($pipes[$index]) && is_resource($pipes[$index])) {
+                $read[] = $pipes[$index];
+            }
+        }
+        $inputResourceId = null;
+        if (isset($pipes[0]) && $stdinBuffer === '' && $input->isResource()) {
+            $resource = $input->resource();
+            if (self::isOpenResource($resource)) {
+                $read[] = $resource;
+                $inputResourceId = get_resource_id($resource);
+            }
+        }
+        $write = [];
+        if (isset($pipes[0]) && $stdinBuffer !== '' && is_resource($pipes[0])) {
+            $write[] = $pipes[0];
+        }
+
+        return [$read, $write, $inputResourceId];
+    }
+
+    /**
+     * stream_select may change numeric keys in the by-reference arrays.
+     *
+     * @param array<array-key, resource> $read
+     * @param array<array-key, resource> $write
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    private function waitForIo(array &$read, array &$write, int $micros): void
+    {
+        if ($read === [] && $write === []) {
+            if ($micros > 0) {
+                usleep($micros);
+            }
+
+            return;
+        }
+        $except = null;
+        $seconds = intdiv($micros, 1_000_000);
+        $remainingMicros = $micros % 1_000_000;
+        $interrupted = false;
+        set_error_handler(static function (int $severity, string $message) use (&$interrupted): bool {
+            if ($severity !== E_WARNING) {
+                return false;
+            }
+            if (!str_contains($message, 'Interrupted system call')) {
+                throw new ProcessException('Unable to select child-process streams.');
+            }
+            $interrupted = true;
+
+            return true;
+        }, E_WARNING);
+
+        try {
+            $result = stream_select($read, $write, $except, $seconds, $remainingMicros);
+        } finally {
+            restore_error_handler();
+        }
+        if ($result === false) {
+            if (!$interrupted) {
+                throw new ProcessException('Unable to select child-process streams.');
+            }
+            $read = [];
+            $write = [];
+        }
+    }
+
+    /**
+     * @param array<array-key, resource> $write
+     * @param array<int, resource> $pipes
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    private function writeInput(array $write, array &$pipes, string &$buffer, InputSource $input, ?int &$lastActivityAt): void
+    {
+        if (!isset($pipes[0]) || !in_array($pipes[0], $write, true)) {
+            if ($buffer === '' && $input->eof()) {
+                self::closePipe($pipes, 0);
+            }
+
+            return;
+        }
+        $written = $input->write($pipes[0], $buffer);
+        if ($written === null) {
+            self::closePipe($pipes, 0);
+            $buffer = '';
+
+            return;
+        }
+        if ($written > 0) {
+            if ($lastActivityAt !== null) {
+                $lastActivityAt = MonotonicTime::nowNanoseconds();
+            }
+            $buffer = substr($buffer, $written);
+        }
+        if ($buffer === '' && $input->eof()) {
+            self::closePipe($pipes, 0);
+        }
+    }
+}

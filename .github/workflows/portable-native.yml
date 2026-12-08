@@ -75,8 +75,8 @@ jobs:
       - name: Audit optional process subsystem for PCNTL assumptions
         shell: bash
         run: |
-          if grep -R -nE '\bpcntl_|\bSIG[A-Z0-9_]+' src/Process; then
-            echo '::error::Process subsystem contains an implicit PCNTL/signal dependency.'
+          if grep -R -nE '\bpcntl_|\bSIG[A-Z0-9_]+' src/Process --exclude=ProcessSignals.php; then
+            echo '::error::PCNTL/signal calls escaped the guarded process signal owner.'
             exit 1
           fi
           if grep -R -nE '\bposix_' src/Process \

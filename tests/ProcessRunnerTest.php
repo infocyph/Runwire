@@ -2,16 +2,22 @@
 
 declare(strict_types=1);
 
+use Infocyph\Runwire\CancellationSource;
 use Infocyph\Runwire\Exception\ProcessStartException;
+use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\Enum\IoMode;
 use Infocyph\Runwire\Process\Enum\OutputOverflowPolicy;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
+use Infocyph\Runwire\Process\Internal\ProcessHandle;
+use Infocyph\Runwire\Process\Internal\ProcessTermination;
+use Infocyph\Runwire\Process\ProcessControl;
 use Infocyph\Runwire\Process\ProcessPolicy;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Process\ProcessRunner;
 
 /**
- * @param array{allowedExecutables?:list<string>|null,allowedEnvironmentKeys?:list<string>,allowedCwdRoots?:list<string>,maxArgumentCount?:int,maxArgumentBytes?:int,maxArgvBytes?:int,maxEnvironmentCount?:int,maxEnvironmentValueBytes?:int,maxEnvironmentBytes?:int,maxStdinBytes?:int,maxOutputBytes?:int,maxTimeoutSeconds?:float,maxTerminationGraceSeconds?:float,postExitDrainSeconds?:float,postKillWaitSeconds?:float} $policy
+ * @param array{allowedExecutables?:list<string>|null,allowedEnvironmentKeys?:list<string>,allowedCwdRoots?:list<string>,maxArgumentCount?:int,maxArgumentBytes?:int,maxArgvBytes?:int,maxEnvironmentCount?:int,maxEnvironmentValueBytes?:int,maxEnvironmentBytes?:int,maxStdinBytes?:int,maxOutputBytes?:int,maxTimeoutSeconds?:float,maxTerminationGraceSeconds?:float,postExitDrainSeconds?:float,postKillWaitSeconds?:float,allowInheritedInput?:bool,allowUnlimitedTimeout?:bool,allowUnlimitedStreaming?:bool,executableSearchDirectories?:list<string>,inheritedEnvironmentKeys?:list<string>} $policy
  * @throws \InvalidArgumentException
  */
 function processRunner(array $policy = []): ProcessRunner
@@ -234,4 +240,501 @@ it('rejects an already closed stdin resource without corrupting subsequent runs'
     expect(fn () => Command::executable(PHP_BINARY, ['-r', 'echo stream_get_contents(STDIN);'])->stdin($closed))
         ->toThrow(InvalidArgumentException::class);
     expect($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "ready";']))->stdout)->toBe('ready');
+});
+
+it('records terminate-policy overflow even after the child has exited', function (): void {
+    $child = proc_open(
+        [PHP_BINARY, '-r', 'exit(0);'],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+        $pipes,
+    );
+    \PHPUnit\Framework\Assert::assertIsResource($child);
+    $handle = new ProcessHandle($child);
+    try {
+        $handle->close();
+        $termination = new ProcessTermination(new ProcessPolicy(), 1);
+        $termination->observeOutputLimit($handle, Command::executable(PHP_BINARY), true, false);
+        expect($termination->reason())->toBe(TerminationReason::OUTPUT_LIMIT)
+            ->and($termination->deadlines(100))->toBe([null, null, null, 100]);
+        $termination->request($handle, Command::executable(PHP_BINARY), TerminationReason::TIMEOUT, 2, false);
+        expect($termination->reason())->toBe(TerminationReason::OUTPUT_LIMIT);
+    } finally {
+        $handle->close(wait: false);
+    }
+});
+
+it('never reports successful execution after terminate-policy overflow', function (): void {
+    $result = processRunner()->run(Command::executable(PHP_BINARY, ['-r', 'echo "overflow";'])->maxOutputBytes(1));
+    expect($result->terminationReason)->toBe(TerminationReason::OUTPUT_LIMIT)
+        ->and($result->successful())->toBeFalse()
+        ->and($result->stdout)->toBe('o');
+});
+
+it('does not launch an already cancelled command', function (): void {
+    $source = new CancellationSource();
+    $source->cancel(CancellationReason::HOST_CANCELLED);
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'echo "unexpected";']),
+        control: new ProcessControl(token: $source->token()),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($result->exitCode)->toBeNull()
+        ->and($result->stdoutBytes)->toBe(0)
+        ->and($result->interruptionSignal)->toBeNull()
+        ->and($result->successful())->toBeFalse();
+});
+
+it('observes native token deadlines even when the subprocess has no output', function (): void {
+    $source = new CancellationSource(RequestDeadline::afterSeconds(0.1, hrtime(true)));
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'usleep(2000000);'])->timeout(3.0)->terminationGrace(0.01),
+        control: new ProcessControl(token: $source->token()),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($result->successful())->toBeFalse()
+        ->and($result->durationSeconds)->toBeLessThan(2.0);
+});
+
+it('observes cancellation probes during silent execution and keeps runs independent', function (): void {
+    $calls = 0;
+    $runner = processRunner();
+    $result = $runner->run(
+        Command::executable(PHP_BINARY, ['-r', 'usleep(2000000);'])->terminationGrace(0.01),
+        control: new ProcessControl(cancelled: static function () use (&$calls): bool {
+            return ++$calls >= 3;
+        }),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "ok";']))->stdout)->toBe('ok');
+});
+
+it('renews heartbeats on silent children and terminates on lease loss', function (): void {
+    $calls = 0;
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'usleep(2000000);'])->terminationGrace(0.01),
+        control: new ProcessControl(
+            heartbeat: static function () use (&$calls): bool {
+                return ++$calls < 3;
+            },
+            heartbeatIntervalSeconds: 0.025,
+        ),
+    );
+    expect($calls)->toBe(3)
+        ->and($result->terminationReason)->toBe(TerminationReason::HEARTBEAT_LOST)
+        ->and($result->successful())->toBeFalse();
+});
+
+it('stops calling the stdin producer when supervision requests termination', function (TerminationReason $reason): void {
+    $polls = 0;
+    $control = $reason === TerminationReason::CANCELLED
+        ? new ProcessControl(cancelled: static function () use (&$polls): bool {
+            return ++$polls >= 2;
+        })
+        : new ProcessControl(heartbeat: static fn (): bool => false);
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(2000000);'])
+        ->terminationGrace(0.01)
+        ->stdin(static function (): never {
+            throw new LogicException('stdin producer called after termination.');
+        });
+
+    expect(processRunner()->run($command, control: $control)->terminationReason)->toBe($reason);
+})->with([TerminationReason::CANCELLED, TerminationReason::HEARTBEAT_LOST]);
+
+it('rejects non-positive and non-finite heartbeat intervals', function (float $interval): void {
+    expect(fn () => new ProcessControl(heartbeat: static fn (): bool => true, heartbeatIntervalSeconds: $interval))
+        ->toThrow(InvalidArgumentException::class);
+})->with([0.0, -1.0, INF, NAN]);
+
+it('terminates silent children at the idle deadline', function (): void {
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'usleep(2000000);'])->timeout(3.0)->terminationGrace(0.01),
+        control: new ProcessControl(idleTimeoutSeconds: 0.1),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::IDLE_TIMEOUT)
+        ->and($result->timedOut())->toBeTrue()
+        ->and($result->successful())->toBeFalse();
+});
+
+it('refreshes idle deadlines when child output progresses', function (): void {
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'for($i=0;$i<8;$i++){echo "x";usleep(50000);}'])->timeout(3.0),
+        control: new ProcessControl(idleTimeoutSeconds: 0.25),
+    );
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('xxxxxxxx');
+});
+
+it('rejects an idle deadline without observable input or output', function (): void {
+    expect(fn () => processRunner()->run(
+        Command::executable(PHP_BINARY)->output(IoMode::INHERIT, IoMode::NULL),
+        control: new ProcessControl(idleTimeoutSeconds: 1.0),
+    ))->toThrow(ProcessStartException::class);
+});
+
+it('requires explicit policy permission for inherited standard input', function (): void {
+    $command = Command::executable(PHP_BINARY)->inheritInput();
+    expect(fn () => processRunner()->run($command))->toThrow(ProcessStartException::class)
+        ->and(fn () => $command->stdin('conflicting input'))->toThrow(InvalidArgumentException::class);
+});
+
+it('inherits all three standard streams without capturing or allocating a terminal', function (): void {
+    $interactive = Command::executable(PHP_BINARY)->interactive();
+    expect($interactive->inheritInput)->toBeTrue()
+        ->and($interactive->stdoutMode)->toBe(IoMode::INHERIT)
+        ->and($interactive->stderrMode)->toBe(IoMode::INHERIT);
+
+    $code = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+        . ' $runner = new \Infocyph\Runwire\Process\ProcessRunner(new \Infocyph\Runwire\Process\ProcessPolicy(allowInheritedInput: true));'
+        . ' $command = \Infocyph\Runwire\Process\Command::executable(PHP_BINARY, ["-r", "echo stream_get_contents(STDIN); fwrite(STDERR, \"err\");"])->interactive();'
+        . ' exit($runner->run($command)->successful() ? 0 : 1);';
+    $result = processRunner()->run(Command::executable(PHP_BINARY, ['-r', $code])->stdin('inherited'));
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('inherited')
+        ->and($result->stderr)->toBe('err');
+});
+
+it('restores parent signal handlers and records interruption independently of the child signal', function (): void {
+    $code = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+        . ' pcntl_async_signals(false); pcntl_signal(SIGINT, SIG_IGN);'
+        . ' $runner = new \Infocyph\Runwire\Process\ProcessRunner();'
+        . ' $calls = 0; $control = new \Infocyph\Runwire\Process\ProcessControl(cancelled: static function () use (&$calls): bool {'
+        . ' if (++$calls === 2) { posix_kill(getmypid(), SIGINT); } return false; }, handleSignals: true);'
+        . ' $command = \Infocyph\Runwire\Process\Command::executable(PHP_BINARY, ["-r", "usleep(2000000);"])->terminationGrace(0.01);'
+        . ' $result = $runner->run($command, control: $control);'
+        . ' echo json_encode([$result->terminationReason->value, $result->interruptionSignal, pcntl_signal_get_handler(SIGINT) === SIG_IGN, pcntl_async_signals()]);';
+    $result = processRunner()->run(Command::executable(PHP_BINARY, ['-r', $code]));
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('["interrupted",2,true,false]');
+});
+
+it('rejects opt-in signal handling when an existing custom handler owns the signal', function (): void {
+    $script = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+        . ' $handler = static function (): void {}; pcntl_signal(SIGTERM, $handler);'
+        . ' $runner = new \Infocyph\Runwire\Process\ProcessRunner();'
+        . ' try { $runner->run(\Infocyph\Runwire\Process\Command::executable(PHP_BINARY, ["-r", "exit(0);"]),'
+        . ' control: new \Infocyph\Runwire\Process\ProcessControl(handleSignals: true)); exit(1); }'
+        . ' catch (\Infocyph\Runwire\Exception\ProcessStartException) { echo pcntl_signal_get_handler(SIGTERM) === $handler ? "preserved" : "changed"; }';
+    $result = processRunner()->run(Command::executable(PHP_BINARY, ['-r', $script]));
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('preserved');
+});
+
+it('allows trusted long-running commands without a total deadline', function (): void {
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(100000);echo "done";'])->timeout(0.01);
+    $control = new ProcessControl(unlimitedTimeout: true);
+    expect(fn () => processRunner()->run($command, control: $control))->toThrow(ProcessStartException::class);
+    $result = processRunner(['allowUnlimitedTimeout' => true])->run($command, control: $control);
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('done');
+});
+
+it('streams beyond the capture budget only under explicit policy', function (): void {
+    $bytes = 0;
+    $consumer = static function (string $chunk) use (&$bytes): void {
+        $bytes += strlen($chunk);
+    };
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo str_repeat("x", 262144);fwrite(STDERR,"ok");'])
+        ->output(IoMode::STREAM, IoMode::CAPTURE)->maxOutputBytes(16);
+    $control = new ProcessControl(unlimitedStreaming: true);
+    expect(fn () => processRunner()->run($command, $consumer, control: $control))->toThrow(ProcessStartException::class);
+    $result = processRunner(['allowUnlimitedStreaming' => true])->run($command, $consumer, control: $control);
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('')
+        ->and($result->stderr)->toBe('ok')
+        ->and($result->stdoutBytes)->toBe(262_144)
+        ->and($bytes)->toBe(262_144);
+});
+
+it('keeps separate finite capture and stream ceilings inside the aggregate policy', function (): void {
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo "abcdef";fwrite(STDERR,"ok");'])
+        ->output(IoMode::STREAM, IoMode::CAPTURE)->maxOutputBytes(2)
+        ->overflowPolicy(OutputOverflowPolicy::TRUNCATE);
+    $received = '';
+    $consumer = static function (string $chunk) use (&$received): void {
+        $received .= $chunk;
+    };
+    $control = new ProcessControl(streamLimitBytes: 4);
+    expect(fn () => processRunner(['maxOutputBytes' => 5])->run($command, $consumer, control: $control))
+        ->toThrow(ProcessStartException::class);
+    $result = processRunner(['maxOutputBytes' => 6])->run($command, $consumer, control: $control);
+    expect($result->successful())->toBeTrue()
+        ->and($received)->toBe('abcd')
+        ->and($result->stderr)->toBe('ok')
+        ->and($result->stdoutTruncated)->toBeTrue();
+});
+
+it('captures and streams the same output through one sink', function (): void {
+    $received = '';
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo "abcdef";'])
+        ->output(IoMode::CAPTURE_AND_STREAM, IoMode::NULL);
+    $result = processRunner()->run($command, static function (string $chunk) use (&$received): void {
+        $received .= $chunk;
+    });
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('abcdef')
+        ->and($received)->toBe('abcdef');
+});
+
+it('continues forwarding output after bounded capture truncation', function (): void {
+    $received = '';
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo "abcdef";'])
+        ->output(IoMode::CAPTURE_AND_STREAM, IoMode::NULL)
+        ->maxOutputBytes(2)->overflowPolicy(OutputOverflowPolicy::TRUNCATE);
+    $result = processRunner(['allowUnlimitedStreaming' => true])->run(
+        $command,
+        static function (string $chunk) use (&$received): void {
+            $received .= $chunk;
+        },
+        control: new ProcessControl(unlimitedStreaming: true),
+    );
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('ab')
+        ->and($received)->toBe('abcdef')
+        ->and($result->stdoutTruncated)->toBeTrue();
+});
+
+it('escalates a known live descendant after the terminating leader exits', function (): void {
+    if (PHP_OS_FAMILY !== 'Linux' || !function_exists('posix_kill')) {
+        expect(PHP_OS_FAMILY !== 'Linux' || !function_exists('posix_kill'))->toBeTrue();
+
+        return;
+    }
+
+    $marker = tempnam(sys_get_temp_dir(), 'runwire-descendant-');
+    \PHPUnit\Framework\Assert::assertIsString($marker);
+    $script = <<<'PHP'
+$code = 'pcntl_async_signals(true);pcntl_signal(SIGTERM,SIG_IGN);file_put_contents($argv[1],(string)getmypid());usleep(4000000);';
+$child = proc_open([PHP_BINARY, '-r', $code, $argv[1]], [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $pipes);
+if (!is_resource($child)) { exit(2); }
+while (true) { usleep(100000); }
+PHP;
+    try {
+        $result = processRunner()->run(
+            Command::executable(PHP_BINARY, ['-r', $script, $marker])->timeout(0.75)->terminationGrace(0.1),
+        );
+        $pid = (int) file_get_contents($marker);
+        expect($pid)->toBeGreaterThan(1)->and($result->timedOut())->toBeTrue();
+        $path = sprintf('/proc/%d/stat', $pid);
+        $stat = is_readable($path) ? file_get_contents($path) : false;
+        if (is_string($stat)) {
+            $end = strrpos($stat, ')');
+            \PHPUnit\Framework\Assert::assertIsInt($end);
+            expect(in_array(trim(substr($stat, $end + 1))[0], ['Z', 'X'], true))->toBeTrue();
+        }
+    } finally {
+        unlink($marker);
+    }
+});
+
+it('preserves a throwing lifecycle probe and reaps the direct child', function (): void {
+    $marker = tempnam(sys_get_temp_dir(), 'runwire-callback-pid-');
+    \PHPUnit\Framework\Assert::assertIsString($marker);
+    $failure = new LogicException('Lifecycle probe failed.');
+    try {
+        $command = Command::executable(PHP_BINARY, ['-r', 'file_put_contents($argv[1],(string)getmypid());usleep(4000000);', $marker]);
+        $runner = processRunner();
+        $control = new ProcessControl(
+            heartbeat: static function () use ($marker, $failure): bool {
+                if ((int) file_get_contents($marker) > 1) {
+                    throw $failure;
+                }
+
+                return true;
+            },
+            heartbeatIntervalSeconds: 0.025,
+        );
+        try {
+            $runner->run($command, control: $control);
+            throw new RuntimeException('Expected lifecycle failure.');
+        } catch (LogicException $error) {
+            expect($error)->toBe($failure);
+        }
+        $pid = (int) file_get_contents($marker);
+        expect($pid)->toBeGreaterThan(1);
+        if (function_exists('posix_kill')) {
+            expect(posix_kill($pid, 0))->toBeFalse();
+        }
+        expect($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "ok";']))->stdout)->toBe('ok');
+    } finally {
+        unlink($marker);
+    }
+});
+
+it('rejects use of an inherited process handle after fork', function (): void {
+    $script = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+        . ' $child = proc_open([PHP_BINARY, "-r", "usleep(3000000);"], [0=>["file","/dev/null","r"],1=>["file","/dev/null","w"],2=>["file","/dev/null","w"]], $pipes);'
+        . ' if (!is_resource($child)) { exit(2); }'
+        . ' $handle = new \Infocyph\Runwire\Process\Internal\ProcessHandle($child);'
+        . ' try { $fork = pcntl_fork();'
+        . ' if ($fork === 0) { try { $handle->abort(); } catch (\Infocyph\Runwire\Exception\ProcessException) { exit(0); } exit(1); }'
+        . ' if ($fork < 0) { exit(3); }'
+        . ' pcntl_waitpid($fork, $status);'
+        . ' echo json_encode([pcntl_wifexited($status),pcntl_wexitstatus($status),proc_get_status($handle->resource())["running"]]);'
+        . ' } finally { $handle->abort(); $handle->close(); }';
+    $result = processRunner()->run(Command::executable(PHP_BINARY, ['-r', $script]));
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('[true,0,true]');
+});
+
+it('resolves a basename only through explicit trusted executable directories', function (): void {
+    $command = Command::executable(basename(PHP_BINARY), ['-r', 'echo "resolved";']);
+    expect(fn () => processRunner()->run($command))->toThrow(ProcessStartException::class);
+    $runner = processRunner([
+        'allowedExecutables' => [PHP_BINARY],
+        'executableSearchDirectories' => [dirname(PHP_BINARY)],
+    ]);
+    expect($runner->run($command)->stdout)->toBe('resolved')
+        ->and(fn () => $runner->run(Command::executable('../' . basename(PHP_BINARY))))->toThrow(ProcessStartException::class)
+        ->and(fn () => $runner->run(Command::executable(PHP_BINARY . "\0")))->toThrow(ProcessStartException::class);
+});
+
+it('inherits only allowlisted environment keys and applies explicit overlays', function (): void {
+    $previous = getenv('RUNWIRE_INHERIT_FIXTURE');
+    $secret = getenv('RUNWIRE_PRIVATE_FIXTURE');
+    putenv('RUNWIRE_INHERIT_FIXTURE=ambient');
+    putenv('RUNWIRE_PRIVATE_FIXTURE=private');
+    try {
+        $command = Command::executable(PHP_BINARY, ['-r', 'echo json_encode([getenv("RUNWIRE_INHERIT_FIXTURE"),getenv("RUNWIRE_PRIVATE_FIXTURE")]);']);
+        $runner = processRunner([
+            'allowedEnvironmentKeys' => ['RUNWIRE_INHERIT_FIXTURE'],
+            'inheritedEnvironmentKeys' => ['RUNWIRE_INHERIT_FIXTURE'],
+        ]);
+        expect($runner->run($command)->stdout)->toBe('[false,false]')
+            ->and($runner->run($command->inheritEnvironment())->stdout)->toBe('["ambient",false]')
+            ->and($runner->run($command->inheritEnvironment()->environment(['RUNWIRE_INHERIT_FIXTURE' => 'override']))->stdout)->toBe('["override",false]')
+            ->and(fn () => processRunner()->run($command->inheritEnvironment()))->toThrow(ProcessStartException::class)
+            ->and(fn () => new ProcessPolicy(inheritedEnvironmentKeys: ['UNGRANTED']))->toThrow(InvalidArgumentException::class);
+    } finally {
+        putenv($previous === false ? 'RUNWIRE_INHERIT_FIXTURE' : 'RUNWIRE_INHERIT_FIXTURE=' . $previous);
+        putenv($secret === false ? 'RUNWIRE_PRIVATE_FIXTURE' : 'RUNWIRE_PRIVATE_FIXTURE=' . $secret);
+    }
+});
+
+it('handles early child stdin closure without masking a normal exit', function (): void {
+    $command = Command::executable(PHP_BINARY, ['-r', 'fclose(STDIN); usleep(100000); echo "ok";'])
+        ->stdin(str_repeat('x', 524_288));
+    $result = processRunner()->run($command);
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('ok');
+});
+
+it('supervises a quiet worker lease while stdin is backpressured', function (): void {
+    $renewals = 0;
+    $runner = processRunner();
+    $control = new ProcessControl(
+        heartbeat: static function () use (&$renewals): bool {
+            return ++$renewals < 3;
+        },
+        heartbeatIntervalSeconds: 0.025,
+        idleTimeoutSeconds: 2.0,
+    );
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(4000000);'])
+        ->stdin(str_repeat('x', 524_288))
+        ->timeout(3.0)
+        ->terminationGrace(0.01);
+
+    $result = $runner->run($command, control: $control);
+    expect($result->terminationReason)->toBe(TerminationReason::HEARTBEAT_LOST)
+        ->and($result->successful())->toBeFalse()
+        ->and($renewals)->toBe(3)
+        ->and($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "next";']))->stdout)->toBe('next');
+});
+
+it('gives cancellation priority over a due lease renewal without spawning', function (): void {
+    $renewals = 0;
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'echo "must-not-run";']),
+        control: new ProcessControl(
+            cancelled: static fn (): bool => true,
+            heartbeat: static function () use (&$renewals): bool {
+                ++$renewals;
+
+                return false;
+            },
+        ),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($result->exitCode)->toBeNull()
+        ->and($result->stdout)->toBe('')
+        ->and($renewals)->toBe(0);
+});
+
+it('preserves all stdin bytes while the child writes output and reads input in small chunks', function (): void {
+    $input = str_repeat('runwire-input-0123456789', 16_384);
+    $script = <<<'PHP'
+fwrite(STDERR, str_repeat('e', 131072));
+$data = '';
+while (!feof(STDIN)) {
+    $chunk = fread(STDIN, 1024);
+    if ($chunk === false) { exit(2); }
+    $data .= $chunk;
+    usleep(100);
+}
+echo $data;
+PHP;
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', $script])->stdin($input)->timeout(5.0),
+    );
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe($input)
+        ->and($result->stderr)->toBe(str_repeat('e', 131_072));
+});
+
+it('observes cancellation with pending input when the child does not read stdin', function (): void {
+    $source = new CancellationSource(RequestDeadline::afterSeconds(0.15, hrtime(true)));
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'usleep(3000000);'])->stdin(str_repeat('i', 524_288))->timeout(4.0)->terminationGrace(0.01),
+        control: new ProcessControl(token: $source->token()),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($result->timedOut())->toBeFalse()
+        ->and($result->durationSeconds)->toBeLessThan(3.0);
+});
+
+it('reaps the child when a streaming consumer throws with input pending', function (): void {
+    $marker = tempnam(sys_get_temp_dir(), 'runwire-output-pid-');
+    \PHPUnit\Framework\Assert::assertIsString($marker);
+    try {
+        $command = Command::executable(PHP_BINARY, ['-r', 'file_put_contents($argv[1],(string)getmypid());echo "ready";flush();usleep(4000000);', $marker])
+            ->stdin(str_repeat('i', 524_288))->output(IoMode::STREAM, IoMode::CAPTURE)->terminationGrace(0.01);
+        $runner = processRunner();
+        expect(fn () => $runner->run($command, static function (string $chunk): void {
+            throw new LogicException('Streaming observer failed: ' . $chunk);
+        }))->toThrow(LogicException::class, 'Streaming observer failed: ready');
+        $pid = (int) file_get_contents($marker);
+        expect($pid)->toBeGreaterThan(1);
+        if (function_exists('posix_kill')) {
+            expect(posix_kill($pid, 0))->toBeFalse();
+        }
+        expect($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "next";']))->stdout)->toBe('next');
+    } finally {
+        unlink($marker);
+    }
+});
+
+it('reaps the interactive child when a lifecycle callback throws', function (): void {
+    $marker = tempnam(sys_get_temp_dir(), 'runwire-interactive-pid-');
+    \PHPUnit\Framework\Assert::assertIsString($marker);
+    try {
+        $command = Command::executable(PHP_BINARY, ['-r', 'file_put_contents($argv[1],(string)getmypid());usleep(4000000);', $marker])->interactive();
+        $runner = processRunner(['allowInheritedInput' => true]);
+        $control = new ProcessControl(
+            heartbeat: static function () use ($marker): bool {
+                if ((int) file_get_contents($marker) > 1) {
+                    throw new LogicException('Interactive lease failed.');
+                }
+
+                return true;
+            },
+            heartbeatIntervalSeconds: 0.025,
+        );
+        expect(fn () => $runner->run($command, control: $control))->toThrow(LogicException::class, 'Interactive lease failed.');
+        $pid = (int) file_get_contents($marker);
+        expect($pid)->toBeGreaterThan(1);
+        if (function_exists('posix_kill')) {
+            expect(posix_kill($pid, 0))->toBeFalse();
+        }
+    } finally {
+        unlink($marker);
+    }
 });

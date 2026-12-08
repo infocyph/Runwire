@@ -137,6 +137,49 @@ final class InputSource
         return $this->stream;
     }
 
+    /**
+     * Write a pending input chunk; null means the child closed its input pipe.
+     * @param resource $pipe
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function write(mixed $pipe, string $buffer): ?int
+    {
+        $closed = false;
+        $retry = false;
+        set_error_handler(static function (int $severity, string $message) use (&$closed, &$retry): bool {
+            if ($severity !== E_WARNING && $severity !== E_NOTICE) {
+                return false;
+            }
+            if (str_contains($message, 'Broken pipe')) {
+                $closed = true;
+            } elseif (str_contains($message, 'Interrupted system call') || str_contains($message, 'Resource temporarily unavailable')) {
+                $retry = true;
+            } else {
+                throw new ProcessException('Unable to write child-process input.');
+            }
+
+            return true;
+        }, E_WARNING | E_NOTICE);
+
+        try {
+            $written = fwrite($pipe, $buffer);
+        } finally {
+            restore_error_handler();
+        }
+        if ($closed) {
+            return null;
+        }
+        if ($written === false) {
+            if ($retry) {
+                return 0;
+            }
+
+            throw new ProcessException('Unable to write child-process input.');
+        }
+
+        return $written;
+    }
+
     /** @param array<string, mixed> $metadata */
     private static function blockedState(array $metadata): ?bool
     {

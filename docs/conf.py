@@ -5,7 +5,7 @@ from sphinx.highlighting import lexers
 
 project = "Runwire"
 author = "Infocyph"
-version = os.getenv("READTHEDOCS_VERSION", "4.0")
+version = os.getenv("READTHEDOCS_VERSION", "4.1")
 release = version
 language = "en"
 root_doc = "index"

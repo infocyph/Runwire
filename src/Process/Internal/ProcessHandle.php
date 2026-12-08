@@ -5,16 +5,24 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Process\Internal;
 
 use Infocyph\Runwire\Exception\ProcessException;
+use Infocyph\Runwire\Exception\ProcessStartException;
+use Infocyph\Runwire\Internal\MonotonicTime;
 
 /**
  * Owns a child-process resource and its termination lifecycle.
  */
 final class ProcessHandle
 {
-    private const int MAX_DETACHED_HANDLES = 64;
+    private const int MAX_OWNED_HANDLES = 64;
 
-    /** @var list<array{resource: resource|closed-resource, pid: ?int, process_group: bool}> */
+    private static int $active = 0;
+
+    /** @var list<array{resource: resource|closed-resource, pid: ?int, process_group: bool, tracked: array<int, string>}> */
     private static array $detached = [];
+
+    private static ?int $registryOwner = null;
+
+    private readonly int $ownerPid;
 
     private readonly ?int $pid;
 
@@ -23,29 +31,59 @@ final class ProcessHandle
     /** @var resource|null */
     private mixed $resource;
 
-    /** @param resource $resource */
-    public function __construct(mixed $resource)
+    /** @var array{command: string, pid: int, running: bool, signaled: bool, stopped: bool, exitcode: int, termsig: int, stopsig: int}|null */
+    private ?array $terminalStatus = null;
+
+    /** @var array<int, string> */
+    private array $trackedDescendants = [];
+
+    /**
+     * @param resource $resource
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function __construct(mixed $resource, bool $isolateGroup = true)
     {
+        $this->ownerPid = self::registryOwner();
         $this->resource = $resource;
-        $status = proc_get_status($resource);
+        $status = $this->status();
         $this->pid = $status['pid'] > 1 ? $status['pid'] : null;
-        $this->processGroup = $this->isolateProcessGroup();
+        $this->processGroup = $isolateGroup && $this->isolateProcessGroup();
+        ++self::$active;
     }
 
     /**
-     * Release handles for previously detached children that have since exited.
+     * Reject new launches before a process can exceed bounded handle ownership.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    public static function prepareSpawn(): void
+    {
+        self::reapDetached();
+        if (self::$active + count(self::$detached) >= self::MAX_OWNED_HANDLES) {
+            throw new ProcessStartException('Process handle ownership limit reached; outstanding children must exit before another launch.');
+        }
+    }
+
+    /**
+     * Retry detached termination and reap only handles whose children have stopped.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
      */
     public static function reapDetached(): void
     {
-        $running = [];
+        self::registryOwner();
+        $remaining = [];
         foreach (self::$detached as $entry) {
             $resource = $entry['resource'];
             if (!is_resource($resource)) {
                 continue;
             }
-            $status = proc_get_status($resource);
-            if ($status['running']) {
-                $running[] = $entry;
+            $tracked = $entry['tracked'];
+            if (proc_get_status($resource)['running'] || ProcessTerminator::hasLiveDescendants($tracked)) {
+                ProcessTerminator::force($resource, $entry['pid'], $entry['process_group'], $tracked);
+            }
+            if (proc_get_status($resource)['running'] || ProcessTerminator::hasLiveDescendants($tracked)) {
+                $entry['tracked'] = $tracked;
+                $remaining[] = $entry;
 
                 continue;
             }
@@ -53,31 +91,50 @@ final class ProcessHandle
             proc_close($resource);
         }
 
-        self::$detached = $running;
+        self::$detached = $remaining;
     }
 
     /**
      * Forcefully terminates the owned process tree if it is still running.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
      */
     public function abort(): bool
     {
+        $this->assertOwner();
         if (!is_resource($this->resource)) {
             return false;
         }
 
-        $status = proc_get_status($this->resource);
-        if (!$status['running']) {
-            return true;
-        }
+        return ProcessTerminator::force($this->resource, $this->pid, $this->processGroup, $this->trackedDescendants);
+    }
 
-        return ProcessTerminator::force($this->resource, $this->pid, $this->processGroup);
+    /**
+     * Wait only within the configured post-kill budget for owned children to stop.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
+    public function awaitStopped(float $seconds): void
+    {
+        $this->assertOwner();
+        $deadline = MonotonicTime::deadlineAfterSeconds(MonotonicTime::nowNanoseconds(), $seconds);
+        while (is_resource($this->resource)
+            && (proc_get_status($this->resource)['running'] || $this->hasLiveDescendants())) {
+            $remaining = $deadline - MonotonicTime::nowNanoseconds();
+            if ($remaining <= 0) {
+                return;
+            }
+            usleep(min(10_000, (int) ceil($remaining / 1_000)));
+        }
     }
 
     /**
      * Closes the process handle and returns its exit code when available.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
      */
     public function close(bool $wait = true): ?int
     {
+        $this->assertOwner();
         if (!is_resource($this->resource)) {
             return null;
         }
@@ -85,16 +142,34 @@ final class ProcessHandle
         $resource = $this->resource;
         if (!$wait) {
             $status = proc_get_status($resource);
-            if ($status['running']) {
-                self::retainDetached($resource, $this->pid, $this->processGroup);
+            if ($status['running'] || $this->hasLiveDescendants()) {
+                self::$detached[] = [
+                    'resource' => $resource,
+                    'pid' => $this->pid,
+                    'process_group' => $this->processGroup,
+                    'tracked' => $this->trackedDescendants,
+                ];
                 $this->resource = null;
+                --self::$active;
 
                 return null;
             }
         }
         $this->resource = null;
+        --self::$active;
 
         return proc_close($resource);
+    }
+
+    /**
+     * Reports whether a previously identified descendant remains live.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function hasLiveDescendants(): bool
+    {
+        $this->assertOwner();
+
+        return ProcessTerminator::hasLiveDescendants($this->trackedDescendants);
     }
 
     /**
@@ -103,6 +178,7 @@ final class ProcessHandle
      */
     public function resource(): mixed
     {
+        $this->assertOwner();
         if (!is_resource($this->resource)) {
             throw new ProcessException('Child process handle is unavailable.');
         }
@@ -111,58 +187,60 @@ final class ProcessHandle
     }
 
     /**
+     * Preserve the first terminal status, including fast exits during construction.
+     * @return array{command: string, pid: int, running: bool, signaled: bool, stopped: bool, exitcode: int, termsig: int, stopsig: int}
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function status(): array
+    {
+        $resource = $this->resource();
+        if ($this->terminalStatus !== null) {
+            return $this->terminalStatus;
+        }
+        $status = proc_get_status($resource);
+        if (!$status['running']) {
+            $this->terminalStatus = $status;
+        }
+
+        return $status;
+    }
+
+    /**
      * Gracefully signals the owned process tree when it is still running.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
      */
     public function terminateGracefully(): bool
     {
+        $this->assertOwner();
         if (!is_resource($this->resource)) {
             return false;
         }
 
-        $status = proc_get_status($this->resource);
-        if (!$status['running']) {
-            return true;
-        }
-
-        return ProcessTerminator::graceful($this->resource, $this->pid, $this->processGroup);
+        return ProcessTerminator::graceful($this->resource, $this->pid, $this->processGroup, $this->trackedDescendants);
     }
 
-    /** @param resource $resource */
-    private static function retainDetached(mixed $resource, ?int $pid, bool $processGroup): void
+    /** @throws \Infocyph\Runwire\Exception\ProcessException */
+    private static function registryOwner(): int
     {
-        self::reapDetached();
-        while (count(self::$detached) >= self::MAX_DETACHED_HANDLES) {
-            $oldest = self::shiftDetached();
-            if ($oldest === null || !is_resource($oldest['resource'])) {
-                continue;
-            }
-
-            $status = proc_get_status($oldest['resource']);
-            if ($status['running']) {
-                ProcessTerminator::force(
-                    $oldest['resource'],
-                    $oldest['pid'],
-                    $oldest['process_group'],
-                );
-            }
-            proc_close($oldest['resource']);
+        $pid = getmypid();
+        if (!is_int($pid)) {
+            throw new ProcessException('Unable to determine process handle owner.');
+        }
+        if (self::$registryOwner !== $pid) {
+            self::$registryOwner = $pid;
+            self::$active = 0;
+            self::$detached = [];
         }
 
-        self::$detached[] = [
-            'resource' => $resource,
-            'pid' => $pid,
-            'process_group' => $processGroup,
-        ];
+        return $pid;
     }
 
-    /**
-     * Return the oldest detached child, which can be absent if ownership changes.
-     *
-     * @return array{resource: resource|closed-resource, pid: ?int, process_group: bool}|null
-     */
-    private static function shiftDetached(): ?array
+    /** @throws \Infocyph\Runwire\Exception\ProcessException */
+    private function assertOwner(): void
     {
-        return array_shift(self::$detached);
+        if (getmypid() !== $this->ownerPid) {
+            throw new ProcessException('Process handle cannot be used by a forked child.');
+        }
     }
 
     private function isolateProcessGroup(): bool
@@ -171,6 +249,7 @@ final class ProcessHandle
             DIRECTORY_SEPARATOR === '\\'
             || $this->pid === null
             || !function_exists('posix_setpgid')
+            || !function_exists('posix_getpgid')
         ) {
             return false;
         }
@@ -178,7 +257,7 @@ final class ProcessHandle
         set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
 
         try {
-            return posix_setpgid($this->pid, $this->pid);
+            return posix_setpgid($this->pid, $this->pid) || posix_getpgid($this->pid) === $this->pid;
         } finally {
             restore_error_handler();
         }

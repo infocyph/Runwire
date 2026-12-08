@@ -25,6 +25,7 @@ final readonly class ProcessResult
         public TerminationReason $terminationReason,
         public ?int $terminationSignal,
         public float $durationSeconds,
+        public ?int $interruptionSignal = null,
     ) {}
 
     /**
@@ -42,7 +43,7 @@ final readonly class ProcessResult
      */
     public function successful(): bool
     {
-        return $this->terminationReason === TerminationReason::EXITED && $this->exitCode === 0;
+        return $this->terminationReason === TerminationReason::EXITED && $this->exitCode === 0 && $this->terminationSignal === null;
     }
 
     /**
@@ -50,6 +51,7 @@ final readonly class ProcessResult
      */
     public function timedOut(): bool
     {
-        return $this->terminationReason === TerminationReason::TIMEOUT;
+        return $this->terminationReason === TerminationReason::TIMEOUT
+            || $this->terminationReason === TerminationReason::IDLE_TIMEOUT;
     }
 }

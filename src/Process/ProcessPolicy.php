@@ -15,6 +15,8 @@ final readonly class ProcessPolicy
      * @param list<string>|null $allowedExecutables null allows any absolute executable
      * @param list<string> $allowedEnvironmentKeys empty forbids explicit environment variables
      * @param list<string> $allowedCwdRoots empty forbids cwd overrides
+     * @param list<string> $executableSearchDirectories Explicit trusted absolute search roots; empty forbids basename lookup.
+     * @param list<string> $inheritedEnvironmentKeys Subset of allowedEnvironmentKeys eligible for explicit inheritance.
      * @throws \InvalidArgumentException
      */
     public function __construct(
@@ -33,6 +35,11 @@ final readonly class ProcessPolicy
         public float $maxTerminationGraceSeconds = 10.0,
         public float $postExitDrainSeconds = 0.25,
         public float $postKillWaitSeconds = 1.0,
+        public bool $allowInheritedInput = false,
+        public bool $allowUnlimitedTimeout = false,
+        public bool $allowUnlimitedStreaming = false,
+        public array $executableSearchDirectories = [],
+        public array $inheritedEnvironmentKeys = [],
     ) {
         self::validateIntegerLimits([
             'maxArgumentCount' => $maxArgumentCount,
@@ -53,6 +60,14 @@ final readonly class ProcessPolicy
         self::validateExecutables($allowedExecutables ?? []);
         self::validateEnvironmentKeys($allowedEnvironmentKeys);
         self::validateCwdRoots($allowedCwdRoots);
+        self::validateExecutables($executableSearchDirectories);
+        self::validateEnvironmentKeys($inheritedEnvironmentKeys);
+        if (array_diff($inheritedEnvironmentKeys, $allowedEnvironmentKeys) !== []) {
+            throw new InvalidArgumentException('Inherited environment keys must also be allowed explicitly.');
+        }
+        if (count($inheritedEnvironmentKeys) > $maxEnvironmentCount) {
+            throw new InvalidArgumentException('Inherited environment key count exceeds process policy.');
+        }
     }
 
     /**

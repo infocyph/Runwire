@@ -30,6 +30,8 @@ final readonly class Command
         public int $maxOutputBytes = 1_048_576,
         public float $terminationGraceSeconds = 1.0,
         public OutputOverflowPolicy $overflowPolicy = OutputOverflowPolicy::TERMINATE,
+        public bool $inheritInput = false,
+        public bool $inheritEnvironment = false,
     ) {
         if ($executable === '') {
             throw new InvalidArgumentException('Executable cannot be empty.');
@@ -47,6 +49,9 @@ final readonly class Command
             throw new InvalidArgumentException('Termination grace must be finite and non-negative.');
         }
 
+        if ($inheritInput && $stdin !== null) {
+            throw new InvalidArgumentException('Inherited stdin cannot be combined with an explicit input source.');
+        }
         if ($stdin !== null && !is_string($stdin) && !is_resource($stdin) && !is_callable($stdin)) {
             throw new InvalidArgumentException('stdin must be null, a string, stream resource or callable chunk producer.');
         }
@@ -89,6 +94,33 @@ final readonly class Command
     public function environment(array $environment): self
     {
         return $this->copy(environment: $environment);
+    }
+
+    /**
+     * Returns a copy that inherits only environment keys explicitly granted by policy.
+     * @throws \InvalidArgumentException
+     */
+    public function inheritEnvironment(bool $inherit = true): self
+    {
+        return $this->copy(inheritEnvironment: $inherit);
+    }
+
+    /**
+     * Returns a copy with directly inherited standard input.
+     * @throws \InvalidArgumentException
+     */
+    public function inheritInput(bool $inherit = true): self
+    {
+        return $this->copy(inheritInput: $inherit);
+    }
+
+    /**
+     * Returns a copy using all three parent standard streams, without allocating a PTY.
+     * @throws \InvalidArgumentException
+     */
+    public function interactive(): self
+    {
+        return $this->copy(stdoutMode: IoMode::INHERIT, stderrMode: IoMode::INHERIT, inheritInput: true);
     }
 
     /**
@@ -163,6 +195,8 @@ final readonly class Command
         ?int $maxOutputBytes = null,
         ?float $terminationGraceSeconds = null,
         ?OutputOverflowPolicy $overflowPolicy = null,
+        ?bool $inheritInput = null,
+        ?bool $inheritEnvironment = null,
     ): self {
         return new self(
             executable: $this->executable,
@@ -176,6 +210,8 @@ final readonly class Command
             maxOutputBytes: $maxOutputBytes ?? $this->maxOutputBytes,
             terminationGraceSeconds: $terminationGraceSeconds ?? $this->terminationGraceSeconds,
             overflowPolicy: $overflowPolicy ?? $this->overflowPolicy,
+            inheritInput: $inheritInput ?? $this->inheritInput,
+            inheritEnvironment: $inheritEnvironment ?? $this->inheritEnvironment,
         );
     }
 }

@@ -14,7 +14,7 @@ Network, protocols and worker capabilities
    :widths: 25 36 19 20
 
    * - Capability
-     - 4.0 source status
+     - 4.1 source status
      - Host and transport
      - Prerequisites and limits
    * - TCP and Unix server
@@ -93,6 +93,10 @@ Network, protocols and worker capabilities
      - Crash-safe replace not yet implemented
      - Host filesystem semantics
      - No crash-durable or race-free sandbox guarantee
+   * - Executable subprocess supervision
+     - Cancellation, heartbeat, idle deadlines, inherited terminal I/O and bounded capture/streaming
+     - Synchronous ProcessRunner; separate from prefork Supervisor
+     - POSIX pipes; Windows PHP 8.5+ output pipes only, 8.4 inherited/null; direct-child termination on Windows
    * - Native process supervision
      - Generation and recycle controls
      - Native fork/signal owner

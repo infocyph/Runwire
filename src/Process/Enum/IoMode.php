@@ -11,6 +11,8 @@ enum IoMode: string
 {
     case CAPTURE = 'capture';
 
+    case CAPTURE_AND_STREAM = 'capture_and_stream';
+
     case INHERIT = 'inherit';
 
     case NULL = 'null';

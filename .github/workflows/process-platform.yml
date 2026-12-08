@@ -1,0 +1,39 @@
+name: "Process Platform Correctness"
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master", "develop", "development" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: process-platform-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  process-platform:
+    name: "Process correctness - ${{ matrix.os }} - PHP ${{ matrix.php-version }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        php-version: ["8.4", "8.5", "8.6"]
+    steps:
+      - name: Checkout Runwire
+        uses: actions/checkout@v7 # v7.0.1
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          tools: composer:v2
+          coverage: none
+      - name: Generate production autoloader
+        run: composer dump-autoload --no-dev --classmap-authoritative --no-interaction
+      - name: Verify supported process contracts
+        run: php tests/fixtures/process_platform_acceptance.php

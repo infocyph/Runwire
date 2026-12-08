@@ -9,7 +9,15 @@ namespace Infocyph\Runwire\Process\Enum;
  */
 enum TerminationReason: string
 {
+    case CANCELLED = 'cancelled';
+
     case EXITED = 'exited';
+
+    case HEARTBEAT_LOST = 'heartbeat_lost';
+
+    case IDLE_TIMEOUT = 'idle_timeout';
+
+    case INTERRUPTED = 'interrupted';
 
     case OUTPUT_LIMIT = 'output_limit';
 

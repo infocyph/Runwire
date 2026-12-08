@@ -4,10 +4,11 @@
 Runwire developer handbook
 ===========================
 
-This handbook documents Runwire 4.0 APIs, integration patterns, runtime
+This handbook documents Runwire 4.1 APIs, integration patterns, runtime
 requirements and operational limits. Use the migration guide when
 upgrading an application from an earlier version. Start with :doc:`upgrade-4.0`
-for the current breaking changes. Historical 3.0 migration pages are retained
+for the breaking changes introduced in 4.0 and :doc:`process-supervision-4.1`
+for the 4.1 subprocess controls and migration details. Historical 3.0 migration pages are retained
 for reference; existing chapter URLs remain stable.
 
 The handbook is written for application developers, native and
@@ -54,6 +55,7 @@ If this is your first visit, read :doc:`start` and
    :caption: Operation, security and verification
 
    supervision-handbook-3.0
+   process-supervision-4.1
    host-compatibility-3.0
    production-operations-3.0
    operations-exercises-3.0
