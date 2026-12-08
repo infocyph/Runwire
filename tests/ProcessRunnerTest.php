@@ -500,9 +500,73 @@ PHP;
         if (is_string($stat)) {
             $end = strrpos($stat, ')');
             \PHPUnit\Framework\Assert::assertIsInt($end);
-            expect(trim(substr($stat, $end + 1))[0])->toBeIn(['Z', 'X']);
+            expect(in_array(trim(substr($stat, $end + 1))[0], ['Z', 'X'], true))->toBeTrue();
         }
     } finally {
         unlink($marker);
+    }
+});
+
+it('preserves a throwing lifecycle probe and reaps the direct child', function (): void {
+    $marker = tempnam(sys_get_temp_dir(), 'runwire-callback-pid-');
+    \PHPUnit\Framework\Assert::assertIsString($marker);
+    $failure = new LogicException('Lifecycle probe failed.');
+    try {
+        $command = Command::executable(PHP_BINARY, ['-r', 'file_put_contents($argv[1],(string)getmypid());usleep(4000000);', $marker]);
+        $runner = processRunner();
+        $control = new ProcessControl(
+            heartbeat: static function () use ($marker, $failure): bool {
+                if ((int) file_get_contents($marker) > 1) {
+                    throw $failure;
+                }
+
+                return true;
+            },
+            heartbeatIntervalSeconds: 0.025,
+        );
+        try {
+            $runner->run($command, control: $control);
+            throw new RuntimeException('Expected lifecycle failure.');
+        } catch (LogicException $error) {
+            expect($error)->toBe($failure);
+        }
+        $pid = (int) file_get_contents($marker);
+        expect($pid)->toBeGreaterThan(1);
+        if (function_exists('posix_kill')) {
+            expect(posix_kill($pid, 0))->toBeFalse();
+        }
+        expect($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "ok";']))->stdout)->toBe('ok');
+    } finally {
+        unlink($marker);
+    }
+});
+
+it('rejects use of an inherited process handle after fork', function (): void {
+    if (!function_exists('pcntl_fork')) {
+        expect(function_exists('pcntl_fork'))->toBeFalse();
+
+        return;
+    }
+    $child = proc_open([PHP_BINARY, '-r', 'usleep(3000000);'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    \PHPUnit\Framework\Assert::assertIsResource($child);
+    $handle = new ProcessHandle($child);
+    try {
+        $fork = pcntl_fork();
+        if ($fork === 0) {
+            try {
+                $handle->abort();
+            } catch (\Infocyph\Runwire\Exception\ProcessException) {
+                exit(0);
+            }
+            exit(1);
+        }
+        expect($fork)->toBeGreaterThan(0);
+        pcntl_waitpid($fork, $status);
+        expect(pcntl_wifexited($status))->toBeTrue()
+            ->and(pcntl_wexitstatus($status))->toBe(0)
+            ->and(proc_get_status($handle->resource())['running'])->toBeTrue();
+    } finally {
+        $handle->abort();
+        $handle->close();
     }
 });

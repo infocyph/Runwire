@@ -106,7 +106,7 @@ final readonly class ProcessTerminator
             return null;
         }
         $fields = explode(' ', trim(substr($content, $end + 1)));
-        if (!isset($fields[19]) || !ctype_digit($fields[19])) {
+        if (!isset($fields[19]) || preg_match('/^[0-9]+$/D', $fields[19]) !== 1) {
             return null;
         }
 

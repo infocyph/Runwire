@@ -48,7 +48,6 @@ final readonly class ProcessRunner
     public function run(Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null, ?ProcessControl $control = null): ProcessResult
     {
         $this->ensureProcessFunctions();
-        ProcessHandle::reapDetached();
         $prepared = $this->validator->validate($command);
         $this->validateConsumer($command->stdoutMode, $stdoutConsumer, 'stdout');
         $this->validateConsumer($command->stderrMode, $stderrConsumer, 'stderr');
@@ -89,6 +88,7 @@ final readonly class ProcessRunner
         $handle = null;
         $pipes = [];
         $signals = null;
+        $failure = null;
 
         try {
             if ($control?->handleSignals === true) {
@@ -97,21 +97,56 @@ final readonly class ProcessRunner
             }
             $stdout = new OutputSink($command->stdoutMode, self::closure($stdoutConsumer));
             $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
-            [$handle, $pipes] = $this->start($prepared);
+            $this->start($prepared, $handle, $pipes);
 
             return $this->execute($prepared, $handle, $pipes, $input, $stdout, $stderr, $control, $signals);
         } catch (Throwable $exception) {
-            $handle?->abort();
+            $failure = $exception;
 
             throw $exception;
         } finally {
+            $this->finishRun($input, $pipes, $handle, $signals, $failure);
+        }
+    }
+
+
+    /**
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    private function finishRun(InputSource $input, array &$pipes, ?ProcessHandle $handle, ?ProcessSignals $signals, ?Throwable $primary): void
+    {
+        $failure = $primary;
+        if ($primary !== null && $handle !== null) {
             try {
-                $input->close();
-                $this->closePipes($pipes);
-                $handle?->close(wait: false);
-            } finally {
-                $signals?->close();
+                $handle->abort();
+                $handle->awaitStopped($this->policy->postKillWaitSeconds);
+            } catch (Throwable) {
+                // The original process failure remains primary; remaining cleanup must still run.
             }
+        }
+        try {
+            $input->close();
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+        try {
+            $this->closePipes($pipes);
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+        try {
+            $handle?->close(wait: false);
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+        try {
+            $signals?->close();
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+        if ($primary === null && $failure !== null) {
+            throw $failure;
         }
     }
 
@@ -480,12 +515,14 @@ final readonly class ProcessRunner
     }
 
     /**
-     * @return array{0: ProcessHandle, 1: array<int, resource>}
+     * @param array<int, resource> $pipes
+     * @param-out ProcessHandle $handle
      * @throws \Infocyph\Runwire\Exception\ProcessStartException
      * @throws \Throwable
      */
-    private function start(PreparedCommand $prepared): array
+    private function start(PreparedCommand $prepared, ?ProcessHandle &$handle, array &$pipes): void
     {
+        ProcessHandle::prepareSpawn();
         $command = $prepared->command;
         $descriptors = [
             0 => $command->inheritInput ? $this->inheritedStream('STDIN') : ($command->stdin === null ? ['file', self::nullDevice(), 'r'] : ['pipe', 'r']),
@@ -508,21 +545,11 @@ final readonly class ProcessRunner
 
         $handle = new ProcessHandle($process, isolateGroup: !$command->inheritInput);
 
-        try {
-            foreach ($pipes as $pipe) {
-                if (!stream_set_blocking($pipe, false)) {
-                    throw new ProcessStartException('Unable to configure a child-process pipe as non-blocking.');
-                }
+        foreach ($pipes as $pipe) {
+            if (!stream_set_blocking($pipe, false)) {
+                throw new ProcessStartException('Unable to configure a child-process pipe as non-blocking.');
             }
-        } catch (Throwable $error) {
-            $this->closePipes($pipes);
-            $handle->abort();
-            $handle->close(wait: false);
-
-            throw $error;
         }
-
-        return [$handle, $pipes];
     }
 
     /**

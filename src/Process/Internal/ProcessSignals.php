@@ -71,7 +71,7 @@ final class ProcessSignals
 
     /**
      * Restore the previous process-wide signal state.
-     * @throws \Infocyph\Runwire\Exception\ProcessException
+     * @throws \Throwable
      */
     public function close(): void
     {
@@ -79,16 +79,24 @@ final class ProcessSignals
             return;
         }
 
-        $restored = true;
+        $failure = null;
         foreach ($this->previousHandlers as $signal => $handler) {
-            if (!pcntl_signal($signal, $handler)) {
-                $restored = false;
+            try {
+                if (!pcntl_signal($signal, $handler)) {
+                    $failure ??= new ProcessException('Unable to restore parent process signal handler.');
+                }
+            } catch (Throwable $error) {
+                $failure ??= $error;
             }
         }
-        pcntl_async_signals($this->previousAsync);
+        try {
+            pcntl_async_signals($this->previousAsync);
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
         $this->previousHandlers = [];
-        if (!$restored) {
-            throw new ProcessException('Unable to restore parent process signal handlers.');
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 }
