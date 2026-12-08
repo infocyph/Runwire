@@ -2,14 +2,18 @@
 
 declare(strict_types=1);
 
+use Infocyph\Runwire\CancellationSource;
 use Infocyph\Runwire\Exception\ProcessStartException;
+use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\Enum\IoMode;
 use Infocyph\Runwire\Process\Enum\OutputOverflowPolicy;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
 use Infocyph\Runwire\Process\Internal\ProcessHandle;
 use Infocyph\Runwire\Process\Internal\ProcessTermination;
+use Infocyph\Runwire\Process\ProcessControl;
 use Infocyph\Runwire\Process\ProcessPolicy;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Process\ProcessRunner;
 
 /**
@@ -264,4 +268,41 @@ it('never reports successful execution after terminate-policy overflow', functio
     expect($result->terminationReason)->toBe(TerminationReason::OUTPUT_LIMIT)
         ->and($result->successful())->toBeFalse()
         ->and($result->stdout)->toBe('o');
+});
+
+it('does not launch an already cancelled command', function (): void {
+    $source = new CancellationSource();
+    $source->cancel(CancellationReason::HOST_CANCELLED);
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'echo "unexpected";']),
+        control: new ProcessControl(token: $source->token()),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($result->exitCode)->toBeNull()
+        ->and($result->stdoutBytes)->toBe(0)
+        ->and($result->successful())->toBeFalse();
+});
+
+it('observes native token deadlines even when the subprocess has no output', function (): void {
+    $source = new CancellationSource(RequestDeadline::afterSeconds(0.1, hrtime(true)));
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'usleep(2000000);'])->timeout(3.0)->terminationGrace(0.01),
+        control: new ProcessControl(token: $source->token()),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($result->successful())->toBeFalse()
+        ->and($result->durationSeconds)->toBeLessThan(2.0);
+});
+
+it('observes cancellation probes during silent execution and keeps runs independent', function (): void {
+    $calls = 0;
+    $runner = processRunner();
+    $result = $runner->run(
+        Command::executable(PHP_BINARY, ['-r', 'usleep(2000000);'])->terminationGrace(0.01),
+        control: new ProcessControl(cancelled: static function () use (&$calls): bool {
+            return ++$calls >= 3;
+        }),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "ok";']))->stdout)->toBe('ok');
 });

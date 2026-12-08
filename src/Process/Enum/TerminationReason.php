@@ -9,6 +9,8 @@ namespace Infocyph\Runwire\Process\Enum;
  */
 enum TerminationReason: string
 {
+    case CANCELLED = 'cancelled';
+
     case EXITED = 'exited';
 
     case OUTPUT_LIMIT = 'output_limit';

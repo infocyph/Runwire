@@ -9,6 +9,7 @@ use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Process\Enum\IoMode;
+use Infocyph\Runwire\Process\Enum\TerminationReason;
 use Infocyph\Runwire\Process\Internal\CommandValidator;
 use Infocyph\Runwire\Process\Internal\InputSource;
 use Infocyph\Runwire\Process\Internal\OutputSink;
@@ -43,13 +44,28 @@ final readonly class ProcessRunner
      * Executes a command and returns its captured execution result.
      * @throws \Throwable
      */
-    public function run(Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null): ProcessResult
+    public function run(Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null, ?ProcessControl $control = null): ProcessResult
     {
         $this->ensureProcessFunctions();
         ProcessHandle::reapDetached();
         $prepared = $this->validator->validate($command);
         $this->validateConsumer($command->stdoutMode, $stdoutConsumer, 'stdout');
         $this->validateConsumer($command->stderrMode, $stderrConsumer, 'stderr');
+
+        if ($control?->isCancelled() === true) {
+            return new ProcessResult(
+                exitCode: null,
+                stdout: '',
+                stderr: '',
+                stdoutBytes: 0,
+                stderrBytes: 0,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                terminationReason: TerminationReason::CANCELLED,
+                terminationSignal: null,
+                durationSeconds: 0.0,
+            );
+        }
 
         $input = new InputSource($command->stdin, $this->policy->maxStdinBytes);
         $handle = null;
@@ -60,7 +76,7 @@ final readonly class ProcessRunner
             $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
             [$handle, $pipes] = $this->start($prepared);
 
-            return $this->execute($prepared, $handle, $pipes, $input, $stdout, $stderr);
+            return $this->execute($prepared, $handle, $pipes, $input, $stdout, $stderr, $control);
         } catch (Throwable $exception) {
             $handle?->abort();
 
@@ -150,8 +166,9 @@ final readonly class ProcessRunner
      * @throws \InvalidArgumentException
      * @throws \OverflowException
      * @throws \Infocyph\Runwire\Exception\ProcessException
+     * @throws \Throwable
      */
-    private function execute(PreparedCommand $prepared, ProcessHandle $process, array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr): ProcessResult
+    private function execute(PreparedCommand $prepared, ProcessHandle $process, array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr, ?ProcessControl $control): ProcessResult
     {
         $child = $process->resource();
         $command = $prepared->command;
@@ -175,6 +192,9 @@ final readonly class ProcessRunner
                 $terminalStatus ??= $status;
             }
 
+            if ($running && $termination->reason() === TerminationReason::EXITED && $control?->isCancelled($now) === true) {
+                $termination->request($process, $command, TerminationReason::CANCELLED, MonotonicTime::nowNanoseconds(), true);
+            }
             $termination->observe($process, $command, $running, $now);
             if (!$running) {
                 $postExitDeadline ??= MonotonicTime::addNanoseconds(
@@ -193,7 +213,7 @@ final readonly class ProcessRunner
             $this->waitForIo(
                 $read,
                 $write,
-                $this->pollMicros($now, ...$termination->deadlines($postExitDeadline)),
+                $this->pollMicros($now, $running && $termination->reason() === TerminationReason::EXITED ? $control?->token?->deadline()->monotonicNanoseconds : null, ...$termination->deadlines($postExitDeadline)),
             );
             $this->readInputResource($read, $inputResourceId, $input, $stdinBuffer);
             $this->writeInput($write, $pipes, $stdinBuffer, $input);
