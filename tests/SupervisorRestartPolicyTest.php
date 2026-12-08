@@ -68,3 +68,67 @@ it('reserves independent crash restart budgets for four worker slots', function 
         $loop->cancel($poll);
     }
 });
+
+it('resets only the consecutive budget after a current worker cleanly self-recycles', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $spawns = 0;
+    $restarts = [];
+    $readyAfterRecycle = false;
+    $supervisor->onEvent(static function (SupervisorEvent $event) use (&$spawns, &$restarts, &$readyAfterRecycle): void {
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            ++$spawns;
+        }
+        if ($event->type === SupervisorEventType::WORKER_RESTART_SCHEDULED) {
+            $restarts[] = $event->restartCount;
+        }
+        if ($event->type === SupervisorEventType::WORKER_READY && $spawns === 4) {
+            $readyAfterRecycle = true;
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        name: 'reset-budget',
+        count: 1,
+        factory: static function (WorkerContext $context) use (&$spawns): void {
+            if ($spawns === 0 || $spawns === 2) {
+                throw new RuntimeException('intentional crash');
+            }
+            $context->ready();
+            if ($spawns === 1) {
+                $context->requestRecycle();
+
+                return;
+            }
+            while (!$context->stopping()) {
+                usleep(1_000);
+            }
+        },
+        restartPolicy: new RestartPolicy(
+            maxRestarts: 1,
+            initialBackoffSeconds: 0.0,
+            maxBackoffSeconds: 0.0,
+            budgetMode: RestartBudgetMode::SLOT_CONSECUTIVE,
+        ),
+        automaticReady: false,
+        shutdownTimeoutSeconds: 0.2,
+    ));
+
+    $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    $poll = $loop->repeat(0.005, static function () use ($supervisor, &$readyAfterRecycle): void {
+        if ($readyAfterRecycle) {
+            $supervisor->stop();
+        }
+    });
+    try {
+        $supervisor->run();
+        expect($spawns)->toBe(4)
+            ->and($restarts)->toBe([1, 2])
+            ->and($readyAfterRecycle)->toBeTrue()
+            ->and($supervisor->status()->workerCount)->toBe(0);
+    } finally {
+        $loop->cancel($watchdog);
+        $loop->cancel($poll);
+    }
+});

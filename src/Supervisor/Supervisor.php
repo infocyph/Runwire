@@ -566,6 +566,15 @@ final class Supervisor
             supervisorStopping: $this->stopping,
             childrenEmptyAfterRemoval: count($this->children) === 1,
         );
+        if (
+            $transition->action === ChildExitAction::SPAWN_RECYCLE
+            && $transition->reason === WorkerExitReason::PLANNED_RECYCLE
+            && $record->replacesPid === null
+            && ($this->currentSlots[$record->group->name][$record->slot] ?? null) === $pid
+        ) {
+            $this->restartCoordinator->resetStreak($record->group, $record->slot);
+        }
+
         ++$this->exitReasonCounts[$transition->reason->value];
         if ($transition->plannedRecycle) {
             $this->emitWorker(SupervisorEventType::WORKER_RECYCLE_STARTED, $record);

@@ -89,6 +89,14 @@ final class RestartCoordinator
     }
 
     /**
+     * Reset the consecutive budget after confirmed clean retirement of a current slot.
+     */
+    public function resetStreak(WorkerGroup $group, int $slot): void
+    {
+        unset($this->streaks[$group->name][$slot]);
+    }
+
+    /**
      * Return the number of restart timers currently pending.
      */
     public function pendingCount(): int
