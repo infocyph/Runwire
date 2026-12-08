@@ -7,6 +7,7 @@ use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
 use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
 use Infocyph\Runwire\Supervisor\Enum\WorkerExitReason;
+use Infocyph\Runwire\Supervisor\Internal\SignalBridge;
 use Infocyph\Runwire\Supervisor\RestartPolicy;
 use Infocyph\Runwire\Supervisor\Supervisor;
 use Infocyph\Runwire\Supervisor\SupervisorEvent;
@@ -486,5 +487,27 @@ it('treats unplanned normal completion as failure rather than silently recycling
             ->and($supervisor->status()->workerCount)->toBe(0);
     } finally {
         $loop->cancel($watchdog);
+    }
+});
+
+it('restores the exact original two-argument signal callback without wrapping it', function (): void {
+    $loop = new SelectLoop();
+    $bridge = new SignalBridge($loop);
+    $original = pcntl_signal_get_handler(SIGTERM);
+    $originalAsync = pcntl_async_signals();
+    $handler = static function (int $signal, array $info): void {};
+    try {
+        expect(pcntl_signal(SIGTERM, $handler))->toBeTrue();
+        try {
+            $bridge->open(static function (array $signals): void {});
+        } finally {
+            $bridge->close();
+        }
+        expect(pcntl_signal_get_handler(SIGTERM))->toBe($handler)
+            ->and(pcntl_async_signals())->toBe($originalAsync)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        pcntl_signal(SIGTERM, $original);
+        pcntl_async_signals($originalAsync);
     }
 });

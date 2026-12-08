@@ -25,7 +25,6 @@ final class SignalBridge
      * Original handlers are opaque native callables; never invoke or wrap them.
      *
      * @var array<int, int|callable>
-     * @psalm-var array<int, int|callable():void|callable(int):void|callable(int, array<array-key, mixed>):void>
      */
     private array $previousHandlers = [];
 
@@ -152,10 +151,7 @@ final class SignalBridge
         };
 
         foreach ([SIGTERM, SIGINT, SIGHUP, SIGCHLD] as $signal) {
-            // Psalm's setter stub requires callback signatures; the getter is broader.
-            /** @psalm-var int|callable():void|callable(int):void|callable(int, array<array-key, mixed>):void $previous */
-            $previous = pcntl_signal_get_handler($signal);
-            $this->previousHandlers[$signal] = $previous;
+            $this->previousHandlers[$signal] = pcntl_signal_get_handler($signal);
             if (!pcntl_signal($signal, $handler)) {
                 throw new SupervisorException(sprintf(
                     'Unable to install supervisor signal handler for signal %d.',
@@ -198,7 +194,13 @@ final class SignalBridge
     {
         $failure = null;
         foreach ($this->previousHandlers as $signal => $handler) {
-            if (!pcntl_signal($signal, $handler)) {
+            // Restore the opaque handler accepted by PCNTL, without invoking it.
+            /**
+             * @phpstan-var int|callable $previous
+             * @psalm-var int|callable():void|callable(int):void|callable(int, array<array-key, mixed>):void $previous
+             */
+            $previous = $handler;
+            if (!pcntl_signal($signal, $previous)) {
                 $failure ??= new SupervisorException(sprintf('Unable to restore signal handler for signal %d.', $signal));
             }
         }
