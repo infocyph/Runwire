@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\Exception\SupervisorException;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
 use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
 use Infocyph\Runwire\Supervisor\Enum\WorkerExitReason;
 use Infocyph\Runwire\Supervisor\SupervisorEvent;
@@ -23,6 +24,9 @@ final class RestartCoordinator
 
     /** @var array<string, list<int>> */
     private array $history = [];
+
+    /** @var array<string, array<int, int>> */
+    private array $streaks = [];
 
     /** @var array<string, int> */
     private array $reasonCounts;
@@ -251,6 +255,18 @@ final class RestartCoordinator
      */
     private function reserveRestart(WorkerGroup $group, int $slot): ?float
     {
+        if ($group->restartPolicy->budgetMode === RestartBudgetMode::SLOT_CONSECUTIVE) {
+            $attempt = $this->streaks[$group->name][$slot] ?? 0;
+            if ($attempt >= $group->restartPolicy->maxRestarts) {
+                return null;
+            }
+
+            $this->streaks[$group->name][$slot] = ++$attempt;
+            $this->counts[$group->name][$slot] = $this->count($group->name, $slot) + 1;
+
+            return $group->restartPolicy->backoffForAttempt($attempt);
+        }
+
         $now = MonotonicTime::nowNanoseconds();
         $history = $this->recentRestartHistory($group, $now);
         if (count($history) >= $group->restartPolicy->maxRestarts) {

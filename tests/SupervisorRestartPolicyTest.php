@@ -1,0 +1,70 @@
+<?php
+
+declare(strict_types=1);
+
+use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
+use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
+use Infocyph\Runwire\Supervisor\RestartPolicy;
+use Infocyph\Runwire\Supervisor\Supervisor;
+use Infocyph\Runwire\Supervisor\SupervisorEvent;
+use Infocyph\Runwire\Supervisor\WorkerContext;
+use Infocyph\Runwire\Supervisor\WorkerGroup;
+
+it('reserves independent crash restart budgets for four worker slots', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $attempts = [];
+    $ready = [];
+    $supervisor->onEvent(static function (SupervisorEvent $event) use (&$attempts, &$ready): void {
+        if ($event->slot === null) {
+            return;
+        }
+        if ($event->type === SupervisorEventType::WORKER_RESTART_SCHEDULED) {
+            $attempts[$event->slot] = ($attempts[$event->slot] ?? 0) + 1;
+        }
+        if ($event->type === SupervisorEventType::WORKER_READY) {
+            $ready[$event->slot] = true;
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        name: 'slot-budget',
+        count: 4,
+        factory: static function (WorkerContext $context) use (&$attempts): void {
+            if (($attempts[$context->slot] ?? 0) === 0) {
+                throw new RuntimeException('intentional first failure');
+            }
+            $context->ready();
+            while (!$context->stopping()) {
+                usleep(1_000);
+            }
+        },
+        restartPolicy: new RestartPolicy(
+            maxRestarts: 1,
+            initialBackoffSeconds: 0.0,
+            maxBackoffSeconds: 0.0,
+            budgetMode: RestartBudgetMode::SLOT_CONSECUTIVE,
+        ),
+        automaticReady: false,
+        shutdownTimeoutSeconds: 0.2,
+    ));
+
+    $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    $poll = $loop->repeat(0.005, static function () use ($supervisor, &$ready): void {
+        if (count($ready) === 4) {
+            $supervisor->stop();
+        }
+    });
+    try {
+        $supervisor->run();
+        ksort($attempts);
+        expect($attempts)->toBe([1, 1, 1, 1])
+            ->and($ready)->toHaveCount(4)
+            ->and($supervisor->status()->workerCount)->toBe(0);
+    } finally {
+        $loop->cancel($watchdog);
+        $loop->cancel($poll);
+    }
+});

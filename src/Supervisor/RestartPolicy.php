@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Supervisor;
 
+use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
 use InvalidArgumentException;
 
 /**
@@ -20,6 +21,7 @@ final readonly class RestartPolicy
         public float $windowSeconds = 60.0,
         public float $initialBackoffSeconds = 0.05,
         public float $maxBackoffSeconds = 5.0,
+        public RestartBudgetMode $budgetMode = RestartBudgetMode::GROUP_ROLLING,
     ) {
         if ($maxRestarts < 0) {
             throw new InvalidArgumentException('Restart budget cannot be negative.');
