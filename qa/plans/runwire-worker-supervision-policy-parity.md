@@ -45,7 +45,7 @@ One logical batch = one commit; update tracker in that commit. GitHub-hosted Act
 | RW-WP05 | Implemented; hosted verification pending | Typed fatal restart exhaustion; existing catch/message compatibility and nonfatal distinction |
 | RW-WP06 | Implemented; hosted verification pending | Audit and fix confirmed supervisor lifecycle, exception precedence, signal ownership, bounded cleanup and foreign PID issues |
 | RW-WP07 | Existing lifecycle APIs retained; regression verification pending | Validate existing readiness/stop/recycle and timer APIs for consumer usage; add only proven missing native primitive |
-| RW-WP08 | Open | Hosted real-child and multi-slot regression tests, legacy/default compatibility, reload/autoscale/background/HTTP controls |
+| RW-WP08 | Expanded regression coverage; hosted verification pending | Hosted real-child and multi-slot regression tests, legacy/default compatibility, reload/autoscale/background/HTTP controls |
 | RW-WP09 | Open | All applicable PHPForge rules, docs/migration, package exports, mandatory CI and review threads; no performance claim without measurement |
 | RW-WP10 | Open | Release-ready review; remove transient tracker only after archiving evidence; published version decision and consumer handoff |
 
@@ -95,3 +95,5 @@ One logical batch = one commit; update tracker in that commit. GitHub-hosted Act
 - RW-WP07: existing parent-loop timer, stop, readiness and explicit recycle APIs cover the consumer contract; no new public heartbeat or cancellation primitive justified. Prevent new restart timers after reentrant stop, retire reaped PID ownership before exit notifications, suppress recycle replacement after an observer requests stop, and never lengthen an existing shutdown deadline. Added backoff cancellation and zero-budget clean recycle/observer-stop regression cases. Hosted proof pending.
 
 - RW-WP06/08 timing follow-up: validate actual maximum reachable restart delay, readiness/shutdown deadlines and rolling-window representability at WorkerGroup construction before forking; slot-consecutive mode does not convert an unused window. Existing pure RestartPolicy arithmetic remains available. Reject previously unusable extreme finite configurations early; use MonotonicTime rather than new conversion code. Regression covers all four duration boundaries. Source inventory updated for WorkerGroup. Hosted proof pending.
+
+- RW-WP08: real-child tests now explicitly cover legacy shared group budget, zero-budget manual replacement rejection retaining the original PID (nonfatal typed reason counter), and unplanned normal return counting as failure rather than free recycle. Existing native foreign-PID, reload, autoscale, network and background-worker suites remain enabled; no additional exit-classification option justified by the explicit requestRecycle contract. Full hosted results still pending.

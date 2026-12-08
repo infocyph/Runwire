@@ -370,3 +370,121 @@ it('rejects worker timing that cannot be represented before creating a child', f
             restartPolicy: new RestartPolicy(windowSeconds: PHP_FLOAT_MAX),
         ))->toThrow(OverflowException::class);
 });
+
+it('keeps the legacy restart budget shared across a worker group', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $scheduled = [];
+    $supervisor->onEvent(static function (SupervisorEvent $event) use (&$scheduled): void {
+        if ($event->type === SupervisorEventType::WORKER_RESTART_SCHEDULED) {
+            $scheduled[] = $event->slot;
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        'group-budget',
+        2,
+        static function (): void {
+            throw new RuntimeException('intentional startup failure');
+        },
+        restartPolicy: new RestartPolicy(maxRestarts: 1, initialBackoffSeconds: 0.5, maxBackoffSeconds: 0.5),
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    try {
+        expect(fn () => $supervisor->run())->toThrow(SupervisorException::class, 'Restart budget exhausted')
+            ->and($scheduled)->toHaveCount(1)
+            ->and($supervisor->status()->pendingRestartCount)->toBe(0)
+            ->and($supervisor->status()->workerCount)->toBe(0);
+    } finally {
+        $loop->cancel($watchdog);
+    }
+});
+
+it('keeps the current worker alive when its manual replacement exhausts a zero restart budget', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $spawns = 0;
+    $originalPid = null;
+    $replacementRejected = false;
+    $supervisor->onEvent(static function (SupervisorEvent $event) use (
+        $loop,
+        $supervisor,
+        &$spawns,
+        &$originalPid,
+        &$replacementRejected,
+    ): void {
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            ++$spawns;
+        }
+        if ($event->type === SupervisorEventType::WORKER_READY && $spawns === 1) {
+            $originalPid = $event->pid;
+            $loop->defer(static function () use ($supervisor): void {
+                if (!$supervisor->recycle('replacement-budget', 0)) {
+                    throw new LogicException('Expected manual recycle to start.');
+                }
+            });
+        }
+        if ($event->type === SupervisorEventType::WORKER_EXITED && $spawns === 2 && $event->pid !== $originalPid) {
+            $loop->defer(static function () use ($supervisor, &$replacementRejected, &$originalPid): void {
+                $status = $supervisor->status();
+                $replacementRejected = $status->workerCount === 1
+                    && $status->workers[0]->pid === $originalPid
+                    && $status->restartReasonCounts[WorkerExitReason::RESTART_BUDGET_EXHAUSTED->value] === 1;
+                $supervisor->stop();
+            });
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        'replacement-budget',
+        1,
+        static function (WorkerContext $context) use (&$spawns): void {
+            if ($spawns !== 0) {
+                throw new RuntimeException('intentional replacement startup failure');
+            }
+
+            $context->ready();
+            while (!$context->stopping()) {
+                usleep(1_000);
+            }
+        },
+        restartPolicy: new RestartPolicy(maxRestarts: 0, budgetMode: RestartBudgetMode::SLOT_CONSECUTIVE),
+        automaticReady: false,
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    try {
+        $supervisor->run();
+        expect($replacementRejected)->toBeTrue()
+            ->and($spawns)->toBe(2)
+            ->and($supervisor->status()->workerCount)->toBe(0)
+            ->and($supervisor->status()->pendingRestartCount)->toBe(0);
+    } finally {
+        $loop->cancel($watchdog);
+    }
+});
+
+it('treats unplanned normal completion as failure rather than silently recycling', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $supervisor->group(WorkerGroup::callbacks(
+        'unplanned-return',
+        1,
+        static function (): void {},
+        restartPolicy: new RestartPolicy(maxRestarts: 0, budgetMode: RestartBudgetMode::SLOT_CONSECUTIVE),
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    try {
+        expect(fn () => $supervisor->run())->toThrow(SupervisorException::class, 'Restart budget exhausted')
+            ->and($supervisor->status()->exitReasonCounts[WorkerExitReason::PLANNED_RECYCLE->value])->toBe(0)
+            ->and($supervisor->status()->workerCount)->toBe(0);
+    } finally {
+        $loop->cancel($watchdog);
+    }
+});
