@@ -604,3 +604,11 @@ it('inherits only allowlisted environment keys and applies explicit overlays', f
         putenv($secret === false ? 'RUNWIRE_PRIVATE_FIXTURE' : 'RUNWIRE_PRIVATE_FIXTURE=' . $secret);
     }
 });
+
+it('handles early child stdin closure without masking a normal exit', function (): void {
+    $command = Command::executable(PHP_BINARY, ['-r', 'fclose(STDIN); usleep(100000); echo "ok";'])
+        ->stdin(str_repeat('x', 524_288));
+    $result = processRunner()->run($command);
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('ok');
+});

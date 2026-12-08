@@ -115,7 +115,6 @@ final readonly class ProcessRunner
         }
     }
 
-
     /**
      * @param array<int, resource> $pipes
      * @throws \Throwable
@@ -336,7 +335,6 @@ final readonly class ProcessRunner
                     $supervising ? $idleDeadline : null,
                     ...$termination->deadlines($treeActive && $postExitDeadline !== null && $now >= $postExitDeadline ? null : $postExitDeadline, $treeActive),
                 ),
-                $signals,
             );
             $this->readInputResource($read, $inputResourceId, $input, $stdinBuffer);
             $this->writeInput($write, $pipes, $stdinBuffer, $input, $lastActivityAt);
@@ -573,8 +571,9 @@ final readonly class ProcessRunner
      *
      * @param array<array-key, resource> $read
      * @param array<array-key, resource> $write
+     * @throws \Infocyph\Runwire\Exception\ProcessException
      */
-    private function waitForIo(array &$read, array &$write, int $micros, ?ProcessSignals $signals): void
+    private function waitForIo(array &$read, array &$write, int $micros): void
     {
         if ($read === [] && $write === []) {
             if ($micros > 0) {
@@ -586,18 +585,27 @@ final readonly class ProcessRunner
         $except = null;
         $seconds = intdiv($micros, 1_000_000);
         $remainingMicros = $micros % 1_000_000;
-        if ($signals !== null) {
-            set_error_handler(static fn (int $severity, string $message): bool => $severity === E_WARNING && str_contains($message, 'Interrupted system call'));
-        }
+        $interrupted = false;
+        set_error_handler(static function (int $severity, string $message) use (&$interrupted): bool {
+            if ($severity !== E_WARNING) {
+                return false;
+            }
+            if (!str_contains($message, 'Interrupted system call')) {
+                throw new ProcessException('Unable to select child-process streams.');
+            }
+            $interrupted = true;
+
+            return true;
+        }, E_WARNING);
         try {
             $result = stream_select($read, $write, $except, $seconds, $remainingMicros);
         } finally {
-            if ($signals !== null) {
-                restore_error_handler();
-            }
+            restore_error_handler();
         }
         if ($result === false) {
-            usleep(1_000);
+            if (!$interrupted) {
+                throw new ProcessException('Unable to select child-process streams.');
+            }
             $read = [];
             $write = [];
         }
@@ -606,6 +614,7 @@ final readonly class ProcessRunner
     /**
      * @param array<array-key, resource> $write
      * @param array<int, resource> $pipes
+     * @throws \Infocyph\Runwire\Exception\ProcessException
      */
     private function writeInput(array $write, array &$pipes, string &$buffer, InputSource $input, ?int &$lastActivityAt): void
     {
@@ -616,12 +625,39 @@ final readonly class ProcessRunner
 
             return;
         }
-        $written = fwrite($pipes[0], $buffer);
-        if ($written === false) {
+        $closed = false;
+        $retry = false;
+        set_error_handler(static function (int $severity, string $message) use (&$closed, &$retry): bool {
+            if ($severity !== E_WARNING && $severity !== E_NOTICE) {
+                return false;
+            }
+            if (str_contains($message, 'Broken pipe')) {
+                $closed = true;
+            } elseif (str_contains($message, 'Interrupted system call') || str_contains($message, 'Resource temporarily unavailable')) {
+                $retry = true;
+            } else {
+                throw new ProcessException('Unable to write child-process input.');
+            }
+
+            return true;
+        }, E_WARNING | E_NOTICE);
+        try {
+            $written = fwrite($pipes[0], $buffer);
+        } finally {
+            restore_error_handler();
+        }
+        if ($closed) {
             $this->closePipe($pipes, 0);
             $buffer = '';
 
             return;
+        }
+        if ($written === false) {
+            if ($retry) {
+                return;
+            }
+
+            throw new ProcessException('Unable to write child-process input.');
         }
         if ($written > 0) {
             if ($lastActivityAt !== null) {

@@ -401,7 +401,7 @@ Treat limit increases as capacity-planning decisions and verify them with soak/l
 
 `ProcessRunner` executes validated argv directly with shell bypass and does not require PCNTL. Its default `allowedExecutables: null` means any validated **absolute** executable path is permitted. Security-sensitive consumers should supply an explicit executable allowlist and bound environment, cwd, stdin, output, and timeout policies.
 
-See the security guide before exposing process execution to application-controlled input.
+See the security guide before exposing process execution to application-controlled input. The [process supervision handbook](docs/process-supervision-4.1.rst) describes the 4.1 candidate controls, migration and platform limits.
 
 ## Performance
 

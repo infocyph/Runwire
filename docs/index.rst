@@ -54,6 +54,7 @@ If this is your first visit, read :doc:`start` and
    :caption: Operation, security and verification
 
    supervision-handbook-3.0
+   process-supervision-4.1
    host-compatibility-3.0
    production-operations-3.0
    operations-exercises-3.0

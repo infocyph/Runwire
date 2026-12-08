@@ -1,0 +1,97 @@
+Process execution and supervision
+=================================
+
+Runwire 4.1 candidate adds optional supervision to the existing synchronous
+ProcessRunner. Original command, consumer and policy defaults remain
+available. The separate asynchronous ProcessExecutor and worker Supervisor
+contracts are unchanged.
+
+.. code-block:: php
+
+   use Infocyph\Runwire\Process\Command;
+   use Infocyph\Runwire\Process\ProcessControl;
+   use Infocyph\Runwire\Process\ProcessPolicy;
+   use Infocyph\Runwire\Process\ProcessRunner;
+
+   $runner = new ProcessRunner(new ProcessPolicy(
+       allowedExecutables: [PHP_BINARY],
+   ));
+   $result = $runner->run(
+       Command::executable(PHP_BINARY, ['-r', 'echo "ready";']),
+       control: new ProcessControl(
+           cancelled: static fn (): bool => false,
+           heartbeat: static fn (): bool => true,
+           heartbeatIntervalSeconds: 0.5,
+           idleTimeoutSeconds: 5.0,
+       ),
+   );
+
+The optional native cancellation token and probe are checked before launch
+and during execution. A heartbeat returns false when a lease is lost;
+exceptions from callbacks remain primary. Callbacks and stream consumers
+are synchronous and must return promptly: a blocked callback cannot be
+preempted by the runner.
+
+Idle time measures observed pipe input progress or output bytes, including
+truncated output. It cannot measure fully inherited or discarded descriptors.
+Total and idle deadlines use monotonic time. Unlimited total duration requires
+explicit allowUnlimitedTimeout policy and unlimitedTimeout control; cleanup
+still has finite escalation deadlines.
+
+Output and input
+----------------
+
+CAPTURE_AND_STREAM sends output to a consumer while retaining bounded capture.
+The original combined budget is preserved when no separate stream budget is
+selected. streamLimitBytes permits a separate finite budget within the policy
+maximum. unlimitedStreaming requires an explicit policy grant and does not
+make retained capture unlimited. TRUNCATE may continue forwarding output
+beyond the capture limit; TERMINATE stops on an exceeded applicable limit.
+
+Command::inheritInput() requires allowInheritedInput policy. interactive()
+inherits all three standard descriptors; it does not allocate a PTY.
+Inherited input bypasses pipe input accounting. Opt-in handleSignals requires
+PCNTL and refuses custom or already-owned parent handlers; prior handlers
+and async mode are restored.
+
+Security boundaries
+-------------------
+
+Use an explicit executable allowlist and bounded argument, input, output,
+working-directory and environment policies. Absolute executable paths are
+the default; basename lookup is only allowed through configured trusted
+canonical directories. Arguments are passed as argv, not shell strings.
+No ambient PATH or current-directory lookup is performed. Environment
+inheritance is opt-in and restricted to policy-selected keys; validated
+explicit overlays take precedence.
+
+Result and migration
+--------------------
+
+Normal exit, timeout, idle timeout, cancellation, heartbeat loss, interruption
+and output-limit termination have distinct reasons. The first termination
+cause is retained during escalation. timedOut() includes idle timeout;
+terminationSignal records an observed child signal and interruptionSignal
+records parent interruption separately. Unavailable exit status is null.
+Startup and I/O failures throw process exceptions; unexpected caller
+exceptions propagate after cleanup. Early child closure of its stdin is not
+itself a process failure.
+
+Existing exhaustive matches on termination reasons and I/O modes must account
+for new enum cases. Existing positional arguments remain valid; new optional
+parameters are appended. Consumers should not infer successful execution from
+a zero exit status alone.
+
+Platform limits
+---------------
+
+POSIX process groups are best-effort, and Linux additionally tracks
+identity-checked known descendants during termination. Unknown or escaped
+descendants, reparenting before discovery, and PID identity races cannot be
+universally controlled by portable PHP. Do not treat this as sandboxing.
+Interactive input preserves terminal ownership rather than isolating a group.
+
+PHP cannot reliably select proc_open pipes on Windows. The candidate rejects
+pipe-backed execution there before launch; inherited or null descriptors are
+the intended direct-child scope. Full Windows pipe and descendant-tree parity
+is not implemented. Platform correctness remains subject to hosted tests.

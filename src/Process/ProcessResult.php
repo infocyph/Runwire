@@ -43,7 +43,7 @@ final readonly class ProcessResult
      */
     public function successful(): bool
     {
-        return $this->terminationReason === TerminationReason::EXITED && $this->exitCode === 0;
+        return $this->terminationReason === TerminationReason::EXITED && $this->exitCode === 0 && $this->terminationSignal === null;
     }
 
     /**
