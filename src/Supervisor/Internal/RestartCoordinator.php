@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\Exception\SupervisorException;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Supervisor\Enum\ChildExitAction;
 use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
 use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
 use Infocyph\Runwire\Supervisor\Enum\WorkerExitReason;
@@ -89,14 +90,6 @@ final class RestartCoordinator
     }
 
     /**
-     * Reset the consecutive budget after confirmed clean retirement of a current slot.
-     */
-    public function resetStreak(WorkerGroup $group, int $slot): void
-    {
-        unset($this->streaks[$group->name][$slot]);
-    }
-
-    /**
      * Return the number of restart timers currently pending.
      */
     public function pendingCount(): int
@@ -116,6 +109,21 @@ final class RestartCoordinator
     public function register(WorkerGroup $group): void
     {
         $this->counts[$group->name] = array_fill(0, $group->count, 0);
+    }
+
+    /**
+     * Reset the consecutive budget after confirmed clean retirement of a current slot.
+     */
+    public function resetStreak(ChildRecord $record, ChildExitTransition $transition, ?int $currentPid): void
+    {
+        if (
+            $transition->action === ChildExitAction::SPAWN_RECYCLE
+            && $transition->reason === WorkerExitReason::PLANNED_RECYCLE
+            && $record->replacesPid === null
+            && $currentPid === $record->pid
+        ) {
+            unset($this->streaks[$record->group->name][$record->slot]);
+        }
     }
 
     /**
