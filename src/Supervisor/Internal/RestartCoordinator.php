@@ -81,6 +81,12 @@ final class RestartCoordinator
         $this->timers = [];
     }
 
+    /** Cancel any retry superseded by a newly spawned worker for the slot. */
+    public function cancelForSlot(string $group, int $slot): void
+    {
+        $this->cancel(self::slotKey($group, $slot));
+    }
+
     /**
      * Return the restart count tracked for a worker slot.
      */
@@ -211,22 +217,6 @@ final class RestartCoordinator
         $restartGeneration = $record->group->reloadable
             ? max($record->generation, $this->reload->generation())
             : $record->generation;
-        ($this->emit)(new SupervisorEvent(
-            SupervisorEventType::WORKER_RESTART_SCHEDULED,
-            ($this->now)(),
-            group: $record->group->name,
-            slot: $record->slot,
-            generation: $restartGeneration,
-            restartCount: $restartCount,
-            restartDelaySeconds: $delaySeconds,
-            replacesPid: $record->replacesPid,
-            exitReason: $reason,
-        ));
-
-        if (($this->isStopping)()) {
-            return;
-        }
-
         $this->timers[$key] = $this->loop->delay(
             $delaySeconds,
             function () use ($record, $restartCount, $key, $restartGeneration): void {
@@ -253,6 +243,18 @@ final class RestartCoordinator
                 );
             },
         );
+
+        ($this->emit)(new SupervisorEvent(
+            SupervisorEventType::WORKER_RESTART_SCHEDULED,
+            ($this->now)(),
+            group: $record->group->name,
+            slot: $record->slot,
+            generation: $restartGeneration,
+            restartCount: $restartCount,
+            restartDelaySeconds: $delaySeconds,
+            replacesPid: $record->replacesPid,
+            exitReason: $reason,
+        ));
     }
 
     /**
