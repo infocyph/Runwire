@@ -146,6 +146,7 @@
     "Infocyph\\Runwire\\Supervisor\\RestartPolicy",
     "Infocyph\\Runwire\\Supervisor\\Supervisor",
     "Infocyph\\Runwire\\Supervisor\\WorkerContext",
+    "Infocyph\\Runwire\\Supervisor\\WorkerGroup",
     "Infocyph\\Runwire\\SwooleOptions"
   ],
   "declarations": [

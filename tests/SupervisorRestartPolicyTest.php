@@ -349,3 +349,24 @@ it('does not replace a cleanly recycled worker when its exit observer stops supe
     }
     expect($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('rejects worker timing that cannot be represented before creating a child', function (): void {
+    $factory = static function (): void {};
+
+    expect(fn () => WorkerGroup::callbacks('invalid-ready', 1, $factory, readyTimeoutSeconds: PHP_FLOAT_MAX))
+        ->toThrow(OverflowException::class)
+        ->and(fn () => WorkerGroup::callbacks('invalid-shutdown', 1, $factory, shutdownTimeoutSeconds: PHP_FLOAT_MAX))
+        ->toThrow(OverflowException::class)
+        ->and(fn () => WorkerGroup::callbacks(
+            'invalid-restart',
+            1,
+            $factory,
+            restartPolicy: new RestartPolicy(initialBackoffSeconds: PHP_FLOAT_MAX, maxBackoffSeconds: PHP_FLOAT_MAX),
+        ))->toThrow(OverflowException::class)
+        ->and(fn () => WorkerGroup::callbacks(
+            'invalid-window',
+            1,
+            $factory,
+            restartPolicy: new RestartPolicy(windowSeconds: PHP_FLOAT_MAX),
+        ))->toThrow(OverflowException::class);
+});

@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Supervisor;
 
 use Closure;
+use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Runtime\AdmissionPolicy;
+use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
 use Infocyph\Runwire\Supervisor\Enum\WorkerRole;
 use InvalidArgumentException;
 
@@ -27,6 +29,7 @@ final readonly class WorkerGroup
      * @param callable(WorkerContext): void $bootstrap
      * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\Exception\SupervisorException
+     * @throws \OverflowException
      */
     public function __construct(
         public string $name,
@@ -61,6 +64,14 @@ final readonly class WorkerGroup
             throw new InvalidArgumentException('Worker shutdown timeout must be finite and positive.');
         }
 
+        $now = MonotonicTime::nowNanoseconds();
+        MonotonicTime::deadlineAfterSeconds($now, $readyTimeoutSeconds);
+        MonotonicTime::deadlineAfterSeconds($now, $shutdownTimeoutSeconds + 2.0);
+        MonotonicTime::deadlineAfterSeconds($now, $restartPolicy->backoffForAttempt($restartPolicy->maxRestarts));
+        if ($restartPolicy->budgetMode === RestartBudgetMode::GROUP_ROLLING) {
+            MonotonicTime::secondsToNanoseconds($restartPolicy->windowSeconds);
+        }
+
         $privilegeDropPolicy->assertSupported();
 
         $closure = Closure::fromCallable($bootstrap);
@@ -74,6 +85,7 @@ final readonly class WorkerGroup
      * @param callable(WorkerContext): void $factory
      * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\Exception\SupervisorException
+     * @throws \OverflowException
      */
     public static function callbacks(
         string $name,
@@ -109,6 +121,7 @@ final readonly class WorkerGroup
      * Return the same immutable worker group contract with a new live slot count.
      * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\Exception\SupervisorException
+     * @throws \OverflowException
      */
     public function withCount(int $count): self
     {
