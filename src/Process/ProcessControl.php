@@ -22,6 +22,8 @@ final readonly class ProcessControl
 
     public ?int $heartbeatIntervalNanoseconds;
 
+    public ?int $idleTimeoutNanoseconds;
+
     /**
      * Accept a native token and/or a non-blocking cancellation probe.
      *
@@ -35,11 +37,18 @@ final readonly class ProcessControl
         ?callable $cancelled = null,
         ?callable $heartbeat = null,
         float $heartbeatIntervalSeconds = 1.0,
+        ?float $idleTimeoutSeconds = null,
     ) {
         $this->cancelled = $cancelled === null ? null : Closure::fromCallable($cancelled);
         if (!is_finite($heartbeatIntervalSeconds) || $heartbeatIntervalSeconds <= 0.0) {
             throw new InvalidArgumentException('Heartbeat interval must be finite and positive.');
         }
+        if ($idleTimeoutSeconds !== null && (!is_finite($idleTimeoutSeconds) || $idleTimeoutSeconds <= 0.0)) {
+            throw new InvalidArgumentException('Idle timeout must be finite and positive.');
+        }
+        $this->idleTimeoutNanoseconds = $idleTimeoutSeconds === null
+            ? null
+            : MonotonicTime::secondsToNanoseconds($idleTimeoutSeconds, true);
         $this->heartbeat = $heartbeat === null ? null : Closure::fromCallable($heartbeat);
         $this->heartbeatIntervalNanoseconds = $heartbeat === null
             ? null

@@ -67,6 +67,13 @@ final readonly class ProcessRunner
             );
         }
 
+        if ($control?->idleTimeoutNanoseconds !== null
+            && $command->stdoutMode !== IoMode::CAPTURE && $command->stdoutMode !== IoMode::STREAM
+            && $command->stderrMode !== IoMode::CAPTURE && $command->stderrMode !== IoMode::STREAM
+            && $command->stdin === null) {
+            throw new ProcessStartException('Idle timeout requires at least one observable process stream.');
+        }
+
         $input = new InputSource($command->stdin, $this->policy->maxStdinBytes);
         $handle = null;
         $pipes = [];
@@ -127,7 +134,7 @@ final readonly class ProcessRunner
      * @param array<int, resource> $pipes
      * @throws \Infocyph\Runwire\Exception\ProcessException
      */
-    private function consumeOutput(array &$pipes, int $index, OutputSink $sink, int $limit, int &$accepted): bool
+    private function consumeOutput(array &$pipes, int $index, OutputSink $sink, int $limit, int &$accepted, ?int &$lastActivityAt): bool
     {
         $chunk = fread($pipes[$index], self::IO_CHUNK_BYTES);
         if ($chunk === false) {
@@ -140,6 +147,9 @@ final readonly class ProcessRunner
         }
         if ($chunk === '') {
             return false;
+        }
+        if ($lastActivityAt !== null) {
+            $lastActivityAt = MonotonicTime::nowNanoseconds();
         }
         $remaining = max(0, $limit - $accepted);
         $allowed = min(strlen($chunk), $remaining);
@@ -179,6 +189,8 @@ final readonly class ProcessRunner
         );
         $termination = new ProcessTermination($this->policy, $deadline);
         $postExitDeadline = null;
+        $idleTimeout = $control?->idleTimeoutNanoseconds;
+        $lastActivityAt = $idleTimeout === null ? null : $startedAt;
         $heartbeatInterval = $control?->heartbeatIntervalNanoseconds;
         $nextHeartbeatAt = $heartbeatInterval === null ? null : $startedAt;
         $tokenDeadline = $control?->token?->deadline()->monotonicNanoseconds;
@@ -211,6 +223,12 @@ final readonly class ProcessRunner
                 $tokenDeadline = $control->token?->deadline()->monotonicNanoseconds;
             }
             $termination->observe($process, $command, $running, $now);
+            $idleDeadline = $lastActivityAt === null || $idleTimeout === null
+                ? null
+                : MonotonicTime::addNanoseconds($lastActivityAt, $idleTimeout);
+            if ($running && $idleDeadline !== null && $now >= $idleDeadline) {
+                $termination->request($process, $command, TerminationReason::IDLE_TIMEOUT, $now, true);
+            }
             if (!$running) {
                 $postExitDeadline ??= MonotonicTime::addNanoseconds(
                     $now,
@@ -233,12 +251,13 @@ final readonly class ProcessRunner
                     $now,
                     $supervising && $tokenDeadline !== null && $tokenDeadline > $now ? $tokenDeadline : null,
                     $supervising ? $nextHeartbeatAt : null,
+                    $supervising ? $idleDeadline : null,
                     ...$termination->deadlines($postExitDeadline),
                 ),
             );
             $this->readInputResource($read, $inputResourceId, $input, $stdinBuffer);
-            $this->writeInput($write, $pipes, $stdinBuffer, $input);
-            $overflowed = $this->readOutputs($read, $pipes, $stdout, $stderr, $command->maxOutputBytes, $outputAccepted);
+            $this->writeInput($write, $pipes, $stdinBuffer, $input, $lastActivityAt);
+            $overflowed = $this->readOutputs($read, $pipes, $stdout, $stderr, $command->maxOutputBytes, $outputAccepted, $lastActivityAt);
             $termination->observeOutputLimit(
                 $process,
                 $command,
@@ -367,7 +386,7 @@ final readonly class ProcessRunner
             if (!isset($pipes[$index]) || !in_array($pipes[$index], $read, true)) {
                 continue;
             }
-            $exceeded = $this->consumeOutput($pipes, $index, $sink, $limit, $accepted);
+            $exceeded = $this->consumeOutput($pipes, $index, $sink, $limit, $accepted, $lastActivityAt);
             $overflowed = $overflowed || $exceeded;
         }
 
@@ -489,7 +508,7 @@ final readonly class ProcessRunner
      * @param array<array-key, resource> $write
      * @param array<int, resource> $pipes
      */
-    private function writeInput(array $write, array &$pipes, string &$buffer, InputSource $input): void
+    private function writeInput(array $write, array &$pipes, string &$buffer, InputSource $input, ?int &$lastActivityAt): void
     {
         if (!isset($pipes[0]) || !in_array($pipes[0], $write, true)) {
             if ($buffer === '' && $input->eof()) {
@@ -506,6 +525,9 @@ final readonly class ProcessRunner
             return;
         }
         if ($written > 0) {
+            if ($lastActivityAt !== null) {
+                $lastActivityAt = MonotonicTime::nowNanoseconds();
+            }
             $buffer = substr($buffer, $written);
         }
         if ($buffer === '' && $input->eof()) {

@@ -50,6 +50,7 @@ final readonly class ProcessResult
      */
     public function timedOut(): bool
     {
-        return $this->terminationReason === TerminationReason::TIMEOUT;
+        return $this->terminationReason === TerminationReason::TIMEOUT
+            || $this->terminationReason === TerminationReason::IDLE_TIMEOUT;
     }
 }

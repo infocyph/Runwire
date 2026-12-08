@@ -327,3 +327,29 @@ it('rejects non-positive and non-finite heartbeat intervals', function (float $i
     expect(fn () => new ProcessControl(heartbeat: static fn (): bool => true, heartbeatIntervalSeconds: $interval))
         ->toThrow(InvalidArgumentException::class);
 })->with([0.0, -1.0, INF, NAN]);
+
+it('terminates silent children at the idle deadline', function (): void {
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'usleep(2000000);'])->timeout(3.0)->terminationGrace(0.01),
+        control: new ProcessControl(idleTimeoutSeconds: 0.1),
+    );
+    expect($result->terminationReason)->toBe(TerminationReason::IDLE_TIMEOUT)
+        ->and($result->timedOut())->toBeTrue()
+        ->and($result->successful())->toBeFalse();
+});
+
+it('refreshes idle deadlines when child output progresses', function (): void {
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'for($i=0;$i<8;$i++){echo "x";usleep(50000);}'])->timeout(3.0),
+        control: new ProcessControl(idleTimeoutSeconds: 0.25),
+    );
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('xxxxxxxx');
+});
+
+it('rejects an idle deadline without observable input or output', function (): void {
+    expect(fn () => processRunner()->run(
+        Command::executable(PHP_BINARY)->output(IoMode::INHERIT, IoMode::NULL),
+        control: new ProcessControl(idleTimeoutSeconds: 1.0),
+    ))->toThrow(ProcessStartException::class);
+});
