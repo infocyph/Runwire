@@ -110,6 +110,7 @@
     "Infocyph\\Runwire\\Process\\Enum\\IoMode",
     "Infocyph\\Runwire\\Process\\Enum\\TerminationReason",
     "Infocyph\\Runwire\\Process\\Internal\\CommandValidator",
+    "Infocyph\\Runwire\\Process\\Internal\\InputSource",
     "Infocyph\\Runwire\\Process\\Internal\\OutputSink",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessHandle",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessTermination",
@@ -330,6 +331,8 @@
     }
   ],
   "addedTypes": [
+    "Infocyph\\Runwire\\Process\\Internal\\ProcessExecution",
+    "Infocyph\\Runwire\\Process\\Internal\\ProcessIo",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessSignals",
     "Infocyph\\Runwire\\Process\\ProcessControl",
     "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerStream"
