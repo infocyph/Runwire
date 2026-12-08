@@ -98,11 +98,15 @@ final class ProcessExecution
     private function exitCode(array $status, ?int $closeCode): ?int
     {
         $statusCode = $status['exitcode'];
-        if ($statusCode >= 0) {
+        if ($statusCode >= 0 || (PHP_OS_FAMILY === 'Windows' && $statusCode !== -1)) {
             return $statusCode;
         }
 
-        return $closeCode !== null && $closeCode >= 0 ? $closeCode : null;
+        if ($closeCode === null || $closeCode === -1) {
+            return null;
+        }
+
+        return $closeCode >= 0 || PHP_OS_FAMILY === 'Windows' ? $closeCode : null;
     }
 
     /** @param array<int, resource> $pipes */

@@ -95,3 +95,8 @@ PHP cannot reliably select proc_open pipes on Windows. The candidate rejects
 pipe-backed execution there before launch; inherited or null descriptors are
 the intended direct-child scope. Full Windows pipe and descendant-tree parity
 is not implemented. Platform correctness remains subject to hosted tests.
+Windows PHP subprocesses may require SystemRoot to initialize extensions
+such as cURL. Grant only that environment key in ProcessPolicy and use
+Command::inheritEnvironment() explicitly; the runner never inherits the
+whole ambient environment automatically. Signed Windows exit codes other
+than the native unavailable-status sentinel -1 are preserved as failures.
