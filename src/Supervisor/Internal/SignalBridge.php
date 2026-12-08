@@ -19,9 +19,14 @@ final class SignalBridge
     /** @var array<int, bool> */
     private array $pending = [];
 
-    private bool $previousAsyncSignals = false;
+    private ?bool $previousAsyncSignals = null;
 
-    /** @var array<int, callable|int|string> */
+    /**
+     * Original handlers are opaque native values; never invoke or wrap them.
+     * A native callback may be represented by a function name.
+     *
+     * @var array<int, int|string|callable>
+     */
     private array $previousHandlers = [];
 
     /** @var resource|null */
@@ -39,20 +44,26 @@ final class SignalBridge
 
     /**
      * Restore prior signal handlers and release wake-channel resources.
-     * @throws \Infocyph\Runwire\Exception\SupervisorException
+     * @throws \Throwable
      */
     public function close(): void
     {
-        $this->restoreHandlers();
-
-        if ($this->watcherId !== null) {
-            $this->loop->cancel($this->watcherId);
-            $this->watcherId = null;
-        }
-
-        $this->closeStreams();
+        $failure = ShutdownCoordinator::cleanup(
+            null,
+            $this->restoreHandlers(...),
+            function (): void {
+                if ($this->watcherId !== null) {
+                    $this->loop->cancel($this->watcherId);
+                    $this->watcherId = null;
+                }
+            },
+            $this->closeStreams(...),
+        );
         $this->pending = [];
         $this->consumer = null;
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -182,19 +193,34 @@ final class SignalBridge
      */
     private function restoreHandlers(): void
     {
-        if ($this->previousHandlers === []) {
-            return;
-        }
-
+        $failure = null;
         foreach ($this->previousHandlers as $signal => $handler) {
-            if (!is_int($handler) && !is_callable($handler)) {
-                throw new SupervisorException('Cannot restore an unsupported previous signal handler.');
+            if (is_string($handler) && !is_callable($handler)) {
+                $failure ??= new SupervisorException(sprintf('Unable to restore signal handler for signal %d.', $signal));
+
+                continue;
             }
-            pcntl_signal($signal, $handler);
+
+            // Restore the opaque handler accepted by PCNTL, without invoking it.
+            /**
+             * @phpstan-var int|callable $previous
+             * @psalm-var int|callable():void|callable(int):void|callable(int, array<array-key, mixed>):void $previous
+             */
+            $previous = $handler;
+            if (!pcntl_signal($signal, $previous)) {
+                $failure ??= new SupervisorException(sprintf('Unable to restore signal handler for signal %d.', $signal));
+            }
         }
 
         $this->previousHandlers = [];
-        pcntl_async_signals($this->previousAsyncSignals);
+        if ($this->previousAsyncSignals !== null) {
+            pcntl_async_signals($this->previousAsyncSignals);
+            $this->previousAsyncSignals = null;
+        }
+
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     private function wake(): void

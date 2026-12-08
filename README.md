@@ -405,6 +405,8 @@ Runwire 4.1 adds per-run cancellation, heartbeat and idle deadlines, inherited t
 
 See the security guide before exposing process execution to application-controlled input, and the [process supervision handbook](docs/process-supervision-4.1.rst) for controls, migration and platform limits.
 
+Native prefork `Supervisor` workers also support opt-in per-slot consecutive restart budgets and bounded linear backoff. A confirmed clean self-recycle resets only that slot's streak, without resetting cumulative telemetry. Existing group-wide rolling budgets and exponential backoff remain the defaults. Fatal restart exhaustion exposes typed `SupervisorException` reason, group and slot metadata. See the [native supervision handbook](docs/supervision-handbook-3.0.rst#restart-recycle-and-shutdown).
+
 ## Performance
 
 Repository benchmark artifacts are regression/workload evidence, not a universal runtime ranking.

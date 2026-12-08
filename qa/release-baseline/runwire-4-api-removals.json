@@ -77,6 +77,7 @@
     "Infocyph\\Runwire\\Runtime\\Internal\\NativeHttp3Worker"
   ],
   "changedTypes": [
+    "Infocyph\\Runwire\\Exception\\SupervisorException",
     "Infocyph\\Runwire\\Executor\\ProcessExecutor",
     "Infocyph\\Runwire\\Http\\Client\\ClientProtocolPolicy",
     "Infocyph\\Runwire\\Http\\Client\\ClientRedirectRetryPolicy",
@@ -139,9 +140,13 @@
     "Infocyph\\Runwire\\Server",
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildReaper",
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildSet",
+    "Infocyph\\Runwire\\Supervisor\\Internal\\RestartCoordinator",
+    "Infocyph\\Runwire\\Supervisor\\Internal\\SignalBridge",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerOwnedResourceCleanup",
+    "Infocyph\\Runwire\\Supervisor\\RestartPolicy",
     "Infocyph\\Runwire\\Supervisor\\Supervisor",
     "Infocyph\\Runwire\\Supervisor\\WorkerContext",
+    "Infocyph\\Runwire\\Supervisor\\WorkerGroup",
     "Infocyph\\Runwire\\SwooleOptions"
   ],
   "declarations": [
@@ -328,6 +333,12 @@
       "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessTermination::deadlines",
       "before": "public function deadlines(?int $postExitDeadline): array",
       "after": "public function deadlines(?int $postExitDeadline, bool $treeActive = false): array"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Supervisor\\RestartPolicy::__construct",
+      "before": "public function __construct( public int $maxRestarts = 10, public float $windowSeconds = 60.0, public float $initialBackoffSeconds = 0.05, public float $maxBackoffSeconds = 5.0, )",
+      "after": "public function __construct( public int $maxRestarts = 10, public float $windowSeconds = 60.0, public float $initialBackoffSeconds = 0.05, public float $maxBackoffSeconds = 5.0, public RestartBudgetMode $budgetMode = RestartBudgetMode::GROUP_ROLLING, public RestartBackoffMode $backoffMode = RestartBackoffMode::EXPONENTIAL, )"
     }
   ],
   "addedTypes": [
@@ -335,6 +346,9 @@
     "Infocyph\\Runwire\\Process\\Internal\\ProcessIo",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessSignals",
     "Infocyph\\Runwire\\Process\\ProcessControl",
-    "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerStream"
+    "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerStream",
+    "Infocyph\\Runwire\\Supervisor\\Enum\\RestartBackoffMode",
+    "Infocyph\\Runwire\\Supervisor\\Enum\\RestartBudgetMode",
+    "Infocyph\\Runwire\\Supervisor\\Internal\\ShutdownCoordinator"
   ]
 }

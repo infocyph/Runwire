@@ -8,6 +8,8 @@ use Closure;
 use Infocyph\Runwire\Exception\SupervisorException;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Supervisor\Enum\ChildExitAction;
+use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
 use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
 use Infocyph\Runwire\Supervisor\Enum\WorkerExitReason;
 use Infocyph\Runwire\Supervisor\SupervisorEvent;
@@ -26,6 +28,9 @@ final class RestartCoordinator
 
     /** @var array<string, int> */
     private array $reasonCounts;
+
+    /** @var array<string, array<int, int>> */
+    private array $streaks = [];
 
     /** @var array<string, int> */
     private array $timers = [];
@@ -107,6 +112,21 @@ final class RestartCoordinator
     }
 
     /**
+     * Reset the consecutive budget after confirmed clean retirement of a current slot.
+     */
+    public function resetStreak(ChildRecord $record, ChildExitTransition $transition, ?int $currentPid): void
+    {
+        if (
+            $transition->action === ChildExitAction::SPAWN_RECYCLE
+            && $transition->reason === WorkerExitReason::PLANNED_RECYCLE
+            && $record->replacesPid === null
+            && $currentPid === $record->pid
+        ) {
+            unset($this->streaks[$record->group->name][$record->slot]);
+        }
+    }
+
+    /**
      * @param array<string, array<int, int>> $currentSlots
      * @param array<int, ChildRecord> $children
      * @throws \InvalidArgumentException
@@ -115,7 +135,7 @@ final class RestartCoordinator
     public function schedule(ChildRecord $record, array $currentSlots, array $children): void
     {
         $key = self::slotKey($record->group->name, $record->slot);
-        if (isset($this->timers[$key])) {
+        if (($this->isStopping)() || isset($this->timers[$key])) {
             return;
         }
 
@@ -172,10 +192,12 @@ final class RestartCoordinator
             return;
         }
 
-        ($this->fail)(new SupervisorException(sprintf(
-            'Restart budget exhausted for worker group "%s".',
-            $record->group->name,
-        )));
+        ($this->fail)(new SupervisorException(
+            sprintf('Restart budget exhausted for worker group "%s".', $record->group->name),
+            reason: WorkerExitReason::RESTART_BUDGET_EXHAUSTED,
+            group: $record->group->name,
+            slot: $record->slot,
+        ));
     }
 
     private function queueAttempt(
@@ -200,6 +222,10 @@ final class RestartCoordinator
             replacesPid: $record->replacesPid,
             exitReason: $reason,
         ));
+
+        if (($this->isStopping)()) {
+            return;
+        }
 
         $this->timers[$key] = $this->loop->delay(
             $delaySeconds,
@@ -251,6 +277,18 @@ final class RestartCoordinator
      */
     private function reserveRestart(WorkerGroup $group, int $slot): ?float
     {
+        if ($group->restartPolicy->budgetMode === RestartBudgetMode::SLOT_CONSECUTIVE) {
+            $attempt = $this->streaks[$group->name][$slot] ?? 0;
+            if ($attempt >= $group->restartPolicy->maxRestarts) {
+                return null;
+            }
+
+            $this->streaks[$group->name][$slot] = ++$attempt;
+            $this->counts[$group->name][$slot] = $this->count($group->name, $slot) + 1;
+
+            return $group->restartPolicy->backoffForAttempt($attempt);
+        }
+
         $now = MonotonicTime::nowNanoseconds();
         $history = $this->recentRestartHistory($group, $now);
         if (count($history) >= $group->restartPolicy->maxRestarts) {

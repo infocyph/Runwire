@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Supervisor;
 
 use Closure;
+use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Runtime\AdmissionPolicy;
+use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
 use Infocyph\Runwire\Supervisor\Enum\WorkerRole;
 use InvalidArgumentException;
+use OverflowException;
 
 /**
  * Defines one supervised worker group and its restart, recycle, admission, and identity policies.
@@ -59,6 +62,18 @@ final readonly class WorkerGroup
 
         if (!is_finite($shutdownTimeoutSeconds) || $shutdownTimeoutSeconds <= 0) {
             throw new InvalidArgumentException('Worker shutdown timeout must be finite and positive.');
+        }
+
+        try {
+            $now = MonotonicTime::nowNanoseconds();
+            MonotonicTime::deadlineAfterSeconds($now, $readyTimeoutSeconds);
+            MonotonicTime::deadlineAfterSeconds($now, $shutdownTimeoutSeconds + 2.0);
+            MonotonicTime::deadlineAfterSeconds($now, $restartPolicy->backoffForAttempt($restartPolicy->maxRestarts));
+            if ($restartPolicy->budgetMode === RestartBudgetMode::GROUP_ROLLING) {
+                MonotonicTime::secondsToNanoseconds($restartPolicy->windowSeconds);
+            }
+        } catch (OverflowException $error) {
+            throw new InvalidArgumentException('Worker timing exceeds the representable monotonic deadline.', previous: $error);
         }
 
         $privilegeDropPolicy->assertSupported();

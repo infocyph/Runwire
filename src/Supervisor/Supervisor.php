@@ -24,6 +24,7 @@ use Infocyph\Runwire\Supervisor\Internal\LifecycleEmitter;
 use Infocyph\Runwire\Supervisor\Internal\ReadinessChannel;
 use Infocyph\Runwire\Supervisor\Internal\ReloadCoordinator;
 use Infocyph\Runwire\Supervisor\Internal\RestartCoordinator;
+use Infocyph\Runwire\Supervisor\Internal\ShutdownCoordinator;
 use Infocyph\Runwire\Supervisor\Internal\SignalBridge;
 use Infocyph\Runwire\Supervisor\Internal\SupervisorAutoscaler;
 use Infocyph\Runwire\Supervisor\Internal\SupervisorStatusBuilder;
@@ -31,6 +32,7 @@ use Infocyph\Runwire\Supervisor\Internal\WorkerChildRuntime;
 use Infocyph\Runwire\Supervisor\Internal\WorkerLifecycleCoordinator;
 use InvalidArgumentException;
 use LogicException;
+use Throwable;
 
 /**
  * Manages native worker groups, lifecycle events, reloads, recycling, signals, and control-plane state.
@@ -55,6 +57,8 @@ final class Supervisor
 
     private readonly string $runtimeId;
 
+    private readonly ShutdownCoordinator $shutdownCoordinator;
+
     private readonly SignalBridge $signalBridge;
 
     private readonly WorkerLifecycleCoordinator $workerLifecycleCoordinator;
@@ -78,15 +82,12 @@ final class Supervisor
     /** @var array<string, int> */
     private array $exitReasonCounts;
 
-    private ?SupervisorException $failure = null;
+    private ?Throwable $failure = null;
 
     /** @var array<string, WorkerGroup> */
     private array $groups = [];
 
     private bool $running = false;
-
-    /** Reap fallback is active only while workers are being shut down. */
-    private ?int $shutdownReapTimerId = null;
 
     private bool $started = false;
 
@@ -104,6 +105,7 @@ final class Supervisor
         $this->loop = $loop ?? new SelectLoop();
         $this->masterPid = posix_getpid();
         $this->runtimeId = bin2hex(random_bytes(16));
+        $this->shutdownCoordinator = new ShutdownCoordinator($this->loop);
         $this->signalBridge = new SignalBridge($this->loop);
         $this->events = new LifecycleEmitter();
         $this->exitReasonCounts = self::reasonCounters();
@@ -284,6 +286,7 @@ final class Supervisor
      * @throws \Infocyph\Runwire\Exception\SupervisorException
      * @throws \LogicException
      * @throws \Infocyph\Runwire\Exception\ListenerException
+     * @throws \Throwable
      */
     public function run(): void
     {
@@ -298,36 +301,26 @@ final class Supervisor
         $this->running = true;
         $this->startedAtNs = (int) hrtime(true);
         $this->startedAtUnix = microtime(true);
-        $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STARTING, $this->now()));
 
         try {
-            if ($this->controlOptions !== null) {
-                $this->controlServer = new ControlServer($this->controlOptions);
-                $this->controlServer->open($this->loop, $this);
-            }
-            $this->signalBridge->open($this->processSignals(...));
-            $this->spawnInitialWorkers();
-            $this->autoscaler->start();
-            $this->startDevelopmentWatcher();
-            $this->loop->run();
-        } catch (SupervisorException $exception) {
+            $this->runStarted();
+        } catch (Throwable $exception) {
             $this->failure ??= $exception;
         } finally {
             $this->running = false;
-            if ($this->shutdownReapTimerId !== null) {
-                $this->loop->cancel($this->shutdownReapTimerId);
-                $this->shutdownReapTimerId = null;
-            }
-            $this->autoscaler->stop();
-            $this->developmentWatcher?->stop();
-            $this->developmentWatcherFailures = $this->developmentWatcher?->failureCount()
-                ?? $this->developmentWatcherFailures;
-            $this->developmentWatcher = null;
-            $this->forceCleanupChildren();
-            $this->signalBridge->close();
-            $this->controlServer?->close();
-            $this->controlServer = null;
-            $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPED, $this->now()));
+            $this->failure = ShutdownCoordinator::cleanup(
+                $this->failure,
+                $this->shutdownCoordinator->cancel(...),
+                $this->autoscaler->stop(...),
+                $this->stopDevelopmentWatcher(...),
+                $this->restartCoordinator->cancelAll(...),
+                $this->forceCleanupChildren(...),
+                $this->signalBridge->close(...),
+                $this->closeControlServer(...),
+                function (): void {
+                    $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPED, $this->now()));
+                },
+            );
         }
 
         if ($this->failure !== null) {
@@ -371,38 +364,21 @@ final class Supervisor
         bool $force = false,
         ShutdownReason $reason = ShutdownReason::SUPERVISOR_STOP,
     ): void {
-        if (!$this->running) {
-            return;
-        }
-        if ($this->stopping) {
-            if ($force) {
-                foreach ($this->children as $record) {
-                    $this->stopChild($record, WorkerState::STOPPING, true, $reason);
-                }
-            }
-
+        if (!$this->running || ($this->stopping && !$force)) {
             return;
         }
 
-        $this->stopping = true;
-        $this->autoscaler->stop();
-        $this->reloadCoordinator->resetForStop();
-        $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPING, $this->now()));
-        $this->restartCoordinator->cancelAll();
+        if (!$this->stopping) {
+            $this->stopping = true;
+            $this->autoscaler->stop();
+            $this->reloadCoordinator->resetForStop();
+            $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPING, $this->now()));
+            $this->restartCoordinator->cancelAll();
+        }
         foreach ($this->children as $record) {
             $this->stopChild($record, WorkerState::STOPPING, $force, $reason);
         }
-        if ($this->children === []) {
-            $this->loop->stop();
-
-            return;
-        }
-
-        // POSIX may coalesce or lose a child notification during shutdown.
-        // Poll only while stopping, and retain the existing SIGCHLD fast path.
-        $this->shutdownReapTimerId = $this->loop->repeat(0.1, function (): void {
-            $this->reapChildren();
-        });
+        $this->shutdownCoordinator->begin($this->children, $force, $this->reapChildren(...));
     }
 
     /**
@@ -480,6 +456,12 @@ final class Supervisor
         }
     }
 
+    private function closeControlServer(): void
+    {
+        $this->controlServer?->close();
+        $this->controlServer = null;
+    }
+
     private function emit(SupervisorEvent $event): void
     {
         $this->events->emit($event);
@@ -521,7 +503,6 @@ final class Supervisor
      */
     private function forceCleanupChildren(): void
     {
-        $this->restartCoordinator->cancelAll();
         $unreaped = ChildReaper::forceKillAndWait(
             $this->children,
             (int) hrtime(true) + self::FORCE_CLEANUP_NANOSECONDS,
@@ -533,7 +514,7 @@ final class Supervisor
         $this->children = [];
         $this->currentSlots = [];
         if ($unreaped !== []) {
-            $this->failure ??= new SupervisorException(sprintf(
+            throw new SupervisorException(sprintf(
                 'Force-cleanup deadline expired with unreaped child PID(s): %s.',
                 implode(', ', $unreaped),
             ));
@@ -566,6 +547,15 @@ final class Supervisor
             supervisorStopping: $this->stopping,
             childrenEmptyAfterRemoval: count($this->children) === 1,
         );
+        $this->restartCoordinator->resetStreak(
+            $record,
+            $transition,
+            $this->currentSlots[$record->group->name][$record->slot] ?? null,
+        );
+
+        unset($this->children[$pid]);
+        ChildSet::removeCurrentSlot($record, $this->currentSlots);
+
         ++$this->exitReasonCounts[$transition->reason->value];
         if ($transition->plannedRecycle) {
             $this->emitWorker(SupervisorEventType::WORKER_RECYCLE_STARTED, $record);
@@ -578,8 +568,6 @@ final class Supervisor
             expected: $record->expectedStop,
         );
 
-        unset($this->children[$pid]);
-        ChildSet::removeCurrentSlot($record, $this->currentSlots);
         $replacement = $this->replacementFor($pid);
         if ($replacement !== null && $replacement->replacesPid === $pid) {
             $replacement->replacesPid = null;
@@ -595,7 +583,12 @@ final class Supervisor
             );
         }
 
-        $this->performExitAction($transition->action, $record);
+        $this->performExitAction(
+            $this->stopping && $transition->action === ChildExitAction::SPAWN_RECYCLE
+                ? ChildExitAction::NONE
+                : $transition->action,
+            $record,
+        );
 
         // A scale-out may have restored a slot while its earlier scale-in
         // shutdown was still draining. Wait for the old PID to be reaped
@@ -761,12 +754,35 @@ final class Supervisor
         WorkerChildRuntime::run($group, $slot, $generation, $childReady);
     }
 
+    /** @throws \Throwable */
+    private function runStarted(): void
+    {
+        $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STARTING, $this->now()));
+        if ($this->stopping) {
+            return;
+        }
+
+        if ($this->controlOptions !== null) {
+            $this->controlServer = new ControlServer($this->controlOptions);
+            $this->controlServer->open($this->loop, $this);
+        }
+        $this->signalBridge->open($this->processSignals(...));
+        $this->spawnInitialWorkers();
+        $this->autoscaler->start();
+        $this->startDevelopmentWatcher();
+        $this->loop->run();
+    }
+
     /**
      * @throws \Infocyph\Runwire\Exception\SupervisorException
      */
     private function spawnInitialWorkers(): void
     {
         foreach (ChildSet::slots($this->groups) as [$group, $slot]) {
+            if ($this->stopping) {
+                return;
+            }
+
             $this->spawnWorker($group, $slot, $this->reloadCoordinator->generation(), 0, null, true);
         }
     }
@@ -810,14 +826,28 @@ final class Supervisor
         }
 
         fclose($childReady);
-        $readyWatcherId = $this->loop->onReadable(
+        $record = new ChildRecord(
+            group: $group,
+            slot: $slot,
+            pid: $pid,
+            generation: $generation,
+            restartCount: $restartCount,
+            startedAtNs: (int) hrtime(true),
+            readyStream: $parentReady,
+            readyWatcherId: 0,
+            readyTimerId: 0,
+            replacesPid: $replacesPid,
+            recycleReplacement: $recycleReplacement,
+        );
+        $this->children[$pid] = $record;
+        $record->readyWatcherId = $this->loop->onReadable(
             $parentReady,
             function ($stream) use ($pid): void {
                 $this->handleReadyStream($pid, $stream);
             },
         );
         $timeout = $readyTimeoutSeconds ?? $group->readyTimeoutSeconds;
-        $readyTimerId = $this->loop->delay(
+        $record->readyTimerId = $this->loop->delay(
             $timeout,
             function () use ($pid): void {
                 $record = $this->children[$pid] ?? null;
@@ -831,20 +861,6 @@ final class Supervisor
                 posix_kill($pid, SIGKILL);
             },
         );
-        $record = new ChildRecord(
-            group: $group,
-            slot: $slot,
-            pid: $pid,
-            generation: $generation,
-            restartCount: $restartCount,
-            startedAtNs: (int) hrtime(true),
-            readyStream: $parentReady,
-            readyWatcherId: $readyWatcherId,
-            readyTimerId: $readyTimerId,
-            replacesPid: $replacesPid,
-            recycleReplacement: $recycleReplacement,
-        );
-        $this->children[$pid] = $record;
         $this->emit(new SupervisorEvent(
             SupervisorEventType::WORKER_SPAWNED,
             $this->now(),
@@ -907,5 +923,13 @@ final class Supervisor
                 }
             },
         );
+    }
+
+    private function stopDevelopmentWatcher(): void
+    {
+        $this->developmentWatcher?->stop();
+        $this->developmentWatcherFailures = $this->developmentWatcher?->failureCount()
+            ?? $this->developmentWatcherFailures;
+        $this->developmentWatcher = null;
     }
 }
