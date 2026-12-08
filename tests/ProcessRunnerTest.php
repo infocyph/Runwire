@@ -386,18 +386,15 @@ it('restores parent signal handlers and records interruption independently of th
 });
 
 it('rejects opt-in signal handling when an existing custom handler owns the signal', function (): void {
-    $previous = pcntl_signal_get_handler(SIGTERM);
-    $handler = static function (): void {};
-    pcntl_signal(SIGTERM, $handler);
-    try {
-        expect(fn () => processRunner()->run(
-            Command::executable(PHP_BINARY, ['-r', 'exit(0);']),
-            control: new ProcessControl(handleSignals: true),
-        ))->toThrow(ProcessStartException::class);
-        expect(pcntl_signal_get_handler(SIGTERM))->toBe($handler);
-    } finally {
-        pcntl_signal(SIGTERM, is_int($previous) ? $previous : Closure::fromCallable($previous));
-    }
+    $script = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+        . ' $handler = static function (): void {}; pcntl_signal(SIGTERM, $handler);'
+        . ' $runner = new \Infocyph\Runwire\Process\ProcessRunner();'
+        . ' try { $runner->run(\Infocyph\Runwire\Process\Command::executable(PHP_BINARY, ["-r", "exit(0);"]),'
+        . ' control: new \Infocyph\Runwire\Process\ProcessControl(handleSignals: true)); exit(1); }'
+        . ' catch (\Infocyph\Runwire\Exception\ProcessStartException) { echo pcntl_signal_get_handler(SIGTERM) === $handler ? "preserved" : "changed"; }';
+    $result = processRunner()->run(Command::executable(PHP_BINARY, ['-r', $script]));
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('preserved');
 });
 
 it('allows trusted long-running commands without a total deadline', function (): void {

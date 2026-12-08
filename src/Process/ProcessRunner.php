@@ -212,7 +212,11 @@ final readonly class ProcessRunner
         }
 
         $handle = new ProcessHandle($process, isolateGroup: !$command->inheritInput);
-        $pipes = $openedPipes;
+        foreach ([0, 1, 2] as $index) {
+            if (isset($openedPipes[$index])) {
+                $pipes[$index] = $openedPipes[$index];
+            }
+        }
 
         foreach ($pipes as $pipe) {
             if (!stream_set_blocking($pipe, false)) {

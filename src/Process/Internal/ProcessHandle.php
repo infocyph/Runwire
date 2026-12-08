@@ -256,7 +256,7 @@ final class ProcessHandle
             return false;
         }
 
-        set_error_handler(static fn (int $severity) : bool => $severity === E_WARNING);
+        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
 
         try {
             return posix_setpgid($this->pid, $this->pid) || posix_getpgid($this->pid) === $this->pid;

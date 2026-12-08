@@ -134,7 +134,7 @@ final readonly class ProcessTerminator
             return null;
         }
 
-        set_error_handler(static fn (int $severity) : bool => $severity === E_WARNING);
+        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
 
         try {
             $content = file_get_contents($path, false, null, 0, $limit);
