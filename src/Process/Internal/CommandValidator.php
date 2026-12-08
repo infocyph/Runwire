@@ -126,17 +126,7 @@ final readonly class CommandValidator
     private function environment(array $environment, bool $inherit): array
     {
         if ($inherit) {
-            if ($this->policy->inheritedEnvironmentKeys === []) {
-                throw new ProcessStartException('Environment inheritance requires explicitly granted keys.');
-            }
-            $inherited = [];
-            foreach ($this->policy->inheritedEnvironmentKeys as $key) {
-                $value = getenv($key);
-                if ($value !== false) {
-                    $inherited[$key] = $value;
-                }
-            }
-            $environment = array_replace($inherited, $environment);
+            $environment = array_replace($this->inheritedEnvironment(), $environment);
         }
         if (count($environment) > $this->policy->maxEnvironmentCount) {
             throw new ProcessStartException('Environment entry count exceeds the process policy limit.');
@@ -144,28 +134,12 @@ final readonly class CommandValidator
 
         $allowed = array_fill_keys($this->policy->allowedEnvironmentKeys, true);
         $totalBytes = 0;
-        $seen = [];
+        if (PHP_OS_FAMILY === 'Windows' && count(array_unique(array_map(strtolower(...), array_keys($environment)))) !== count($environment)) {
+            throw new ProcessStartException('Environment variable names must be unique on Windows.');
+        }
 
         foreach ($environment as $name => $value) {
-            if ($name === '' || str_contains($name, '=') || str_contains($name, "\0")) {
-                throw new ProcessStartException(sprintf('Invalid environment variable name "%s".', $name));
-            }
-
-            if (PHP_OS_FAMILY === 'Windows') {
-                $normalized = strtolower($name);
-                if (isset($seen[$normalized])) {
-                    throw new ProcessStartException('Environment variable names must be unique on Windows.');
-                }
-                $seen[$normalized] = true;
-            }
-            if (!isset($allowed[$name])) {
-                throw new ProcessStartException(sprintf('Environment variable "%s" is not allowed.', $name));
-            }
-
-            if (str_contains($value, "\0") || strlen($value) > $this->policy->maxEnvironmentValueBytes) {
-                throw new ProcessStartException(sprintf('Environment variable "%s" exceeds policy.', $name));
-            }
-
+            $this->validateEnvironmentEntry($name, $value, $allowed);
             $totalBytes += strlen($name) + strlen($value) + 2;
             if ($totalBytes > $this->policy->maxEnvironmentBytes) {
                 throw new ProcessStartException('Combined environment exceeds the process policy byte limit.');
@@ -173,6 +147,44 @@ final readonly class CommandValidator
         }
 
         return $environment;
+    }
+
+    /**
+     * @return array<string, string>
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    private function inheritedEnvironment(): array
+    {
+        if ($this->policy->inheritedEnvironmentKeys === []) {
+            throw new ProcessStartException('Environment inheritance requires explicitly granted keys.');
+        }
+
+        $inherited = [];
+        foreach ($this->policy->inheritedEnvironmentKeys as $key) {
+            $value = getenv($key);
+            if ($value !== false) {
+                $inherited[$key] = $value;
+            }
+        }
+
+        return $inherited;
+    }
+
+    /**
+     * @param array<string, true> $allowed
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    private function validateEnvironmentEntry(string $name, string $value, array $allowed): void
+    {
+        if ($name === '' || str_contains($name, '=') || str_contains($name, "\0")) {
+            throw new ProcessStartException(sprintf('Invalid environment variable name "%s".', $name));
+        }
+        if (!isset($allowed[$name])) {
+            throw new ProcessStartException(sprintf('Environment variable "%s" is not allowed.', $name));
+        }
+        if (str_contains($value, "\0") || strlen($value) > $this->policy->maxEnvironmentValueBytes) {
+            throw new ProcessStartException(sprintf('Environment variable "%s" exceeds policy.', $name));
+        }
     }
 
     /**
@@ -238,8 +250,7 @@ final readonly class CommandValidator
     /** @throws \Infocyph\Runwire\Exception\ProcessStartException */
     private function searchExecutable(string $name): ?string
     {
-        if ($name === '' || $name === '.' || $name === '..' || str_contains($name, '/') || str_contains($name, '\\')
-            || str_contains($name, ':') || $this->policy->executableSearchDirectories === []) {
+        if (!$this->validBasename($name) || $this->policy->executableSearchDirectories === []) {
             throw new ProcessStartException('Executable path must be absolute unless a trusted basename search is configured.');
         }
 
@@ -261,6 +272,12 @@ final readonly class CommandValidator
         }
 
         return null;
+    }
+
+    private function validBasename(string $name): bool
+    {
+        return $name !== '' && $name !== '.' && $name !== '..'
+            && !str_contains($name, '/') && !str_contains($name, '\\') && !str_contains($name, ':');
     }
 
     private function inside(string $path, string $root): bool

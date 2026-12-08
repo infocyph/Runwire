@@ -68,17 +68,27 @@ final readonly class ProcessTerminator
                     continue;
                 }
                 $seen[$child] = true;
-                $stat = self::stat($child);
-                if ($stat === null || $stat['parent'] !== $parent || in_array($stat['state'], ['Z', 'X'], true)) {
+                $identity = self::childIdentity($child, $parent);
+                if ($identity === null) {
                     continue;
                 }
-                $tracked[$child] = $stat['start'];
+                $tracked[$child] = $identity;
                 $queue[] = $child;
                 if (count($tracked) >= self::MAX_TRACKED_DESCENDANTS) {
                     return;
                 }
             }
         }
+    }
+
+    private static function childIdentity(int $child, int $parent): ?string
+    {
+        $stat = self::stat($child);
+        if ($stat === null || $stat['parent'] !== $parent || in_array($stat['state'], ['Z', 'X'], true)) {
+            return null;
+        }
+
+        return $stat['start'];
     }
 
     /** @return list<int> */
@@ -149,26 +159,49 @@ final readonly class ProcessTerminator
      */
     private static function terminate(mixed $process, ?int $pid, bool $processGroup, int $signal, array &$tracked): bool
     {
-        $running = proc_get_status($process)['running'];
+        $running = self::running($process);
         $descendantsSignalled = true;
         if ($pid !== null && $pid > 1 && function_exists('posix_kill')) {
             self::hasLiveDescendants($tracked);
             self::discover($running ? $pid : null, $tracked);
-            foreach (array_reverse($tracked, true) as $child => $identity) {
-                if (self::matches($child, $identity) && !posix_kill($child, $signal) && self::matches($child, $identity)) {
-                    $descendantsSignalled = false;
-                }
-            }
-            if ($running && $processGroup && function_exists('posix_getpgid') && posix_getpgid($pid) === $pid
-                && proc_get_status($process)['running'] && posix_kill(-$pid, $signal)) {
+            $descendantsSignalled = self::signalDescendants($tracked, $signal);
+            if ($processGroup && $running && self::signalGroup($process, $pid, $signal)) {
                 return $descendantsSignalled;
             }
         }
 
-        if (!$running || !proc_get_status($process)['running']) {
+        if (!$running || !self::running($process)) {
             return $descendantsSignalled;
         }
 
         return proc_terminate($process, $signal) && $descendantsSignalled;
+    }
+
+    /** @param resource $process */
+    private static function running(mixed $process): bool
+    {
+        return proc_get_status($process)['running'];
+    }
+
+    /**
+     * @param resource $process
+     */
+    private static function signalGroup(mixed $process, int $pid, int $signal): bool
+    {
+        return function_exists('posix_getpgid') && posix_getpgid($pid) === $pid
+            && self::running($process) && posix_kill(-$pid, $signal);
+    }
+
+    /** @param array<int, string> $tracked */
+    private static function signalDescendants(array $tracked, int $signal): bool
+    {
+        $signalled = true;
+        foreach (array_reverse($tracked, true) as $child => $identity) {
+            if (self::matches($child, $identity) && !posix_kill($child, $signal) && self::matches($child, $identity)) {
+                $signalled = false;
+            }
+        }
+
+        return $signalled;
     }
 }

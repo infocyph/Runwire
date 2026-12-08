@@ -47,11 +47,9 @@ final readonly class ProcessControl
             throw new InvalidArgumentException('Select a non-negative stream ceiling or unlimited streaming, not both.');
         }
         $this->cancelled = $cancelled === null ? null : Closure::fromCallable($cancelled);
-        if (!is_finite($heartbeatIntervalSeconds) || $heartbeatIntervalSeconds <= 0.0) {
-            throw new InvalidArgumentException('Heartbeat interval must be finite and positive.');
-        }
-        if ($idleTimeoutSeconds !== null && (!is_finite($idleTimeoutSeconds) || $idleTimeoutSeconds <= 0.0)) {
-            throw new InvalidArgumentException('Idle timeout must be finite and positive.');
+        self::validateInterval($heartbeatIntervalSeconds, 'Heartbeat interval');
+        if ($idleTimeoutSeconds !== null) {
+            self::validateInterval($idleTimeoutSeconds, 'Idle timeout');
         }
         $this->idleTimeoutNanoseconds = $idleTimeoutSeconds === null
             ? null
@@ -70,5 +68,13 @@ final readonly class ProcessControl
     {
         return ($this->token?->isCancelled($now) ?? false)
             || ($this->cancelled !== null && ($this->cancelled)());
+    }
+
+    /** @throws \InvalidArgumentException */
+    private static function validateInterval(float $seconds, string $name): void
+    {
+        if (!is_finite($seconds) || $seconds <= 0.0) {
+            throw new InvalidArgumentException($name . ' must be finite and positive.');
+        }
     }
 }

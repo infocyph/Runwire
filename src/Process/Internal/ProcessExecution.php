@@ -194,7 +194,7 @@ final class ProcessExecution
             return $statusCode;
         }
 
-        return is_int($closeCode) && $closeCode >= 0 ? $closeCode : null;
+        return $closeCode !== null && $closeCode >= 0 ? $closeCode : null;
     }
 
     /** @param array<int, resource> $pipes */

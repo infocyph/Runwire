@@ -19,7 +19,8 @@ $check = static function (bool $condition, string $message): void {
 
 $runner = new ProcessRunner();
 $direct = Command::executable(PHP_BINARY, ['-r', 'exit(7);'])->output(IoMode::NULL, IoMode::NULL);
-$check($runner->run($direct)->exitCode === 7, 'Direct subprocess exit status did not survive.');
+$directResult = $runner->run($direct);
+$check($directResult->exitCode === 7, sprintf('Direct subprocess exit status did not survive: exit=%s reason=%s signal=%s', var_export($directResult->exitCode, true), $directResult->terminationReason->value, var_export($directResult->terminationSignal, true)));
 $timeout = $direct->arguments(['-r', 'usleep(3000000);'])->timeout(0.2)->terminationGrace(0.01);
 $check($runner->run($timeout)->terminationReason === TerminationReason::TIMEOUT, 'Direct subprocess timeout failed.');
 
