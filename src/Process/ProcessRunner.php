@@ -51,6 +51,12 @@ final readonly class ProcessRunner
         $prepared = $this->validator->validate($command);
         $this->validateConsumer($command->stdoutMode, $stdoutConsumer, 'stdout');
         $this->validateConsumer($command->stderrMode, $stderrConsumer, 'stderr');
+        if (PHP_OS_FAMILY === 'Windows'
+            && ($command->stdin !== null
+                || !in_array($command->stdoutMode, [IoMode::INHERIT, IoMode::NULL], true)
+                || !in_array($command->stderrMode, [IoMode::INHERIT, IoMode::NULL], true))) {
+            throw new ProcessStartException('Bounded subprocess pipes are not supported on Windows; select inherited or null standard streams.');
+        }
 
         if ($control?->unlimitedTimeout === true && !$this->policy->allowUnlimitedTimeout) {
             throw new ProcessStartException('Unlimited process timeout is not allowed by policy.');
