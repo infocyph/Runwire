@@ -1,7 +1,7 @@
 Process execution and supervision
 =================================
 
-Runwire 4.1 candidate adds optional supervision to the existing synchronous
+Runwire 4.1 adds optional supervision to the existing synchronous
 ProcessRunner. Original command, consumer and policy defaults remain
 available. The separate asynchronous ProcessExecutor and worker Supervisor
 contracts are unchanged.
@@ -93,12 +93,13 @@ Interactive input preserves terminal ownership rather than isolating a group.
 
 Windows PHP 8.4 supports only inherited or null standard descriptors.
 PHP 8.5 and newer provide read-only pipe readiness polling; Runwire uses
-that capability for stdout/stderr capture and streaming, subject to hosted
-qualification. Writable subprocess stdin pipes are rejected on all Windows
+that capability for stdout/stderr capture and streaming. Writable subprocess stdin pipes are rejected on all Windows
 versions; use inherited stdin or the null device. Windows descendant-tree
 ownership is not implemented: termination targets the direct child only.
 See the `PHP 8.5 Windows migration notes <https://www.php.net/manual/en/migration85.windows-support.php>`_
-for the upstream read-only restriction.
+for the upstream read-only restriction. Full writable pipe and tree parity
+would require a separately qualified native mechanism; Windows Job Objects
+are not provided by PHP proc_open. No shell or taskkill fallback is used.
 Windows PHP subprocesses may require SystemRoot to initialize extensions
 such as cURL. Grant only that environment key in ProcessPolicy and use
 Command::inheritEnvironment() explicitly; the runner never inherits the

@@ -401,7 +401,9 @@ Treat limit increases as capacity-planning decisions and verify them with soak/l
 
 `ProcessRunner` executes validated argv directly with shell bypass and does not require PCNTL. Its default `allowedExecutables: null` means any validated **absolute** executable path is permitted. Security-sensitive consumers should supply an explicit executable allowlist and bound environment, cwd, stdin, output, and timeout policies.
 
-See the security guide before exposing process execution to application-controlled input. The [process supervision handbook](docs/process-supervision-4.1.rst) describes the 4.1 candidate controls, migration and platform limits.
+Runwire 4.1 adds per-run cancellation, heartbeat and idle deadlines, inherited terminal I/O, opt-in parent signal handling, independent capture/stream budgets, and explicitly allowlisted executable lookup and environment inheritance. Known Linux descendants are tracked during termination. Windows PHP 8.5+ supports output capture and streaming; writable subprocess pipes and Windows descendant-tree ownership are not supported. Windows PHP 8.4 supports inherited or null descriptors only.
+
+See the security guide before exposing process execution to application-controlled input, and the [process supervision handbook](docs/process-supervision-4.1.rst) for controls, migration and platform limits.
 
 ## Performance
 

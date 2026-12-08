@@ -6,7 +6,7 @@ it('requires an immutable candidate and plan-free release preflight', function (
     $workflow = file_get_contents(dirname(__DIR__) . '/.github/workflows/release-certification.yml');
     \PHPUnit\Framework\Assert::assertIsString($workflow);
     expect($workflow)->toContain('release-preflight:', 'test "$(git rev-parse HEAD)" = "${CANDIDATE_SHA,,}"')
-        ->toContain('test ! -d docs/plans', 'source_preflight: $precheck')
+        ->toContain('test ! -d docs/plans', 'test ! -d qa/plans', 'source_preflight: $precheck')
         ->toContain('$precheck == "success"', 'certification_ready: (')
         ->not->toContain('task_open', 'open_tasks', 'docs/plans/runwire-3.0')
         ->not->toContain('gh release create');
