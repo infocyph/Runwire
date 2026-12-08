@@ -473,3 +473,36 @@ it('continues forwarding output after bounded capture truncation', function (): 
         ->and($received)->toBe('abcdef')
         ->and($result->stdoutTruncated)->toBeTrue();
 });
+
+it('escalates a known live descendant after the terminating leader exits', function (): void {
+    if (PHP_OS_FAMILY !== 'Linux' || !function_exists('posix_kill')) {
+        expect(PHP_OS_FAMILY !== 'Linux' || !function_exists('posix_kill'))->toBeTrue();
+
+        return;
+    }
+
+    $marker = tempnam(sys_get_temp_dir(), 'runwire-descendant-');
+    \PHPUnit\Framework\Assert::assertIsString($marker);
+    $script = <<<'PHP'
+$code = 'pcntl_async_signals(true);pcntl_signal(SIGTERM,SIG_IGN);file_put_contents($argv[1],(string)getmypid());usleep(4000000);';
+$child = proc_open([PHP_BINARY, '-r', $code, $argv[1]], [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $pipes);
+if (!is_resource($child)) { exit(2); }
+while (true) { usleep(100000); }
+PHP;
+    try {
+        $result = processRunner()->run(
+            Command::executable(PHP_BINARY, ['-r', $script, $marker])->timeout(0.75)->terminationGrace(0.1),
+        );
+        $pid = (int) file_get_contents($marker);
+        expect($pid)->toBeGreaterThan(1)->and($result->timedOut())->toBeTrue();
+        $path = sprintf('/proc/%d/stat', $pid);
+        $stat = is_readable($path) ? file_get_contents($path) : false;
+        if (is_string($stat)) {
+            $end = strrpos($stat, ')');
+            \PHPUnit\Framework\Assert::assertIsInt($end);
+            expect(trim(substr($stat, $end + 1))[0])->toBeIn(['Z', 'X']);
+        }
+    } finally {
+        unlink($marker);
+    }
+});

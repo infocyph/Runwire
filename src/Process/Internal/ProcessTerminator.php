@@ -15,62 +15,71 @@ final readonly class ProcessTerminator
 
     private const int GRACEFUL_SIGNAL = 15;
 
-    /** @param resource $process */
-    public static function force(mixed $process, ?int $pid = null, bool $processGroup = false): bool
+    private const int MAX_TRACKED_DESCENDANTS = 4096;
+
+    /**
+     * @param resource $process
+     * @param array<int, string> $tracked
+     */
+    public static function force(mixed $process, ?int $pid = null, bool $processGroup = false, array &$tracked = []): bool
     {
-        return self::terminate($process, $pid, $processGroup, self::FORCE_SIGNAL);
+        return self::terminate($process, $pid, $processGroup, self::FORCE_SIGNAL, $tracked);
     }
 
-    /** @param resource $process */
-    public static function graceful(mixed $process, ?int $pid = null, bool $processGroup = false): bool
+    /**
+     * @param resource $process
+     * @param array<int, string> $tracked
+     */
+    public static function graceful(mixed $process, ?int $pid = null, bool $processGroup = false, array &$tracked = []): bool
     {
-        return self::terminate($process, $pid, $processGroup, self::GRACEFUL_SIGNAL);
+        return self::terminate($process, $pid, $processGroup, self::GRACEFUL_SIGNAL, $tracked);
     }
 
-    /** @return list<int> */
-    private static function descendants(int $pid): array
+    /**
+     * Retain only live descendants whose recorded Linux start identity still matches.
+     * @param array<int, string> $tracked
+     */
+    public static function hasLiveDescendants(array &$tracked): bool
     {
-        $descendants = [];
-        $queue = [$pid];
-        $seen = [$pid => true];
-
-        while ($queue !== []) {
-            $current = array_shift($queue);
-            foreach (self::directChildren($current) as $child) {
-                if (isset($seen[$child])) {
-                    continue;
-                }
-
-                $seen[$child] = true;
-                $descendants[] = $child;
-                $queue[] = $child;
+        foreach ($tracked as $pid => $identity) {
+            if (!self::matches($pid, $identity)) {
+                unset($tracked[$pid]);
             }
         }
 
-        return $descendants;
+        return $tracked !== [];
+    }
+
+    /** @param array<int, string> $tracked */
+    private static function discover(int $root, array &$tracked): void
+    {
+        $queue = [$root];
+        $seen = [$root => true];
+        for ($offset = 0; isset($queue[$offset]) && count($tracked) < self::MAX_TRACKED_DESCENDANTS; ++$offset) {
+            $parent = $queue[$offset];
+            foreach (self::directChildren($parent) as $child) {
+                if (isset($seen[$child])) {
+                    continue;
+                }
+                $seen[$child] = true;
+                $stat = self::stat($child);
+                if ($stat === null || $stat['parent'] !== $parent || in_array($stat['state'], ['Z', 'X'], true)) {
+                    continue;
+                }
+                $tracked[$child] = $stat['start'];
+                $queue[] = $child;
+                if (count($tracked) >= self::MAX_TRACKED_DESCENDANTS) {
+                    return;
+                }
+            }
+        }
     }
 
     /** @return list<int> */
     private static function directChildren(int $pid): array
     {
-        if (PHP_OS_FAMILY !== 'Linux') {
-            return [];
-        }
-
-        $path = sprintf('/proc/%d/task/%d/children', $pid, $pid);
-        if (!is_readable($path)) {
-            return [];
-        }
-
-        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
-
-        try {
-            $content = file_get_contents($path);
-        } finally {
-            restore_error_handler();
-        }
-
-        if (!is_string($content) || trim($content) === '') {
+        $content = self::readProc(sprintf('/proc/%d/task/%d/children', $pid, $pid), 65_536);
+        if ($content === null || trim($content) === '') {
             return [];
         }
 
@@ -85,26 +94,81 @@ final readonly class ProcessTerminator
         return $children;
     }
 
-    /** @param resource $process */
-    private static function terminate(mixed $process, ?int $pid, bool $processGroup, int $signal): bool
+    /** @return array{parent: int, start: string, state: string}|null */
+    private static function stat(int $pid): ?array
     {
-        if (
-            DIRECTORY_SEPARATOR !== '\\'
-            && $pid !== null
-            && $pid > 1
-            && function_exists('posix_kill')
-        ) {
-            foreach (array_reverse(self::descendants($pid)) as $descendant) {
-                posix_kill($descendant, $signal);
-            }
+        $content = self::readProc(sprintf('/proc/%d/stat', $pid), 8192);
+        if ($content === null) {
+            return null;
+        }
+        $end = strrpos($content, ')');
+        if ($end === false) {
+            return null;
+        }
+        $fields = explode(' ', trim(substr($content, $end + 1)));
+        if (!isset($fields[19]) || !ctype_digit($fields[19])) {
+            return null;
+        }
 
-            if ($processGroup) {
-                return posix_kill(-$pid, $signal);
+        return ['parent' => (int) $fields[1], 'start' => $fields[19], 'state' => $fields[0]];
+    }
+
+    private static function matches(int $pid, string $identity): bool
+    {
+        $stat = self::stat($pid);
+
+        return $stat !== null && $stat['start'] === $identity && !in_array($stat['state'], ['Z', 'X'], true);
+    }
+
+    private static function readProc(string $path, int $limit): ?string
+    {
+        if (PHP_OS_FAMILY !== 'Linux' || !is_readable($path)) {
+            return null;
+        }
+
+        set_error_handler(static fn (int $severity): bool => $severity === E_WARNING);
+        try {
+            $content = file_get_contents($path, false, null, 0, $limit);
+        } finally {
+            restore_error_handler();
+        }
+
+        return is_string($content) ? $content : null;
+    }
+
+    /**
+     * @param resource $process
+     * @param array<int, string> $tracked
+     */
+    private static function terminate(mixed $process, ?int $pid, bool $processGroup, int $signal, array &$tracked): bool
+    {
+        $running = proc_get_status($process)['running'];
+        $descendantsSignalled = true;
+        if ($pid !== null && $pid > 1 && function_exists('posix_kill')) {
+            self::hasLiveDescendants($tracked);
+            if ($running) {
+                self::discover($pid, $tracked);
+            }
+            foreach ($tracked as $child => $identity) {
+                if (self::matches($child, $identity)) {
+                    self::discover($child, $tracked);
+                }
+            }
+            foreach (array_reverse($tracked, true) as $child => $identity) {
+                if (self::matches($child, $identity) && !posix_kill($child, $signal) && self::matches($child, $identity)) {
+                    $descendantsSignalled = false;
+                }
+            }
+            if ($running && $processGroup && function_exists('posix_getpgid') && posix_getpgid($pid) === $pid
+                && proc_get_status($process)['running'] && posix_kill(-$pid, $signal)) {
+                return $descendantsSignalled;
             }
         }
 
-        return $signal === self::GRACEFUL_SIGNAL
-            ? proc_terminate($process)
-            : proc_terminate($process, self::FORCE_SIGNAL);
+        if (!$running || !proc_get_status($process)['running']) {
+            return $descendantsSignalled;
+        }
+
+        return proc_terminate($process, $signal) && $descendantsSignalled;
     }
 }

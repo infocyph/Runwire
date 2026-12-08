@@ -36,9 +36,9 @@ final class ProcessTermination
     /**
      * @return array{0: ?int, 1: ?int, 2: ?int, 3: ?int}
      */
-    public function deadlines(?int $postExitDeadline): array
+    public function deadlines(?int $postExitDeadline, bool $treeActive = false): array
     {
-        if ($postExitDeadline !== null) {
+        if ($postExitDeadline !== null && !$treeActive) {
             return [null, null, null, $postExitDeadline];
         }
 
@@ -67,7 +67,7 @@ final class ProcessTermination
             $this->request($process, $command, TerminationReason::TIMEOUT, $now, $running);
         }
         if (!$this->killSent && $this->terminationDeadline !== null && $now >= $this->terminationDeadline) {
-            if (!self::force($process)) {
+            if (!$process->abort()) {
                 throw new ProcessStartException('Unable to force-terminate child process.');
             }
             $this->killSent = true;
@@ -127,17 +127,4 @@ final class ProcessTermination
         return $this->reason;
     }
 
-    /**
-     * @throws \Infocyph\Runwire\Exception\ProcessException
-     */
-    private static function force(ProcessHandle $process): bool
-    {
-        $resource = $process->resource();
-        $status = proc_get_status($resource);
-        if (!$status['running']) {
-            return true;
-        }
-
-        return $process->abort();
-    }
 }

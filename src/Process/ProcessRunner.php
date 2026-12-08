@@ -259,7 +259,8 @@ final readonly class ProcessRunner
                 $now = MonotonicTime::nowNanoseconds();
                 $tokenDeadline = $control->token?->deadline()->monotonicNanoseconds;
             }
-            $termination->observe($process, $command, $running, $now);
+            $treeActive = !$running && $process->hasLiveDescendants();
+            $termination->observe($process, $command, $running || $treeActive, $now);
             $idleDeadline = $lastActivityAt === null || $idleTimeout === null
                 ? null
                 : MonotonicTime::addNanoseconds($lastActivityAt, $idleTimeout);
@@ -274,7 +275,10 @@ final readonly class ProcessRunner
                 $this->closePipe($pipes, 0);
             }
 
-            if ($this->finished($running, $pipes, $postExitDeadline, $now)) {
+            if ($treeActive && $postExitDeadline !== null && $now >= $postExitDeadline) {
+                $this->closePipes($pipes);
+            }
+            if ($this->finished($running || $treeActive, $pipes, $postExitDeadline, $now)) {
                 break;
             }
 
@@ -289,7 +293,7 @@ final readonly class ProcessRunner
                     $supervising && $tokenDeadline !== null && $tokenDeadline > $now ? $tokenDeadline : null,
                     $supervising ? $nextHeartbeatAt : null,
                     $supervising ? $idleDeadline : null,
-                    ...$termination->deadlines($postExitDeadline),
+                    ...$termination->deadlines($treeActive && $postExitDeadline !== null && $now >= $postExitDeadline ? null : $postExitDeadline, $treeActive),
                 ),
                 $signals,
             );

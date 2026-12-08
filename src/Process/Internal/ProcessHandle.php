@@ -20,6 +20,9 @@ final class ProcessHandle
 
     private readonly bool $processGroup;
 
+    /** @var array<int, string> */
+    private array $trackedDescendants = [];
+
     /** @var resource|null */
     private mixed $resource;
 
@@ -65,12 +68,13 @@ final class ProcessHandle
             return false;
         }
 
-        $status = proc_get_status($this->resource);
-        if (!$status['running']) {
-            return true;
-        }
+        return ProcessTerminator::force($this->resource, $this->pid, $this->processGroup, $this->trackedDescendants);
+    }
 
-        return ProcessTerminator::force($this->resource, $this->pid, $this->processGroup);
+    /** Reports whether a previously identified descendant remains live. */
+    public function hasLiveDescendants(): bool
+    {
+        return ProcessTerminator::hasLiveDescendants($this->trackedDescendants);
     }
 
     /**
@@ -119,12 +123,7 @@ final class ProcessHandle
             return false;
         }
 
-        $status = proc_get_status($this->resource);
-        if (!$status['running']) {
-            return true;
-        }
-
-        return ProcessTerminator::graceful($this->resource, $this->pid, $this->processGroup);
+        return ProcessTerminator::graceful($this->resource, $this->pid, $this->processGroup, $this->trackedDescendants);
     }
 
     /** @param resource $resource */
@@ -171,6 +170,7 @@ final class ProcessHandle
             DIRECTORY_SEPARATOR === '\\'
             || $this->pid === null
             || !function_exists('posix_setpgid')
+            || !function_exists('posix_getpgid')
         ) {
             return false;
         }
@@ -178,7 +178,7 @@ final class ProcessHandle
         set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
 
         try {
-            return posix_setpgid($this->pid, $this->pid);
+            return posix_setpgid($this->pid, $this->pid) || posix_getpgid($this->pid) === $this->pid;
         } finally {
             restore_error_handler();
         }

@@ -113,6 +113,7 @@
     "Infocyph\\Runwire\\Process\\Internal\\OutputSink",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessHandle",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessTermination",
+    "Infocyph\\Runwire\\Process\\Internal\\ProcessTerminator",
     "Infocyph\\Runwire\\Process\\ProcessPolicy",
     "Infocyph\\Runwire\\Process\\ProcessResult",
     "Infocyph\\Runwire\\Process\\ProcessRunner",
@@ -308,6 +309,24 @@
       "symbol": "Infocyph\\Runwire\\Process\\Internal\\OutputSink::consume",
       "before": "public function consume(string $chunk, int $acceptedBytes): void",
       "after": "public function consume(string $chunk, int $acceptedBytes, ?int $streamAcceptedBytes = null): void"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessTerminator::force",
+      "before": "public static function force(mixed $process, ?int $pid = null, bool $processGroup = false): bool",
+      "after": "public static function force(mixed $process, ?int $pid = null, bool $processGroup = false, array &$tracked = []): bool"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessTerminator::graceful",
+      "before": "public static function graceful(mixed $process, ?int $pid = null, bool $processGroup = false): bool",
+      "after": "public static function graceful(mixed $process, ?int $pid = null, bool $processGroup = false, array &$tracked = []): bool"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessTermination::deadlines",
+      "before": "public function deadlines(?int $postExitDeadline): array",
+      "after": "public function deadlines(?int $postExitDeadline, bool $treeActive = false): array"
     }
   ],
   "addedTypes": [
