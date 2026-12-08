@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Infocyph\Runwire\Exception\SupervisorException;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
 use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
+use Infocyph\Runwire\Supervisor\Enum\WorkerExitReason;
 use Infocyph\Runwire\Supervisor\RestartPolicy;
 use Infocyph\Runwire\Supervisor\Supervisor;
 use Infocyph\Runwire\Supervisor\SupervisorEvent;
@@ -131,4 +133,63 @@ it('resets only the consecutive budget after a current worker cleanly self-recyc
         $loop->cancel($watchdog);
         $loop->cancel($poll);
     }
+});
+
+it('reports typed fatal slot exhaustion without resetting the budget on readiness', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $restarts = [];
+    $supervisor->onEvent(static function (SupervisorEvent $event) use (&$restarts): void {
+        if ($event->type === SupervisorEventType::WORKER_RESTART_SCHEDULED) {
+            $restarts[] = $event->restartCount;
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        name: 'fatal-budget',
+        count: 1,
+        factory: static function (WorkerContext $context): void {
+            $context->ready();
+
+            throw new RuntimeException('intentional crash after ready');
+        },
+        restartPolicy: new RestartPolicy(
+            maxRestarts: 1,
+            initialBackoffSeconds: 0.0,
+            maxBackoffSeconds: 0.0,
+            budgetMode: RestartBudgetMode::SLOT_CONSECUTIVE,
+        ),
+        automaticReady: false,
+        shutdownTimeoutSeconds: 0.2,
+    ));
+    $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    try {
+        try {
+            $supervisor->run();
+
+            throw new LogicException('Expected fatal restart exhaustion.');
+        } catch (SupervisorException $failure) {
+            expect($failure->reason)->toBe(WorkerExitReason::RESTART_BUDGET_EXHAUSTED)
+                ->and($failure->group)->toBe('fatal-budget')
+                ->and($failure->slot)->toBe(0)
+                ->and($failure->getMessage())->toBe('Restart budget exhausted for worker group "fatal-budget".');
+        }
+        expect($restarts)->toBe([1])
+            ->and($supervisor->status()->workerCount)->toBe(0);
+    } finally {
+        $loop->cancel($watchdog);
+    }
+});
+
+it('preserves the existing supervisor exception constructor contract', function (): void {
+    $cause = new RuntimeException('cause');
+    $failure = new SupervisorException('legacy', 42, $cause);
+
+    expect($failure->getMessage())->toBe('legacy')
+        ->and($failure->getCode())->toBe(42)
+        ->and($failure->getPrevious())->toBe($cause)
+        ->and($failure->reason)->toBeNull()
+        ->and($failure->group)->toBeNull()
+        ->and($failure->slot)->toBeNull();
 });

@@ -42,7 +42,7 @@ One logical batch = one commit; update tracker in that commit. GitHub-hosted Act
 | RW-WP02 | Implemented; hosted verification pending | Add typed opt-in restart policy configuration; per-slot consecutive budget independent of telemetry, bounded state |
 | RW-WP03 | Implemented; hosted verification pending | Linear bounded backoff with overflow-safe timing; preserve default exponential behavior |
 | RW-WP04 | Implemented for clean self-recycle; additional hosted cases pending | Reset consecutive policy on confirmed clean planned retirement; generation/reload/autoscale and exit classification proof |
-| RW-WP05 | Open | Typed fatal restart exhaustion; existing catch/message compatibility and nonfatal distinction |
+| RW-WP05 | Implemented; hosted verification pending | Typed fatal restart exhaustion; existing catch/message compatibility and nonfatal distinction |
 | RW-WP06 | Open | Audit and fix confirmed supervisor lifecycle, exception precedence, signal ownership, bounded cleanup and foreign PID issues |
 | RW-WP07 | Open | Validate existing readiness/stop/recycle and timer APIs for consumer usage; add only proven missing native primitive |
 | RW-WP08 | Open | Hosted real-child and multi-slot regression tests, legacy/default compatibility, reload/autoscale/background/HTTP controls |
@@ -79,3 +79,5 @@ One logical batch = one commit; update tracker in that commit. GitHub-hosted Act
 - RW-WP03: additive RestartBackoffMode enum, default EXPONENTIAL, opt-in LINEAR. Saturate before multiplication for extreme attempts; default arithmetic unchanged. Unit tests cover exact progression, zero delay and extreme finite values. Timer deadline representability remains checked by the existing loop/MonotonicTime at scheduling; audit early validation in RW-WP06. Hosted proof pending.
 
 - RW-WP04: reset the policy streak only when ChildExitTransition reports SPAWN_RECYCLE and PLANNED_RECYCLE for the current PID with no predecessor overlap. Do not reset cumulative counters or administrative reload/scale state; forced/failed/unknown exits do not qualify. Added real-child crash/recycle/crash sequence with maxRestarts=1 and cumulative restart counts [1,2]. Further generation/autoscale and adverse cases remain in RW-WP08. Hosted proof pending.
+
+- RW-WP05: additive nullable readonly exception reason/group/slot, populated only on fatal exhaustion after nonfatal reload/recycle checks. Original constructor and catch type retained. Added real-child readiness/crash exhaustion and legacy constructor tests. Cleanup precedence and nonfatal replacement evidence pending.

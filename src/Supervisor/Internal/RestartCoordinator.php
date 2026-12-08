@@ -184,10 +184,12 @@ final class RestartCoordinator
             return;
         }
 
-        ($this->fail)(new SupervisorException(sprintf(
-            'Restart budget exhausted for worker group "%s".',
-            $record->group->name,
-        )));
+        ($this->fail)(new SupervisorException(
+            sprintf('Restart budget exhausted for worker group "%s".', $record->group->name),
+            reason: WorkerExitReason::RESTART_BUDGET_EXHAUSTED,
+            group: $record->group->name,
+            slot: $record->slot,
+        ));
     }
 
     private function queueAttempt(
