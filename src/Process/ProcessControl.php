@@ -6,6 +6,8 @@ namespace Infocyph\Runwire\Process;
 
 use Closure;
 use Infocyph\Runwire\CancellationToken;
+use Infocyph\Runwire\Internal\MonotonicTime;
+use InvalidArgumentException;
 
 /**
  * Optional per-invocation subprocess supervision controls.
@@ -15,16 +17,33 @@ final readonly class ProcessControl
     /** @var (Closure(): bool)|null */
     private ?Closure $cancelled;
 
+    /** @var (Closure(): bool)|null */
+    public ?Closure $heartbeat;
+
+    public ?int $heartbeatIntervalNanoseconds;
+
     /**
      * Accept a native token and/or a non-blocking cancellation probe.
      *
      * @param (callable(): bool)|null $cancelled
+     * @param (callable(): bool)|null $heartbeat Return false on lease loss.
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
      */
     public function __construct(
         public ?CancellationToken $token = null,
         ?callable $cancelled = null,
+        ?callable $heartbeat = null,
+        float $heartbeatIntervalSeconds = 1.0,
     ) {
         $this->cancelled = $cancelled === null ? null : Closure::fromCallable($cancelled);
+        if (!is_finite($heartbeatIntervalSeconds) || $heartbeatIntervalSeconds <= 0.0) {
+            throw new InvalidArgumentException('Heartbeat interval must be finite and positive.');
+        }
+        $this->heartbeat = $heartbeat === null ? null : Closure::fromCallable($heartbeat);
+        $this->heartbeatIntervalNanoseconds = $heartbeat === null
+            ? null
+            : MonotonicTime::secondsToNanoseconds($heartbeatIntervalSeconds, true);
     }
 
     /**

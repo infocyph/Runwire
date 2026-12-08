@@ -179,6 +179,9 @@ final readonly class ProcessRunner
         );
         $termination = new ProcessTermination($this->policy, $deadline);
         $postExitDeadline = null;
+        $heartbeatInterval = $control?->heartbeatIntervalNanoseconds;
+        $nextHeartbeatAt = $heartbeatInterval === null ? null : $startedAt;
+        $tokenDeadline = $control?->token?->deadline()->monotonicNanoseconds;
         $outputAccepted = 0;
         $stdinBuffer = '';
         /** @var array{command: string, pid: int, running: bool, signaled: bool, stopped: bool, exitcode: int, termsig: int, stopsig: int}|null $terminalStatus */
@@ -192,8 +195,20 @@ final readonly class ProcessRunner
                 $terminalStatus ??= $status;
             }
 
-            if ($running && $termination->reason() === TerminationReason::EXITED && $control?->isCancelled($now) === true) {
-                $termination->request($process, $command, TerminationReason::CANCELLED, MonotonicTime::nowNanoseconds(), true);
+            if ($running && $control !== null && $termination->reason() === TerminationReason::EXITED) {
+                if ($control->isCancelled($now)) {
+                    $termination->request($process, $command, TerminationReason::CANCELLED, MonotonicTime::nowNanoseconds(), true);
+                } elseif ($nextHeartbeatAt !== null && $now >= $nextHeartbeatAt && $control->heartbeat !== null && $heartbeatInterval !== null) {
+                    $renewed = ($control->heartbeat)();
+                    $now = MonotonicTime::nowNanoseconds();
+                    if (!$renewed) {
+                        $termination->request($process, $command, TerminationReason::HEARTBEAT_LOST, $now, true);
+                    } else {
+                        $nextHeartbeatAt = MonotonicTime::addNanoseconds($now, $heartbeatInterval);
+                    }
+                }
+                $now = MonotonicTime::nowNanoseconds();
+                $tokenDeadline = $control->token?->deadline()->monotonicNanoseconds;
             }
             $termination->observe($process, $command, $running, $now);
             if (!$running) {
@@ -210,10 +225,16 @@ final readonly class ProcessRunner
 
             $this->primeInput($input, $stdinBuffer, $pipes);
             [$read, $write, $inputResourceId] = $this->selectSets($pipes, $input, $stdinBuffer);
+            $supervising = $running && $termination->reason() === TerminationReason::EXITED;
             $this->waitForIo(
                 $read,
                 $write,
-                $this->pollMicros($now, $running && $termination->reason() === TerminationReason::EXITED ? $control?->token?->deadline()->monotonicNanoseconds : null, ...$termination->deadlines($postExitDeadline)),
+                $this->pollMicros(
+                    $now,
+                    $supervising && $tokenDeadline !== null && $tokenDeadline > $now ? $tokenDeadline : null,
+                    $supervising ? $nextHeartbeatAt : null,
+                    ...$termination->deadlines($postExitDeadline),
+                ),
             );
             $this->readInputResource($read, $inputResourceId, $input, $stdinBuffer);
             $this->writeInput($write, $pipes, $stdinBuffer, $input);

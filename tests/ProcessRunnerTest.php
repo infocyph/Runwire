@@ -306,3 +306,24 @@ it('observes cancellation probes during silent execution and keeps runs independ
     expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
         ->and($runner->run(Command::executable(PHP_BINARY, ['-r', 'echo "ok";']))->stdout)->toBe('ok');
 });
+
+it('renews heartbeats on silent children and terminates on lease loss', function (): void {
+    $calls = 0;
+    $result = processRunner()->run(
+        Command::executable(PHP_BINARY, ['-r', 'usleep(2000000);'])->terminationGrace(0.01),
+        control: new ProcessControl(
+            heartbeat: static function () use (&$calls): bool {
+                return ++$calls < 3;
+            },
+            heartbeatIntervalSeconds: 0.025,
+        ),
+    );
+    expect($calls)->toBe(3)
+        ->and($result->terminationReason)->toBe(TerminationReason::HEARTBEAT_LOST)
+        ->and($result->successful())->toBeFalse();
+});
+
+it('rejects non-positive and non-finite heartbeat intervals', function (float $interval): void {
+    expect(fn () => new ProcessControl(heartbeat: static fn (): bool => true, heartbeatIntervalSeconds: $interval))
+        ->toThrow(InvalidArgumentException::class);
+})->with([0.0, -1.0, INF, NAN]);

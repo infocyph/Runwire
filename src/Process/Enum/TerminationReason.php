@@ -13,6 +13,8 @@ enum TerminationReason: string
 
     case EXITED = 'exited';
 
+    case HEARTBEAT_LOST = 'heartbeat_lost';
+
     case OUTPUT_LIMIT = 'output_limit';
 
     case TIMEOUT = 'timeout';
