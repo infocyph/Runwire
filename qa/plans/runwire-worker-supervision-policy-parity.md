@@ -1,0 +1,73 @@
+# Runwire — native worker supervision policy parity
+
+Status: planning only. Base: main at `2ee26cbbaf1e661ec30824899ebfe823fc8b7c7b` (published 4.1 baseline). Consumer: [Omnibus PR #22](https://github.com/infocyph/Omnibus/pull/22), [Omnibus tracker](https://github.com/infocyph/Omnibus/blob/feature/runwire-worker-supervision/qa/plans/omnibus-runwire-worker-supervision.md). Follow [PHPForge engineering principles](https://github.com/infocyph/PHPForge/blob/main/resources/engineering-principles.md), all 13 families and EXEC-01–03.
+
+## Outcome and compatibility
+
+Extend the existing native Supervisor / WorkerGroup / RestartPolicy implementation so an opt-in fixed PHP worker pool can reproduce Omnibus's per-slot consecutive crash budget, linear backoff and clean-recycle reset without one-year windows, string matching or a second supervisor. Preserve current group-wide rolling window, exponential backoff, constructor defaults, named/positional argument compatibility, event/status contracts, HTTP and background workers, reload, autoscaling, readiness, native owned-PID reaping and shutdown. No ProcessRunner migration, new mandatory dependencies, Foundation/Omnibus source changes, automatic merge, tag or release. Proposed additive Runwire 4.2, version subject to final scope and maintainer approval.
+
+## Source-confirmed gaps
+
+- G1: RestartCoordinator::reserveRestart / recentRestartHistory store timestamps by group, not slot; per-slot counts are cumulative telemetry, not consecutive policy accounting. Provide an opt-in per-slot consecutive budget with no time expiration (not a synthetic long window), independent stable slot accounting and bounded state. Keep existing rolling group budget as default. Consider slot-scoped rolling only if it can share implementation without speculative API growth.
+- G2: RestartPolicy::backoffForAttempt is bounded exponential. Provide opt-in bounded linear delay (initial * consecutive attempt, saturated at configured maximum), zero-backoff support, monotonic scheduling and overflow-safe arithmetic. Validate derived nanosecond/timer representability; do not allocate from untrusted restart counts.
+- G3: Planned recycling bypasses restart scheduling but does not reset a consecutive policy counter. Reset only that slot on confirmed clean planned completion/recycle, after old generation is retired and without a failed replacement falsely resetting the streak. Never reset on readiness alone, crash, startup/warmup failure, forced kill, unknown exit or unrelated slot activity. Decide and document exact replacement/reload/scale-in/scale-out semantics. Preserve cumulative public metrics and default rolling history; distinguish streak from lifetime counters.
+- G4: RestartCoordinator::handleExhausted increments a typed reason counter even for a failed replacement that may be recovered without fatal shutdown; SupervisorException has no typed fatal cause. Omnibus currently parses message text. Provide an additive typed fatal exhaustion contract (reason plus group and slot, with existing exception type/message compatibility), not inference from aggregate counters. Distinguish nonfatal reload abort/recycle replacement rejection from fatal pool termination; ensure the original failure survives cleanup.
+- G5: ChildExitTransition treats unexpected normal return and externally delivered signals as restart failures unless explicitly planned; Omnibus managed workers already call WorkerContext::requestRecycle after clean completion. Preserve that explicit path, verify opt-in clean completion and stable slot replacement; decide whether a separate opt-in exit classification is necessary for legacy SIGTERM parity. Never classify every SIGTERM as clean or hide crash loops. No extra public API unless a concrete consumer contract requires it.
+- G6: Supervisor::run emits SUPERVISOR_STARTING before its try/finally and cleanup operations are sequential; verify listener/startup/cleanup failure isolation, signal restoration, primary exception retention and bounded cleanup. Existing ChildReaper::reapOwned and forceKillAndWait are reusable; verify foreign children remain untouched, no PID reuse hazard, restart cancellation, post-escalation cleanup failure reporting and no unbounded drain. Examine any actual gap before altering code.
+- G7: Existing WorkerContext readiness/stop/recycle APIs and parent loop repeat timers are sufficient candidates for Omnibus parent lease polling. Verify prompt stop during idle/backoff, startup/readiness limits and callback failure drain. Add only a minimal supervisor-owned lifecycle hook if existing public APIs cannot provide deterministic cleanup and preserve original exception. Do not count idle polls as requests or introduce misleading child heartbeat guarantees. No queue-specific settlement, DBLayer, cache or broker logic in Runwire.
+
+## Acceptance matrix
+
+| Case | Required outcome |
+| --- | --- |
+| 4 slots, maxRestarts=5 | Each slot may reserve five consecutive crash restarts independently; sixth in any slot exhausts that slot and follows fatal policy; default group budget unchanged |
+| maxRestarts=0 | First unplanned crash exhausts; clean planned recycle remains free |
+| Linear initial 0.25s, cap 1.25s | 0.25, 0.50, 0.75, 1.00, 1.25, then 1.25; zero and extreme inputs bounded |
+| Crash twice, successful planned recycle, crash | New streak starts at one for that slot only; lifetime counters remain accurate |
+| Readiness followed by crash loop | Does not reset crash streak; startup/readiness/warmup failures count appropriately |
+| Concurrent slots, replacement failure, reload and scale-in/out | No double reservation, stale generation reset, cross-slot reset, orphan timer or unbounded retired-slot state |
+| Fatal vs recoverable budget exhaustion | Typed fatal metadata without parsing text; nonfatal replacement outcomes never masquerade as pool failure |
+| Stop during backoff, idle, startup or handler | Cancel pending restarts, cooperative stop where possible, bounded escalation/reap, preserve originating failure |
+| Foreign child, missing child, listener failure and partial signal setup | No unrelated child consumption or signaling; restored signal handlers/mask where owned; primary failure and cleanup diagnostics preserved |
+| Legacy policy and package | Existing default behavior, public APIs, reload/autoscale, HTTP and background worker tests pass unchanged |
+
+## Ordered tracker
+
+One logical batch = one commit; update tracker in that commit. GitHub-hosted Actions only, ubuntu-latest mandatory QA/analysis/security with PHP 8.4/8.5/8.6 stable/lowest where supported, concurrency cancellation, no duplicate branch/PR runs, 50+ analyzer items per batch when available. Defer performance/bench/endurance only explicitly; correctness, security and real fork/shutdown tests remain mandatory. Record exact revision, workflow/job links, resolved package versions, review threads and actual results. No weakened checks or vendor overrides.
+
+| Batch | Status | Exit evidence |
+| --- | --- | --- |
+| RW-WP00 | Plan committed; audit pending | Full affected source/caller/test inventory, exact contract and PHPForge rule checklist; baseline existing behavior |
+| RW-WP01 | Open | Dependency and CI preparation; deterministic tests for current default policy and new acceptance matrix |
+| RW-WP02 | Open | Add typed opt-in restart policy configuration; per-slot consecutive budget independent of telemetry, bounded state |
+| RW-WP03 | Open | Linear bounded backoff with overflow-safe timing; preserve default exponential behavior |
+| RW-WP04 | Open | Reset consecutive policy on confirmed clean planned retirement; generation/reload/autoscale and exit classification proof |
+| RW-WP05 | Open | Typed fatal restart exhaustion; existing catch/message compatibility and nonfatal distinction |
+| RW-WP06 | Open | Audit and fix confirmed supervisor lifecycle, exception precedence, signal ownership, bounded cleanup and foreign PID issues |
+| RW-WP07 | Open | Validate existing readiness/stop/recycle and timer APIs for consumer usage; add only proven missing native primitive |
+| RW-WP08 | Open | Hosted real-child and multi-slot regression tests, legacy/default compatibility, reload/autoscale/background/HTTP controls |
+| RW-WP09 | Open | All applicable PHPForge rules, docs/migration, package exports, mandatory CI and review threads; no performance claim without measurement |
+| RW-WP10 | Open | Release-ready review; remove transient tracker only after archiving evidence; published version decision and consumer handoff |
+
+## Engineering evidence checklist (initial)
+
+| Rule family | Boundary / required evidence | Status |
+| --- | --- | --- |
+| CORE-01/02 | Additive opt-in semantics; smallest correct shared native implementation; no consumer-specific coupling | Pending |
+| FLOW | Hosted gates, exact revision, no suppressions, one batch/commit | Pending |
+| PERF | No extra polling or avoidable allocation; no throughput claims; qualification separately authorized | Pending |
+| COMPAT | Preserve existing constructors/defaults, exception catches, events and PHP matrix | Pending |
+| TYPE | Typed policy/failure contracts and finite bounded timing validation | Pending |
+| STRUCT | Existing coordinator and transition owners; no duplicate supervisor or speculative interfaces | Pending |
+| REQUEST | HTTP/request/coroutine lifecycle unaffected; regression proof | Pending |
+| MEM | Bounded per-slot state, timers, retired slot cleanup and no resource leak | Pending |
+| SEC | Owned PIDs, safe signal/cleanup, sanitized diagnostics | Pending |
+| DATA | No persistence changes; downstream settlement remains consumer-owned; verify no premature termination regressions | Pending |
+| OBS | Separate streak from cumulative metrics; accurate typed failure and exit reasons | Pending |
+| CONFIG | No mandatory dependency; explicit defaults, package exclusions and docs | Pending |
+| OPS-02/04/05/06/11 | Stable bounded concurrency, graceful stop, real child recycle/crash/reap, runtime parity | Pending |
+| EXEC-01/02/03 | Expand applicable rule IDs with ruling, behavior, evidence and verified/failed/blocked/pending status during audit; justify N/A | Pending |
+
+## Evidence log
+
+- Planning: inspected main RestartPolicy, RestartCoordinator, ChildExitTransition, Supervisor run/status/reap/exit paths and released WorkerContext, WorkerChildRuntime, SignalBridge, SupervisorStatus and SupervisorException. Omnibus native and managed backends establish the three concrete policy gaps. Existing owned reaping and native stop/recycle are not missing features. Additional lifecycle items are source-confirmed review targets, not all reproduced defects. No implementation or fresh CI claimed.
