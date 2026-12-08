@@ -17,7 +17,7 @@ use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Process\ProcessRunner;
 
 /**
- * @param array{allowedExecutables?:list<string>|null,allowedEnvironmentKeys?:list<string>,allowedCwdRoots?:list<string>,maxArgumentCount?:int,maxArgumentBytes?:int,maxArgvBytes?:int,maxEnvironmentCount?:int,maxEnvironmentValueBytes?:int,maxEnvironmentBytes?:int,maxStdinBytes?:int,maxOutputBytes?:int,maxTimeoutSeconds?:float,maxTerminationGraceSeconds?:float,postExitDrainSeconds?:float,postKillWaitSeconds?:float,allowInheritedInput?:bool,allowUnlimitedTimeout?:bool,allowUnlimitedStreaming?:bool} $policy
+ * @param array{allowedExecutables?:list<string>|null,allowedEnvironmentKeys?:list<string>,allowedCwdRoots?:list<string>,maxArgumentCount?:int,maxArgumentBytes?:int,maxArgvBytes?:int,maxEnvironmentCount?:int,maxEnvironmentValueBytes?:int,maxEnvironmentBytes?:int,maxStdinBytes?:int,maxOutputBytes?:int,maxTimeoutSeconds?:float,maxTerminationGraceSeconds?:float,postExitDrainSeconds?:float,postKillWaitSeconds?:float,allowInheritedInput?:bool,allowUnlimitedTimeout?:bool,allowUnlimitedStreaming?:bool,executableSearchDirectories?:list<string>,inheritedEnvironmentKeys?:list<string>} $policy
  * @throws \InvalidArgumentException
  */
 function processRunner(array $policy = []): ProcessRunner
@@ -568,5 +568,39 @@ it('rejects use of an inherited process handle after fork', function (): void {
     } finally {
         $handle->abort();
         $handle->close();
+    }
+});
+
+it('resolves a basename only through explicit trusted executable directories', function (): void {
+    $command = Command::executable(basename(PHP_BINARY), ['-r', 'echo "resolved";']);
+    expect(fn () => processRunner()->run($command))->toThrow(ProcessStartException::class);
+    $runner = processRunner([
+        'allowedExecutables' => [PHP_BINARY],
+        'executableSearchDirectories' => [dirname(PHP_BINARY)],
+    ]);
+    expect($runner->run($command)->stdout)->toBe('resolved')
+        ->and(fn () => $runner->run(Command::executable('../' . basename(PHP_BINARY))))->toThrow(ProcessStartException::class)
+        ->and(fn () => $runner->run(Command::executable(PHP_BINARY . "\0")))->toThrow(ProcessStartException::class);
+});
+
+it('inherits only allowlisted environment keys and applies explicit overlays', function (): void {
+    $previous = getenv('RUNWIRE_INHERIT_FIXTURE');
+    $secret = getenv('RUNWIRE_PRIVATE_FIXTURE');
+    putenv('RUNWIRE_INHERIT_FIXTURE=ambient');
+    putenv('RUNWIRE_PRIVATE_FIXTURE=private');
+    try {
+        $command = Command::executable(PHP_BINARY, ['-r', 'echo json_encode([getenv("RUNWIRE_INHERIT_FIXTURE"),getenv("RUNWIRE_PRIVATE_FIXTURE")]);']);
+        $runner = processRunner([
+            'allowedEnvironmentKeys' => ['RUNWIRE_INHERIT_FIXTURE'],
+            'inheritedEnvironmentKeys' => ['RUNWIRE_INHERIT_FIXTURE'],
+        ]);
+        expect($runner->run($command)->stdout)->toBe('[false,false]')
+            ->and($runner->run($command->inheritEnvironment())->stdout)->toBe('["ambient",false]')
+            ->and($runner->run($command->inheritEnvironment()->environment(['RUNWIRE_INHERIT_FIXTURE' => 'override']))->stdout)->toBe('["override",false]')
+            ->and(fn () => processRunner()->run($command->inheritEnvironment()))->toThrow(ProcessStartException::class)
+            ->and(fn () => new ProcessPolicy(inheritedEnvironmentKeys: ['UNGRANTED']))->toThrow(InvalidArgumentException::class);
+    } finally {
+        putenv($previous === false ? 'RUNWIRE_INHERIT_FIXTURE' : 'RUNWIRE_INHERIT_FIXTURE=' . $previous);
+        putenv($secret === false ? 'RUNWIRE_PRIVATE_FIXTURE' : 'RUNWIRE_PRIVATE_FIXTURE=' . $secret);
     }
 });

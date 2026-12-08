@@ -31,6 +31,7 @@ final readonly class Command
         public float $terminationGraceSeconds = 1.0,
         public OutputOverflowPolicy $overflowPolicy = OutputOverflowPolicy::TERMINATE,
         public bool $inheritInput = false,
+        public bool $inheritEnvironment = false,
     ) {
         if ($executable === '') {
             throw new InvalidArgumentException('Executable cannot be empty.');
@@ -93,6 +94,15 @@ final readonly class Command
     public function environment(array $environment): self
     {
         return $this->copy(environment: $environment);
+    }
+
+    /**
+     * Returns a copy that inherits only environment keys explicitly granted by policy.
+     * @throws \InvalidArgumentException
+     */
+    public function inheritEnvironment(bool $inherit = true): self
+    {
+        return $this->copy(inheritEnvironment: $inherit);
     }
 
     /**
@@ -186,6 +196,7 @@ final readonly class Command
         ?float $terminationGraceSeconds = null,
         ?OutputOverflowPolicy $overflowPolicy = null,
         ?bool $inheritInput = null,
+        ?bool $inheritEnvironment = null,
     ): self {
         return new self(
             executable: $this->executable,
@@ -200,6 +211,7 @@ final readonly class Command
             terminationGraceSeconds: $terminationGraceSeconds ?? $this->terminationGraceSeconds,
             overflowPolicy: $overflowPolicy ?? $this->overflowPolicy,
             inheritInput: $inheritInput ?? $this->inheritInput,
+            inheritEnvironment: $inheritEnvironment ?? $this->inheritEnvironment,
         );
     }
 }
