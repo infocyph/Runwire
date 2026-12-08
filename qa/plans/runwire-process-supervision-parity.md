@@ -47,6 +47,10 @@ One logical batch = one commit, tracker update in the same commit. No automatic 
 | RW-P09A | Open | Runwire-local consumer-contract fixtures based on read-only Foundation/Omnibus requirements; actual downstream integration is deferred, not a prerequisite to changing those repositories. |
 | RW-P10 | Open | Release candidate evidence, docs/distribution exclusions and review threads, record exact SHA, resolved versions, run/job links and remaining caveats. Release 4.1.0 only on maintainer authorization; downstream migrations are separate and explicitly out of scope. |
 
+## Temporary CI scope
+
+Maintainer-authorized: defer PHPForge benchmark matrix and release-candidate CPU/topology performance preflights during implementation. Dedicated release certification remains opt-in and must not be triggered now. Preserve package installation, runtime/protocol interoperability, portability, QA, analysis, security, and lifecycle correctness assertions (including fixture scripts in benchmarks/ when they test correctness). Re-enable performance qualification before making measured performance or full certification claims.
+
 ## Engineering and release gates
 
 Apply all 13 PHPForge sections plus execution checkpoints. Prefer fewer classes/methods/files, one lifecycle/termination owner, bounded resource use, no hot-path service discovery or unnecessary allocations, no duplicate hash/identity primitives. Review P1 before measured P2. Keep new controls cold when disabled. Preserve optional platform dependencies and existing public defaults. No HTTP/3 or Workerman reintroduction. Existing security rules and process policy remain authoritative.
@@ -68,3 +72,5 @@ No release claim based on merely adding APIs. Hosted Runwire-local regression mu
 ## Evidence log
 
 - RW-P00: published 4.0.2 tag resolves to base 37fce79f0edd4a08680b25e66de598cc3f5f7834. At plan-only head a052ee81bde9f68cc914bbb12285d6796c09f32d all six reported workflows succeeded: HTTP/2 48023298712, candidate 48023298845, portable 48023298797, Swoole 48023298765, hosted 48023298926, security/standards 48023299398 (PHP 8.4/8.5/8.6 stable/lowest and analysis passed; separate Security Report skipped). Inventory: 841 files, 14 native process files reviewed, Foundation eight process files and three direct consumer sites inspected read-only, Omnibus plan reviewed. No blanket semantic audit of unrelated files claimed. Current external dependency freshness and remaining consumer inventory pending. PHPForge principles blob c1f68be02b22a4d3377b7be91f563b12e7f68955.
+
+- CI scope: benchmark matrix disabled via documented PHPForge run_benchmark input; candidate CPU/topology steps retained but deferred. No QA/analysis/test detector changes. Hosted verification pending.
