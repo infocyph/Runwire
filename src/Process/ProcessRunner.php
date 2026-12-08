@@ -311,16 +311,30 @@ final readonly class ProcessRunner
     }
 
     /**
-     * @param resource $inherit
      * @return resource|array{0: string, 1: string, 2?: string}
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
      */
-    private function outputDescriptor(IoMode $mode, mixed $inherit): mixed
+    private function outputDescriptor(IoMode $mode, string $inherit): mixed
     {
         return match ($mode) {
             IoMode::CAPTURE, IoMode::STREAM => ['pipe', 'w'],
-            IoMode::INHERIT => $inherit,
+            IoMode::INHERIT => $this->inheritedStream($inherit),
             IoMode::NULL => ['file', self::nullDevice(), 'w'],
         };
+    }
+
+    /**
+     * @return resource
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    private function inheritedStream(string $name): mixed
+    {
+        $stream = defined($name) ? constant($name) : null;
+        if (!is_resource($stream) || get_resource_type($stream) !== 'stream') {
+            throw new ProcessStartException(sprintf('Inherited process stream %s is unavailable.', $name));
+        }
+
+        return $stream;
     }
 
     private function pollMicros(int $now, ?int ...$deadlines): int
@@ -379,7 +393,7 @@ final readonly class ProcessRunner
      * @param array<int, resource> $pipes
      * @throws \Infocyph\Runwire\Exception\ProcessException
      */
-    private function readOutputs(array $read, array &$pipes, OutputSink $stdout, OutputSink $stderr, int $limit, int &$accepted): bool
+    private function readOutputs(array $read, array &$pipes, OutputSink $stdout, OutputSink $stderr, int $limit, int &$accepted, ?int &$lastActivityAt): bool
     {
         $overflowed = false;
         foreach ([1 => $stdout, 2 => $stderr] as $index => $sink) {
@@ -431,9 +445,9 @@ final readonly class ProcessRunner
     {
         $command = $prepared->command;
         $descriptors = [
-            0 => $command->stdin === null ? ['file', self::nullDevice(), 'r'] : ['pipe', 'r'],
-            1 => $this->outputDescriptor($command->stdoutMode, STDOUT),
-            2 => $this->outputDescriptor($command->stderrMode, STDERR),
+            0 => $command->inheritInput ? $this->inheritedStream('STDIN') : ($command->stdin === null ? ['file', self::nullDevice(), 'r'] : ['pipe', 'r']),
+            1 => $this->outputDescriptor($command->stdoutMode, 'STDOUT'),
+            2 => $this->outputDescriptor($command->stderrMode, 'STDERR'),
         ];
         $pipes = [];
         $process = proc_open(
@@ -449,7 +463,7 @@ final readonly class ProcessRunner
             throw new ProcessStartException('Unable to start child process.');
         }
 
-        $handle = new ProcessHandle($process);
+        $handle = new ProcessHandle($process, isolateGroup: !$command->inheritInput);
 
         try {
             foreach ($pipes as $pipe) {

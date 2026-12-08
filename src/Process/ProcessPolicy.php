@@ -33,6 +33,7 @@ final readonly class ProcessPolicy
         public float $maxTerminationGraceSeconds = 10.0,
         public float $postExitDrainSeconds = 0.25,
         public float $postKillWaitSeconds = 1.0,
+        public bool $allowInheritedInput = false,
     ) {
         self::validateIntegerLimits([
             'maxArgumentCount' => $maxArgumentCount,

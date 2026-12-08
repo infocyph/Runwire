@@ -36,6 +36,10 @@ final readonly class CommandValidator
             throw new ProcessStartException('Command output limit exceeds the process policy ceiling.');
         }
 
+        if ($command->inheritInput && !$this->policy->allowInheritedInput) {
+            throw new ProcessStartException('Inherited stdin is not allowed by process policy.');
+        }
+
         if (is_string($command->stdin) && strlen($command->stdin) > $this->policy->maxStdinBytes) {
             throw new ProcessStartException('stdin exceeds the process policy byte limit.');
         }

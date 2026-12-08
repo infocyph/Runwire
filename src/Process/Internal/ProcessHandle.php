@@ -24,12 +24,12 @@ final class ProcessHandle
     private mixed $resource;
 
     /** @param resource $resource */
-    public function __construct(mixed $resource)
+    public function __construct(mixed $resource, bool $isolateGroup = true)
     {
         $this->resource = $resource;
         $status = proc_get_status($resource);
         $this->pid = $status['pid'] > 1 ? $status['pid'] : null;
-        $this->processGroup = $this->isolateProcessGroup();
+        $this->processGroup = $isolateGroup && $this->isolateProcessGroup();
     }
 
     /**

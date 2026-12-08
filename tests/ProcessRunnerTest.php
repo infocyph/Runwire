@@ -353,3 +353,20 @@ it('rejects an idle deadline without observable input or output', function (): v
         control: new ProcessControl(idleTimeoutSeconds: 1.0),
     ))->toThrow(ProcessStartException::class);
 });
+
+it('requires explicit policy permission for inherited standard input', function (): void {
+    $command = Command::executable(PHP_BINARY)->inheritInput();
+    expect(fn () => processRunner()->run($command))->toThrow(ProcessStartException::class)
+        ->and(fn () => $command->stdin('conflicting input'))->toThrow(InvalidArgumentException::class);
+});
+
+it('inherits all three standard streams without capturing or allocating a terminal', function (): void {
+    $code = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+        . ' $runner = new \Infocyph\Runwire\Process\ProcessRunner(new \Infocyph\Runwire\Process\ProcessPolicy(allowInheritedInput: true));'
+        . ' $command = \Infocyph\Runwire\Process\Command::executable(PHP_BINARY, ["-r", "echo stream_get_contents(STDIN); fwrite(STDERR, \"err\");"])->interactive();'
+        . ' exit($runner->run($command)->successful() ? 0 : 1);';
+    $result = processRunner()->run(Command::executable(PHP_BINARY, ['-r', $code])->stdin('inherited'));
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('inherited')
+        ->and($result->stderr)->toBe('err');
+});
