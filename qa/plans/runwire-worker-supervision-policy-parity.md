@@ -43,8 +43,8 @@ One logical batch = one commit; update tracker in that commit. GitHub-hosted Act
 | RW-WP03 | Implemented; hosted verification pending | Linear bounded backoff with overflow-safe timing; preserve default exponential behavior |
 | RW-WP04 | Implemented for clean self-recycle; additional hosted cases pending | Reset consecutive policy on confirmed clean planned retirement; generation/reload/autoscale and exit classification proof |
 | RW-WP05 | Implemented; hosted verification pending | Typed fatal restart exhaustion; existing catch/message compatibility and nonfatal distinction |
-| RW-WP06 | In progress; startup ownership fixed, shutdown verification pending | Audit and fix confirmed supervisor lifecycle, exception precedence, signal ownership, bounded cleanup and foreign PID issues |
-| RW-WP07 | Open | Validate existing readiness/stop/recycle and timer APIs for consumer usage; add only proven missing native primitive |
+| RW-WP06 | Implemented; hosted verification pending | Audit and fix confirmed supervisor lifecycle, exception precedence, signal ownership, bounded cleanup and foreign PID issues |
+| RW-WP07 | Existing lifecycle APIs retained; regression verification pending | Validate existing readiness/stop/recycle and timer APIs for consumer usage; add only proven missing native primitive |
 | RW-WP08 | Open | Hosted real-child and multi-slot regression tests, legacy/default compatibility, reload/autoscale/background/HTTP controls |
 | RW-WP09 | Open | All applicable PHPForge rules, docs/migration, package exports, mandatory CI and review threads; no performance claim without measurement |
 | RW-WP10 | Open | Release-ready review; remove transient tracker only after archiving evidence; published version decision and consumer handoff |
@@ -91,3 +91,5 @@ One logical batch = one commit; update tracker in that commit. GitHub-hosted Act
 - RW-WP06B: dedicated ShutdownCoordinator owns the existing shutdown-only reap fallback and gives it an absolute monotonic exit bound (maximum configured group grace plus one second, then existing bounded force cleanup). Force-stop shortens that bound. Startup/run exceptions retain first failure, and independent cleanup steps still execute. STARTING stop exits through the same final reporting path. No per-request allocation or additional steady-state polling. New internal type enumerated in exact source inventory. Hosted proof pending; custom-loop cleanup and timing cases remain to be tested.
 
 - RW-WP06C: validate previous handler before replacing it, retain async-mode snapshot even on partial setup, check restore return values and attempt channel cleanup even when restoration fails. Real-child parent callback failure regression asserts exact exception identity, SIGTERM/async restoration, owned PID reap and zero loop handles. SignalBridge source change enumerated; hosted evidence pending.
+
+- RW-WP07: existing parent-loop timer, stop, readiness and explicit recycle APIs cover the consumer contract; no new public heartbeat or cancellation primitive justified. Prevent new restart timers after reentrant stop, retire reaped PID ownership before exit notifications, suppress recycle replacement after an observer requests stop, and never lengthen an existing shutdown deadline. Added backoff cancellation and zero-budget clean recycle/observer-stop regression cases. Hosted proof pending.

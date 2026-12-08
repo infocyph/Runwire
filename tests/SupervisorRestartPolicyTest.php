@@ -268,3 +268,84 @@ it('preserves parent callback failure and restores signal ownership after draini
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('cancels a reserved restart when a parent timer requests shutdown during backoff', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $spawns = 0;
+    $pendingObserved = false;
+    $supervisor->onEvent(static function (SupervisorEvent $event) use ($loop, $supervisor, &$spawns, &$pendingObserved): void {
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            ++$spawns;
+        }
+        if ($event->type === SupervisorEventType::WORKER_RESTART_SCHEDULED) {
+            $loop->delay(0.01, static function () use ($supervisor, &$pendingObserved): void {
+                $pendingObserved = $supervisor->status()->pendingRestartCount === 1;
+                $supervisor->stop();
+            });
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        'cancel-backoff',
+        1,
+        static function (): void {
+            throw new RuntimeException('intentional startup failure');
+        },
+        restartPolicy: new RestartPolicy(
+            maxRestarts: 2,
+            initialBackoffSeconds: 0.5,
+            maxBackoffSeconds: 0.5,
+            budgetMode: RestartBudgetMode::SLOT_CONSECUTIVE,
+        ),
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    try {
+        $supervisor->run();
+        expect($pendingObserved)->toBeTrue()
+            ->and($spawns)->toBe(1)
+            ->and($supervisor->status()->pendingRestartCount)->toBe(0)
+            ->and($supervisor->status()->workerCount)->toBe(0);
+    } finally {
+        $loop->cancel($watchdog);
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('does not replace a cleanly recycled worker when its exit observer stops supervision', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $spawns = 0;
+    $supervisor->onEvent(static function (SupervisorEvent $event) use ($supervisor, &$spawns): void {
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            ++$spawns;
+        }
+        if ($event->type === SupervisorEventType::WORKER_EXITED) {
+            $supervisor->stop();
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        'stop-recycle',
+        1,
+        static function (WorkerContext $context): void {
+            $context->requestRecycle();
+        },
+        restartPolicy: new RestartPolicy(maxRestarts: 0, budgetMode: RestartBudgetMode::SLOT_CONSECUTIVE),
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    try {
+        $supervisor->run();
+        expect($spawns)->toBe(1)
+            ->and($supervisor->status()->workerCount)->toBe(0)
+            ->and($supervisor->status()->pendingRestartCount)->toBe(0)
+            ->and($supervisor->status()->exitReasonCounts[WorkerExitReason::PLANNED_RECYCLE->value])->toBe(1);
+    } finally {
+        $loop->cancel($watchdog);
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0);
+});

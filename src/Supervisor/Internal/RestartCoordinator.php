@@ -135,7 +135,7 @@ final class RestartCoordinator
     public function schedule(ChildRecord $record, array $currentSlots, array $children): void
     {
         $key = self::slotKey($record->group->name, $record->slot);
-        if (isset($this->timers[$key])) {
+        if (($this->isStopping)() || isset($this->timers[$key])) {
             return;
         }
 
@@ -222,6 +222,10 @@ final class RestartCoordinator
             replacesPid: $record->replacesPid,
             exitReason: $reason,
         ));
+
+        if (($this->isStopping)()) {
+            return;
+        }
 
         $this->timers[$key] = $this->loop->delay(
             $delaySeconds,

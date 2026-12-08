@@ -560,6 +560,9 @@ final class Supervisor
             $this->currentSlots[$record->group->name][$record->slot] ?? null,
         );
 
+        unset($this->children[$pid]);
+        ChildSet::removeCurrentSlot($record, $this->currentSlots);
+
         ++$this->exitReasonCounts[$transition->reason->value];
         if ($transition->plannedRecycle) {
             $this->emitWorker(SupervisorEventType::WORKER_RECYCLE_STARTED, $record);
@@ -572,8 +575,6 @@ final class Supervisor
             expected: $record->expectedStop,
         );
 
-        unset($this->children[$pid]);
-        ChildSet::removeCurrentSlot($record, $this->currentSlots);
         $replacement = $this->replacementFor($pid);
         if ($replacement !== null && $replacement->replacesPid === $pid) {
             $replacement->replacesPid = null;
@@ -589,7 +590,12 @@ final class Supervisor
             );
         }
 
-        $this->performExitAction($transition->action, $record);
+        $this->performExitAction(
+            $this->stopping && $transition->action === ChildExitAction::SPAWN_RECYCLE
+                ? ChildExitAction::NONE
+                : $transition->action,
+            $record,
+        );
 
         // A scale-out may have restored a slot while its earlier scale-in
         // shutdown was still draining. Wait for the old PID to be reaped

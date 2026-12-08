@@ -12,6 +12,8 @@ use Throwable;
  */
 final class ShutdownCoordinator
 {
+    private ?float $deadline = null;
+
     private ?int $timer = null;
 
     public function __construct(private readonly LoopInterface $loop) {}
@@ -47,8 +49,8 @@ final class ShutdownCoordinator
      */
     public function begin(array $children, bool $force, callable $reap): void
     {
-        $this->cancel();
         if ($children === []) {
+            $this->cancel();
             $this->loop->stop();
 
             return;
@@ -61,6 +63,11 @@ final class ShutdownCoordinator
             }
         }
         $deadline = $this->loop->now() + $grace + 1.0;
+        if ($this->deadline !== null && $this->deadline <= $deadline) {
+            return;
+        }
+        $this->cancel();
+        $this->deadline = $deadline;
         $this->timer = $this->loop->repeat(0.1, function () use ($deadline, $reap): void {
             $reap();
             if ($this->loop->now() >= $deadline) {
@@ -75,5 +82,6 @@ final class ShutdownCoordinator
             $this->loop->cancel($this->timer);
             $this->timer = null;
         }
+        $this->deadline = null;
     }
 }
