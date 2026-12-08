@@ -39,7 +39,13 @@ final readonly class ProcessControl
         float $heartbeatIntervalSeconds = 1.0,
         ?float $idleTimeoutSeconds = null,
         public bool $handleSignals = false,
+        public bool $unlimitedTimeout = false,
+        public ?int $streamLimitBytes = null,
+        public bool $unlimitedStreaming = false,
     ) {
+        if (($streamLimitBytes !== null && $streamLimitBytes < 0) || ($unlimitedStreaming && $streamLimitBytes !== null)) {
+            throw new InvalidArgumentException('Select a non-negative stream ceiling or unlimited streaming, not both.');
+        }
         $this->cancelled = $cancelled === null ? null : Closure::fromCallable($cancelled);
         if (!is_finite($heartbeatIntervalSeconds) || $heartbeatIntervalSeconds <= 0.0) {
             throw new InvalidArgumentException('Heartbeat interval must be finite and positive.');

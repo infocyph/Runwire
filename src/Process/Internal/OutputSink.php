@@ -22,7 +22,7 @@ final class OutputSink
      * Creates an output sink for the selected I/O mode.
      */
     public function __construct(
-        private readonly IoMode $mode,
+        public readonly IoMode $mode,
         private readonly ?Closure $consumer,
     ) {}
 
@@ -48,7 +48,7 @@ final class OutputSink
     public function consume(string $chunk, int $acceptedBytes): void
     {
         $length = strlen($chunk);
-        $this->bytes += $length;
+        $this->bytes += min($length, PHP_INT_MAX - $this->bytes);
 
         if ($acceptedBytes < $length) {
             $this->truncated = true;

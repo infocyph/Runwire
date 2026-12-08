@@ -30,7 +30,7 @@ final class ProcessTermination
      */
     public function __construct(
         private readonly ProcessPolicy $policy,
-        private readonly int $executionDeadline,
+        private readonly ?int $executionDeadline,
     ) {}
 
     /**
@@ -63,7 +63,7 @@ final class ProcessTermination
         if ($this->postKillDeadline !== null && $now >= $this->postKillDeadline) {
             throw new ProcessException('Child process remained running after the force-termination deadline.');
         }
-        if ($this->reason === TerminationReason::EXITED && $now >= $this->executionDeadline) {
+        if ($this->reason === TerminationReason::EXITED && $this->executionDeadline !== null && $now >= $this->executionDeadline) {
             $this->request($process, $command, TerminationReason::TIMEOUT, $now, $running);
         }
         if (!$this->killSent && $this->terminationDeadline !== null && $now >= $this->terminationDeadline) {

@@ -17,7 +17,7 @@ use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Process\ProcessRunner;
 
 /**
- * @param array{allowedExecutables?:list<string>|null,allowedEnvironmentKeys?:list<string>,allowedCwdRoots?:list<string>,maxArgumentCount?:int,maxArgumentBytes?:int,maxArgvBytes?:int,maxEnvironmentCount?:int,maxEnvironmentValueBytes?:int,maxEnvironmentBytes?:int,maxStdinBytes?:int,maxOutputBytes?:int,maxTimeoutSeconds?:float,maxTerminationGraceSeconds?:float,postExitDrainSeconds?:float,postKillWaitSeconds?:float} $policy
+ * @param array{allowedExecutables?:list<string>|null,allowedEnvironmentKeys?:list<string>,allowedCwdRoots?:list<string>,maxArgumentCount?:int,maxArgumentBytes?:int,maxArgvBytes?:int,maxEnvironmentCount?:int,maxEnvironmentValueBytes?:int,maxEnvironmentBytes?:int,maxStdinBytes?:int,maxOutputBytes?:int,maxTimeoutSeconds?:float,maxTerminationGraceSeconds?:float,postExitDrainSeconds?:float,postKillWaitSeconds?:float,allowInheritedInput?:bool,allowUnlimitedTimeout?:bool,allowUnlimitedStreaming?:bool} $policy
  * @throws \InvalidArgumentException
  */
 function processRunner(array $policy = []): ProcessRunner
@@ -398,4 +398,48 @@ it('rejects opt-in signal handling when an existing custom handler owns the sign
     } finally {
         pcntl_signal(SIGTERM, $previous);
     }
+});
+
+it('allows trusted long-running commands without a total deadline', function (): void {
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(100000);echo "done";'])->timeout(0.01);
+    $control = new ProcessControl(unlimitedTimeout: true);
+    expect(fn () => processRunner()->run($command, control: $control))->toThrow(ProcessStartException::class);
+    $result = processRunner(['allowUnlimitedTimeout' => true])->run($command, control: $control);
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('done');
+});
+
+it('streams beyond the capture budget only under explicit policy', function (): void {
+    $bytes = 0;
+    $consumer = static function (string $chunk) use (&$bytes): void {
+        $bytes += strlen($chunk);
+    };
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo str_repeat("x", 262144);fwrite(STDERR,"ok");'])
+        ->output(IoMode::STREAM, IoMode::CAPTURE)->maxOutputBytes(16);
+    $control = new ProcessControl(unlimitedStreaming: true);
+    expect(fn () => processRunner()->run($command, $consumer, control: $control))->toThrow(ProcessStartException::class);
+    $result = processRunner(['allowUnlimitedStreaming' => true])->run($command, $consumer, control: $control);
+    expect($result->successful())->toBeTrue()
+        ->and($result->stdout)->toBe('')
+        ->and($result->stderr)->toBe('ok')
+        ->and($result->stdoutBytes)->toBe(262_144)
+        ->and($bytes)->toBe(262_144);
+});
+
+it('keeps separate finite capture and stream ceilings inside the aggregate policy', function (): void {
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo "abcdef";fwrite(STDERR,"ok");'])
+        ->output(IoMode::STREAM, IoMode::CAPTURE)->maxOutputBytes(2)
+        ->overflowPolicy(OutputOverflowPolicy::TRUNCATE);
+    $received = '';
+    $consumer = static function (string $chunk) use (&$received): void {
+        $received .= $chunk;
+    };
+    $control = new ProcessControl(streamLimitBytes: 4);
+    expect(fn () => processRunner(['maxOutputBytes' => 5])->run($command, $consumer, control: $control))
+        ->toThrow(ProcessStartException::class);
+    $result = processRunner(['maxOutputBytes' => 6])->run($command, $consumer, control: $control);
+    expect($result->successful())->toBeTrue()
+        ->and($received)->toBe('abcd')
+        ->and($result->stderr)->toBe('ok')
+        ->and($result->stdoutTruncated)->toBeTrue();
 });

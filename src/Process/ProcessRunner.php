@@ -53,6 +53,16 @@ final readonly class ProcessRunner
         $this->validateConsumer($command->stdoutMode, $stdoutConsumer, 'stdout');
         $this->validateConsumer($command->stderrMode, $stderrConsumer, 'stderr');
 
+        if ($control?->unlimitedTimeout === true && !$this->policy->allowUnlimitedTimeout) {
+            throw new ProcessStartException('Unlimited process timeout is not allowed by policy.');
+        }
+        if ($control?->unlimitedStreaming === true && !$this->policy->allowUnlimitedStreaming) {
+            throw new ProcessStartException('Unlimited process streaming is not allowed by policy.');
+        }
+        if ($control?->streamLimitBytes !== null && $control->streamLimitBytes > $this->policy->maxOutputBytes - $command->maxOutputBytes) {
+            throw new ProcessStartException('Combined capture and stream limits exceed process policy.');
+        }
+
         if ($control?->isCancelled() === true) {
             return new ProcessResult(
                 exitCode: null,
@@ -144,7 +154,7 @@ final readonly class ProcessRunner
      * @param array<int, resource> $pipes
      * @throws \Infocyph\Runwire\Exception\ProcessException
      */
-    private function consumeOutput(array &$pipes, int $index, OutputSink $sink, int $limit, int &$accepted, ?int &$lastActivityAt): bool
+    private function consumeOutput(array &$pipes, int $index, OutputSink $sink, int $limit, int &$accepted, ?int &$lastActivityAt, ?int $streamLimit, int &$streamAccepted): bool
     {
         $chunk = fread($pipes[$index], self::IO_CHUNK_BYTES);
         if ($chunk === false) {
@@ -160,6 +170,13 @@ final readonly class ProcessRunner
         }
         if ($lastActivityAt !== null) {
             $lastActivityAt = MonotonicTime::nowNanoseconds();
+        }
+        if ($streamLimit !== null && $sink->mode === IoMode::STREAM) {
+            $allowed = min(strlen($chunk), max(0, $streamLimit - $streamAccepted));
+            $sink->consume($chunk, $allowed);
+            $streamAccepted += $allowed;
+
+            return $allowed < strlen($chunk);
         }
         $remaining = max(0, $limit - $accepted);
         $allowed = min(strlen($chunk), $remaining);
@@ -193,10 +210,7 @@ final readonly class ProcessRunner
         $child = $process->resource();
         $command = $prepared->command;
         $startedAt = MonotonicTime::nowNanoseconds();
-        $deadline = MonotonicTime::addNanoseconds(
-            $startedAt,
-            MonotonicTime::secondsToNanoseconds($command->timeoutSeconds),
-        );
+        $deadline = $control?->unlimitedTimeout === true ? null : MonotonicTime::deadlineAfterSeconds($startedAt, $command->timeoutSeconds);
         $termination = new ProcessTermination($this->policy, $deadline);
         $postExitDeadline = null;
         $idleTimeout = $control?->idleTimeoutNanoseconds;
@@ -205,6 +219,8 @@ final readonly class ProcessRunner
         $nextHeartbeatAt = $heartbeatInterval === null ? null : $startedAt;
         $tokenDeadline = $control?->token?->deadline()->monotonicNanoseconds;
         $outputAccepted = 0;
+        $streamAccepted = 0;
+        $streamLimit = $control?->unlimitedStreaming === true ? PHP_INT_MAX : $control?->streamLimitBytes;
         $stdinBuffer = '';
         /** @var array{command: string, pid: int, running: bool, signaled: bool, stopped: bool, exitcode: int, termsig: int, stopsig: int}|null $terminalStatus */
         $terminalStatus = null;
@@ -271,7 +287,7 @@ final readonly class ProcessRunner
             );
             $this->readInputResource($read, $inputResourceId, $input, $stdinBuffer);
             $this->writeInput($write, $pipes, $stdinBuffer, $input, $lastActivityAt);
-            $overflowed = $this->readOutputs($read, $pipes, $stdout, $stderr, $command->maxOutputBytes, $outputAccepted, $lastActivityAt);
+            $overflowed = $this->readOutputs($read, $pipes, $stdout, $stderr, $command->maxOutputBytes, $outputAccepted, $lastActivityAt, $streamLimit, $streamAccepted);
             $termination->observeOutputLimit(
                 $process,
                 $command,
@@ -408,14 +424,14 @@ final readonly class ProcessRunner
      * @param array<int, resource> $pipes
      * @throws \Infocyph\Runwire\Exception\ProcessException
      */
-    private function readOutputs(array $read, array &$pipes, OutputSink $stdout, OutputSink $stderr, int $limit, int &$accepted, ?int &$lastActivityAt): bool
+    private function readOutputs(array $read, array &$pipes, OutputSink $stdout, OutputSink $stderr, int $limit, int &$accepted, ?int &$lastActivityAt, ?int $streamLimit, int &$streamAccepted): bool
     {
         $overflowed = false;
         foreach ([1 => $stdout, 2 => $stderr] as $index => $sink) {
             if (!isset($pipes[$index]) || !in_array($pipes[$index], $read, true)) {
                 continue;
             }
-            $exceeded = $this->consumeOutput($pipes, $index, $sink, $limit, $accepted, $lastActivityAt);
+            $exceeded = $this->consumeOutput($pipes, $index, $sink, $limit, $accepted, $lastActivityAt, $streamLimit, $streamAccepted);
             $overflowed = $overflowed || $exceeded;
         }
 
