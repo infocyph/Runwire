@@ -52,6 +52,16 @@ final class ProcessIo
     }
 
     /**
+     * Discard pending stdin and close its pipe while leaving output pipes open.
+     * @param array<int, resource> $pipes
+     */
+    public function closeInput(array &$pipes): void
+    {
+        $this->stdinBuffer = '';
+        self::closePipe($pipes, 0);
+    }
+
+    /**
      * @param array<int, resource> $pipes
      * @throws \Throwable
      */

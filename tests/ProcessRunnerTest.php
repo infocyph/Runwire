@@ -324,6 +324,22 @@ it('renews heartbeats on silent children and terminates on lease loss', function
         ->and($result->successful())->toBeFalse();
 });
 
+it('stops calling the stdin producer when supervision requests termination', function (TerminationReason $reason): void {
+    $polls = 0;
+    $control = $reason === TerminationReason::CANCELLED
+        ? new ProcessControl(cancelled: static function () use (&$polls): bool {
+            return ++$polls >= 2;
+        })
+        : new ProcessControl(heartbeat: static fn (): bool => false);
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(2000000);'])
+        ->terminationGrace(0.01)
+        ->stdin(static function (): never {
+            throw new LogicException('stdin producer called after termination.');
+        });
+
+    expect(processRunner()->run($command, control: $control)->terminationReason)->toBe($reason);
+})->with([TerminationReason::CANCELLED, TerminationReason::HEARTBEAT_LOST]);
+
 it('rejects non-positive and non-finite heartbeat intervals', function (float $interval): void {
     expect(fn () => new ProcessControl(heartbeat: static fn (): bool => true, heartbeatIntervalSeconds: $interval))
         ->toThrow(InvalidArgumentException::class);

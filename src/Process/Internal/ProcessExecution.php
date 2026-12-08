@@ -65,9 +65,7 @@ final class ProcessExecution
             $treeActive = !$running && $this->process->hasLiveDescendants();
             $this->termination->observe($this->process, $this->command, $running || $treeActive, $now);
             $idleDeadline = $this->observeIdle($io->lastActivityAt, $running, $now);
-            if (!$running) {
-                $this->drain($pipes, $treeActive, $now);
-            }
+            $this->closeFinishedPipes($pipes, $io, $running, $treeActive, $now);
             if ($this->finished($running || $treeActive, $pipes, $this->postExitDeadline, $now)) {
                 break;
             }
@@ -83,10 +81,16 @@ final class ProcessExecution
      * @param array<int, resource> $pipes
      * @throws \Throwable
      */
-    private function drain(array &$pipes, bool $treeActive, int $now): void
+    private function closeFinishedPipes(array &$pipes, ProcessIo $io, bool $running, bool $treeActive, int $now): void
     {
+        if (isset($pipes[0]) && (!$running || $this->termination->reason() !== TerminationReason::EXITED)) {
+            $io->closeInput($pipes);
+        }
+        if ($running) {
+            return;
+        }
+
         $this->postExitDeadline ??= MonotonicTime::deadlineAfterSeconds($now, $this->policy->postExitDrainSeconds);
-        ProcessIo::closePipe($pipes, 0);
         if ($treeActive && $now >= $this->postExitDeadline) {
             ProcessIo::closePipes($pipes);
         }

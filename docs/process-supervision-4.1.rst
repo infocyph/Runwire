@@ -54,6 +54,9 @@ Inherited input bypasses pipe input accounting. Opt-in handleSignals requires
 PCNTL and refuses custom or already-owned parent handlers; prior handlers
 and async mode are restored.
 
+When termination begins, the runner closes piped stdin and discards any
+pending input. Stdout and stderr can still drain during shutdown.
+
 Security boundaries
 -------------------
 
@@ -62,8 +65,8 @@ working-directory and environment policies. Absolute executable paths are
 the default; basename lookup is only allowed through configured trusted
 canonical directories. Arguments are passed as argv, not shell strings.
 No ambient PATH or current-directory lookup is performed. Environment
-inheritance is opt-in and restricted to policy-selected keys; validated
-explicit overlays take precedence.
+inheritance is opt-in and reads policy-selected keys from the local process
+environment. Validated explicit overlays take precedence.
 
 Result and migration
 --------------------

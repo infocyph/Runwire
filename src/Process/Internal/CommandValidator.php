@@ -191,7 +191,7 @@ final readonly class CommandValidator
 
         $inherited = [];
         foreach ($this->policy->inheritedEnvironmentKeys as $key) {
-            $value = getenv($key);
+            $value = getenv($key, local_only: true);
             if ($value !== false) {
                 $inherited[$key] = $value;
             }
