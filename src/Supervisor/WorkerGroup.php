@@ -10,6 +10,7 @@ use Infocyph\Runwire\Runtime\AdmissionPolicy;
 use Infocyph\Runwire\Supervisor\Enum\RestartBudgetMode;
 use Infocyph\Runwire\Supervisor\Enum\WorkerRole;
 use InvalidArgumentException;
+use OverflowException;
 
 /**
  * Defines one supervised worker group and its restart, recycle, admission, and identity policies.
@@ -29,7 +30,6 @@ final readonly class WorkerGroup
      * @param callable(WorkerContext): void $bootstrap
      * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\Exception\SupervisorException
-     * @throws \OverflowException
      */
     public function __construct(
         public string $name,
@@ -64,12 +64,16 @@ final readonly class WorkerGroup
             throw new InvalidArgumentException('Worker shutdown timeout must be finite and positive.');
         }
 
-        $now = MonotonicTime::nowNanoseconds();
-        MonotonicTime::deadlineAfterSeconds($now, $readyTimeoutSeconds);
-        MonotonicTime::deadlineAfterSeconds($now, $shutdownTimeoutSeconds + 2.0);
-        MonotonicTime::deadlineAfterSeconds($now, $restartPolicy->backoffForAttempt($restartPolicy->maxRestarts));
-        if ($restartPolicy->budgetMode === RestartBudgetMode::GROUP_ROLLING) {
-            MonotonicTime::secondsToNanoseconds($restartPolicy->windowSeconds);
+        try {
+            $now = MonotonicTime::nowNanoseconds();
+            MonotonicTime::deadlineAfterSeconds($now, $readyTimeoutSeconds);
+            MonotonicTime::deadlineAfterSeconds($now, $shutdownTimeoutSeconds + 2.0);
+            MonotonicTime::deadlineAfterSeconds($now, $restartPolicy->backoffForAttempt($restartPolicy->maxRestarts));
+            if ($restartPolicy->budgetMode === RestartBudgetMode::GROUP_ROLLING) {
+                MonotonicTime::secondsToNanoseconds($restartPolicy->windowSeconds);
+            }
+        } catch (OverflowException $error) {
+            throw new InvalidArgumentException('Worker timing exceeds the representable monotonic deadline.', previous: $error);
         }
 
         $privilegeDropPolicy->assertSupported();
@@ -85,7 +89,6 @@ final readonly class WorkerGroup
      * @param callable(WorkerContext): void $factory
      * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\Exception\SupervisorException
-     * @throws \OverflowException
      */
     public static function callbacks(
         string $name,
@@ -121,7 +124,6 @@ final readonly class WorkerGroup
      * Return the same immutable worker group contract with a new live slot count.
      * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\Exception\SupervisorException
-     * @throws \OverflowException
      */
     public function withCount(int $count): self
     {

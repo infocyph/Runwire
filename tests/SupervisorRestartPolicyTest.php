@@ -354,21 +354,21 @@ it('rejects worker timing that cannot be represented before creating a child', f
     $factory = static function (): void {};
 
     expect(fn () => WorkerGroup::callbacks('invalid-ready', 1, $factory, readyTimeoutSeconds: PHP_FLOAT_MAX))
-        ->toThrow(OverflowException::class)
+        ->toThrow(InvalidArgumentException::class)
         ->and(fn () => WorkerGroup::callbacks('invalid-shutdown', 1, $factory, shutdownTimeoutSeconds: PHP_FLOAT_MAX))
-        ->toThrow(OverflowException::class)
+        ->toThrow(InvalidArgumentException::class)
         ->and(fn () => WorkerGroup::callbacks(
             'invalid-restart',
             1,
             $factory,
             restartPolicy: new RestartPolicy(initialBackoffSeconds: PHP_FLOAT_MAX, maxBackoffSeconds: PHP_FLOAT_MAX),
-        ))->toThrow(OverflowException::class)
+        ))->toThrow(InvalidArgumentException::class)
         ->and(fn () => WorkerGroup::callbacks(
             'invalid-window',
             1,
             $factory,
             restartPolicy: new RestartPolicy(windowSeconds: PHP_FLOAT_MAX),
-        ))->toThrow(OverflowException::class);
+        ))->toThrow(InvalidArgumentException::class);
 });
 
 it('keeps the legacy restart budget shared across a worker group', function (): void {

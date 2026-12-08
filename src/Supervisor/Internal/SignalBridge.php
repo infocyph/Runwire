@@ -21,7 +21,7 @@ final class SignalBridge
 
     private ?bool $previousAsyncSignals = null;
 
-    /** @var array<int, callable|int> */
+    /** @var array<int, int|callable():void|callable(int):void|callable(int, array<array-key, mixed>):void> */
     private array $previousHandlers = [];
 
     /** @var resource|null */
@@ -147,10 +147,9 @@ final class SignalBridge
         };
 
         foreach ([SIGTERM, SIGINT, SIGHUP, SIGCHLD] as $signal) {
+            // PCNTL returns the previously registered handler for these valid signals.
+            /** @var int|callable():void|callable(int):void|callable(int, array<array-key, mixed>):void $previous */
             $previous = pcntl_signal_get_handler($signal);
-            if (!is_int($previous) && !is_callable($previous)) {
-                throw new SupervisorException('Cannot restore an unsupported previous signal handler.');
-            }
             $this->previousHandlers[$signal] = $previous;
             if (!pcntl_signal($signal, $handler)) {
                 throw new SupervisorException(sprintf(

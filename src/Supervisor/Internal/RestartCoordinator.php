@@ -26,11 +26,11 @@ final class RestartCoordinator
     /** @var array<string, list<int>> */
     private array $history = [];
 
-    /** @var array<string, array<int, int>> */
-    private array $streaks = [];
-
     /** @var array<string, int> */
     private array $reasonCounts;
+
+    /** @var array<string, array<int, int>> */
+    private array $streaks = [];
 
     /** @var array<string, int> */
     private array $timers = [];

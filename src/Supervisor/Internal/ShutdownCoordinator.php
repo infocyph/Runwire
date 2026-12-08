@@ -16,6 +16,7 @@ final class ShutdownCoordinator
 
     private ?int $timer = null;
 
+    /** Attach the shutdown coordinator to its owning event loop. */
     public function __construct(private readonly LoopInterface $loop) {}
 
     /**
@@ -76,6 +77,7 @@ final class ShutdownCoordinator
         });
     }
 
+    /** Cancel the shutdown fallback and clear its deadline. */
     public function cancel(): void
     {
         if ($this->timer !== null) {

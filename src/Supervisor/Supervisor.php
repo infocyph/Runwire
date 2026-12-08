@@ -301,6 +301,7 @@ final class Supervisor
         $this->running = true;
         $this->startedAtNs = (int) hrtime(true);
         $this->startedAtUnix = microtime(true);
+
         try {
             $this->runStarted();
         } catch (Throwable $exception) {
@@ -363,25 +364,17 @@ final class Supervisor
         bool $force = false,
         ShutdownReason $reason = ShutdownReason::SUPERVISOR_STOP,
     ): void {
-        if (!$this->running) {
-            return;
-        }
-        if ($this->stopping) {
-            if ($force) {
-                foreach ($this->children as $record) {
-                    $this->stopChild($record, WorkerState::STOPPING, true, $reason);
-                }
-                $this->shutdownCoordinator->begin($this->children, true, $this->reapChildren(...));
-            }
-
+        if (!$this->running || ($this->stopping && !$force)) {
             return;
         }
 
-        $this->stopping = true;
-        $this->autoscaler->stop();
-        $this->reloadCoordinator->resetForStop();
-        $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPING, $this->now()));
-        $this->restartCoordinator->cancelAll();
+        if (!$this->stopping) {
+            $this->stopping = true;
+            $this->autoscaler->stop();
+            $this->reloadCoordinator->resetForStop();
+            $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPING, $this->now()));
+            $this->restartCoordinator->cancelAll();
+        }
         foreach ($this->children as $record) {
             $this->stopChild($record, WorkerState::STOPPING, $force, $reason);
         }
