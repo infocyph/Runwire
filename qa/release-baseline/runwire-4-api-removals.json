@@ -106,6 +106,14 @@
     "Infocyph\\Runwire\\Network\\Internal\\TlsHandshake",
     "Infocyph\\Runwire\\Network\\Internal\\VerifiedOutboundTlsPeers",
     "Infocyph\\Runwire\\Network\\OutboundAddressPolicy",
+    "Infocyph\\Runwire\\Process\\Command",
+    "Infocyph\\Runwire\\Process\\Enum\\TerminationReason",
+    "Infocyph\\Runwire\\Process\\Internal\\CommandValidator",
+    "Infocyph\\Runwire\\Process\\Internal\\ProcessHandle",
+    "Infocyph\\Runwire\\Process\\Internal\\ProcessTermination",
+    "Infocyph\\Runwire\\Process\\ProcessPolicy",
+    "Infocyph\\Runwire\\Process\\ProcessResult",
+    "Infocyph\\Runwire\\Process\\ProcessRunner",
     "Infocyph\\Runwire\\Runtime",
     "Infocyph\\Runwire\\RuntimeCapabilities",
     "Infocyph\\Runwire\\Runtime\\Driver\\FrankenPhpDriver",
@@ -250,9 +258,34 @@
     {
       "type": "method_signature",
       "symbol": "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerResponseWriter::__construct"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Process\\Command::__construct",
+      "before": "public function __construct( public string $executable, public array $arguments = [], public array $environment = [], public ?string $cwd = null, public mixed $stdin = null, public IoMode $stdoutMode = IoMode::CAPTURE, public IoMode $stderrMode = IoMode::CAPTURE, public float $timeoutSeconds = 30.0, public int $maxOutputBytes = 1_048_576, public float $terminationGraceSeconds = 1.0, public OutputOverflowPolicy $overflowPolicy = OutputOverflowPolicy::TERMINATE, )",
+      "after": "public function __construct( public string $executable, public array $arguments = [], public array $environment = [], public ?string $cwd = null, public mixed $stdin = null, public IoMode $stdoutMode = IoMode::CAPTURE, public IoMode $stderrMode = IoMode::CAPTURE, public float $timeoutSeconds = 30.0, public int $maxOutputBytes = 1_048_576, public float $terminationGraceSeconds = 1.0, public OutputOverflowPolicy $overflowPolicy = OutputOverflowPolicy::TERMINATE, public bool $inheritInput = false, )"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessHandle::__construct",
+      "before": "public function __construct(mixed $resource)",
+      "after": "public function __construct(mixed $resource, bool $isolateGroup = true)"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Process\\ProcessPolicy::__construct",
+      "before": "public function __construct( public ?array $allowedExecutables = null, public array $allowedEnvironmentKeys = [], public array $allowedCwdRoots = [], public int $maxArgumentCount = 256, public int $maxArgumentBytes = 65_536, public int $maxArgvBytes = 262_144, public int $maxEnvironmentCount = 64, public int $maxEnvironmentValueBytes = 65_536, public int $maxEnvironmentBytes = 262_144, public int $maxStdinBytes = 8_388_608, public int $maxOutputBytes = 67_108_864, public float $maxTimeoutSeconds = 3_600.0, public float $maxTerminationGraceSeconds = 10.0, public float $postExitDrainSeconds = 0.25, public float $postKillWaitSeconds = 1.0, )",
+      "after": "public function __construct( public ?array $allowedExecutables = null, public array $allowedEnvironmentKeys = [], public array $allowedCwdRoots = [], public int $maxArgumentCount = 256, public int $maxArgumentBytes = 65_536, public int $maxArgvBytes = 262_144, public int $maxEnvironmentCount = 64, public int $maxEnvironmentValueBytes = 65_536, public int $maxEnvironmentBytes = 262_144, public int $maxStdinBytes = 8_388_608, public int $maxOutputBytes = 67_108_864, public float $maxTimeoutSeconds = 3_600.0, public float $maxTerminationGraceSeconds = 10.0, public float $postExitDrainSeconds = 0.25, public float $postKillWaitSeconds = 1.0, public bool $allowInheritedInput = false, )"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Process\\ProcessRunner::run",
+      "before": "public function run(Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null): ProcessResult",
+      "after": "public function run(Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null, ?ProcessControl $control = null): ProcessResult"
     }
   ],
   "addedTypes": [
+    "Infocyph\\Runwire\\Process\\ProcessControl",
     "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerStream"
   ]
 }
