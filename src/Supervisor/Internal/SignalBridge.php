@@ -147,8 +147,12 @@ final class SignalBridge
         };
 
         foreach ([SIGTERM, SIGINT, SIGHUP, SIGCHLD] as $signal) {
-            // PCNTL returns the previously registered handler for these valid signals.
-            /** @var int|callable():void|callable(int):void|callable(int, array<array-key, mixed>):void $previous */
+            // PCNTL restores the original handler identity. PHPStan's native stub
+            // models callable arity differently from Psalm's pcntl_signal contract.
+            /**
+             * @phpstan-var int|callable():mixed $previous
+             * @psalm-var int|callable():void|callable(int):void|callable(int, array<array-key, mixed>):void $previous
+             */
             $previous = pcntl_signal_get_handler($signal);
             $this->previousHandlers[$signal] = $previous;
             if (!pcntl_signal($signal, $handler)) {
