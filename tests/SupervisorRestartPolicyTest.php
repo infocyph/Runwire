@@ -468,6 +468,109 @@ it('keeps the current worker alive when its manual replacement exhausts a zero r
     }
 });
 
+it('reconciles a pending replacement when its original worker exits during backoff', function (bool $originalSelfRecycles): void {
+    $marker = tempnam(sys_get_temp_dir(), 'runwire-replacement-backoff-');
+    \PHPUnit\Framework\Assert::assertIsString($marker);
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $predecessors = [];
+    $restarts = [];
+    $originalPid = null;
+    $originalReapedBeforeRetry = false;
+    $ready = null;
+    $supervisor->onEvent(static function (SupervisorEvent $event) use (
+        $loop,
+        $supervisor,
+        $marker,
+        $originalSelfRecycles,
+        &$predecessors,
+        &$restarts,
+        &$originalPid,
+        &$originalReapedBeforeRetry,
+        &$ready,
+    ): void {
+        $spawned = count($predecessors);
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            $predecessors[] = $event->replacesPid;
+        }
+        if ($event->type === SupervisorEventType::WORKER_RESTART_SCHEDULED) {
+            $restarts[] = $event->restartCount;
+            if ($spawned === 2) {
+                file_put_contents($marker, 'retire-original');
+            }
+        }
+        if ($event->type === SupervisorEventType::WORKER_EXITED && $event->pid === $originalPid) {
+            $originalReapedBeforeRetry = $spawned === 2;
+        }
+        if ($event->type !== SupervisorEventType::WORKER_READY) {
+            return;
+        }
+        if ($spawned === 1) {
+            $originalPid = $event->pid;
+            $loop->defer(static function () use ($supervisor): void {
+                if (!$supervisor->recycle('replacement-backoff', 0)) {
+                    throw new LogicException('Expected manual recycle to start.');
+                }
+            });
+        } elseif ($spawned === 3 && !$originalSelfRecycles) {
+            file_put_contents($marker, 'self-recycle');
+        } else {
+            $ready = $supervisor->status();
+            $supervisor->stop();
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        'replacement-backoff',
+        1,
+        static function (WorkerContext $context) use ($marker, $originalSelfRecycles, &$predecessors): void {
+            $spawned = count($predecessors);
+            if ($spawned === 1 || (!$originalSelfRecycles && $spawned === 3)) {
+                return;
+            }
+            $context->ready();
+            $stage = match ($spawned) {
+                0 => 'retire-original',
+                2 => $originalSelfRecycles ? null : 'self-recycle',
+                default => null,
+            };
+            while (!$context->stopping()) {
+                if ($stage !== null && file_get_contents($marker) === $stage) {
+                    if ($originalSelfRecycles || $spawned === 2) {
+                        $context->requestRecycle();
+                    }
+
+                    return;
+                }
+                usleep(1_000);
+            }
+        },
+        restartPolicy: new RestartPolicy(
+            maxRestarts: 1,
+            initialBackoffSeconds: 0.5,
+            maxBackoffSeconds: 0.5,
+            budgetMode: RestartBudgetMode::SLOT_CONSECUTIVE,
+        ),
+        automaticReady: false,
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    try {
+        $supervisor->run();
+        expect($originalReapedBeforeRetry)->toBeTrue()
+            ->and($ready?->workerCount)->toBe(1)
+            ->and($ready?->pendingRestartCount)->toBe(0)
+            ->and($restarts)->toBe($originalSelfRecycles ? [1] : [1, 2])
+            ->and($predecessors)->toBe($originalSelfRecycles
+                ? [null, $originalPid, null]
+                : [null, $originalPid, null, null, null]);
+    } finally {
+        $loop->cancel($watchdog);
+        unlink($marker);
+    }
+})->with(['clean incumbent recycle' => [true], 'unplanned incumbent exit' => [false]]);
+
 it('treats unplanned normal completion as failure rather than silently recycling', function (): void {
     $loop = new SelectLoop();
     $supervisor = new Supervisor($loop);

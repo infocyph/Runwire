@@ -134,7 +134,7 @@ final class Supervisor
                 );
             },
             function (string $name, int $slot): void {
-                $this->restartCoordinator->cancel($name . ':' . $slot);
+                $this->restartCoordinator->cancelForSlot($name, $slot);
                 $pid = $this->currentSlots[$name][$slot] ?? null;
                 if ($pid !== null && isset($this->children[$pid])) {
                     $this->stopChild(
@@ -730,13 +730,7 @@ final class Supervisor
 
     private function replacementFor(int $pid): ?ChildRecord
     {
-        foreach ($this->children as $record) {
-            if ($record->replacesPid === $pid) {
-                return $record;
-            }
-        }
-
-        return null;
+        return array_find($this->children, static fn(ChildRecord $record): bool => $record->replacesPid === $pid);
     }
 
     private function restartCount(string $group, int $slot): int
@@ -800,6 +794,12 @@ final class Supervisor
         bool $recycleReplacement = false,
         ?float $readyTimeoutSeconds = null,
     ): void {
+        if ($replacesPid !== null && !isset($this->currentSlots[$group->name][$slot])) {
+            $replacesPid = null;
+            $setCurrent = true;
+            $recycleReplacement = false;
+        }
+
         $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         if ($pair === false) {
             throw new SupervisorException('Unable to create worker readiness channel.');
@@ -840,6 +840,7 @@ final class Supervisor
             recycleReplacement: $recycleReplacement,
         );
         $this->children[$pid] = $record;
+        $this->restartCoordinator->cancelForSlot($group->name, $slot);
         $record->readyWatcherId = $this->loop->onReadable(
             $parentReady,
             function ($stream) use ($pid): void {
