@@ -346,6 +346,7 @@
     "Infocyph\\Runwire\\Process\\ProcessControl",
     "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerStream",
     "Infocyph\\Runwire\\Supervisor\\Enum\\RestartBackoffMode",
-    "Infocyph\\Runwire\\Supervisor\\Enum\\RestartBudgetMode"
+    "Infocyph\\Runwire\\Supervisor\\Enum\\RestartBudgetMode",
+    "Infocyph\\Runwire\\Supervisor\\Internal\\ShutdownCoordinator"
   ]
 }
