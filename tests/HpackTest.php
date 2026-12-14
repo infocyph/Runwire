@@ -117,3 +117,11 @@ it('uses never-indexed representations even for empty sensitive static-table val
             ->and($encoder->dynamicTableBytes())->toBe(0);
     }
 });
+
+it('rejects negative HPACK integer offsets without consuming bytes', function (): void {
+    $offset = -1;
+    expect(static function () use (&$offset): void {
+        IntegerCodec::decode("\x82", $offset, 7);
+    })->toThrow(HpackException::class);
+    expect($offset)->toBe(-1);
+});

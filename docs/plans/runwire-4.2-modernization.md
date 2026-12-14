@@ -627,6 +627,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P03-02 / OPT05 / OPT06 / NET02 / MEM: Reset sparse chunk storage immediately after a fully drained multi-chunk read, retaining the shared budget charge of unrelated queues. Regression exercises repeated drain/reuse. Targeted performance and retained-allocation evidence still required. Hosted CI pending; no public signature, dependency, or gate changes.
 
+- P07-02 / HTS08 / SEC02 / TYPE: Reject negative decoder cursor before PHP interprets it as a string index from the end. Regression verifies no cursor movement on rejected input. Independent HPACK qualification remains open. Hosted CI pending; no public signature, dependency, or gate changes.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
