@@ -550,6 +550,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P03-01d (PERF-01, EXEC-03): add opt-in targeted development profile for aggregate byte discard, repeat timer churn and all-SNAPSHOT/mixed task-local forks. Same source workload copied to published 4.1.1 and exact candidate, five alternating paired runs, single allowed CPU, PHP 8.6, identical OPcache configuration, checked outcomes and per-workload median/CV/heap deltas. No new runtime dependency, automatic routine benchmark or relaxed certification threshold. This is diagnostic microprofile evidence only, not HTTP/host or frozen A/B certification. Run once on the optimized revision and record results; regressions require review. Final P00–P03 release qualification remains tracked.
 
+- P03-01e / P02-02d (FLOW-02, TYPE, STRUCT): [49267247407](https://github.com/infocyph/Runwire/actions/runs/49267247407) analysis found 2 PHPStan stale inferred budget-value diagnostics across queue mutation and 11 Psalm internal-access diagnostics in the benchmark's root namespace. Move fixture into Runwire's benchmark namespace, use explicit reusable state verification at both mutation boundaries, and checked fwrite instead of forbidden echo. PHPForge comment policy rejected literal union for mask flag; document native-compatible int range and actual flag contract. The completed profile at 5e99b15 remains valid evidence for that revision; rerun fixture on corrected revision. No suppressions or production wire behavior change.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

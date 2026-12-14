@@ -109,7 +109,7 @@ final readonly class WebSocketWireCodec
     /**
      * @param int<0, 255> $first
      * @param non-negative-int $length
-     * @param 0|128 $maskFlag
+     * @param int<0, 128> $maskFlag Zero for server frames or 128 for client frames.
      */
     private static function header(int $first, int $length, int $maskFlag): string
     {

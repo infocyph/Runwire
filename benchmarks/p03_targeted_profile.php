@@ -2,14 +2,25 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Benchmarks;
+
 use Infocyph\Runwire\Coroutine\Enum\TaskLocalInheritance;
 use Infocyph\Runwire\Coroutine\Internal\TaskLocalState;
 use Infocyph\Runwire\Coroutine\TaskLocal;
 use Infocyph\Runwire\Loop\Internal\TimerQueue;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\ByteQueue;
+use RuntimeException;
 
 require_once dirname(__DIR__) . '/vendor/autoload.php';
+
+/** @throws \RuntimeException */
+function assertProfileQueueState(ByteQueue $queue, ByteBudget $budget, int $bytes, string $front): void
+{
+    if ($queue->bytes() !== $bytes || $budget->used() !== $bytes || $queue->front(16) !== $front) {
+        throw new RuntimeException('Byte queue discard mismatch.');
+    }
+}
 
 $budget = new ByteBudget(16_384);
 $queue = new ByteQueue($budget);
@@ -33,13 +44,9 @@ $jobs = [
             $queue->append('0123456789abcdef');
         }
         $queue->discard(513);
-        if ($queue->bytes() !== 511 || $budget->used() !== 511 || $queue->front(16) !== '123456789abcdef') {
-            throw new RuntimeException('Byte queue partial discard mismatch.');
-        }
+        assertProfileQueueState($queue, $budget, 511, '123456789abcdef');
         $queue->discard(511);
-        if (!$queue->isEmpty() || $budget->used() !== 0) {
-            throw new RuntimeException('Byte queue drain mismatch.');
-        }
+        assertProfileQueueState($queue, $budget, 0, '');
     },
     'repeat_timer_churn' => static function () use ($timers, $callback): void {
         for ($i = 1; $i <= 64; ++$i) {
@@ -87,4 +94,7 @@ foreach ($jobs as $name => $job) {
     ];
 }
 
-echo json_encode(['php' => PHP_VERSION, 'workloads' => $results], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
+$output = json_encode(['php' => PHP_VERSION, 'workloads' => $results], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT);
+if (fwrite(STDOUT, $output . PHP_EOL) === false) {
+    throw new RuntimeException('Unable to emit targeted optimization profile.');
+}
