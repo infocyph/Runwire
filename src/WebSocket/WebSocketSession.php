@@ -668,6 +668,8 @@ final class WebSocketSession
 
         $result = $this->sendFrame(0x8, $payload, true);
         if (!$result->accepted()) {
+            $this->connection->abort(CloseReason::LOCAL_ABORT);
+
             return $result;
         }
 

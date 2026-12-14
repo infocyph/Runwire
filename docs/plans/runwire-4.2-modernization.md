@@ -679,6 +679,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-09a / FLOW-02 / EXEC-02: PHPCS unused parameter corrected by asserting actual requested allowance in malicious producer, while intentionally returning oversized data. Hosted CI pending.
 
+- P09-03 / CORE / MEM / FLOW: WS09/WS08: close previously marked sent and closing even on rejected write; no deadline was armed, so direct application close could strand the session. Abort on rejection; retain original WriteResult and no false successful retry. Regression uses a bounded send buffer smaller than close frame. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

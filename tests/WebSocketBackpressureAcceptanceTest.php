@@ -84,3 +84,25 @@ it('bounds outgoing WebSocket messages behind a stalled peer and resumes under d
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('terminates a WebSocket whose close frame exceeds the transport budget', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $socket, new ConnectionLimits(
+        sendLowWatermarkBytes: 1,
+        sendHighWatermarkBytes: 2,
+        maxSendBufferBytes: 3,
+    ));
+    try {
+        $session = new WebSocketSession($loop, $connection);
+        expect($session->close()->accepted())->toBeFalse()
+            ->and($session->isClosed())->toBeTrue()
+            ->and($session->close()->accepted())->toBeFalse()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});
