@@ -89,8 +89,8 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | In progress; shared framing, centralized close failure ownership, initialization rollback and observer cleanup; peer qualification open |
 | P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | In progress; IPC assignment ownership, FIFO compaction, absolute deadline before allocation and transmission, stdin accounting and identity recheck; platform/reaping qualification open |
 | P11 | Async file handles and bounded worker-backed operations (FS) | In progress; bounded ranges/results and expired queued write regression; persistent worker handles blocked |
-| P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | In progress; lifecycle admission/resource probe, periodic task identity/retry and autoscale timer/window ownership; full runtime qualification open |
-| P13 | Native/host interoperability and faithful capability contracts (HST) | In progress; common lifecycle registration failure isolation |
+| P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | In progress; lifecycle/resource probe, periodic task identity/retry, autoscale ownership and Psalm contract corrections; runtime qualification open |
+| P13 | Native/host interoperability and faithful capability contracts (HST) | In progress; lifecycle registration cleanup, host input bounds/TLS/address metadata, RoadRunner header/target fidelity and response length accounting; real host qualification open |
 | P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | In progress; ownership and protocol hardening |
 | P15 | Bounded low-overhead diagnostics/metrics (OBS) | In progress; finite snapshot durations, saturating supervisor and local network/error increments; remaining diagnostics evidence open |
 | P16 | Full codebase re-audit, source/dependency/contract reconciliation, unsupported modes and exact native/platform/host qualification | Pending |
@@ -299,12 +299,12 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | RUN04 | P1 | Cgroup-aware capacity and resource pressure | Partial: nested cgroup and process affinity limits; P12-03 complexity remediation verified at 026f5a4; pressure/native qualification open |
 | RUN05 | P0 | Descriptor and socket resource budgets | Pending |
 | RUN06 | P1 | Memory-aware worker autoscaling | Pending implementation; effective CPU resource probe now also caps by process affinity (P12-02) |
-| RUN07 | P0 | Autoscaling hysteresis and stability audit | Partial: missed/blocked window pressure reset and idempotent autoscale start (P12-06/09/10); sustained live stability qualification open |
+| RUN07 | P0 | Autoscaling hysteresis and stability audit | Partial: missed/blocked pressure reset, timer start idempotence and strict numeric/fixture corrections (P12-06/09/10/09a/10a); live stability qualification open |
 | RUN08 | P1 | Admission and overload feedback optimization | Pending |
 | RUN09 | P0 | Graceful reload and generation ownership audit | Partial: blocked generation transitions invalidate autoscale pressure (P12-10); full graceful reload/generation ownership qualification open |
 | RUN10 | P0 | Worker crash-loop recovery qualification | Pending |
 | RUN11 | P0 | Request-reset and persistent-state isolation | Admitted observer failure cleanup implemented; host-specific qualification remains |
-| RUN12 | P0 | Shutdown dependency ordering | Partial: periodic timer admission rollback, retryable attachment/cancellation and registration identity; autoscale timer start idempotence (P12-04/05/07–09); dependency-order fault matrix open |
+| RUN12 | P0 | Shutdown dependency ordering | Partial: periodic timer rollback, retryable attachment/cancellation and registration identity; WorkerContext exception contract documented (P12-04a); dependency-order fault matrix open |
 | RUN13 | P1 | Optional watchdog and reactor heartbeat | Pending |
 | RUN14 | P1 | Worker diagnostics sampling overhead | Pending |
 | RUN15 | P0 | Control-socket authorization and lifecycle audit | Pending |
@@ -315,12 +315,12 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
 | HST01 | P1 | Unified host capability descriptors | Pending |
-| HST02 | P0 | FPM lifecycle and response fidelity | Pending |
+| HST02 | P0 | FPM lifecycle and response fidelity | Partial: host body limit/overflow checks, HTTPS and port metadata normalization, bounded callback response length checks (P13-02/03/05/08); real FPM fidelity qualification open |
 | HST03 | P0 | FrankenPHP worker isolation and cancellation | Pending |
-| HST04 | P0 | RoadRunner streaming/backpressure qualification | Pending |
+| HST04 | P0 | RoadRunner streaming/backpressure qualification | Partial: RoadRunner final-chunk length validated before accounting and common overflow-safe length checks (P13-04/04a/05); sustained host streaming/backpressure open |
 | HST05 | P0 | Swoole/OpenSwoole reactor ownership audit | Partial: Swoole registration rollback and injected periodic timer rejection/retry regression (P12-04/05); real host matrix deferred |
-| HST06 | P1 | Hosted disconnect observation improvement | Pending |
-| HST07 | P0 | Cross-host header/cookie/trailer fidelity | Pending |
+| HST06 | P1 | Hosted disconnect observation improvement | Partial: host HTTPS and socket endpoint normalization (P13-03/08); actual disconnect observation improvement and live qualification open |
+| HST07 | P0 | Cross-host header/cookie/trailer fidelity | Partial: RoadRunner case-variant header multiplicity and empty query fidelity (P13-06/07); cross-host cookie/trailer fidelity remains open |
 | HST08 | P1 | Host-native capabilities reuse | Pending |
 | HST09 | P0 | Cross-host persistent-worker resource tests | Pending |
 | HST10 | P0 | Framework-independent application reset contracts | Partial: shared lifecycle admission/reset cleanup (P12-01/P13-01); hosted qualification open |
@@ -329,7 +329,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| SEC01 | P0 | HTTP parser ambiguity and malformed-input audit | Partial: canonical Content-Length parser, bodyless H2 framing and raw H1 target whitespace rejection; differential fuzz open |
+| SEC01 | P0 | HTTP parser ambiguity and malformed-input audit | Partial: canonical length parser, outbound target/framing and host input/response length bounds; independent differential fuzz open |
 | SEC02 | P0 | HTTP/2 resource-exhaustion qualification | Partial: HPACK synchronization, cursor/literal bounds, SETTINGS wire widths and control-credit overflow (P07-02–05); independent abuse matrix open |
 | SEC03 | P0 | TLS certificate and peer-identity verification audit | Pending |
 | SEC04 | P0 | SNI and ALPN negotiation qualification | Pending |
@@ -434,6 +434,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 ### Current status snapshot (supersedes historical batch notes)
 
 Observed candidate [5aa9762](https://github.com/infocyph/Runwire/commit/5aa97621858f38722d866540e6b1e9d25693ea83), 131 PR commits: Source Audit, Release Candidate, Portable Native and Documentation passed; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49291154497): clean install and four QA lanes passed at inspection; two QA lanes running; PHPStan and Composer audit passed on all three PHP versions, Psalm failed five diagnostics (AutoscaleWindowController strict float operand; WorkerContext attachLoop/every exception annotations; autoscale fixture throwing arrow return type and NoValue). Previous process identity diagnostic verified resolved. Fresh exact-head checks required.
+
+Completed 5aa9762 evidence: all six QA lanes passed; all three PHPStan and Composer audit runs passed; Psalm alone failed five diagnostics per lane. Implementation predecessor [aa4dd0c](https://github.com/infocyph/Runwire/commit/aa4dd0c6472b63a7c09b5547849d41c1d46f1e6a), 142 PR commits; 388 production PHP files / 1,691,095 bytes. Eleven remediation/implementation commits since 5aa9762. Exact predecessor checks: Real Hosted Runtime Acceptance: skipped; Release Candidate: pending; Process Platform Correctness: skipped; HTTP/2 Independent Reference: skipped; Swoole/OpenSwoole Coroutine: skipped; Documentation — Sphinx RST: in_progress; Security & Standards: queued; Portable Native: in_progress; Source Audit: in_progress. Source-only migration ledger expanded only for reviewed HostRequestFactory implementation; no dependency change, no suppression or threshold change. No real host, throughput, or independent protocol certification inferred.
 
 The main phase/candidate/OPT tables are the authoritative current dispositions; the chronological evidence below records historical findings as they existed at each revision, including pending states since superseded. Partial means work exists but the full acceptance contract is not closed. Blocked means a concrete dependency remains; pending means no verified implementation disposition yet. No completed phase inferred from an inventory or skipped checks.
 
@@ -764,6 +766,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P13-08 / CORE / TYPE / EXEC-02: HST02/HST06: reject out-of-range numeric ports in trusted host socket metadata and retain bare address fallback; valid upper endpoint still normalized. No forwarded-address trust added. Hosted CI pending.
 
 - P13-04a / HST04 / STRUCT-01 / CORE: consolidate final pending-byte and already-written Content-Length validation in existing RoadRunner assertion owner. Preserve pre-accounting validation and earlier valid-retry regression; avoid duplicated length checks. Hosted CI pending.
+
+- P01-15 / EXEC-02 / EXEC-03: reconcile host and supervisor candidate/phase evidence for eleven remediation/implementation commits; preserve pending real-host, independent, and performance qualification and persistent worker-handle blockers. Hosted exact-head CI required.
 
 ## 9. Open decisions and risks
 
