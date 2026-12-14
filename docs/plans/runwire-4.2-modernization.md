@@ -737,6 +737,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-09 / CORE / MEM / EXEC-02: RUN07/RUN12: duplicate start or partial start retry must not overwrite live repeat handles. Existing timer remains owned and stop clears it. Regression starts coordinator twice. Hosted CI pending.
 
+- P12-10 / CORE / FLOW / EXEC-02: RUN07/RUN09: a blocked supervisor sample must invalidate accumulated pressure rather than allowing an old vote to authorize a resize after reload or restart. Compute sample gap once and simplify missing-window checks. Regression isolates a blocked transition between otherwise contiguous observations. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

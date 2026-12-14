@@ -115,3 +115,42 @@ it('starts one autoscale observation timer per configured group across repeated 
     }
     expect($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('does not carry autoscale pressure votes across a blocked generation transition', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $blocked = false;
+    $now = 10.0;
+    $group = new \Infocyph\Runwire\Supervisor\WorkerGroup('group', 2, static function (): void {});
+    $autoscaler = new \Infocyph\Runwire\Supervisor\Internal\SupervisorAutoscaler(
+        $loop,
+        static function () use (&$blocked): bool { return $blocked; },
+        static function (string $name) use (&$group): \Infocyph\Runwire\Supervisor\WorkerGroup {
+            expect($name)->toBe($group->name);
+
+            return $group;
+        },
+        static function (\Infocyph\Runwire\Supervisor\WorkerGroup $next) use (&$group): void { $group = $next; },
+        static fn(): bool => false,
+        static function (): void {},
+        static function (): void {},
+        static function () use (&$now): float { return $now; },
+    );
+    $autoscaler->configure('group', new AutoscalePolicy(minWorkers: 1, maxWorkers: 4, sampleSeconds: 10), static fn(): array => [
+        'cpuRatio' => 0.9,
+        'queued' => 20,
+        'successfulRps' => 100.0,
+        'p99Milliseconds' => 300.0,
+    ]);
+    $sample = new \ReflectionMethod($autoscaler, 'sample');
+    $sample->invoke($autoscaler, 'group');
+    $blocked = true;
+    $now = 15.0;
+    $sample->invoke($autoscaler, 'group');
+    $blocked = false;
+    $now = 20.0;
+    $sample->invoke($autoscaler, 'group');
+    expect($group->count)->toBe(2);
+    $now = 30.0;
+    $sample->invoke($autoscaler, 'group');
+    expect($group->count)->toBe(3);
+});

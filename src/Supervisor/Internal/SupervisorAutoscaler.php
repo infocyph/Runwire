@@ -175,10 +175,12 @@ final class SupervisorAutoscaler
      */
     private function sample(string $name): void
     {
+        $configuration = $this->configurations[$name];
         if (($this->isBlocked)()) {
+            $configuration['controller']->invalidateSample();
+
             return;
         }
-        $configuration = $this->configurations[$name];
         $group = ($this->getGroup)($name);
         $target = $this->observe($configuration, $group->count);
         if ($target === null || $target === $group->count) {
