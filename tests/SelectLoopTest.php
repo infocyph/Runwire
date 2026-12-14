@@ -386,3 +386,23 @@ it('retains repeating timer validation and cancels the interval after its first 
     expect($count)->toBe(1)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('does not reinsert an executing repeating timer during cancellation compaction', function (): void {
+    $queue = new \Infocyph\Runwire\Loop\Internal\TimerQueue();
+    $callback = static function (): void {};
+    $queue->addRepeat(1, 0.000001, $callback);
+    for ($id = 2; $id <= 129; ++$id) {
+        $queue->addDelay($id, 60.0, $callback);
+    }
+    usleep(100);
+    expect($queue->takeNextDue())->toBe(1);
+    for ($id = 2; $id <= 129; ++$id) {
+        $queue->cancel($id);
+    }
+    expect($queue->nextDeadline())->toBeNull()
+        ->and($queue->count())->toBe(1);
+    $queue->rescheduleRepeat(1);
+    expect($queue->nextDeadline())->not->toBeNull();
+    $queue->cancel(1);
+    expect($queue->count())->toBe(0);
+});

@@ -180,9 +180,13 @@ final class TimerQueue
             return;
         }
 
+        $heap = $this->heap;
         $this->heap = [];
-        foreach ($this->timers as $id => $timer) {
-            $this->push($id, $timer['deadline']);
+        foreach ($heap as $entry) {
+            $timer = $this->timers[$entry['id']] ?? null;
+            if ($timer !== null && $timer['deadline'] === $entry['deadline']) {
+                $this->push($entry['id'], $entry['deadline']);
+            }
         }
 
         $this->cancelledEntries = 0;

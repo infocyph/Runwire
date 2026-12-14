@@ -633,6 +633,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P07-04 / HTS08 / SEC02 / TYPE: Validate unsigned 16-bit identifiers and 32-bit values before pack silently truncates them; valid unknown settings remain permitted. Regression checks both invalid boundaries and maximal valid values. Hosted CI pending; no public signature, dependency, or gate changes.
 
+- P04-02 / EVT02 / EVT03 / OPT10 / MEM: Compact only currently queued live heap entries, not every active timer record: a repeating timer executing its callback is not in the heap until rescheduling. Regression forces cancellation compaction while that timer is executing. Churn profiling and all backend qualification pending. Hosted CI pending; no public signature, dependency, or gate changes.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
