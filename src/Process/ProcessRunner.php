@@ -10,6 +10,7 @@ use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Process\Enum\IoMode;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
 use Infocyph\Runwire\Process\Internal\CommandValidator;
+use Infocyph\Runwire\Process\Internal\DetachedProcessReaper;
 use Infocyph\Runwire\Process\Internal\ProcessInvocation;
 use Infocyph\Runwire\Process\Internal\ProcessLauncher;
 use Throwable;
@@ -63,7 +64,7 @@ final readonly class ProcessRunner
     public function startAsync(LoopInterface $loop, Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null, ?ProcessControl $control = null): AsyncProcess
     {
         $this->validateAsync($command, $control);
-        $invocation = $this->prepare($command, $stdoutConsumer, $stderrConsumer, $control);
+        $invocation = $this->prepare($command, $stdoutConsumer, $stderrConsumer, $control, $loop);
         $handle = $invocation instanceof ProcessResult
             ? new AsyncProcess($loop, null, $invocation)
             : new AsyncProcess($loop, $invocation);
@@ -89,7 +90,7 @@ final readonly class ProcessRunner
     }
 
     /** @throws \Throwable */
-    private function prepare(Command $command, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control): ProcessInvocation|ProcessResult
+    private function prepare(Command $command, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control, ?LoopInterface $loop): ProcessInvocation|ProcessResult
     {
         ProcessLauncher::ensureProcessFunctions();
         $prepared = $this->validator->validate($command);
@@ -97,13 +98,13 @@ final readonly class ProcessRunner
 
         return $control?->isCancelled() === true
             ? self::cancelledResult()
-            : ProcessInvocation::open($prepared, $this->policy, $stdoutConsumer, $stderrConsumer, $control);
+            : ProcessInvocation::open($prepared, $this->policy, $stdoutConsumer, $stderrConsumer, $control, $loop);
     }
 
     /** @throws \Throwable */
     private function runCommand(Command $command, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control, ?CoroutineScope $scope): ProcessResult
     {
-        $invocation = $this->prepare($command, $stdoutConsumer, $stderrConsumer, $control);
+        $invocation = $this->prepare($command, $stdoutConsumer, $stderrConsumer, $control, $scope?->loop());
         if ($invocation instanceof ProcessResult) {
             return $invocation;
         }
@@ -124,6 +125,9 @@ final readonly class ProcessRunner
             throw $exception;
         } finally {
             $invocation->close($failure, $scope === null);
+            if ($failure !== null && $scope !== null) {
+                DetachedProcessReaper::schedule($scope->loop());
+            }
         }
     }
 

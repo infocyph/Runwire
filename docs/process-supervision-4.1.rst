@@ -59,9 +59,8 @@ and Windows are rejected before cooperative spawn. Callbacks must still
 return promptly. Task cancellation propagates through bounded exceptional retirement using
 cleanup-only scheduler futures; a cancelled task retains ownership until
 reap or the post-kill deadline without blocking the loop. Independent
-loop-owned handles are available through ``startAsync()`` below. Startup
-rollback can still wait synchronously; unresolved termination transfers to
-the bounded detached registry.
+loop-owned handles are available through ``startAsync()`` below. Async startup rollback and unresolved termination transfer to the bounded
+detached registry and request a coalesced retry on the owning driven loop.
 
 Independent loop-owned execution
 --------------------------------
@@ -78,7 +77,8 @@ explicitly abandons the invocation, force-terminates and detaches outstanding
 native ownership without waiting; its result throws rather than claiming
 exit. The same POSIX and noninteractive restrictions apply. Callers must
 drive the loop, and cancel/drain or close all handles before abandoning it.
-Failed launch rollback can still wait within the configured kill budget.
+Failed asynchronous launch rollback never explicitly waits for native exit;
+synchronous launch retains the original bounded wait contract.
 Ordinary asynchronous failures retain the native handle and poll termination
 without blocking until the configured post-kill deadline, before publishing
 the original failure. At that deadline, or if status/scheduling fails,

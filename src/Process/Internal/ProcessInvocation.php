@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Process\Internal;
 use Closure;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Internal\MonotonicTime;
+use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Process\ProcessControl;
 use Infocyph\Runwire\Process\ProcessPolicy;
 use Infocyph\Runwire\Process\ProcessResult;
@@ -32,7 +33,7 @@ final class ProcessInvocation
      * Acquire subprocess resources with rollback on partial launch.
      * @throws \Throwable
      */
-    public static function open(PreparedCommand $prepared, ProcessPolicy $policy, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control): self
+    public static function open(PreparedCommand $prepared, ProcessPolicy $policy, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control, ?LoopInterface $loop = null): self
     {
         $command = $prepared->command;
         $input = new InputSource($command->stdin, $policy->maxStdinBytes);
@@ -52,7 +53,10 @@ final class ProcessInvocation
 
             return new self($policy, $input, $handle, $signals, $execution, $execution->createIo($input, $stdout, $stderr), $pipes);
         } catch (Throwable $error) {
-            self::finishRun($input, $pipes, $handle, $signals, $error, $policy, true);
+            self::finishRun($input, $pipes, $handle, $signals, $error, $policy, $loop === null);
+            if ($loop !== null) {
+                DetachedProcessReaper::schedule($loop);
+            }
 
             throw $error;
         }

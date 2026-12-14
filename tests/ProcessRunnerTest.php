@@ -1027,3 +1027,19 @@ it('coalesces detached process retirement retries on one loop without a later sp
         ProcessHandle::reapDetached();
     }
 });
+
+it('retains and reaps asynchronously acquired children if post-spawn initialization fails', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner(['maxTimeoutSeconds' => 1.0e12]);
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);'])->timeout(1.0e12);
+    expect(fn () => $runner->startAsync($loop, $command))->toThrow(OverflowException::class);
+    $loop->run();
+    expect(ProcessHandle::detachedCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $runtime->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($runner, $command): void {
+        expect(fn () => $runner->runInScope($scope, $command))->toThrow(OverflowException::class);
+    });
+    expect(ProcessHandle::detachedCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});

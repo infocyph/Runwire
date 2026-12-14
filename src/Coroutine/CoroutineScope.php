@@ -307,6 +307,12 @@ final class CoroutineScope
         return $this->scheduler->taskLocal($key);
     }
 
+    /** @internal Return the owning loop for bounded native resource cleanup. */
+    public function loop(): LoopInterface
+    {
+        return $this->scheduler->loop();
+    }
+
     /**
      * Map a bounded input list using structured, cooperatively scheduled workers.
      * Results follow input order; any failed worker cancels and joins siblings.
