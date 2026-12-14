@@ -1,6 +1,6 @@
 # Runwire 4.2 — master modernization, native correctness and resource-efficiency plan
 
-Status: **PLANNED — implementation not started.** Target: 4.2 additive release. Reassess at P00/P01 and before any incompatible public contract change; if a deliberate breaking redesign is necessary, obtain explicit 5.0 decision. No version bump, merge, tag or publication authorized by the planning batch. The implementation PR remains draft until qualified.
+Status: **IN PROGRESS — P00 baseline remediation.** Target: 4.2 additive release. Reassess at P00/P01 and before any incompatible public contract change; if a deliberate breaking redesign is necessary, obtain explicit 5.0 decision. No version bump, merge, tag or publication authorized by the planning batch. The implementation PR remains draft until qualified.
 
 Repository: infocyph/Runwire exclusively. Branch: `feature/runwire-4.2` from `main` at `0576e233b99b67489e41258837f5ea01b1c6944d`. Latest observed published release: 4.1.1 (2026-12-08).
 Engineering authority: [PHPForge Engineering Principles](https://github.com/infocyph/PHPForge/blob/main/resources/engineering-principles.md), reviewed blob `c1f68be02b22a4d3377b7be91f563b12e7f68955`. Recheck current authoritative revision, repository instructions, installed tooling and applicable rulings before implementation and after context recovery.
@@ -430,6 +430,13 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 | P01-01 onward | Cohesive full-source audit batches | All applicable 13 families | Reviewed path inventory, per-ID findings and evidence, exact-head checks | Pending | — |
 
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
+
+### P00 active evidence and findings
+
+- P00-01a (FLOW-02, TYPE, PERF, EXEC-01/03): planning HEAD `1b9ed7eee2fe1256954457d17e5956536685602a` had seven successful PR workflows and failed Security & Standards ([run 49251875258](https://github.com/infocyph/Runwire/actions/runs/49251875258)). PHPStan passed on PHP 8.4/8.5/8.6; Psalm reported four identical errors on each version (empty resource-sample max and two dead fixture initializations). Require nonempty evidence, preserve both socket-close outcomes, remove only redundant initialization. Changed three files; exact-head CI pending.
+- P00-01b (OPS-05, FLOW-02): PHP 8.4 prefer-lowest QA had 1148 passes and one failure in SupervisorLifecycleTest: only one of four required live HTTP/TCP/UDP generations responded. Investigate supervisor signal/reaping and fixture synchronization; no weakened assertion, retry masking or timeout-only fix. Pending.
+- P00-02 (COMPAT, CONFIG, PERF, FLOW): preserve historical 4.0.1 certification separately, establish 4.1.1 and pinned-main API/behavior/measurement evidence, enforce dependency/source budgets, record tooling identity, include runtime worker changes in source-audit triggers, reconcile concurrency and explicitly restore deferred qualification. Pending.
+- P01/P04–P15 audit additions: cgroup hierarchy awareness (RUN04), IPC aggregate byte admission (PRC11), byte-preserving path encoding (FS09/SEC12), registration failure atomicity (EVT10/COR), tenant contention fairness (NET/HTC), fault injection on ownership transfer (SEC13), retained resources after churn (OPT30), machine-readable native/host capability matrix (HST). These refine existing IDs, not new independent feature engines. No production source changes yet.
 
 ## 9. Open decisions and risks
 

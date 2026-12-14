@@ -63,7 +63,6 @@ try {
             $previousTempPath = $path;
             $file = null;
             $pair = null;
-            $socketClean = false;
             $pool = null;
             $poolConnection = null;
             $poolSocket = null;

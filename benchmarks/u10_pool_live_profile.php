@@ -366,6 +366,9 @@ try {
     foreach ($results as $mode => $rows) {
         $rssValues = array_column($rows, 'rss_bytes');
         $fdValues = array_column($rows, 'peak_open_fds');
+        if ($rssValues === [] || $fdValues === []) {
+            throw new RuntimeException('Independent pool trial resource samples are missing.');
+        }
         $summary[$mode] = [
             'successful_requests' => array_sum(array_column($rows, 'successful_requests')),
             'rps' => round(u10Median(array_column($rows, 'rps')), 3),

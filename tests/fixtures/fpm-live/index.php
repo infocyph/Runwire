@@ -21,7 +21,6 @@ Runtime::create(new RuntimeOptions(driver: RuntimeDriver::FPM))->serve(
         }
         $file = null;
         $socketPair = null;
-        $socketClosed = false;
 
         try {
             $file = fopen($temp, 'c+b');
