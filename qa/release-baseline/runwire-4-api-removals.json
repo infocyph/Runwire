@@ -402,6 +402,7 @@
     "Infocyph\\Runwire\\Network\\Internal\\TransientTransportException",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessExecution",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessIo",
+    "Infocyph\\Runwire\\Process\\Internal\\ProcessLauncher",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessSignals",
     "Infocyph\\Runwire\\Process\\ProcessControl",
     "Infocyph\\Runwire\\Runtime\\CgroupMemoryPressureProbe",

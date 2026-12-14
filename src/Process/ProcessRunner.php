@@ -12,10 +12,10 @@ use Infocyph\Runwire\Process\Enum\TerminationReason;
 use Infocyph\Runwire\Process\Internal\CommandValidator;
 use Infocyph\Runwire\Process\Internal\InputSource;
 use Infocyph\Runwire\Process\Internal\OutputSink;
-use Infocyph\Runwire\Process\Internal\PreparedCommand;
 use Infocyph\Runwire\Process\Internal\ProcessExecution;
 use Infocyph\Runwire\Process\Internal\ProcessHandle;
 use Infocyph\Runwire\Process\Internal\ProcessIo;
+use Infocyph\Runwire\Process\Internal\ProcessLauncher;
 use Infocyph\Runwire\Process\Internal\ProcessSignals;
 use Throwable;
 
@@ -67,24 +67,6 @@ final readonly class ProcessRunner
         return $consumer === null ? null : Closure::fromCallable($consumer);
     }
 
-    /** Return the platform-specific operating system null device. */
-    private static function nullDevice(): string
-    {
-        return ['/' => '/dev/null', '\\' => 'NUL'][DIRECTORY_SEPARATOR];
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     */
-    private function ensureProcessFunctions(): void
-    {
-        foreach (['proc_open', 'proc_get_status', 'proc_terminate', 'proc_close'] as $function) {
-            if (!function_exists($function)) {
-                throw new ProcessStartException(sprintf('Required process function "%s" is unavailable or disabled.', $function));
-            }
-        }
-    }
-
     /**
      * @param array<int, resource> $pipes
      * @throws \Throwable
@@ -130,38 +112,11 @@ final readonly class ProcessRunner
     }
 
     /**
-     * @return resource
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     */
-    private function inheritedStream(string $name): mixed
-    {
-        $stream = defined($name) ? constant($name) : null;
-        if (!is_resource($stream) || get_resource_type($stream) !== 'stream') {
-            throw new ProcessStartException(sprintf('Inherited process stream %s is unavailable.', $name));
-        }
-
-        return $stream;
-    }
-
-    /**
-     * @return resource|array{0: string, 1: string, 2?: string}
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     */
-    private function outputDescriptor(IoMode $mode, string $inherit): mixed
-    {
-        return match ($mode) {
-            IoMode::CAPTURE, IoMode::STREAM, IoMode::CAPTURE_AND_STREAM => ['pipe', 'w'],
-            IoMode::INHERIT => $this->inheritedStream($inherit),
-            IoMode::NULL => ['file', self::nullDevice(), 'w'],
-        };
-    }
-
-    /**
      * @throws \Throwable
      */
     private function runCommand(Command $command, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control, ?CoroutineScope $scope): ProcessResult
     {
-        $this->ensureProcessFunctions();
+        ProcessLauncher::ensureProcessFunctions();
         $prepared = $this->validator->validate($command);
         $this->validateControl($command, $stdoutConsumer, $stderrConsumer, $control);
 
@@ -193,7 +148,7 @@ final readonly class ProcessRunner
             }
             $stdout = new OutputSink($command->stdoutMode, self::closure($stdoutConsumer));
             $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
-            $this->start($prepared, $handle, $pipes);
+            ProcessLauncher::start($prepared, $handle, $pipes);
 
             $execution = new ProcessExecution($this->policy, $command, $handle, $control, $signals);
 
@@ -206,54 +161,6 @@ final readonly class ProcessRunner
             throw $exception;
         } finally {
             $this->finishRun($input, $pipes, $handle, $signals, $failure);
-        }
-    }
-
-    /**
-     * @param array<int, resource> $pipes
-     * @param-out array<int, resource> $pipes
-     * @param-out ProcessHandle $handle
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     * @throws \Throwable
-     */
-    private function start(PreparedCommand $prepared, ?ProcessHandle &$handle, array &$pipes): void
-    {
-        ProcessHandle::prepareSpawn();
-        $command = $prepared->command;
-        $descriptors = [
-            0 => $command->inheritInput ? $this->inheritedStream('STDIN') : ($command->stdin === null ? ['file', self::nullDevice(), 'r'] : ['pipe', 'r']),
-            1 => $this->outputDescriptor($command->stdoutMode, 'STDOUT'),
-            2 => $this->outputDescriptor($command->stderrMode, 'STDERR'),
-        ];
-        $pipes = [];
-        $openedPipes = [];
-        $process = proc_open(
-            $prepared->argv,
-            $descriptors,
-            $openedPipes,
-            $prepared->cwd,
-            $prepared->environment,
-            ['bypass_shell' => true],
-        );
-
-        if (!is_resource($process)) {
-            throw new ProcessStartException('Unable to start child process.');
-        }
-
-        $handle = new ProcessHandle($process, isolateGroup: !$command->inheritInput);
-        foreach ([0, 1, 2] as $index) {
-            if (isset($openedPipes[$index])) {
-                $pipes[$index] = $openedPipes[$index];
-            }
-        }
-
-        foreach ($pipes as $pipe) {
-            if (PHP_OS_FAMILY === 'Windows') {
-                // PHP 8.5+ can select read-only pipes; perform one native read per readiness event.
-                stream_set_chunk_size($pipe, 1);
-            } elseif (!stream_set_blocking($pipe, false)) {
-                throw new ProcessStartException('Unable to configure a child-process pipe as non-blocking.');
-            }
         }
     }
 
