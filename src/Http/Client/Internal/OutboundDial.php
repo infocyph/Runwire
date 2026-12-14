@@ -36,34 +36,30 @@ final class OutboundDial
         }
         $linked = CancellationSource::linked($token, $callToken->deadline());
 
+        $observer = null;
+
         try {
             $observer = $callToken->onCancel(static function (CancellationToken $cancelled) use ($linked): void {
                 $linked->cancel($cancelled->reason() ?? CancellationReason::HOST_CANCELLED);
             });
 
-            try {
-                return $dialer->connect(
-                    $endpoint,
-                    static function (?Connection $connection, ?Throwable $error) use ($completion, $observer, $linked): void {
-                        $observer->unsubscribe();
-                        $linked->dispose();
-                        $completion($connection, $error);
-                    },
-                    self::options($options, $deadline, $linked->token()),
-                );
-            } catch (Throwable $error) {
-                $observer->unsubscribe();
-
-                throw $error;
-            }
+            return $dialer->connect(
+                $endpoint,
+                static function (?Connection $connection, ?Throwable $error) use ($completion, $observer, $linked): void {
+                    $observer->unsubscribe();
+                    $linked->dispose();
+                    $completion($connection, $error);
+                },
+                self::options($options, $deadline, $linked->token()),
+            );
         } catch (Throwable $error) {
+            $observer?->unsubscribe();
             $linked->dispose();
 
             throw $error;
         }
     }
 
-    /** @throws \InvalidArgumentException */
     private static function earliest(?RequestDeadline $request, ?RequestDeadline $dial): ?RequestDeadline
     {
         $a = $request?->monotonicNanoseconds;

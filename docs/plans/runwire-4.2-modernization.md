@@ -977,6 +977,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-17 / NET01/CORE/OPS: settle registration failure and release existing deadline timer and logical race capacity before DNS admission. Regression exhausts the documented 64-observer limit. Hosted exact-head validation pending.
 
+- P08-19 / HTC/CORE/TYPE: one rollback owner unsubscribes the second observer and disposes the linked source whether observer registration or dial admission fails. Regression verifies caller observer budget and zero leaked DNS/race work. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

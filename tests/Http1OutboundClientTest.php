@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Tests;
 
+use Infocyph\Runwire\CancellationSource;
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
@@ -14,7 +16,10 @@ use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Dialer;
+use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\RequestDeadline;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use Nyholm\Psr7\Request;
 use Throwable;
@@ -125,5 +130,38 @@ it('rejects a pending PSR HTTP/1 destination without DNS, TCP or worker admissio
         $resolver->close();
         $numeric->close();
         $executor->close();
+    }
+});
+
+it('rolls back linked HTTP cancellation when the second token has no observer capacity', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $numeric = new Dialer($loop);
+    $racer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+    $requestSource = new CancellationSource();
+    $dialSource = new CancellationSource();
+    $ignore = static function (): void {};
+
+    try {
+        for ($i = 0; $i < 64; ++$i) {
+            $dialSource->token()->onCancel($ignore);
+        }
+        $request = new ClientRequest('GET', 'http://localhost/', protocol: new ClientProtocolPolicy(
+            ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true,
+        ), cancellation: $requestSource->token());
+        expect(fn() => Http1OutboundClient::connect(
+            $loop, $racer, $request, $ignore, $ignore, $ignore,
+            new DialOptions(cancellation: $dialSource->token()),
+        ))->toThrow(\OverflowException::class);
+        expect($requestSource->token()->subscriptionCount())->toBe(0)
+            ->and($dialSource->token()->subscriptionCount())->toBe(64)
+            ->and($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($racer->pendingCount())->toBe(0);
+    } finally {
+        $racer->close();
+        $numeric->close();
+        $executor->close();
+        $requestSource->dispose();
+        $dialSource->dispose();
     }
 });
