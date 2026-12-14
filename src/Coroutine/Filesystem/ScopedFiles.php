@@ -21,9 +21,9 @@ use Throwable;
  */
 final readonly class ScopedFiles
 {
-    public const int DEFAULT_CHUNK_BYTES = 16_384;
+    public const int DEFAULT_CHUNK_BYTES = ScopedFileTransfer::DEFAULT_CHUNK_BYTES;
 
-    public const int MAX_TRANSFER_BYTES = 67_108_864;
+    public const int MAX_TRANSFER_BYTES = ScopedFileTransfer::MAX_TRANSFER_BYTES;
 
     /**
      * Borrow the shared filesystem executor and its active coroutine scope.

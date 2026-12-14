@@ -14,9 +14,9 @@ use RuntimeException;
  */
 final readonly class ScopedFileTransfer
 {
-    public const int DEFAULT_CHUNK_BYTES = ScopedFiles::DEFAULT_CHUNK_BYTES;
+    public const int DEFAULT_CHUNK_BYTES = 16_384;
 
-    public const int MAX_TRANSFER_BYTES = ScopedFiles::MAX_TRANSFER_BYTES;
+    public const int MAX_TRANSFER_BYTES = 67_108_864;
 
     /** Borrow scope-owned file and network endpoints without changing ownership. */
     public function __construct(private ScopedFiles $files, private AsyncConnection $network) {}
