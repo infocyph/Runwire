@@ -827,6 +827,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-15 / CORE / OPS / EXEC-02: FS02/05: close a pending write before transmission, observe exactly one cancelled completion and unchanged bytes; retired generation cannot operate or close replacement. Test also verifies read-only mode rejects writing. Hosted CI pending.
 
+- P11-16 / CORE / OPS / EXEC-02: FS02/09: open descriptor remains bound to original inode after independent worker renames and recreates the pathname. This qualifies stable identity after open, not race-free pre-open path resolution. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

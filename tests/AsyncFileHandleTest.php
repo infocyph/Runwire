@@ -122,3 +122,47 @@ it('cancels a queued handle operation once and does not reuse its retired genera
         unlink($path);
     }
 });
+
+it('keeps a persistent descriptor bound to the original file after pathname replacement', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-handle-identity-');
+    Assert::assertIsString($path);
+    $moved = $path . '.moved';
+    file_put_contents($path, 'old');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 2, 4);
+    $files = new AsyncFileSystem($executor);
+    $observed = null;
+
+    try {
+        $files->open($path, FileAccessMode::READ, static function (?AsyncFileHandleInterface $handle, ?Throwable $error) use ($files, $path, $moved, &$observed): void {
+            expect($error)->toBeNull();
+            Assert::assertInstanceOf(AsyncFileHandle::class, $handle);
+            $files->rename($path, $moved, static function (bool $renamed, ?Throwable $failure) use ($files, $path, $handle, &$observed): void {
+                expect($failure)->toBeNull()->and($renamed)->toBeTrue();
+                $files->write($path, 'new', static function (int $written, ?Throwable $writeError) use ($handle, &$observed): void {
+                    expect($writeError)->toBeNull()->and($written)->toBe(3);
+                    $handle->read(3, static function (string $bytes, ?Throwable $readError) use ($handle, &$observed): void {
+                        expect($readError)->toBeNull();
+                        $observed = $bytes;
+                        $handle->close();
+                    });
+                });
+            });
+        });
+        $executor->onDrained(static function () use ($executor): void {
+            $executor->close();
+        });
+        $loop->run();
+
+        expect($observed)->toBe('old')
+            ->and(file_get_contents($path))->toBe('new')
+            ->and(file_get_contents($moved))->toBe('old');
+    } finally {
+        $executor->close();
+        foreach ([$path, $moved] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+    }
+});
