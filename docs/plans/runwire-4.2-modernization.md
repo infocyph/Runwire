@@ -1,6 +1,6 @@
 # Runwire 4.2 — master modernization, native correctness and resource-efficiency plan
 
-Status: **IN PROGRESS — P00 baseline remediation.** Target: 4.2 additive release. Reassess at P00/P01 and before any incompatible public contract change; if a deliberate breaking redesign is necessary, obtain explicit 5.0 decision. No version bump, merge, tag or publication authorized by the planning batch. The implementation PR remains draft until qualified.
+Status: **IN PROGRESS — P00 development baseline established; P01–P03 implementation and final qualification open.** Target: 4.2 additive release. Reassess at P00/P01 and before any incompatible public contract change; if a deliberate breaking redesign is necessary, obtain explicit 5.0 decision. No version bump, merge, tag or publication authorized by the planning batch. The implementation PR remains draft until qualified.
 
 Repository: infocyph/Runwire exclusively. Branch: `feature/runwire-4.2` from `main` at `0576e233b99b67489e41258837f5ea01b1c6944d`. Latest observed published release: 4.1.1 (2026-12-08).
 Engineering authority: [PHPForge Engineering Principles](https://github.com/infocyph/PHPForge/blob/main/resources/engineering-principles.md), reviewed blob `c1f68be02b22a4d3377b7be91f563b12e7f68955`. Recheck current authoritative revision, repository instructions, installed tooling and applicable rulings before implementation and after context recovery.
@@ -77,7 +77,7 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 
 | Phase | Scope and exit contract | State |
 | --- | --- | --- |
-| P00 | Pin baseline, dependency/platform/protocol/public contracts, PHPForge checklist, real release artifacts, A/A and resource budgets, version decision | In progress; published A/A passed; additional resource evidence and exact-head verification open |
+| P00 | Pin baseline, dependency/platform/protocol/public contracts, PHPForge checklist, real release artifacts, A/A and resource budgets, version decision | Development baseline complete; remaining release-only resource evidence tracked in P17 and exact-final checks in P16–P18 |
 | P01 | Full PHPForge audit of all production PHP files (386 baseline; 387 current) plus relevant tests/config/CI/docs; map real findings and overlaps | In progress; targeted remediation, full inventory and remaining semantic reviews tracked |
 | P02 | Architectural consolidation and code reduction, ownership and public contract audit; equivalent behavior or approved breaks | In progress; canonical framing consolidation |
 | P03 | Resource and execution-path optimization OPT01–35; A/B and matched correctness, no hot-path regression | In progress; focused optimization batches, final measurements pending |
@@ -107,37 +107,37 @@ All applicable 13 PHPForge families CORE/FLOW/PERF/COMPAT/TYPE/STRUCT/REQUEST/ME
 | OPT02 | Reduce per-request allocations | Pending |
 | OPT03 | Minimize intermediate HTTP parsing arrays | Pending |
 | OPT04 | Minimize string copying and concatenation | Pending |
-| OPT05 | Optimize network byte queues | Aggregate discard accounting and full-drain reset implemented; profile pending |
-| OPT06 | Optimize bounded read/write buffers | Shared-budget regression added; profile pending |
+| OPT05 | Optimize network byte queues | Targeted A/B elapsed -34.706%, heap unchanged; final workload evidence P17 |
+| OPT06 | Optimize bounded read/write buffers | Partial/full discard and shared-budget regressions; targeted A/B passed; final workload evidence P17 |
 | OPT07 | Reduce network syscalls | Pending |
 | OPT08 | Optimize TCP write batching | Pending |
 | OPT09 | Optimize HPACK encoding and decoding | Pending |
-| OPT10 | Reduce timer creation and cancellation cost | Remove repeat interval conversion duplication; profile pending |
+| OPT10 | Reduce timer creation and cancellation cost | Targeted repeating-timer churn elapsed -25.140%, heap unchanged; backend fairness P04 |
 | OPT11 | Optimize watcher registration | Pending |
 | OPT12 | Reduce Fiber scheduling hops | Pending |
-| OPT13 | Optimize ready-queue management | Pending |
-| OPT14 | Minimize task-local state copying | PHP copy-on-write snapshot sharing implemented; profile pending |
+| OPT13 | Optimize ready-queue management | Reviewed bounded FIFO ReadyQueue; existing owner retained; scheduler registration failure/fairness P04/P05 |
+| OPT14 | Minimize task-local state copying | Snapshot -31.713% elapsed / -81.50% heap; mixed -21.319% elapsed / +640 B peak heap; tradeoff review open |
 | OPT15 | Reduce cancellation callback allocations | Pending |
-| OPT16 | Optimize synchronization waiter retention | Pending |
-| OPT17 | Eliminate redundant validation | Pending |
-| OPT18 | Reduce unnecessary protocol-state transformations | Pending |
+| OPT16 | Optimize synchronization waiter retention | Reviewed waiter primitives; suspension rollback and barrier recovery implemented; scheduler fault qualification pending |
+| OPT17 | Eliminate redundant validation | Canonical response decimal parser in shared and H1/H2 writers; correctness gates retained; workload profile P17 |
+| OPT18 | Reduce unnecessary protocol-state transformations | WebSocket header encoding shared; role-specific masking and validation retained; peer qualification P16/P17 |
 | OPT19 | Optimize connection pool metadata | Pending |
 | OPT20 | Minimize DNS worker IPC overhead | Pending |
-| OPT21 | Optimize executor serialization | Pending |
+| OPT21 | Optimize executor serialization | Lossy request encoding rejected, aggregate 16 MiB packet cap and worker-bounded queue counting; IPC performance profile P10/P17 |
 | OPT22 | Reduce unnecessary process polling | Pending |
 | OPT23 | Optimize filesystem worker transfers | Pending |
 | OPT24 | Reduce supervisor state duplication | Pending |
 | OPT25 | Optimize worker startup and warmup | Pending |
 | OPT26 | Reduce autoloaded class count | Pending |
-| OPT27 | Reduce OPcache production footprint | Pending |
-| OPT28 | Minimize tracing and diagnostics overhead | Pending |
+| OPT27 | Reduce OPcache production footprint | Baseline bootstrap/lifecycle/coroutine footprint artifacts collected; candidate comparison P17 |
+| OPT28 | Minimize tracing and diagnostics overhead | TraceScope and metrics reviewed; supervisor queued-byte aggregation corrected; broader diagnostics overhead pending |
 | OPT29 | Optimize GC policy using measured workloads | Pending |
-| OPT30 | Audit long-lived references and static state | Pending |
-| OPT31 | Profile PHP heap, RSS and native memory | Pending |
-| OPT32 | Measure total process-tree resource consumption | Pending |
+| OPT30 | Audit long-lived references and static state | Executor/cancellation/connection/suspension cleanup and retained-byte limits improved; complete retained-state audit open |
+| OPT31 | Profile PHP heap, RSS and native memory | Published footprint and RSS baseline captured; targeted heap results recorded; PSS/native measurement P17 |
+| OPT32 | Measure total process-tree resource consumption | Published tree RSS 131481600/132358144 bytes; queued-byte supervisor aggregation corrected; full tree/cgroup P17 |
 | OPT33 | Optimize idle CPU and wakeup frequency | Pending |
 | OPT34 | Measure sustained worker density | Pending |
-| OPT35 | Establish workload-specific regression budgets | Pending |
+| OPT35 | Establish workload-specific regression budgets | Existing quantitative acceptance register pinned; broader measured workload budgets required P17 |
 
 Prioritize HTTP/network/connection/protocol, supervisor/runtime and coroutine/loop subsystems. Profile on exact baseline before choosing optimizations; check allocation/data movement, native syscall/buffer cost, callback/queue churn, object retention, kernel/backend pressure and total process tree. Keep disjoint reviewed-path batches. Only merge classes/paths when cohesive and semantically equivalent. Do not add another abstraction for an existing owner.
 
@@ -415,7 +415,7 @@ Use existing release-certification, release-candidate, PHPBench, comparative/ind
 | Mixed sustained and failure soak | Exact-source valid responses, p50/p95/p99, CPU/success, heap/RSS/PSS, total tree/cgroup, descriptors, queue/backpressure, errors, fairness and resource return after drain |
 
 - PHPForge PERF-01–07 authoritative. Existing frozen release methodology: same-runner A/A both directions before A/B; five paired 180-second trials for applicable certification workloads; maximum 2% median sustained successful-throughput regression on stable critical workloads, target variance <=2.5% where feasible, full 1,800-second resource soak (not replaced by smoke). Preserve any stricter existing workflow conditions. Control CPU affinity, load generation saturation, warmup and shared-runner interference. Inconclusive/noisy measurement is pending; rerun/control, never relax threshold to pass. Record exact frozen SHA, samples, artifacts, commands, environment, success/error/latency and resource distributions. No comparing unmatched protocol/feature/safety behavior; count only complete verified responses. A/A and A/B should exercise mixed/native/host workloads where applicable, not only a trivial hello-world microbenchmark.
-- Set measured CPU, memory, PSS/RSS, native memory, connection/FD/queue, syscall, network bytes, backpressure, idle wakeup, latency and success budgets at P00; preserve or improve baseline wherever feasible. No unbounded retention, leaks or busy loops, no memory-limit increases to hide failures, no offloading work to hidden executor children without counting their cost. Measure total tree and cgroup separately; shared RSS double counting explicitly handled. Resource capacity/density measured under fixed limits and representative workloads. Tradeoffs require explicit bounded rationale and approval.
+- P00 establishes the published measured A/A baseline, immutable identity and acceptance policies. At the maintainer's direction, complete broader measured CPU, memory, PSS/RSS, native memory, connection/FD/queue, syscall, network bytes, backpressure, idle wakeup, latency and success budgets in P17 on the frozen revision; preserve or improve baseline wherever feasible. No unbounded retention, leaks or busy loops, no memory-limit increases to hide failures, no offloading work to hidden executor children without counting their cost. Measure total tree and cgroup separately; shared RSS double counting explicitly handled. Resource capacity/density measured under fixed limits and representative workloads. Tradeoffs require explicit bounded rationale and approval.
 - Required CI includes security-standards, source-audit, documentation, portable-native, process-platform, HTTP/2 independent-reference, real-host-acceptance, swoole-coroutine, release-candidate and release-certification as applicable. Use existing PHP 8.4/8.5/8.6 coverage and actual supported platform/extension combinations; qualify Windows limitations and portable single-process mode explicitly. No weakening or bypassing existing independent-reference or safety gates. No claim a test on one host/version certifies all. Track missing real-host/extension binary evidence as blocker, do not invent parity. Qualification includes TLS/H1/H2/WS independent peer, cancellation/fault, malformed-input and resource stress, worker supervision, IPC/filesystem, host reset and native acceptance. Preserve existing public API/migration ledgers and revise deliberately where authorized.
 - Source/dependency freeze and all required exact-final-head tests, static/taint/security, resource and performance qualification plus docs and explicit unsupported matrix required before release readiness. Prior tags, green old workflows or short smokes cannot certify a changed candidate. Document bounded limitations and fair competitor comparisons. No universal fastest/most secure claim without evidence.
 
@@ -426,7 +426,7 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 | Batch | Scope / reviewed paths | Rule / boundary | Required evidence | State | Commit / CI |
 | --- | --- | --- | --- | --- | --- |
 | PLAN-01 | Pinned main, master plan, full candidate inventory | EXEC-01/03, CORE, CONFIG | Branch ancestry, read-back, only plan added, Composer unchanged | Plan recorded; verify after write; no runtime claim | Planning commit |
-| P00-01 | Baseline, public contract/version, exact release evidence and resource budgets | PERF-01–07, MEM, OPS, COMPAT, CONFIG | Baseline CI/artifacts, A/A, current dependency/native matrix, explicit budgets | Pending | — |
+| P00-01 | Baseline, public contract/version, exact release evidence and resource budgets | PERF-01–07, MEM, OPS, COMPAT, CONFIG | Baseline CI/artifacts, A/A, current dependency/native matrix, explicit budgets | Development baseline complete; broader P17 measurements and final-head verification still mandatory | 49259409303; evidence below |
 | P01-01 onward | Cohesive full-source audit batches | All applicable 13 families | Reviewed path inventory, per-ID findings and evidence, exact-head checks | Pending | — |
 
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
@@ -498,17 +498,17 @@ Pinned source: published 4.1.1 / main 0576e233b99b67489e41258837f5ea01b1c6944d. 
 
 | Metric / boundary | Existing hard budget or closure policy | Evidence source / status |
 | --- | --- | --- |
-| Correctness | All attempted requests successful, zero errors/timeouts/validation failures for successful-response certification workload | Matched raw trials; baseline run active |
-| Sustained throughput | Candidate median successful RPS >= 98% of baseline; five 180s trials each, 30s warmup, both CV strictly below 2.5%; A/A bidirectional | regression_compare.php; baseline run active |
-| Tail latency | p95 and p99 individually <= 115% of baseline OR <= baseline + 0.5ms | regression_compare.php; baseline run active |
-| Peak tree RSS | <= 110% of baseline + 4 MiB; explicitly summed VmRSS, not PSS | regression_compare.php; baseline run active |
+| Correctness | All attempted requests successful, zero errors/timeouts/validation failures for successful-response certification workload | Published A/A passed; final candidate A/B P17 |
+| Sustained throughput | Candidate median successful RPS >= 98% of baseline; five 180s trials each, 30s warmup, both CV strictly below 2.5%; A/A bidirectional | regression_compare.php; published A/A passed; final candidate A/B P17 |
+| Tail latency | p95 and p99 individually <= 115% of baseline OR <= baseline + 0.5ms | regression_compare.php; published A/A passed; final candidate A/B P17 |
+| Peak tree RSS | <= 110% of baseline + 4 MiB; explicitly summed VmRSS, not PSS | regression_compare.php; published A/A passed; final candidate A/B P17 |
 | Resource plateau | 1800s soak; >= 1740s observed sample span; >= 8 early and late samples (15–35%, 70–90% windows); late median RSS <= 115% early + 32 MiB; FD <= early + 8; process count <= early + 1 | soak_resource_profile.php; frozen release soak still required |
 | Worker retained state | Late allocated heap <= 115% early + 16 MiB; GC roots <= early + 2048; OPcache <= early + 8 MiB; >= 100 valid samples and required windows | soak_runtime_telemetry.php; frozen soak still required |
 | Source size | <= 3,500,000 tracked production archive PHP bytes; preferred <= 2,500,000 | release-candidate package gate; passed previous revisions |
 | Load generator | CPU headroom < 85% of one core in capacity sweep; separate physical server/client cores in matched runs | c4_wrk_capacity_sweep.sh, release_cpu_affinity.py |
 | CPU per successful request | Report process-tree CPU time divided by verified successes; compare matched medians, retain or improve baseline unless explicit measured tradeoff approved | Raw sustained trial CPU percent/duration/success counts exist; extract actual values after baseline artifact |
 | Syscalls and network cost | Normalize measured server read/write syscalls and client wire bytes by successful requests; report instrumentation scope, keep baseline-or-better unless approved tradeoff | http1_sustained_bench.php raw records; not yet certified |
-| PSS, native allocator, cgroup usage | Record separately (unavailable != zero); no numeric threshold asserted without valid baseline; no RSS-as-PSS substitution | Missing measurement/qualification; P00 remains open |
+| PSS, native allocator, cgroup usage | Record separately (unavailable != zero); no numeric threshold asserted without valid baseline; no RSS-as-PSS substitution | Missing broader measurement; mandatory P17 blocker |
 | FD/connection/queue pressure, idle wakeups and density | Report peak occupancy, post-drain retained resources and idle CPU/wakeup rate under identical limits; preserve hard existing queue/connection budgets and compare measured baseline | Existing diagnostics and capacity sweep; broader baseline values still required |
 
 Do not silently turn the last three diagnostic/measurement policies into claimed passed hard thresholds. Preserve current comparator, soak and preflight gates; additional measured workload budgets must be agreed based on actual data, without retroactively relaxing failed measurements.
@@ -517,12 +517,12 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 | Boundary | Current canonical implementation / decision | Status |
 | --- | --- | --- |
-| Decimal message framing | ContentLengthParser; ResponseSemantics and native writers delegate; H1 request/response and H2 policy retain distinct duplicate-field/framing rules | Consolidated in P02-01a/b; correctness and measurement pending |
+| Decimal message framing | ContentLengthParser; ResponseSemantics and native writers delegate; H1 request/response and H2 policy retain distinct duplicate-field/framing rules | Consolidated in P02-01a/b; QA passed at 725d527; frozen workload verification P17 |
 | Terminal response observers | ResponseTerminalState shared by native writers and callback writer; transport-specific draining remains distinct | Existing owner reviewed, further cleanup/fault evidence pending |
 | Reactor selection | LoopFactory and LoopInterface; native Select/Event and host Swoole preserve backend ownership, TimerQueue owns Select heap | Existing boundaries reviewed; EVT01 registration/fairness gaps remain |
-| Connection token/deadline binding | ConnectionScopeOwnership plus ConnectionLifecycleOperationsTrait; callback-slot owner is separate from lifetime owner | Partial attach rollback fixed; transfer/cleanup audit remains |
+| Connection token/deadline binding | ConnectionScopeOwnership plus ConnectionLifecycleOperationsTrait; callback-slot owner is separate from lifetime owner | Attach and replacement rollback implemented; backend cancellation failure audit remains |
 | Outbound H2 | Http2ClientSession (single exchange) and Http2ClientMultiplexSession (connection-scoped streams), shared Frame/HPACK parsing; evaluate common protocol state before removing either | Pending detailed parity audit |
-| WebSocket | WebSocketSession, WebSocketFrameParser and WebSocketWireCodec; keep direction-specific masking, validation and wire contracts | Shared existing owners identified; encoder duplication and measured parity pending |
+| WebSocket | WebSocketSession, WebSocketFrameParser and WebSocketWireCodec; keep direction-specific masking, validation and wire contracts | Wire length encoder consolidated; boundary QA passed at 725d527; peer and measured parity P16/P17 |
 | Native vs hosted runtime | RuntimeSelector, RuntimeCapabilityResolver and HostDriverFactory; native prefork/single-process and host-owned listener/reactor distinct | Existing boundary identified; lifecycle overlap review pending |
 | Process and executor | ProcessRunner/ProcessExecution/ProcessHandle and worker IPC ownership; no implicit blocking process runner in reactor | P01 process first pass done; shared async ownership P10 pending |
 | Metrics/error/cancellation classification | RequestFinalizer, runtime metrics and cancellation state; retain distinctions among failure types | Detailed classification review pending |
@@ -554,6 +554,12 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-07a / OBS / OPT28 / OPT32 (OBS, DATA, MEM): review RuntimeMetrics, RuntimeMetricsSnapshot, RuntimeHealthSnapshot, DiagnosticsPolicy, GcPolicy, RuntimeMetricsAggregator and TraceScope. Worker snapshots already track queued-byte current/peak/limit; supervisor aggregate omitted all three, producing misleading zero pressure. Aggregate current/limit and sum per-worker peaks (upper bound, not simultaneous fleet peak), preserving schema and existing sample semantics. Regression exercises distinct worker limits/peaks/current usage and empty fleet. Retain per-worker allocator-vs-RSS distinction; nonfinite external metric samples, counter overflow and deeper error/GC classification remain audit targets. Source ledger updated; exact-head QA pending.
 - P01-07b / OPT09 (STRUCT, SEC, MEM): full inspection of HPACK DynamicTable, Encoder, Decoder, StaticTable, IntegerCodec and HuffmanCodec. Bounded table eviction, integer overflow/padding/output limits and protocol-specific state remain distinct. Investigate immutable Huffman lookup sharing, per-insert array shifting, smallest pending table-size update after multiple peer SETTINGS changes and sensitive-header exact-index policy in H2/security work; do not alter compression state without independent peer qualification. Existing HPACK profiles available for subsequent measured candidate. No claim of full module certification.
+
+### Development baseline closure and outstanding release gate transfer
+
+- P00-04b: immutable 4.1.1 source, published package/QA/platform records, API/dependency/source guards, engineering authority, version decision, A/A and numeric acceptance policies established. Per maintainer instruction, P00 closes **development baseline preparation**; missing broad measured budgets, real independent final-host/platform/reference results, final candidate A/A/A/B and full soak remain explicit mandatory P16–P18 release blockers, not passing evidence. Recheck final exact source and all four deferred matrices before removing the plan. Existing main-push gates unchanged. [Source Audit 49267246838](https://github.com/infocyph/Runwire/actions/runs/49267246838), package 49267246782, portable 49267246994 and docs 49267246831 passed at 5e99b15. Draft extended matrices verified skipped, not certified. Full QA/analysis remain active; current-head result pending.
+- P03-01f: [targeted profile 49267264659](https://github.com/infocyph/Runwire/actions/runs/49267264659) passed at immutable candidate 5e99b15ea669117379af0e3bace7f4dedf713f35 against 0576e233. [Artifact 16740192881](https://github.com/infocyph/Runwire/actions/runs/49267264659/artifacts/16740192881), SHA256 fdfaa0d0043d4b6488b6d4eba8945066d20197dadb491c44dd3cb5065ebe53cc. Five paired trials, 5000 iterations per workload. Discard medians 99374056/64884869 ns (-34.706%), repeat 359800611/269348149 (-25.140%), snapshot 12406035/8471686 (-31.713%), mixed 13483507/10608917 (-21.319%); maximum CV 1.806%; all checked outcomes passed. Peak incremental heap discard 1384/1384 B, repeat 49464/49464 B, snapshot 2032/376 B, mixed 2032/2672 B. Mixed task-local copy tradeoff is +640 B transient peak for 21.319% lower elapsed time; not a blanket memory improvement. Retain as measured candidate pending broader mutation-heavy/density evidence and explicit tradeoff acceptance. Re-run corrected fixture before final disposition; not full sustained RPM.
+- P01 remains incomplete: only the enumerated source paths/boundaries have been semantically inspected; full tracked lint inventory is not full semantic audit. P02 remains incomplete until canonical ownership and remaining duplication candidates are dispositioned with behavior evidence. P03 remains incomplete: other OPT entries are explicitly pending, and targeted profiles cannot certify all 35 targets. Qualification deferral does not authorize skipping implementation or semantic review.
 
 ## 9. Open decisions and risks
 
