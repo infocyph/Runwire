@@ -68,3 +68,16 @@ it('validates DNS names and settles cancellations only once', function (): void 
         ->and($loop->diagnostics()->timersActive)->toBe(0);
     $source->dispose();
 });
+
+it('does not reinterpret a DNS completion callback exception as a second lookup result', function (): void {
+    $handler = new \ReflectionMethod(AsyncDnsResolver::class, 'handleResponse');
+    $calls = 0;
+    $callback = static function (array $addresses, ?Throwable $error) use (&$calls): void {
+        ++$calls;
+        expect($addresses)->toBe(['127.0.0.1'])->and($error)->toBeNull();
+        throw new \RuntimeException('consumer failed');
+    };
+    expect(fn() => $handler->invoke(null, ['127.0.0.1'], null, $callback))
+        ->toThrow(\RuntimeException::class, 'consumer failed');
+    expect($calls)->toBe(1);
+});

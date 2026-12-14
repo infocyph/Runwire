@@ -83,10 +83,12 @@ final readonly class AsyncDnsResolver implements DnsResolverInterface
 
         try {
             $addresses = self::validatedAddresses($result);
-            $completion($addresses, null);
         } catch (RuntimeException $failure) {
             $completion([], $failure);
+
+            return;
         }
+        $completion($addresses, null);
     }
 
     /**

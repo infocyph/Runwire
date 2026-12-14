@@ -665,6 +665,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-09 / CORE / FLOW: HTC15/TYPE: Validate returned chunk size against remaining total and chunk allowances before adding to accumulated body bytes. Reuse measured length for framing. Regression tests a misbehaving source. Hosted CI pending.
 
+- P06-06 / CORE / FLOW: NET14/SEC13: Restrict validation catch to validation itself; successful consumer RuntimeException must not produce a second completion. Direct response-handler regression isolates the boundary without external DNS. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
