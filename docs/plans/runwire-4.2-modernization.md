@@ -781,6 +781,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-11 / CORE / TYPE / EXEC-02: OBS07: keep allocator peak at least current, normalize negative injected observations, saturate completed request count. This is allocator accounting only, not RSS sampling or a process memory ceiling. Hosted CI pending.
 
+- P05-15 / CORE / TYPE / EXEC-02: COR10/TYPE: reject exhausted barrier generation before increment and exhausted waiter ID before arrival mutation; final party need not allocate a waiter. Regression recovers a valid generation after rejected arrival and checks terminal generation exhaustion. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

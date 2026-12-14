@@ -592,3 +592,21 @@ it('preserves mutex FIFO ownership when a middle waiter is cancelled', function 
     expect($order)->toBe([1, 3])
         ->and($runtime->activeTaskCount())->toBe(0);
 });
+
+it('rejects exhausted barrier handles before changing the arrival count', function (): void {
+    $runtime = new CoroutineRuntime();
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $barrier = $scope->barrier(2);
+        $waiterId = new \ReflectionProperty($barrier, 'nextWaiterId');
+        $waiterId->setValue($barrier, PHP_INT_MAX);
+        expect(fn() => $barrier->wait())->toThrow(\Infocyph\Runwire\Coroutine\Exception\SynchronizationException::class);
+        $waiterId->setValue($barrier, 1);
+        $child = $scope->spawn(static fn(): int => $barrier->wait());
+        expect($barrier->wait())->toBe(0)
+            ->and($child->await())->toBe(0)
+            ->and($barrier->generation())->toBe(1);
+        new \ReflectionProperty($barrier, 'generation')->setValue($barrier, PHP_INT_MAX);
+        expect(fn() => $barrier->wait())->toThrow(\Infocyph\Runwire\Coroutine\Exception\SynchronizationException::class);
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});

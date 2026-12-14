@@ -68,10 +68,17 @@ final class Barrier
         $cancellation = $this->scheduler->currentCancellation();
         $cancellation->throwIfCancelled();
         $generation = $this->generation;
+        if ($generation === PHP_INT_MAX) {
+            throw new SynchronizationException('Coroutine barrier generation space is exhausted.');
+        }
         if ($this->parties === 1) {
             ++$this->generation;
 
             return $generation;
+        }
+
+        if ($this->arrived < $this->parties - 1 && $this->nextWaiterId === PHP_INT_MAX) {
+            throw new SynchronizationException('Coroutine barrier waiter handle space is exhausted.');
         }
 
         ++$this->arrived;
