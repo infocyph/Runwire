@@ -158,3 +158,12 @@ it('authorizes the resolved query-only redirect against the complete configured 
         ->and(fn() => $redirect->redirect($request, '?page=3', 0)->uriForSend())
         ->toThrow(InvalidArgumentException::class, 'not approved');
 });
+
+it('never treats case-variant extension methods as safe replay methods', function (): void {
+    $policy = new ClientRedirectRetryPolicy();
+    foreach (['get', 'Head', 'head'] as $method) {
+        $request = new ClientRequest($method, 'https://example.test/start');
+        expect($policy->shouldRetry($request, 0, new RuntimeException('disconnected'), false))->toBeFalse()
+            ->and(fn() => $policy->redirect($request, '/next', 0))->toThrow(RuntimeException::class, 'Unsafe');
+    }
+});

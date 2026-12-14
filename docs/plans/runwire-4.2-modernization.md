@@ -228,7 +228,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTC03 | P1 | Shared request/response body streaming contracts | Pending |
 | HTC04 | P1 | HTTP/2 request-body streaming completeness | Pending |
 | HTC05 | P1 | Unified protocol-aware redirect handling | Pending |
-| HTC06 | P0 | Safe retry classification and replayability | Pending |
+| HTC06 | P0 | Safe retry classification and replayability | Partial: P08-02 regression implemented; broader acceptance and CI pending |
 | HTC07 | P1 | Retry-After handling within total deadline | Pending |
 | HTC08 | P2 | Request/response streaming compression evaluation | Pending |
 | HTC09 | P1 | Connection, stream and total timeout separation | Pending |
@@ -634,6 +634,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P07-04 / HTS08 / SEC02 / TYPE: Validate unsigned 16-bit identifiers and 32-bit values before pack silently truncates them; valid unknown settings remain permitted. Regression checks both invalid boundaries and maximal valid values. Hosted CI pending; no public signature, dependency, or gate changes.
 
 - P04-02 / EVT02 / EVT03 / OPT10 / MEM: Compact only currently queued live heap entries, not every active timer record: a repeating timer executing its callback is not in the heap until rescheduling. Regression forces cancellation compaction while that timer is executing. Churn profiling and all backend qualification pending. Hosted CI pending; no public signature, dependency, or gate changes.
+
+- P08-02 / HTC06 / HTC13 / CORE: H1 serializes the exact method token; safe replay must compare case-sensitive GET and HEAD instead of treating unknown extension methods as safe after uppercasing. Regression covers retry and redirect. Full replay classification remains open. Hosted CI pending; no public signature, dependency or gate changes.
 
 ## 9. Open decisions and risks
 

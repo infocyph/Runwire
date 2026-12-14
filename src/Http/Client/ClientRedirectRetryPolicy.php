@@ -69,7 +69,7 @@ final readonly class ClientRedirectRetryPolicy
         if ($redirectsUsed >= $this->maxRedirects || $redirectsUsed < 0) {
             throw new RuntimeException('HTTP redirect budget exhausted.');
         }
-        if (!in_array(strtoupper($request->method), ['GET', 'HEAD'], true) || $request->body !== null) {
+        if (!in_array($request->method, ['GET', 'HEAD'], true) || $request->body !== null) {
             throw new RuntimeException('Unsafe HTTP redirect would replay a non-idempotent or streaming request.');
         }
         $originalUri = $request->uriForSend();
@@ -101,7 +101,7 @@ final readonly class ClientRedirectRetryPolicy
             && !$error instanceof CancelledException
             && $retriesUsed >= 0
             && $retriesUsed < $this->maxRetries
-            && in_array(strtoupper($request->method), ['GET', 'HEAD'], true)
+            && in_array($request->method, ['GET', 'HEAD'], true)
             && $request->body === null
             && !($request->cancellation?->isCancelled() ?? false)
             && !($request->deadline?->expired() ?? false);
