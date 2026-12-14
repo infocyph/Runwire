@@ -899,6 +899,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-10 / NET/CORE/OBS: token cancellation now propagates its actual reason at numeric and logical dial ownership boundaries; explicit cancel(id) remains HOST_CANCELLED. Regression covers pre-cancelled hostname request without DNS or timer leakage. Hosted exact-head validation pending.
 
+- P06-11 / NET/PRC05 / CORE: reject expired effective dial budget before DNS/timers, use checked monotonic deadline arithmetic and pass the absolute deadline into each child rather than just a rounded relative timeout. Expired candidate launch stops before socket admission. Regression covers expired hostname no-admission. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

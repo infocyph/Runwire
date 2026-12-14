@@ -124,3 +124,30 @@ it('preserves the original cancellation reason for a pre-cancelled logical dial'
         $source->dispose();
     }
 });
+
+it('rejects an expired logical dial before DNS or socket admission', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $dialer = new Dialer($loop);
+    $racer = new HappyEyeballsDialer($loop, $dialer, new AsyncDnsResolver($executor));
+    $errors = [];
+
+    try {
+        $racer->connect('tcp://localhost:80', static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+            expect($connection)->toBeNull();
+            $errors[] = $error;
+        }, new \Infocyph\Runwire\Network\DialOptions(deadline: new \Infocyph\Runwire\RequestDeadline(0)));
+        $loop->run();
+        expect($errors)->toHaveCount(1);
+        $failure = $errors[0] ?? null;
+        \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class, $failure);
+        expect($failure->reason)->toBe(\Infocyph\Runwire\Runtime\Enum\CancellationReason::DEADLINE_EXCEEDED)
+            ->and($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($racer->pendingCount())->toBe(0)
+            ->and($dialer->pendingCount())->toBe(0);
+    } finally {
+        $racer->close();
+        $dialer->close();
+        $executor->close();
+    }
+});

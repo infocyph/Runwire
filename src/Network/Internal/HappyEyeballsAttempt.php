@@ -12,6 +12,7 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\DnsResolverInterface;
+use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use RuntimeException;
@@ -199,7 +200,12 @@ final class HappyEyeballsAttempt
             }
         }
 
-        $this->overallDeadlineNs = hrtime(true) + (int) ($this->remaining * 1_000_000_000.0);
+        if ($this->remaining <= 0) {
+            $this->finish(null, new CancelledException(CancellationReason::DEADLINE_EXCEEDED));
+
+            return;
+        }
+        $this->overallDeadlineNs = RequestDeadline::afterSeconds($this->remaining, hrtime(true))->monotonicNanoseconds;
         $this->timeoutTimer = $this->loop->delay(max(0, $this->remaining), function (): void {
             $this->finish(null, new RuntimeException('Overall hostname connection deadline exceeded.'));
         });
@@ -260,6 +266,12 @@ final class HappyEyeballsAttempt
             return;
         }
 
+        if ($this->overallDeadlineNs === null || hrtime(true) >= $this->overallDeadlineNs) {
+            $this->finish(null, new RuntimeException('Overall hostname connection deadline exceeded.'));
+
+            return;
+        }
+
         while ($this->nextCandidate < count($this->candidates) && count($this->children) < 2) {
             $uri = $this->candidates[$this->nextCandidate++];
 
@@ -275,6 +287,7 @@ final class HappyEyeballsAttempt
                             0.001,
                             ($this->overallDeadlineNs - hrtime(true)) / 1_000_000_000,
                         ),
+                        deadline: new RequestDeadline($this->overallDeadlineNs),
                         connectionLimits: $this->options->connectionLimits,
                         tcpNoDelay: $this->options->tcpNoDelay,
                         tls: $this->options->tls,
