@@ -275,6 +275,56 @@ final class CoroutineScope
     }
 
     /**
+     * Map a bounded input list using structured, cooperatively scheduled workers.
+     * Results follow input order; any failed worker cancels and joins siblings.
+     *
+     * @template TValue
+     * @template TResult
+     * @param array<int, TValue> $values
+     * @param callable(TValue): TResult $callback
+     * @return list<TResult>
+     * @throws \InvalidArgumentException
+     * @throws \Throwable
+     */
+    public function map(array $values, callable $callback, int $concurrency = 8): array
+    {
+        $this->assertOpen();
+        if (!array_is_list($values) || count($values) > 100_000 || $concurrency < 1 || $concurrency > 1_024) {
+            throw new \InvalidArgumentException('Concurrent map requires a bounded list and concurrency between 1 and 1024.');
+        }
+        if ($values === []) {
+            return [];
+        }
+
+        $operation = Closure::fromCallable($callback);
+
+        return $this->group(static function (self $scope) use ($values, $operation, $concurrency): array {
+            $count = count($values);
+            $next = 0;
+            $results = [];
+            $workers = [];
+
+            for ($worker = 0; $worker < min($concurrency, $count); ++$worker) {
+                $workers[] = $scope->spawn(static function () use ($scope, $values, $operation, $count, &$next, &$results): void {
+                    while ($next < $count) {
+                        $index = $next++;
+                        $results[$index] = $operation($values[$index]);
+                        if ($next < $count) {
+                            $scope->yieldNow();
+                        }
+                    }
+                });
+            }
+            foreach ($workers as $task) {
+                $task->await();
+            }
+            ksort($results);
+
+            return array_values($results);
+        });
+    }
+
+    /**
      * Creates a mutex bound to this scope's scheduler.
      * @throws \LogicException
      * @throws \Throwable

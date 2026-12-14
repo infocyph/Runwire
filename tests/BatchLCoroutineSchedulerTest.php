@@ -695,3 +695,57 @@ it('resumes cooperative wait and writable tasks without manufacturing a schedule
         fclose($right);
     }
 });
+
+it('maps input in order using at most the configured number of structured workers', function (): void {
+    $runtime = new CoroutineRuntime();
+    $active = 0;
+    $peak = 0;
+    $result = $runtime->run(static function (CoroutineScope $scope) use (&$active, &$peak): array {
+        return $scope->map([4, 1, 3, 2, 5], static function (int $value) use ($scope, &$active, &$peak): int {
+            ++$active;
+            $peak = max($peak, $active);
+            try {
+                $scope->yieldNow();
+
+                return $value * 2;
+            } finally {
+                --$active;
+            }
+        }, concurrency: 2);
+    });
+
+    expect($result)->toBe([8, 2, 6, 4, 10])
+        ->and($peak)->toBe(2)
+        ->and($active)->toBe(0)
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('joins map workers after failure and rejects invalid map bounds', function (): void {
+    $runtime = new CoroutineRuntime();
+    $active = 0;
+
+    $runtime->run(static function (CoroutineScope $scope) use (&$active): void {
+        expect($scope->map([], static fn(int $value): int => $value))->toBe([])
+            ->and(fn() => $scope->map([1], static fn(int $value): int => $value, concurrency: 0))->toThrow(\InvalidArgumentException::class);
+    });
+
+    expect(fn() => $runtime->run(static fn(CoroutineScope $scope): array => $scope->map(
+        [1, 2, 3, 4],
+        static function (int $value) use ($scope, &$active): int {
+            ++$active;
+            try {
+                if ($value === 1) {
+                    throw new RuntimeException('map worker failed');
+                }
+                $scope->yieldNow();
+
+                return $value;
+            } finally {
+                --$active;
+            }
+        },
+        concurrency: 2,
+    )))->toThrow(RuntimeException::class, 'map worker failed');
+    expect($active)->toBe(0)
+        ->and($runtime->activeTaskCount())->toBe(0);
+});

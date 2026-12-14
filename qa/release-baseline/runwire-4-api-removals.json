@@ -78,6 +78,7 @@
   ],
   "changedTypes": [
     "Infocyph\\Runwire\\Coroutine\\Barrier",
+    "Infocyph\\Runwire\\Coroutine\\CoroutineScope",
     "Infocyph\\Runwire\\Coroutine\\Internal\\CancellationWait",
     "Infocyph\\Runwire\\Coroutine\\Internal\\FiberScheduler",
     "Infocyph\\Runwire\\Coroutine\\Internal\\FutureSuspension",

@@ -166,7 +166,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| COR01 | P1 | Bounded concurrent map operations | Pending |
+| COR01 | P1 | Bounded concurrent map operations | Implemented scope map; correctness and final profile pending |
 | COR02 | P1 | Await-all and await-first primitives | Pending |
 | COR03 | P1 | Structured race with loser cancellation | Pending |
 | COR04 | P1 | Deadline and cancellation composition | Pending |
@@ -572,6 +572,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P08-01 / HTC10 / SEC13 (CORE, FLOW, SEC, MEM): inspect HttpOutboundDispatcher, PooledHttp1Session, OutboundHttpHandle, Http2MultiplexConnection, Http2ClientMultiplexSession and Http2ClientHandshake. Register timer and cancellation observation before admitting an H2 stream or mutating HPACK; unwind failed admission without consuming a stream ID, and close transport if post-encode queue admission fails rather than skip a stateful compressed block. Extend two-stream socket-pair fixture with saturated observer rejection and timer/stream recovery. Existing same-origin verification and shared stream cancellation retained. Session encoding failure after compression, H1 pending-pool rollback and unified pooling/retry/streaming remain separate open work. Historical ledger synchronized; hosted CI and independent real TLS peer qualification pending.
 
 - P09-01 / WS09 / SEC13 (CORE, FLOW, MEM): close handshake must not persist without its required deadline. Abort transport if close timer registration fails after writing a close frame, then surface the error; set pump latch only after successful defer, initialize nullable heartbeat handle for early teardown and drop message callback on terminal closure. Add fake-host deadline rejection regression asserting no remaining timer and closed transport. Constructor callback handoff failure and late observer/queue churn still require review. Historical source ledger updated; hosted verification pending.
+
+- P05-02 / COR01 (CORE, STRUCT, TYPE, MEM): add additive CoroutineScope::map(array, callable, concurrency) for list inputs up to 100,000 values and 1–1024 cooperative workers, bounded further by existing scheduler admission. Fixed worker count, shared next index, input-order results; existing scope group owns failure/cancellation/join, no task per item or detached queue. Cooperative yield between items avoids monopolizing the reactor for synchronous callbacks. Tests exercise ordered results, concurrency two, empty input, invalid bounds and worker failure/cleanup. Explicit API and cap decisions are additive; no Composer changes. Historical declaration/source gate and exact-head QA pending. Streaming iterable results and map benchmark are not claimed.
 
 ## 9. Open decisions and risks
 
