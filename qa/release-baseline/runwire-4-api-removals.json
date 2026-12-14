@@ -104,6 +104,7 @@
     "Infocyph\\Runwire\\Http\\Client\\Http1OutboundClient",
     "Infocyph\\Runwire\\Http\\Client\\Http2ConnectedExchange",
     "Infocyph\\Runwire\\Http\\Client\\Http2MultiplexConnection",
+    "Infocyph\\Runwire\\Http\\Client\\Http2OutboundClient",
     "Infocyph\\Runwire\\Http\\Client\\HttpNegotiatingOutboundClient",
     "Infocyph\\Runwire\\Http\\Client\\HttpOutboundDispatcher",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2ClientHandshake",

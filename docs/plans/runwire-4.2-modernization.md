@@ -971,6 +971,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-16 / HTC06/CORE/SEC: one internal connection-phase composition owner combines earliest explicit deadline and both token deadlines, preserves first cancellation reason and unsubscribes linked observers on completion/admission rollback; single/no token avoids linked source allocation. Dial-specific controls end at connection handoff; request token/deadline continue in exchange. Exact source inventory reviewed. Hosted exact-head validation pending.
 
+- P08-17 / HTC/CORE: route verified TLS H2 dial through same control composition as H1; protocol/peer policy stays unchanged, no new API signatures. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
