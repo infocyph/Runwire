@@ -333,6 +333,10 @@ final class FiberScheduler
             throw new OverflowException('Coroutine task ID space is exhausted.');
         }
 
+        if (!$this->draining) {
+            $this->scheduleDrain();
+        }
+
         $taskLocals = $this->currentTask?->taskLocalState()->fork() ?? new TaskLocalState();
         $task = new Task(
             $this->nextTaskId++,
@@ -346,7 +350,6 @@ final class FiberScheduler
         $this->ready->enqueue($task);
         ++$this->spawnedTotal;
         $this->readyQueueMaxDepth = max($this->readyQueueMaxDepth, $this->ready->count());
-        $this->scheduleDrain();
 
         return $task;
     }
@@ -553,10 +556,10 @@ final class FiberScheduler
             return;
         }
 
-        $this->drainScheduled = true;
         $this->loop->defer(function (int $id): void {
             unset($id);
             $this->drain();
         });
+        $this->drainScheduled = true;
     }
 }

@@ -81,8 +81,8 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P01 | Full PHPForge audit of all production PHP files (386 baseline; 387 current) plus relevant tests/config/CI/docs; map real findings and overlaps | In progress; targeted remediation, full inventory and remaining semantic reviews tracked |
 | P02 | Architectural consolidation and code reduction, ownership and public contract audit; equivalent behavior or approved breaks | In progress; canonical framing consolidation |
 | P03 | Resource and execution-path optimization OPT01–35; A/B and matched correctness, no hot-path regression | In progress; focused optimization batches, final measurements pending |
-| P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | Pending |
-| P05 | Structured concurrency/synchronization/deadline ownership (COR) | Pending |
+| P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | In progress; timer and defer registration fixes |
+| P05 | Structured concurrency/synchronization/deadline ownership (COR) | In progress; scheduler admission and suspension rollback |
 | P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; DNS registration rollback and earlier connection ownership work |
 | P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | In progress; shared framing and HPACK state corrections |
 | P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | Pending |
@@ -158,7 +158,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | EVT07 | P1 | Event-loop starvation detection | Pending |
 | EVT08 | P0 | Monotonic timer precision and overflow audit | Pending |
 | EVT09 | P1 | Idle reactor CPU optimization | Pending |
-| EVT10 | P0 | Watcher lifecycle and retained-reference audit | Pending |
+| EVT10 | P0 | Watcher lifecycle and retained-reference audit | Defer, timer and task admission rollback work; remaining backend faults open |
 | EVT11 | P1 | Efficient cancellation of inactive watchers | Pending |
 | EVT12 | P1 | Existing Event backend capacity qualification | Pending |
 
@@ -174,7 +174,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | COR06 | P0 | Cancellation subscription lifecycle audit | Pending |
 | COR07 | P2 | Channel selection across multiple channels | Pending |
 | COR08 | P1 | Task-local state inheritance optimization | Pending |
-| COR09 | P0 | Bounded nested-task ownership | Pending |
+| COR09 | P0 | Bounded nested-task ownership | Root admission atomicity and prior child cancellation cleanup; broader audit open |
 | COR10 | P1 | Semaphore and mutex fairness qualification | Pending |
 | COR11 | P1 | Deadlock diagnostics improvement | Pending |
 | COR12 | P0 | Fiber lifecycle and stack-memory profiling | Pending |
@@ -564,6 +564,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P01-08a / P06-01 / NET14 / SEC13 (CORE, FLOW, MEM, SEC): inspect CachedDnsResolver admission, cached delivery, coalesced fanout and timer/token ownership. Extract common waiter detachment from completion, and rollback still-owned waiter when registration fails without invoking a rejected caller. Preserve synchronous completion, upstream ownership and coalesced cancellation. Regression: saturated observer with already scheduled deadline; rejected host defer on cache hit; capacity reusable, callbacks not invoked for rejected work. Source ledger updated. Existing published baseline and development gates unchanged; exact-head verification pending.
 
 - P07-01 / HTS08 / SEC02 / SEC14 (CORE, DATA, SEC): HPACK encoder previously retained only the last peer table-size change; shrinking then increasing before a header block could leave peer compression history inconsistent. Emit smallest intervening size then final size, preserving dynamic eviction. Apply never-index policy before exact lookup (including empty sensitive static-table values). Regressions assert exact update bytes, peer dynamic reset/roundtrip and literal never-indexed prefix. No new public API or dependencies. Independent peer and matched workload qualification remain mandatory; no claim of full H2 certification.
+
+- P04-01 / P05-01 / EVT10 / COR09 (CORE, FLOW, PERF, MEM): inspect CoroutinePolicy (ready capacity >= task capacity), FiberScheduler, ReadyQueue, Task, CoroutineRuntime, LoopWaitSuspension and FutureSuspension. Before creating an admitted task, register the deferred drain when outside an active drain; set drainScheduled only after successful asynchronous registration. During an active drain, existing bounded dispatch and end-of-batch rearm own scheduling. Rejected initial host defer therefore cannot strand a task or latch the scheduler. Test failed root admission and subsequent runtime reuse. Later externally triggered resume/rearm failure and task failure-observer fallback still require separate audit; no claim of comprehensive scheduler fault tolerance. Historical body change recorded; hosted CI pending.
 
 ## 9. Open decisions and risks
 

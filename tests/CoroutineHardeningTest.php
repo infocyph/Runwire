@@ -249,3 +249,22 @@ it('isolates task-local snapshot writes and excludes non-inherited entries acros
     expect($state->has($snapshot))->toBeTrue()
         ->and($first->has($snapshot))->toBeTrue();
 });
+
+it('rejects a root task without retaining scheduler admission when host defer fails', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $runtime = new CoroutineRuntime(new SwooleLoop($reactor));
+    $reactor->rejectNextDefer = true;
+    $called = false;
+    $work = static function () use (&$called): int {
+        $called = true;
+
+        return 42;
+    };
+
+    expect(fn() => $runtime->run($work))->toThrow(RuntimeException::class, 'Injected host defer rejection.');
+    expect($runtime->activeTaskCount())->toBe(0)
+        ->and($called)->toBeFalse();
+    expect($runtime->run($work))->toBe(42)
+        ->and($runtime->activeTaskCount())->toBe(0)
+        ->and($called)->toBeTrue();
+});
