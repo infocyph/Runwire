@@ -155,6 +155,7 @@
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildReaper",
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildSet",
     "Infocyph\\Runwire\\Supervisor\\Internal\\RestartCoordinator",
+    "Infocyph\\Runwire\\Supervisor\\Internal\\RuntimeMetricsAggregator",
     "Infocyph\\Runwire\\Supervisor\\Internal\\SignalBridge",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerOwnedResourceCleanup",
     "Infocyph\\Runwire\\Supervisor\\RestartPolicy",

@@ -70,6 +70,9 @@ final class RuntimeMetricsAggregator
             eventLoopLagNanoseconds: $eventLoopLagNanoseconds,
             callbackOverrunsTotal: $totals['callback_overruns'],
             backpressureEventsTotal: $totals['backpressure_events'],
+            queuedBytesCurrent: $totals['queued_bytes_current'],
+            queuedBytesPeak: $totals['queued_bytes_peak'],
+            queuedBytesLimit: $totals['queued_bytes_limit'],
             rejectedConnectionsTotal: $totals['rejected_connections'],
             rejectedRequestsTotal: $totals['rejected_requests'],
             requestLifetimeHighWaterNanoseconds: $requestLifetimeHighWaterNanoseconds,
@@ -111,6 +114,9 @@ final class RuntimeMetricsAggregator
         $totals['deferred_backlog'] += $snapshot->deferredBacklog;
         $totals['callback_overruns'] += $snapshot->callbackOverrunsTotal;
         $totals['backpressure_events'] += $snapshot->backpressureEventsTotal;
+        $totals['queued_bytes_current'] += $snapshot->queuedBytesCurrent;
+        $totals['queued_bytes_peak'] += $snapshot->queuedBytesPeak;
+        $totals['queued_bytes_limit'] += $snapshot->queuedBytesLimit;
         $totals['rejected_connections'] += $snapshot->rejectedConnectionsTotal;
         $totals['rejected_requests'] += $snapshot->rejectedRequestsTotal;
     }
@@ -152,6 +158,9 @@ final class RuntimeMetricsAggregator
             'deferred_backlog' => 0,
             'callback_overruns' => 0,
             'backpressure_events' => 0,
+            'queued_bytes_current' => 0,
+            'queued_bytes_peak' => 0,
+            'queued_bytes_limit' => 0,
             'rejected_connections' => 0,
             'rejected_requests' => 0,
         ];

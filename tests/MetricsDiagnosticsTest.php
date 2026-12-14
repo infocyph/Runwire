@@ -23,6 +23,7 @@ use Infocyph\Runwire\RuntimeCapabilities;
 use Infocyph\Runwire\RuntimeContext;
 use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
 use Infocyph\Runwire\Supervisor\Internal\LifecycleEmitter;
+use Infocyph\Runwire\Supervisor\Internal\RuntimeMetricsAggregator;
 use Infocyph\Runwire\Supervisor\SupervisorEvent;
 
 /**
@@ -197,4 +198,19 @@ it('initializes separate metrics accumulators without sharing enum counter state
             static fn(ApplicationErrorClass $error): string => $error->value,
             ApplicationErrorClass::cases(),
         ));
+});
+
+it('retains aggregate queued-byte pressure across worker snapshots', function (): void {
+    $left = new RuntimeMetrics();
+    $left->observeQueuedBytes(70, 128);
+    $left->observeQueuedBytes(30, 128);
+    $right = new RuntimeMetrics();
+    $right->observeQueuedBytes(90, 256);
+    $right->observeQueuedBytes(50, 256);
+
+    $snapshot = RuntimeMetricsAggregator::aggregate([$left->snapshot(), $right->snapshot()]);
+    expect($snapshot->queuedBytesCurrent)->toBe(80)
+        ->and($snapshot->queuedBytesPeak)->toBe(160)
+        ->and($snapshot->queuedBytesLimit)->toBe(384)
+        ->and(RuntimeMetricsAggregator::aggregate([])->queuedBytesCurrent)->toBe(0);
 });
