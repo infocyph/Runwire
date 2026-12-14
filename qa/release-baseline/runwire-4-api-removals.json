@@ -167,6 +167,7 @@
     "Infocyph\\Runwire\\Server",
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildReaper",
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildSet",
+    "Infocyph\\Runwire\\Supervisor\\Internal\\PeriodicTaskRegistry",
     "Infocyph\\Runwire\\Supervisor\\Internal\\RestartCoordinator",
     "Infocyph\\Runwire\\Supervisor\\Internal\\RuntimeMetricsAggregator",
     "Infocyph\\Runwire\\Supervisor\\Internal\\SignalBridge",

@@ -439,3 +439,21 @@ it('releases a cancellation wait consumer when observation closes', function ():
         $source->dispose();
     }
 });
+
+it('allows periodic task registration retry after a host timer rejection', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $registry = new \Infocyph\Runwire\Supervisor\Internal\PeriodicTaskRegistry();
+    $registry->attach($loop);
+    try {
+        $reactor->rejectNextAfter = true;
+        expect(fn() => $registry->register('retry', 1.0, static function (): void {}))
+            ->toThrow(RuntimeException::class, 'Injected host timer rejection');
+        $handle = $registry->register('retry', 1.0, static function (): void {});
+        expect($loop->diagnostics()->timersActive)->toBe(1);
+        $handle->cancel();
+        expect($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $registry->close();
+    }
+});

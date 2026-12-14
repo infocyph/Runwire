@@ -112,7 +112,7 @@ final class PeriodicTaskRegistry
      * Register a named periodic callback and return its cancellation handle.
      *
      * @param callable(): void $callback
-     * @throws \LogicException
+     * @throws \Throwable
      */
     public function register(string $name, float $intervalSeconds, callable $callback): PeriodicTaskHandle
     {
@@ -133,7 +133,13 @@ final class PeriodicTaskRegistry
             'callback' => Closure::fromCallable($callback),
             'timer' => null,
         ];
-        $this->schedule($name);
+        try {
+            $this->schedule($name);
+        } catch (Throwable $error) {
+            unset($this->tasks[$name]);
+
+            throw $error;
+        }
 
         return new PeriodicTaskHandle(fn(): bool => $this->cancel($name));
     }

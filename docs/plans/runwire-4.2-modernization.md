@@ -721,6 +721,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-05a / FLOW-02 / CORE / EXEC-02: PRC07/FLOW-02: restore explicit second procfs sample after failed signal; PHPStan inferred repeated matches call is always true, but actual external process state can change. Preserve PID start identity and zombie checks without suppression; existing descendant regressions retained. Hosted CI pending.
 
+- P12-04 / FLOW-02 / CORE / EXEC-02: RUN12/SEC13: failed registration must not retain the name or callback with no timer; retry regression using injected host rejection. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
