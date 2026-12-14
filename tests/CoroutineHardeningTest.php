@@ -299,7 +299,7 @@ it('releases previously registered selection observers after a later future reje
             expect(fn() => $scope->awaitFirst([$first->future(), $second->future()]))
                 ->toThrow(CoroutineOverflowException::class);
             $reusable = $first->future()->subscribe(static function (): void {});
-            expect($reusable)->toBeInt();
+            \PHPUnit\Framework\Assert::assertIsInt($reusable);
             $first->future()->unsubscribe($reusable);
         } finally {
             if ($handle !== null) {

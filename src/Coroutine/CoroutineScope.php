@@ -66,6 +66,7 @@ final class CoroutineScope
 
         return ScopeComposition::awaitAll($futures);
     }
+
     /**
      * Await the first settled borrowed future. Already settled inputs use list order.
      * The selected failure is thrown; other futures remain owned by their callers.
@@ -81,6 +82,7 @@ final class CoroutineScope
 
         return ScopeComposition::awaitFirst($this, $futures);
     }
+
     /**
      * Creates a reusable barrier bound to this scope's scheduler.
      * @throws \LogicException
@@ -322,6 +324,7 @@ final class CoroutineScope
 
         return ScopeComposition::map($this, $values, $callback, $concurrency);
     }
+
     /**
      * Creates a mutex bound to this scope's scheduler.
      * @throws \LogicException
@@ -350,6 +353,7 @@ final class CoroutineScope
 
         return ScopeComposition::race($this, $callbacks);
     }
+
     /**
      * Register an owned-resource cleanup that runs when this scope closes.
      * The returned handle can be released only after an explicit ownership handoff.
