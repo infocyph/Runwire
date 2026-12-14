@@ -154,6 +154,26 @@ jobs:
           composer install --working-dir=candidate --no-interaction --prefer-dist --no-progress
           composer install --working-dir=baseline --no-interaction --prefer-dist --no-progress
 
+      - name: Record matched dependency and tooling provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="release-certification/matched"
+          mkdir -p "$output"
+          php -v > "$output/php-version.txt"
+          php -m > "$output/php-extensions.txt"
+          composer --version > "$output/composer-version.txt"
+          for revision in baseline candidate; do
+            test -s "$revision/composer.lock"
+            jq -S '{
+              packages: [.packages[] | {name, version, source: .source.reference, dist: .dist.reference}],
+              dev: .["packages-dev"] | map({name, version, source: .source.reference, dist: .dist.reference})
+            }' "$revision/composer.lock" > "$output/$revision-resolved-packages.json"
+            sha256sum "$revision/composer.lock" >> "$output/lock-sha256sums.txt"
+            sha256sum "$revision/vendor/infocyph/phpforge/resources/engineering-principles.md" >> "$output/phpforge-principles-sha256sums.txt"
+          done
+          diff -u "$output/baseline-resolved-packages.json" "$output/candidate-resolved-packages.json"
+
       - name: Test sustained benchmark accounting
         working-directory: candidate
         shell: bash
