@@ -120,6 +120,12 @@ trait ExecutorIpcTrait
             return;
         }
 
+        if ($this->jobs[$jobId]['deadline']?->expired()) {
+            $this->expire($jobId);
+
+            return;
+        }
+
         try {
             [$value, $error] = $this->decodeResponse($jobId, substr($buffer, 0, $newline));
         } catch (Throwable $error) {

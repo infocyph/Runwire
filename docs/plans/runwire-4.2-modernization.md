@@ -839,6 +839,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-21 / CORE / OPS / EXEC-02: FS04/09/10: real one-job bounded copy with independent offsets, binary and untouched range parity; same path, hard-link and unrestricted symlink aliases rejected before mutation. Four submissions for one valid and three rejected operations; no IPC chunk data or measured performance claim. Hosted CI pending.
 
+- P10-07 / CORE / OPS / EXEC-02: PRC05/FS05: absolute deadline checked before worker response is delivered, including open completion. Retire worker on late result so unpublished file-session descriptors cannot survive a timed-out open. Already applied mutation may remain; no rollback promise. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
