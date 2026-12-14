@@ -354,6 +354,13 @@ final class ProcessExecutor
      */
     private function compactPendingQueue(): void
     {
+        if ($this->jobs === []) {
+            while (!$this->pending->isEmpty()) {
+                $this->pending->dequeue();
+            }
+
+            return;
+        }
         $capacity = $this->maxWorkers + $this->maxQueue;
         if ($this->pending->count() <= $capacity * 2 + 32) {
             return;

@@ -689,6 +689,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-02 / CORE / MEM / FLOW: FS05/FS06: exercise actual filesystem facade over executor expiry-before-dispatch; zero deadline write must settle once, leave original file bytes unchanged and spawn no worker. Persistent handle protocol and sanitizer remain untouched. Hosted CI pending.
 
+- P10-03 / CORE / MEM / FLOW: PRC11/OPT21/OPT30: when all jobs have settled, clear stale cancelled FIFO IDs even below the compaction threshold; retain bounded periodic compaction while live jobs remain. Regression cancels a queued job before dispatch and inspects pending queue count. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

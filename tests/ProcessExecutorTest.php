@@ -628,3 +628,19 @@ it('does not start a worker for a job expired before dispatch', function (): voi
         $executor->close();
     }
 });
+
+it('releases the last canceled queued executor identifier without waiting for compaction threshold', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    try {
+        $id = $executor->submit('sleep', ['milliseconds' => 1], static function (): void {});
+        expect($executor->cancel($id))->toBeTrue();
+        $pending = (new ReflectionProperty(ProcessExecutor::class, 'pending'))->getValue($executor);
+        \PHPUnit\Framework\Assert::assertInstanceOf(\SplQueue::class, $pending);
+        expect($pending->count())->toBe(0)
+            ->and($executor->diagnostics()['queued'])->toBe(0);
+        $loop->run();
+    } finally {
+        $executor->close();
+    }
+});
