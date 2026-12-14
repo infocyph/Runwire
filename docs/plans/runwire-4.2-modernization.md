@@ -951,6 +951,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-35 / COMPAT/OPS: distinguish logical handle closure from physical descriptor release and worker reuse, retaining void close signature, constructor parameter name and existing access operations. Hosted exact-head validation pending.
 
+- P11-36 / FS02/05/SEC12: real persistent descriptors reopened on same subprocess, unique session identity verified; stale raw session submit/release cannot affect replacement descriptor. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

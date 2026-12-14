@@ -14,6 +14,7 @@ use Infocyph\Runwire\Loop\SelectLoop;
 use LogicException;
 use OverflowException;
 use PHPUnit\Framework\Assert;
+use ReflectionProperty;
 use Throwable;
 
 it('pins file operations to one worker despite ordinary work waiting for that worker', function (): void {
@@ -210,5 +211,49 @@ it('copies a bounded file range on one worker without IPC chunks and rejects ali
         unlink($alias);
         unlink($source);
         unlink($target);
+    }
+});
+
+it('reuses one worker across acknowledged closes without reusing session identities', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-handle-reuse-');
+    Assert::assertIsString($path);
+    file_put_contents($path, 'fixture');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $files = new AsyncFileSystem($executor);
+    $generation = new ReflectionProperty(ProcessExecutor::class, 'nextWorkerId');
+    $session = new ReflectionProperty(AsyncFileHandle::class, 'workerId');
+    $read = false;
+
+    try {
+        $files->open($path, FileAccessMode::READ, static function (?AsyncFileHandleInterface $handle, ?Throwable $error) use ($files, $path, $executor, $generation, $session, &$read): void {
+            expect($error)->toBeNull();
+            Assert::assertInstanceOf(AsyncFileHandle::class, $handle);
+            $oldId = $session->getValue($handle);
+            Assert::assertIsInt($oldId);
+            $handle->close();
+            expect(fn() => $executor->submitFileSession($oldId, 'file_stat', [], static function (): void {}))->toThrow(LogicException::class);
+            $files->open($path, FileAccessMode::READ, static function (?AsyncFileHandleInterface $next, ?Throwable $failure) use ($executor, $generation, $session, $oldId, &$read): void {
+                expect($failure)->toBeNull();
+                Assert::assertInstanceOf(AsyncFileHandle::class, $next);
+                expect($session->getValue($next))->not->toBe($oldId)
+                    ->and($generation->getValue($executor))->toBe(2);
+                $executor->releaseFileSession($oldId);
+                $next->read(7, static function (string $bytes, ?Throwable $readError) use ($next, &$read): void {
+                    expect($readError)->toBeNull()->and($bytes)->toBe('fixture');
+                    $read = true;
+                    $next->close();
+                });
+            });
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+
+        expect($read)->toBeTrue()
+            ->and($generation->getValue($executor))->toBe(2)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($path);
     }
 });
