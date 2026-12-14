@@ -2,6 +2,7 @@ name: "HTTP/2 Independent Reference"
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     branches: [ "main", "master", "develop", "development" ]
   workflow_dispatch:
 
@@ -15,6 +16,7 @@ permissions:
 
 jobs:
   hyper-h2:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft
     name: "hyper-h2 TLS reference - PHP ${{ matrix.php }}"
     runs-on: ubuntu-latest
     strategy:

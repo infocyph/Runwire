@@ -2,9 +2,11 @@ name: "Swoole/OpenSwoole Coroutine"
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     branches: [ "main", "master", "develop", "development" ]
   push:
     branches: [ "main", "master" ]
+  workflow_dispatch:
 
 concurrency:
   group: sc-${{ github.event.pull_request.number || github.ref }}
@@ -12,6 +14,7 @@ concurrency:
 
 jobs:
   swoole-family:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft
     name: "${{ matrix.extension }} Coroutine - PHP ${{ matrix.php-version }}"
     runs-on: ubuntu-latest
     strategy:
