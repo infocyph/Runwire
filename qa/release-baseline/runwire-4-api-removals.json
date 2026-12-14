@@ -165,6 +165,7 @@
     "Infocyph\\Runwire\\Runtime\\RuntimeEnvironment",
     "Infocyph\\Runwire\\Runtime\\RuntimeEnvironmentProbe",
     "Infocyph\\Runwire\\Server",
+    "Infocyph\\Runwire\\Supervisor\\Internal\\AutoscaleWindowController",
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildReaper",
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildSet",
     "Infocyph\\Runwire\\Supervisor\\Internal\\PeriodicTaskRegistry",

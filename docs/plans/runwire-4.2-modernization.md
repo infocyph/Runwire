@@ -729,6 +729,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P15-04 / CORE / TYPE / EXEC-02: OBS08/OBS10: externally supplied error increments now saturate independently of request-failure totals. Regression validates cardinality and integer accounting at platform limit. Hosted CI pending.
 
+- P12-06 / CORE / TYPE / EXEC-02: RUN07: at least one missed sampling window invalidates prior consecutive pressure votes. Allow normal timer jitter below two intervals; test gaps and fresh consecutive evidence. No operator override/cooldown changes. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

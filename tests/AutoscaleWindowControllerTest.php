@@ -76,3 +76,14 @@ it('invalidates partial pressure votes when one metrics window is missing or mal
         ->and($controller->pendingWindows())->toBe(1)
         ->and($controller->observe(1, 0.9, 2, 10.0, 300.0, 3.0))->toBe(2);
 });
+
+it('requires fresh sustained autoscale evidence after a missed sampling window', function (): void {
+    $gate = new AutoscaleWindowController(new AutoscalePolicy(
+        minWorkers: 1, maxWorkers: 4, sampleSeconds: 10, cooldownSeconds: 30,
+    ));
+    expect($gate->observe(2, 0.9, 20, 100, 300, 10))->toBe(2)
+        ->and($gate->pendingWindows())->toBe(1)
+        ->and($gate->observe(2, 0.9, 20, 100, 300, 30))->toBe(2)
+        ->and($gate->pendingWindows())->toBe(1)
+        ->and($gate->observe(2, 0.9, 20, 100, 300, 40))->toBe(3);
+});
