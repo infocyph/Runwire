@@ -945,6 +945,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-32 / FS02/05/SEC12: use monotonic non-reused open-job identifier as handle capability, map worker to session independently. Affinity remains worker-bound internally; stale session cannot reach another descriptor even if a healthy worker is reused. Existing internal parameter names retained for source compatibility. Retirement behavior unchanged until close acknowledgement protocol. Hosted exact-head validation pending.
 
+- P11-33 / FS02/05/SEC12: authenticated private worker file_close protocol closes descriptor and clears session before successful acknowledgement; repeated/absent close rejected. Existing four authorized worker sanitizer fingerprints refreshed b1e3e3ce556fe1437540a4deb16b4dddcb874635c045a91c461e33646c0289e7 -> c00f7ad299da2c85cd702f946225268cb08f5a97d021976bd13c94f414402b8b, independently verified old bytes; no path sanitizer or dependency changes. Hosted verification pending; parent admission follows.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

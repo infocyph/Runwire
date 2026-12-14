@@ -227,6 +227,26 @@ function openFileSession(array $args, ?array &$session): bool
 }
 
 /**
+ * Release the descriptor before acknowledging that this worker is reusable.
+ * @param array{stream:resource,mode:string}|null $session
+ * @param-out null $session
+ * @throws \RuntimeException
+ */
+function closeFileSession(?array &$session): bool
+{
+    if ($session === null) {
+        throw new RuntimeException('Executor file session is already closed.');
+    }
+    $stream = $session['stream'];
+    $session = null;
+    if (!fclose($stream)) {
+        throw new RuntimeException('Executor file session close failed.');
+    }
+
+    return true;
+}
+
+/**
  * @param array{stream:resource,mode:string}|null $session
  * @return resource
  * @throws \RuntimeException
@@ -549,12 +569,13 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
             throw new InvalidArgumentException('Invalid worker arguments.');
         }
 
-        if ($session !== null && !in_array($request['op'], ['file_read', 'file_write', 'file_stat', 'file_flush', 'file_sync'], true)) {
+        if ($session !== null && !in_array($request['op'], ['file_read', 'file_write', 'file_stat', 'file_flush', 'file_sync', 'file_close'], true)) {
             throw new InvalidArgumentException('Reserved file session cannot execute unrelated operations.');
         }
 
         $value = match ($request['op']) {
             'file_open' => openFileSession($arguments, $session),
+            'file_close' => closeFileSession($session),
             'file_read' => readFileSession($arguments, $session),
             'file_write' => writeFileSession($arguments, $session),
             'file_stat' => statFileSession($session),
