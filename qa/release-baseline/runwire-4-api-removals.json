@@ -78,7 +78,9 @@
   ],
   "changedTypes": [
     "Infocyph\\Runwire\\Exception\\SupervisorException",
+    "Infocyph\\Runwire\\Executor\\Internal\\ExecutorIpcTrait",
     "Infocyph\\Runwire\\Executor\\ProcessExecutor",
+    "Infocyph\\Runwire\\Filesystem\\AsyncFileSystem",
     "Infocyph\\Runwire\\Http\\Client\\ClientProtocolPolicy",
     "Infocyph\\Runwire\\Http\\Client\\ClientRedirectRetryPolicy",
     "Infocyph\\Runwire\\Http\\Client\\Http1ClientResponseHeadParser",
@@ -105,6 +107,7 @@
     "Infocyph\\Runwire\\Loop\\SwooleLoop",
     "Infocyph\\Runwire\\Metrics\\Enum\\ProtocolMetric",
     "Infocyph\\Runwire\\Metrics\\RuntimeMetrics",
+    "Infocyph\\Runwire\\Network\\AsyncDnsResolver",
     "Infocyph\\Runwire\\Network\\Connection",
     "Infocyph\\Runwire\\Network\\Internal\\ClientTlsHandshake",
     "Infocyph\\Runwire\\Network\\Internal\\ConnectionScopeOwnership",

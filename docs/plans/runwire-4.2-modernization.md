@@ -490,6 +490,43 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P01-05a / NET01 / EVT10 / SEC13 (CORE, FLOW, TYPE, OPS): review ConnectionScopeOwnership, lifecycle and close-observer traits, ConnectionCallbackOwnership, Connection finalizer, LoopFactory, RuntimeSelector, RuntimeCapabilityResolver, HostDriverFactory and worker recycling. Confirmed rejected deadline registration retained a token observer, allowing a rejected owner to later abort an otherwise unbound live connection. Release partial attachment on timer rejection and always dispose an immediately expired binding even when a close callback throws. Add injected host-timer failure regression and rebind/cancel checks; preserve existing timer and token ownership semantics. Historical body change enumerated. Transfer rollback (including same-token replacement), close cleanup after backend cancellation errors, and broader ownership fault matrix remain open. CI pending.
 
+- P00-03d / P01-05b / P02-02a (FLOW, COMPAT, PERF, STRUCT, EXEC): Source Audit [49263038709](https://github.com/infocyph/Runwire/actions/runs/49263038709) reported exactly three unexpected source-only changes from scheduling exception documentation, with zero unexpected declaration changes. Enumerate ExecutorIpcTrait, AsyncFileSystem and AsyncDnsResolver without weakening either API gate. Pin quantitative acceptance formulas to existing code, explicitly separate unavailable metrics and baseline-relative policy, and record canonical ownership/remaining overlaps. This register is a closure checklist, not a completed performance or semantic audit. No dependency, threshold or public declaration changes. Exact-head verification pending.
+
+### P00 quantitative acceptance register
+
+Pinned source: published 4.1.1 / main 0576e233b99b67489e41258837f5ea01b1c6944d. Source, API/dependency guard, package and platform evidence recorded above. Retain 4.2 as the additive target; a breaking redesign is not authorized. All metrics must identify workload, revision, runner/OS, PHP/extensions, actual duration, concurrency and success denominator.
+
+| Metric / boundary | Existing hard budget or closure policy | Evidence source / status |
+| --- | --- | --- |
+| Correctness | All attempted requests successful, zero errors/timeouts/validation failures for successful-response certification workload | Matched raw trials; baseline run active |
+| Sustained throughput | Candidate median successful RPS >= 98% of baseline; five 180s trials each, 30s warmup, both CV strictly below 2.5%; A/A bidirectional | regression_compare.php; baseline run active |
+| Tail latency | p95 and p99 individually <= 115% of baseline OR <= baseline + 0.5ms | regression_compare.php; baseline run active |
+| Peak tree RSS | <= 110% of baseline + 4 MiB; explicitly summed VmRSS, not PSS | regression_compare.php; baseline run active |
+| Resource plateau | 1800s soak; >= 1740s observed sample span; >= 8 early and late samples (15–35%, 70–90% windows); late median RSS <= 115% early + 32 MiB; FD <= early + 8; process count <= early + 1 | soak_resource_profile.php; frozen release soak still required |
+| Worker retained state | Late allocated heap <= 115% early + 16 MiB; GC roots <= early + 2048; OPcache <= early + 8 MiB; >= 100 valid samples and required windows | soak_runtime_telemetry.php; frozen soak still required |
+| Source size | <= 3,500,000 tracked production archive PHP bytes; preferred <= 2,500,000 | release-candidate package gate; passed previous revisions |
+| Load generator | CPU headroom < 85% of one core in capacity sweep; separate physical server/client cores in matched runs | c4_wrk_capacity_sweep.sh, release_cpu_affinity.py |
+| CPU per successful request | Report process-tree CPU time divided by verified successes; compare matched medians, retain or improve baseline unless explicit measured tradeoff approved | Raw sustained trial CPU percent/duration/success counts exist; extract actual values after baseline artifact |
+| Syscalls and network cost | Normalize measured server read/write syscalls and client wire bytes by successful requests; report instrumentation scope, keep baseline-or-better unless approved tradeoff | http1_sustained_bench.php raw records; not yet certified |
+| PSS, native allocator, cgroup usage | Record separately (unavailable != zero); no numeric threshold asserted without valid baseline; no RSS-as-PSS substitution | Missing measurement/qualification; P00 remains open |
+| FD/connection/queue pressure, idle wakeups and density | Report peak occupancy, post-drain retained resources and idle CPU/wakeup rate under identical limits; preserve hard existing queue/connection budgets and compare measured baseline | Existing diagnostics and capacity sweep; broader baseline values still required |
+
+Do not silently turn the last three diagnostic/measurement policies into claimed passed hard thresholds. Preserve current comparator, soak and preflight gates; additional measured workload budgets must be agreed based on actual data, without retroactively relaxing failed measurements.
+
+### P02 canonical ownership register
+
+| Boundary | Current canonical implementation / decision | Status |
+| --- | --- | --- |
+| Decimal message framing | ContentLengthParser; ResponseSemantics and native writers delegate; H1 request/response and H2 policy retain distinct duplicate-field/framing rules | Consolidated in P02-01a/b; correctness and measurement pending |
+| Terminal response observers | ResponseTerminalState shared by native writers and callback writer; transport-specific draining remains distinct | Existing owner reviewed, further cleanup/fault evidence pending |
+| Reactor selection | LoopFactory and LoopInterface; native Select/Event and host Swoole preserve backend ownership, TimerQueue owns Select heap | Existing boundaries reviewed; EVT01 registration/fairness gaps remain |
+| Connection token/deadline binding | ConnectionScopeOwnership plus ConnectionLifecycleOperationsTrait; callback-slot owner is separate from lifetime owner | Partial attach rollback fixed; transfer/cleanup audit remains |
+| Outbound H2 | Http2ClientSession (single exchange) and Http2ClientMultiplexSession (connection-scoped streams), shared Frame/HPACK parsing; evaluate common protocol state before removing either | Pending detailed parity audit |
+| WebSocket | WebSocketSession, WebSocketFrameParser and WebSocketWireCodec; keep direction-specific masking, validation and wire contracts | Shared existing owners identified; encoder duplication and measured parity pending |
+| Native vs hosted runtime | RuntimeSelector, RuntimeCapabilityResolver and HostDriverFactory; native prefork/single-process and host-owned listener/reactor distinct | Existing boundary identified; lifecycle overlap review pending |
+| Process and executor | ProcessRunner/ProcessExecution/ProcessHandle and worker IPC ownership; no implicit blocking process runner in reactor | P01 process first pass done; shared async ownership P10 pending |
+| Metrics/error/cancellation classification | RequestFinalizer, runtime metrics and cancellation state; retain distinctions among failure types | Detailed classification review pending |
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
