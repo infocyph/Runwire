@@ -2,7 +2,7 @@ name: "Release Certification"
 
 # Intentionally opt-in: a 30-minute soak and full A/A then A/B paired comparisons
 # are run for a selected final candidate, never on routine PR synchronize.
-# A new commit does not silently cancel an earlier manual certification run.
+# Distinct immutable candidates retain independent evidence; duplicate runs cancel.
 
 on:
   workflow_dispatch:
@@ -16,8 +16,8 @@ on:
     branches: [ "main", "master", "develop", "development" ]
 
 concurrency:
-  group: release-certification-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: release-certification-${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

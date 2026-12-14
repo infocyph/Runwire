@@ -446,6 +446,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P00-02c (PERF, MEM, CONFIG): release candidate measures every PHP entry in the production archive, rejects missing tracked src/runtime PHP or duplicate entries and mismatched file sizes, records exact revision and size evidence, enforces 3,500,000-byte plan maximum (2,500,000 preferred). No source relocation to avoid measurement; package surface restrictions unchanged. Hosted validation pending.
 
+- P00-02d (FLOW-01, PERF, OPS-08): certification concurrency now keys on immutable candidate SHA and cancels duplicate runs for that exact revision; independent revisions retain their own evidence. The opt-in 30-minute soak and full A/A/A/B gates remain unchanged. 4.0.1 historical comparator is still active until scripts, topology evidence, tests and workflow are migrated coherently to 4.1.1; no certification claim. Hosted validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
