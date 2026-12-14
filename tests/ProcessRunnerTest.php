@@ -13,6 +13,7 @@ use Infocyph\Runwire\Process\Internal\ProcessHandle;
 use Infocyph\Runwire\Process\Internal\ProcessTermination;
 use Infocyph\Runwire\Process\ProcessControl;
 use Infocyph\Runwire\Process\ProcessPolicy;
+use Infocyph\Runwire\Process\ProcessResult;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Process\ProcessRunner;
 
@@ -856,6 +857,33 @@ it('reaps a failed asynchronous invocation before publishing its original callba
     $loop->run();
     expect($notifications)->toBe(1)
         ->and($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+});
+
+it('reaps a coroutine-owned process after task cancellation and preserves the cancellation failure', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $runner = processRunner();
+    $pid = 0;
+    $runtime->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($runner, &$pid): void {
+        $command = Command::executable(PHP_BINARY, ['-r', 'echo getmypid();flush();usleep(2000000);'])
+            ->output(IoMode::STREAM, IoMode::CAPTURE);
+        $task = $scope->spawn(static function () use ($scope, $runner, $command, &$pid): ProcessResult {
+            return $runner->runInScope($scope, $command, static function (string $chunk) use (&$pid): void {
+                $pid = (int) $chunk;
+            });
+        });
+        $deadline = hrtime(true) + 1_000_000_000;
+        while ($pid < 2 && hrtime(true) < $deadline) {
+            $scope->sleep(0.005);
+        }
+        expect($pid)->toBeGreaterThan(1);
+        $task->cancel();
+        expect(fn () => $task->await())->toThrow(\Infocyph\Runwire\Exception\CancelledException::class)
+            ->and(posix_kill($pid, 0))->toBeFalse();
+    });
+    expect($loop->diagnostics()->timersActive)->toBe(0)
         ->and($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0);
 });

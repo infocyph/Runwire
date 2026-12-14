@@ -120,6 +120,18 @@ final class ProcessInvocation
     }
 
     /**
+     * Retain native ownership across a cancelled task's bounded cleanup waits.
+     * @throws \Throwable
+     */
+    public function retireInScope(CoroutineScope $scope): void
+    {
+        $this->beginRetirement();
+        while (($delay = $this->retirementDelay()) > 0.0) {
+            $scope->sleepForCleanup($delay);
+        }
+    }
+
+    /**
      * Return zero when reap or deadline is reached; otherwise the bounded next poll delay.
      * @throws \Throwable
      */

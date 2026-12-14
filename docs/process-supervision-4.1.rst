@@ -50,9 +50,12 @@ cancels all sibling watchers and its timer on settlement or rollback.
 Existing synchronous ``run()``
 retains its readiness wait. Process-wide signal ownership, inherited input
 and Windows are rejected before cooperative spawn. Callbacks must still
-return promptly. Task cancellation propagates through the existing bounded
-exception cleanup, which may block during forced termination; independent loop-owned handles are available through ``startAsync()`` below.
-Asynchronous failure reaping remains incomplete.
+return promptly. Task cancellation propagates through bounded exceptional retirement using
+cleanup-only scheduler futures; a cancelled task retains ownership until
+reap or the post-kill deadline without blocking the loop. Independent
+loop-owned handles are available through ``startAsync()`` below. Startup
+rollback can still wait synchronously; unresolved termination transfers to
+the bounded detached registry.
 
 Independent loop-owned execution
 --------------------------------

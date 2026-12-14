@@ -431,6 +431,29 @@ final class CoroutineScope
     }
 
     /**
+     * Suspend bounded native cleanup even when the owning task is cancelled.
+     * @internal
+     * @throws \Throwable
+     */
+    public function sleepForCleanup(float $seconds): void
+    {
+        $this->assertOpen();
+        $this->scheduler->currentTaskId();
+        if (!is_finite($seconds) || $seconds <= 0.0 || $seconds > 0.01) {
+            throw new \InvalidArgumentException('Cleanup waits must be finite, positive and at most 10 milliseconds.');
+        }
+        $deferred = $this->scheduler->deferred();
+        $loop = $this->scheduler->loop();
+        $timer = $loop->delay($seconds, static fn() => $deferred->resolve(null));
+
+        try {
+            $deferred->future()->awaitForCleanup();
+        } finally {
+            $loop->cancel($timer);
+        }
+    }
+
+    /**
      * @template TResult
      * @return Task<TResult>
      * @param callable(): TResult $callback

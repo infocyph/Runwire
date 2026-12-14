@@ -113,10 +113,17 @@ final readonly class ProcessRunner
             return $invocation->execute($scope);
         } catch (Throwable $exception) {
             $failure = $exception;
+            if ($scope !== null) {
+                try {
+                    $invocation->retireInScope($scope);
+                } catch (Throwable) {
+                    // Preserve the primary failure; the invocation still owns cleanup.
+                }
+            }
 
             throw $exception;
         } finally {
-            $invocation->close($failure, true);
+            $invocation->close($failure, $scope === null);
         }
     }
 
