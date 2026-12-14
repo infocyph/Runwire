@@ -88,14 +88,14 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; H1/H2 ownership, replay, GOAWAY, upload accounting, proxy credentials, bodyless framing, extension frames and request target validation; pooling and streaming open |
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | In progress; shared framing, centralized close failure ownership, initialization rollback and observer cleanup; peer qualification open |
 | P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | In progress; IPC assignment ownership, FIFO compaction, absolute deadline before allocation and transmission, stdin accounting and identity recheck; platform/reaping qualification open |
-| P11 | Async file handles and bounded worker-backed operations (FS) | In progress; bounded ranges/results and expired queued write regression; persistent worker handles blocked |
+| P11 | Async file handles and bounded worker-backed operations (FS) | In progress; additive bounded readChunks/writeChunks, shared transfer limits, range/EOF/partial-write/deadline regressions and composed distinct-file copy; persistent worker handles and alias-safe copy blocked |
 | P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | In progress; periodic/auto-scale ownership, allocator accounting and control socket admission rollback; RSS/tree memory, runtime qualification open |
 | P13 | Native/host interoperability and faithful capability contracts (HST) | In progress; host normalization, response accounting and analyzer corrections; real host qualification open |
 | P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | In progress; ownership and protocol hardening |
 | P15 | Bounded low-overhead diagnostics/metrics (OBS) | In progress; finite snapshot durations, saturating supervisor and local network/error increments; remaining diagnostics evidence open |
 | P16 | Full codebase re-audit, source/dependency/contract reconciliation, unsupported modes and exact native/platform/host qualification | Pending |
 | P17 | Comparative and frozen sustained performance/resource certification with all required artifacts | Pending |
-| P18 | Docs, upgrade guide, examples, release-readiness evidence and human merge/tag approval | In progress; incremental concurrency documentation; final release evidence pending |
+| P18 | Docs, upgrade guide, examples, release-readiness evidence and human merge/tag approval | In progress; concurrency and scoped file chunk API documentation, partial failure/identity/deadline contracts; final release evidence pending |
 
 ## 4. PHPForge and resource optimization tracker
 
@@ -169,13 +169,13 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | COR01 | P1 | Bounded concurrent map operations | Implemented scope map; correctness and final profile pending |
 | COR02 | P1 | Await-all and await-first primitives | Bounded borrowed-future operations implemented; exact-head QA pending |
 | COR03 | P1 | Structured race with loser cancellation | Implemented bounded first-settled callback race; QA pending |
-| COR04 | P1 | Deadline and cancellation composition | Partial: nested group cancellation joins before scope close (P05-09); broader deadline composition qualification open |
+| COR04 | P1 | Deadline and cancellation composition | Partial: nested group cancellation joins and scoped chunk dispatch deadline precheck (P11-09); broader composition qualification open |
 | COR05 | P0 | Task-group failure aggregation audit | Partial: failure-check defer fallback and collect-all reverse-completion/spawn-order regression (P05-11); hosted regression verification and fault matrix open |
 | COR06 | P0 | Cancellation subscription lifecycle audit | Partial: duplicate/rejected observation rollback, terminal consumer release and retained-state test correction (P05-08/10/10a); backend fault audit open |
 | COR07 | P2 | Channel selection across multiple channels | Pending |
 | COR08 | P1 | Task-local state inheritance optimization | Copy-on-write implemented and profiled; mixed-inheritance heap tradeoff remains |
 | COR09 | P0 | Bounded nested-task ownership | Partial: root admission rollback, nested group cancellation cleanup and closed-channel drain regression (P05-16); broader ownership fault audit open |
-| COR10 | P1 | Semaphore and mutex fairness qualification | Partial: semaphore/mutex/channel handle exhaustion guards, barrier generation and arrival safety, FIFO handoff with cancelled waiter and closed channel drain regressions (P05-12–16); exact-head and backend fairness evidence pending |
+| COR10 | P1 | Semaphore and mutex fairness qualification | Partial: bounded primitive handles and FIFO cancellation regressions; six QA lanes passed at 44cb5ce; test callback analysis corrected P05-13a; final backend fairness evidence pending |
 | COR11 | P1 | Deadlock diagnostics improvement | Pending |
 | COR12 | P0 | Fiber lifecycle and stack-memory profiling | Pending |
 
@@ -280,13 +280,13 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | --- | --- | --- | --- |
 | FS01 | P1 | Complete existing asynchronous file-handle interface | Blocked on persistent worker protocol and reviewed sanitizer fingerprint refresh; current facade is path-based |
 | FS02 | P1 | Worker-owned persistent file handles | Blocked on worker protocol/affinity and reviewed sanitizer fingerprint refresh |
-| FS03 | P1 | Chunked asynchronous reads and writes | Pending |
-| FS04 | P1 | Streaming file copy and transfer | Pending |
-| FS05 | P0 | Cancellation and handle cleanup | Partial: expired queued writes and pre-transmission deadline enforcement (P10-02/06/P11-02); no rollback after transmitted mutation; persistent handles blocked |
-| FS06 | P0 | Per-handle and aggregate byte budgets | Partial: one-operation ranges/results, aggregate executor packet budgets and pre-dispatch deadline check; persistent handle budgets pending |
+| FS03 | P1 | Chunked asynchronous reads and writes | Implemented path-based sequential readChunks/writeChunks (P11-03/04/06–09), bounded byte/chunk ranges, EOF and partial-failure semantics; exact-head verification and stable-handle backend open |
+| FS04 | P1 | Streaming file copy and transfer | Partial: existing bounded socket/file transfer, shared limits (P11-05) and distinct stable-file composed streaming copy regression (P11-10); alias-safe dedicated copy requires stable worker identity |
+| FS05 | P0 | Cancellation and handle cleanup | Partial: queued/pre-transmission expiry and chunk pre-admission cancellation/deadline checks; EOF/consumer/partial-write cleanup regression; no rollback of transmitted mutation or persistent handles |
+| FS06 | P0 | Per-handle and aggregate byte budgets | Partial: one-operation range/result checks, aggregate IPC budget, 64 MiB scoped range ceiling and up to 1 MiB individual chunks (P11-03/04/06/08); persistent handle aggregate budgets pending |
 | FS07 | P2 | Explicit native flush/fsync semantics | Pending |
 | FS08 | P1 | Opt-in atomic replacement where natively supported | Pending |
-| FS09 | P0 | Filesystem TOCTOU and special-file audit | Partial: path range/result checks; byte-preserving paths and TOCTOU worker audit blocked by pinned sanitizer |
+| FS09 | P0 | Filesystem TOCTOU and special-file audit | Partial: range/result validation and path-reopen/alias/TOCTOU limitations documented; byte-preserving paths and stable identity blocked by pinned sanitizer |
 | FS10 | P1 | Worker assignment and IPC round-trip optimization | Pending |
 
 ### Runtime and worker supervision (P12)
@@ -307,7 +307,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | RUN12 | P0 | Shutdown dependency ordering | Partial: periodic timer ownership and exception contracts through native/background attachment (P12-04a/04b); dependency-order fault matrix open |
 | RUN13 | P1 | Optional watchdog and reactor heartbeat | Pending |
 | RUN14 | P1 | Worker diagnostics sampling overhead | Pending |
-| RUN15 | P0 | Control-socket authorization and lifecycle audit | Partial: control socket accept-watcher admission rollback and retry regression (P12-12); authorization/path lifecycle audit and real-host qualification open |
+| RUN15 | P0 | Control-socket authorization and lifecycle audit | Partial: control socket admission rollback/retry regression verified by six QA lanes at 44cb5ce; exception annotation corrected P12-12a; authorization/path lifecycle audit remains |
 | RUN16 | P1 | Startup and warmup resource optimization | Pending |
 
 ### Host-runtime interoperability (P13)
@@ -434,6 +434,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 ### Current status snapshot (supersedes historical batch notes)
 
 Observed candidate [44cb5ce](https://github.com/infocyph/Runwire/commit/44cb5cebc3497902e365b3acccf80cf202ef9d5e), 155 PR commits: Source Audit, Portable Native, Release Candidate, Documentation, clean install and six QA lanes passed; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49294821707) failed all analysis lanes; inspected PHP 8.4 log reports three PHPStan return.void diagnostics in synchronization tests and one Psalm missing Throwable annotation in ControlServer::open. Previous read length and worker attachment diagnostics absent in inspected log. Fresh candidate verification required.
+
+Implementation predecessor [e669885](https://github.com/infocyph/Runwire/commit/e669885b49c3c943440c3370f418d5ce00e3c1a8), 166 PR commits; 388 production PHP files / 1,695,496 bytes (source tree measured at 69b0c76; subsequent test-only change). Eleven remediation/implementation/documentation/regression commits since 44cb5ce. Exact predecessor checks: Process Platform Correctness: skipped; HTTP/2 Independent Reference: skipped; Swoole/OpenSwoole Coroutine: skipped; Real Hosted Runtime Acceptance: skipped; Source Audit: in_progress; Documentation — Sphinx RST: in_progress; Release Candidate: success; Portable Native: in_progress; Security & Standards: in_progress. FS03 path-based implementation now present; no exact-head verification inferred. FS04 composed copy only for distinct stable paths. Persistent worker identity, fsync, atomic replacement and worker protocol/sanitizer review remain open. Additive methods/constants recorded; existing signatures/constant values and Composer declarations unchanged. No performance certification claimed.
 
 The main phase/candidate/OPT tables are the authoritative current dispositions; the chronological evidence below records historical findings as they existed at each revision, including pending states since superseded. Partial means work exists but the full acceptance contract is not closed. Blocked means a concrete dependency remains; pending means no verified implementation disposition yet. No completed phase inferred from an inventory or skipped checks.
 
@@ -812,6 +814,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P18-02 / CORE / TYPE / EXEC-02: P18/FS03/FS04: document new additive APIs, chunk and transfer ceilings, partial failure, no-op semantics, borrowed executor, cooperative deadline boundaries and distinct stable-file composition. Dedicated alias-safe copy remains open rather than asserting unsafe pathname identity. Hosted CI pending.
 
 - P11-10 / FS04 / CORE / EXEC-02: qualify composed streaming copy for two test-owned distinct stable files, exact hash and byte parity, four sequential reads/four writes and terminal job/watcher cleanup. No dedicated copy API or alias-safe worker handle claim. Hosted CI pending.
+
+- P01-17 / EXEC-02 / EXEC-03: reconcile current candidate/phase evidence for eleven batches; mark path-based FS03 implementation pending hosted verification, preserve FS04 alias-safe and FS01/02 persistent-handle blockers. No independent or performance qualification inferred.
 
 ## 9. Open decisions and risks
 
