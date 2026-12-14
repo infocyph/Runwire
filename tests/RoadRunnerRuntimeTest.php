@@ -304,6 +304,13 @@ it('enforces declared Content-Length in RoadRunner response writers', function (
     expect(fn () => $short->end())
         ->toThrow(LogicException::class, 'shorter than declared Content-Length')
         ->and($session->responses)->toHaveCount(1);
+
+    $retry = new RoadRunnerResponseWriter($session, 64);
+    $retry->start(200, Headers::fromArray(['content-length' => '3']));
+    expect(fn() => $retry->end('a'))->toThrow(LogicException::class, 'shorter than declared Content-Length');
+    expect($retry->end('abc')->accepted())->toBeTrue()
+        ->and($session->responses)->toHaveCount(2)
+        ->and($session->responses[1][1])->toBe('abc');
 });
 
 it('closes only the bound RoadRunner request on acknowledged stream cancellation', function (bool $failEnd): void {

@@ -753,6 +753,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P13-03 / CORE / TYPE / EXEC-02: HST02/HST06: HTTPS='0' no longer implies encrypted transport; preserve explicit host REQUEST_SCHEME fallback without trusting forwarding headers. Regression checks flag variants. Hosted CI pending.
 
+- P13-04 / CORE / TYPE / EXEC-02: HST04/HTS04: short final RoadRunner chunk previously mutated body accounting before rejection, poisoning valid retry. Validate exact remaining length before updating; regression retries valid terminal body. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
