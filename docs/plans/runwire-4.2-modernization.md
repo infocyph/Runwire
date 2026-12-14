@@ -449,6 +449,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+W02 FS02/05 ownership evidence: deterministic actual worker open response resolves the future then cancels the awaiting child before resumption; verify abandoned descriptor closed, drain acknowledged and single worker reused. Second fixture exhausts scope shutdown registration after successful open and verifies rollback plus reuse. No production fault hook, no worker/protocol changes. Hosted execution pending.
+
 W02 FS01/02/05: scope-owned persistent descriptor API, additive ScopedFiles::open and ScopedFileHandle, shared ScopedFileAwait job cancellation/primary-error handling and abandoned-open cleanup. Scope shutdown revokes retained wrapper, explicit close unregisters cleanup, one existing worker session/operation bound unchanged. Tests exercise stable descriptor across rename/path recreation, read/write/stat/flush, scope shutdown and expired preadmission. No worker protocol change; hosted verification and precise response/cancellation race evidence pending.
 
 W02 FS05/08 forced-death fixture: launch the real private worker source with EOF stdin, use its actual guarded stage/journal/receipt helpers in a disposable child, wait for the fsynced receipt and partial data boundary, forcibly terminate and reap the native child, then recover via the actual executor IPC operation. Assert target remains unchanged and both owned names disappear. No production fault hook or prefix scan. This is deterministic helper-boundary crash evidence, not arbitrary full-dispatch kill-point/power-loss qualification; hosted execution pending.

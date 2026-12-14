@@ -383,3 +383,85 @@ it('rejects an expired scoped open before reserving a worker', function (): void
         $executor->close();
     }
 });
+
+it('revokes a successful file open when task cancellation wins before the result is delivered', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-scoped-open-race-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'data');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $path): void {
+            $scope->registerShutdown($executor->close(...));
+            $files = new AsyncFileSystem($executor);
+            $awaiter = new \Infocyph\Runwire\Coroutine\Filesystem\Internal\ScopedFileAwait($files, $scope);
+            $released = false;
+            $task = null;
+            $task = $scope->spawn(static function () use ($awaiter, $files, $path, &$task, &$released): void {
+                $awaiter->wait(
+                    static function (callable $complete) use ($files, $path, &$task): int {
+                        return $files->open(
+                            $path,
+                            \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ,
+                            static function (?\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface $handle, ?\Throwable $error) use ($complete, &$task): void {
+                                $complete($handle, $error);
+                                $task?->cancel();
+                            },
+                        );
+                    },
+                    static function (mixed $abandoned) use (&$released): void {
+                        if ($abandoned instanceof \Infocyph\Runwire\Filesystem\AsyncFileHandleInterface) {
+                            $abandoned->close();
+                            $released = true;
+                        }
+                    },
+                );
+            });
+            expect(fn() => $task->await())->toThrow(\Infocyph\Runwire\Exception\CancelledException::class)
+                ->and($released)->toBeTrue();
+            $drained = $scope->deferred();
+            $executor->onDrained(static fn() => $drained->resolve(null));
+            $drained->future()->await();
+            $next = (new ScopedFiles($files, $scope))->open($path, \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ);
+            expect($next->read(4))->toBe('data')
+                ->and($executor->diagnostics()['workers'])->toBe(1);
+            $next->close();
+        });
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
+
+it('releases a reserved descriptor if scope cleanup registration cannot be acquired', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-scoped-open-rollback-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'data');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $path): void {
+            $scope->registerShutdown($executor->close(...));
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            $nextShutdownId = new \ReflectionProperty($scope, 'nextShutdownId');
+            $previous = $nextShutdownId->getValue($scope);
+            $nextShutdownId->setValue($scope, PHP_INT_MAX);
+            try {
+                expect(fn() => $files->open($path, \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ))
+                    ->toThrow(\OverflowException::class);
+            } finally {
+                $nextShutdownId->setValue($scope, $previous);
+            }
+            $drained = $scope->deferred();
+            $executor->onDrained(static fn() => $drained->resolve(null));
+            $drained->future()->await();
+            $handle = $files->open($path, \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ);
+            expect($handle->read(4))->toBe('data')
+                ->and($executor->diagnostics()['workers'])->toBe(1);
+            $handle->close();
+        });
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
