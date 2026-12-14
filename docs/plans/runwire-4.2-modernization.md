@@ -903,6 +903,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-12 / HTC06/SEC01 / EXEC-02: parser regression asserts explicitly transient empty response EOF versus unclassified terminal incomplete response head; no retry based on message matching. Hosted exact-head validation pending.
 
+- P08-13 / HTC06/HTC13 / SEC01: extend existing independent TCP peer regression with ambiguous CL/TE and truncated-head cases, requiring one attempt, one failure callback, no leaked watchers and no published body. Original published-prefix test retained. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

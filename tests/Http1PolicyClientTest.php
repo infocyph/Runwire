@@ -172,7 +172,7 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
 
-it('does not replay or lose a published GET response prefix after premature EOF', function (): void {
+it('does not replay terminal framing errors or lose a published GET response prefix', function (string $response, array $expectedStatuses, string $expectedBody): void {
     $listener = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);
     \PHPUnit\Framework\Assert::assertIsResource($listener);
     stream_set_blocking($listener, false);
@@ -189,7 +189,7 @@ it('does not replay or lose a published GET response prefix after premature EOF'
     $body = '';
     $completed = 0;
     $failure = null;
-    $accept = $loop->onReadable($listener, static function ($stream) use ($loop, &$peers, &$watchers, &$attempts): void {
+    $accept = $loop->onReadable($listener, static function ($stream) use ($loop, &$peers, &$watchers, &$attempts, $response): void {
         $peer = stream_socket_accept($stream, 0);
         if (!is_resource($peer)) {
             return;
@@ -198,7 +198,7 @@ it('does not replay or lose a published GET response prefix after premature EOF'
         $peers[] = $peer;
         stream_set_blocking($peer, false);
         $request = '';
-        $watchers[] = $loop->onReadable($peer, static function ($socket, int $id) use ($loop, &$request): void {
+        $watchers[] = $loop->onReadable($peer, static function ($socket, int $id) use ($loop, &$request, $response): void {
             $chunk = fread($socket, 8_192);
             if (is_string($chunk)) {
                 $request .= $chunk;
@@ -208,7 +208,7 @@ it('does not replay or lose a published GET response prefix after premature EOF'
             }
             $loop->cancel($id);
             expect($request)->toStartWith('GET /retry-after-head HTTP/1.1');
-            fwrite($socket, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\npart");
+            fwrite($socket, $response);
             stream_socket_shutdown($socket, STREAM_SHUT_WR);
         });
     });
@@ -233,8 +233,8 @@ it('does not replay or lose a published GET response prefix after premature EOF'
         $loop->run();
         expect($attempts)->toBe(1)
             ->and($completed)->toBe(1)
-            ->and($statuses)->toBe([200])
-            ->and($body)->toBe('part')
+            ->and($statuses)->toBe($expectedStatuses)
+            ->and($body)->toBe($expectedBody)
             ->and($failure)->toBeInstanceOf(RuntimeException::class)
             ->and($dialer->pendingCount())->toBe(0)
             ->and($numeric->pendingCount())->toBe(0);
@@ -255,4 +255,8 @@ it('does not replay or lose a published GET response prefix after premature EOF'
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
-});
+})->with([
+    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\npart", [200], 'part'],
+    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\n", [], ''],
+    ["HTTP/1.1 20", [], ''],
+]);
