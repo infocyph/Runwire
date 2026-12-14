@@ -122,8 +122,7 @@ final class Http2ClientMultiplexSession
 
     /**
      * Consume one frame in wire order, returning bounded connection/stream credit.
-     * @throws \RuntimeException
-     * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     public function receive(Frame $frame): string
     {
@@ -262,21 +261,26 @@ final class Http2ClientMultiplexSession
     private function control(Frame $frame): string
     {
         $wire = $this->handshake->receive($frame);
-        if ($frame->knownType() === FrameType::GOAWAY) {
-            $lastAccepted = $this->handshake->peerGoAwayLastStreamId();
-            $callbackError = null;
-            foreach (array_keys($this->streams) as $streamId) {
-                if ($lastAccepted !== null && $streamId > $lastAccepted) {
-                    try {
-                        $this->finish($streamId, new RuntimeException('HTTP/2 peer GOAWAY refused this client stream.'));
-                    } catch (Throwable $failure) {
-                        $callbackError ??= $failure;
-                    }
-                }
+        if ($frame->knownType() !== FrameType::GOAWAY) {
+            return $wire;
+        }
+        $lastAccepted = $this->handshake->peerGoAwayLastStreamId();
+        if ($lastAccepted === null) {
+            return $wire;
+        }
+        $callbackError = null;
+        foreach (array_keys($this->streams) as $streamId) {
+            if ($streamId <= $lastAccepted) {
+                continue;
             }
-            if ($callbackError !== null) {
-                throw $callbackError;
+            try {
+                $this->finish($streamId, new RuntimeException('HTTP/2 peer GOAWAY refused this client stream.'));
+            } catch (Throwable $failure) {
+                $callbackError ??= $failure;
             }
+        }
+        if ($callbackError !== null) {
+            throw $callbackError;
         }
 
         return $wire;

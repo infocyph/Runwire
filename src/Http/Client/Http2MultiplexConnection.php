@@ -306,9 +306,7 @@ final class Http2MultiplexConnection
 
     /**
      * Dispatch frames and emit connection-ready callback after validated SETTINGS.
-     * @throws \OverflowException
-     * @throws \InvalidArgumentException
-     * @throws \RuntimeException
+     * @throws \Throwable
      */
     private function processFrames(string $bytes): void
     {

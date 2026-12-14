@@ -655,6 +655,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-05a / FLOW-02 / EXEC-02: Remove PHPStan redundant nullsafe property access and the PHP_INT_MAX unlimited sentinel. Calculate earliest explicit/token deadline once; watcher uses same absolute deadline. Deadline enforcement remains independent of timer dispatch. Existing DNS deadline regression retained. Hosted CI pending.
 
+- P08-03a / FLOW-02 / CORE / TYPE: Reduce control() complexity with guard clauses, retain first failure and continue refused stream settlement. Propagate Throwable documentation through receive/processFrames; existing P08-03 regressions retained. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
