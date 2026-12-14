@@ -11,6 +11,7 @@ use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\DialAttemptPhase;
 use Infocyph\Runwire\Network\Internal\ClientTlsHandshake;
 use Infocyph\Runwire\Network\Internal\DialAttemptLifecycle;
+use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
@@ -263,7 +264,10 @@ final class Dialer
             throw new RuntimeException('Could not verify outgoing connection status.');
         }
         if ($error !== 0) {
-            throw new RuntimeException('Outgoing connection failed: ' . socket_strerror($error));
+            $message = 'Outgoing connection failed: ' . socket_strerror($error);
+            throw in_array($error, [SOCKET_ECONNREFUSED, SOCKET_ECONNRESET, SOCKET_ETIMEDOUT, SOCKET_ENETUNREACH, SOCKET_EHOSTUNREACH], true)
+                ? new TransientTransportException($message, $error)
+                : new RuntimeException($message, $error);
         }
     }
 

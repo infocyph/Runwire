@@ -893,6 +893,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-11 / HTC06/SEC01 / TYPE: distinguish transient peer EOF before a head and read/write/peer closure from protocol, policy, TLS-unverified EOF, timeout, cancellation and unclassified RuntimeException. Explicit type is a security boundary, internal, extends existing RuntimeException. Narrow automatic replay to known transport failures; generic errors intentionally terminal. Unit test preserves safe methods/budget/response exposure guards. Numeric dial classification and independent wire tests follow. Hosted exact-head validation pending.
 
+- P06-08 / NET/HTC06 / TYPE/SEC: classify only known transient SO_ERROR outcomes; socket inspection, unknown errno, resource admission, TLS and address policy failures retain terminal errors. Preserve errno on errors and existing RuntimeException superclass. Immediate stream creation errors remain conservative terminal. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
