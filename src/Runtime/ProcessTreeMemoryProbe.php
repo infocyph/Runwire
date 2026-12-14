@@ -127,6 +127,7 @@ final readonly class ProcessTreeMemoryProbe
     private function walk(array $pending, bool $includePss): \Generator
     {
         $seen = [];
+        $identities = [];
         while ($pending !== []) {
             $pid = array_key_first($pending);
             $parent = $pending[$pid];
@@ -138,7 +139,15 @@ final readonly class ProcessTreeMemoryProbe
 
                 return;
             }
+            $identities[$pid] = $memory['identity'];
             yield ['rss' => $memory['rss'], 'pss' => $memory['pss']];
+        }
+        foreach ($identities as $pid => $identity) {
+            if (ProcMemoryFields::identity(($this->reader)('/proc/' . $pid . '/stat'), $pid) !== $identity) {
+                yield null;
+
+                return;
+            }
         }
     }
 }

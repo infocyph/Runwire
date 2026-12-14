@@ -1029,6 +1029,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-24 / RUN03/OPT31/PERF-01: opt-in RSS-only sampling avoids kernel smaps_rollup traversal for each process; preserve explicit null PSS instead of pretending RSS is proportional memory. API is newly added in this PR. Hosted exact-head validation pending.
 
+- P12-25 / RUN03/SEC/TYPE: revalidate recorded parent/start identities for all sampled processes at observation completion; an exited/reparented/reused PID invalidates returned totals. Cannot guarantee atomic topology or discover children created after enumeration. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
