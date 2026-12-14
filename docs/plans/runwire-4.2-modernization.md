@@ -921,6 +921,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-15 / P08-15 / FLOW-01: use actual observed connection close reason; remove unused observer argument without weakening PHPCS, fix exact Dialer blank-line finding. Hosted exact-head validation pending.
 
+- P01-21 / EXEC-02/03: record exactly three observed source-changed network types and one internal transient exception addition from 6084b41 Source Audit. No removed or unexpected declaration changes; baseline and gate predicates unchanged. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
