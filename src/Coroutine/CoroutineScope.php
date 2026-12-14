@@ -64,7 +64,7 @@ final class CoroutineScope
     {
         $this->assertOpen();
 
-        return ScopeComposition::awaitAll($this, $futures);
+        return ScopeComposition::awaitAll($futures);
     }
     /**
      * Await the first settled borrowed future. Already settled inputs use list order.

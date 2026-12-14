@@ -23,7 +23,7 @@ final class ScopeComposition
      * @throws \InvalidArgumentException
      * @throws \Throwable
      */
-    public static function awaitAll(CoroutineScope $scope, array $futures): array
+    public static function awaitAll(array $futures): array
     {
         self::validateFutureList($futures);
         $results = [];
@@ -33,7 +33,6 @@ final class ScopeComposition
 
         return $results;
     }
-
 
     /**
      * Await the first settled borrowed future. Already settled inputs use list order.
@@ -49,6 +48,12 @@ final class ScopeComposition
         self::validateFutureList($futures);
         if ($futures === []) {
             throw new \InvalidArgumentException('Await-first requires at least one future.');
+        }
+
+        foreach ($futures as $index => $future) {
+            if ($future->isComplete()) {
+                return ['index' => $index, 'value' => $future->result()];
+            }
         }
 
         $selection = $scope->deferred();
@@ -79,7 +84,6 @@ final class ScopeComposition
         }
     }
 
-
     /**
      * Map a bounded input list using structured, cooperatively scheduled workers.
      * Results follow input order; any failed worker cancels and joins siblings.
@@ -92,7 +96,7 @@ final class ScopeComposition
      * @throws \InvalidArgumentException
      * @throws \Throwable
      */
-    public static function map(CoroutineScope $scope, array $values, callable $callback, int $concurrency = 8): array
+    public static function map(CoroutineScope $scope, array $values, callable $callback, int $concurrency): array
     {
         if (!array_is_list($values) || count($values) > 100_000 || $concurrency < 1 || $concurrency > 1_024) {
             throw new \InvalidArgumentException('Concurrent map requires a bounded list and concurrency between 1 and 1024.');
@@ -105,7 +109,6 @@ final class ScopeComposition
 
         return $scope->group(static fn(CoroutineScope $scope): array => self::mapWorkers($scope, $values, $operation, $concurrency));
     }
-
 
     /**
      * Run a bounded list of callbacks and return or throw the first settled outcome.
@@ -141,7 +144,6 @@ final class ScopeComposition
         });
     }
 
-
     /**
      * @template TValue
      * @template TResult
@@ -175,7 +177,6 @@ final class ScopeComposition
         return array_values($results);
     }
 
-
     /** @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException */
     private static function rejectIfPending(Deferred $winner, Throwable $error): void
     {
@@ -184,7 +185,6 @@ final class ScopeComposition
         }
     }
 
-
     /** @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException */
     private static function resolveIfPending(Deferred $winner, mixed $value): void
     {
@@ -192,7 +192,6 @@ final class ScopeComposition
             $winner->resolve($value);
         }
     }
-
 
     /**
      * @param callable(): mixed $callback
@@ -210,7 +209,6 @@ final class ScopeComposition
         self::resolveIfPending($winner, $value);
     }
 
-
     /**
      * @param array<int, Future> $futures
      * @throws \InvalidArgumentException
@@ -221,5 +219,4 @@ final class ScopeComposition
             throw new \InvalidArgumentException('Future selection requires a list of at most 1024 futures.');
         }
     }
-
 }

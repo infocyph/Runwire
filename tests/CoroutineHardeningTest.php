@@ -339,3 +339,22 @@ it('propagates an unobserved task failure if the host rejects its failure check'
         ->and($runtime->activeTaskCount())->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('selects an already settled future without consuming pending waiter capacity', function (): void {
+    $runtime = new CoroutineRuntime(policy: new CoroutinePolicy(maxFutureWaiters: 1));
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $pending = $scope->deferred();
+        $ready = $scope->deferred();
+        $ready->resolve('ready');
+        $handle = $pending->future()->subscribe(static function (): void {});
+        \PHPUnit\Framework\Assert::assertIsInt($handle);
+
+        try {
+            expect($scope->awaitFirst([$pending->future(), $ready->future()]))
+                ->toBe(['index' => 1, 'value' => 'ready']);
+        } finally {
+            $pending->future()->unsubscribe($handle);
+        }
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});

@@ -601,6 +601,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P02-03a / P05-06 (STRUCT, FLOW-02, TYPE): [49274569061](https://github.com/infocyph/Runwire/actions/runs/49274569061) all six QA lanes passed, all three analysis lanes failed. Inspected PHPStan class complexity 89 (limit 80) in CoroutineScope; Psalm redundant null check following Pest integer assertion. Extract bounded map/race/borrowed-future composition into one internal ScopeComposition owner, leaving scope task/cancellation ownership and all public signatures intact. Keep runtime validation, input ordering, rollback and structured join semantics; no analyzer relaxation. Remove redundant test branch. Add exact internal type to historical ledger. Source audit, package, portable native and docs passed at b88897d; new revision verification pending.
 
+- P05-07 / COR02 (CORE, FLOW, PERF): preselect the first already settled input before subscribing to pending futures. Previously an earlier pending future at its waiter limit could reject selection even though a later input was already settled. Preserve deterministic list-order selection, leave borrowed work untouched and avoid needless observer allocations. Regression saturates a pending future while selecting an already resolved future. Normalize extracted composition source formatting and remove unused internal scope argument for awaitAll; public signatures unchanged. Exact-head QA and analysis pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
