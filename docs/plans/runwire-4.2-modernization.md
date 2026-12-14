@@ -1013,6 +1013,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-21 / RUN06/07/EXEC-02: deterministic supervisor callback regression covers one affordable slot versus three-step pressure, subsequent omitted/unknown memory telemetry and zero headroom, retaining current workers with no unauthorized spawn or memory-forced retire. Hosted exact-head validation pending.
 
+- P18-08 / RUN04/06/OBS07/COMPAT: document per-group opt-in, missing/zero semantics, incremental worker estimate, bounded verified cgroup v2 sampling and non-atomic/shared-headroom limitations. No process-tree or global reservation claim. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

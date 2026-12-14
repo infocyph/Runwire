@@ -151,3 +151,28 @@ Failure semantics checklist
 
 Further reading: :doc:`concurrency-handbook-3.0`,
 :doc:`supervision-handbook-3.0` and :doc:`troubleshooting-handbook-3.0`.
+
+Optional cgroup memory-aware scaling
+===================================
+
+The native supervisor's explicit autoscale sampler can opt into memory
+admission by returning both ``memoryHeadroomBytes`` and
+``workerMemoryBytes`` alongside its existing CPU, queue, throughput and
+latency measurements. The latter is an operator-supplied positive
+estimate of incremental memory per worker, including any expected child
+processes and reserve. Expansion is limited to the affordable number of
+additional workers. Zero headroom permits no expansion; it does not
+force worker termination. Once a group advertises memory measurements,
+missing or invalid values invalidate subsequent observations rather than
+silently reverting to CPU-only scaling.
+
+``Infocyph\\Runwire\\Runtime\\CgroupMemoryPressureProbe::headroomBytes()``
+returns the smallest finite ``memory.max - memory.current`` headroom
+across verified conventional Linux cgroup v2 ancestors. It returns
+``null`` when the hierarchy or counters cannot be verified or no finite
+limit is visible. This is a periodic, non-atomic charged-memory sample,
+not PHP heap, process-tree RSS/PSS or a guaranteed allocation. It does
+not support arbitrary mounts or cgroup v1 pressure sampling. Sample
+outside request hot paths and retain an operator safety reserve.
+Separate worker groups can observe overlapping headroom; this option
+does not reserve memory globally or guarantee avoidance of OOM.
