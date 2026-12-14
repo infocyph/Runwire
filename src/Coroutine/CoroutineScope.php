@@ -318,7 +318,7 @@ final class CoroutineScope
      * Losing tasks are cancelled and joined before this method returns.
      *
      * @template TResult
-     * @param list<callable(): TResult> $callbacks
+     * @param array<int, callable(): TResult> $callbacks
      * @return TResult
      * @throws \InvalidArgumentException
      * @throws \Throwable
@@ -334,7 +334,9 @@ final class CoroutineScope
             $winner = $scope->deferred();
             foreach ($callbacks as $callback) {
                 $scope->spawn(static function () use ($winner, $callback): void {
-                    self::settleRace($winner, $callback);
+                    if (!$winner->future()->isComplete()) {
+                        self::settleRace($winner, $callback);
+                    }
                 });
             }
 
@@ -489,6 +491,38 @@ final class CoroutineScope
     {
         $this->assertOpen();
         $this->scheduler->yieldNow();
+    }
+
+    /** @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException */
+    private static function rejectRaceIfPending(Deferred $winner, Throwable $error): void
+    {
+        if (!$winner->future()->isComplete()) {
+            $winner->reject($error);
+        }
+    }
+
+    /** @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException */
+    private static function resolveRaceIfPending(Deferred $winner, mixed $value): void
+    {
+        if (!$winner->future()->isComplete()) {
+            $winner->resolve($value);
+        }
+    }
+
+    /**
+     * @param callable(): mixed $callback
+     * @throws \Throwable
+     */
+    private static function settleRace(Deferred $winner, callable $callback): void
+    {
+        try {
+            $value = $callback();
+        } catch (Throwable $error) {
+            self::rejectRaceIfPending($winner, $error);
+
+            return;
+        }
+        self::resolveRaceIfPending($winner, $value);
     }
 
     /**
@@ -720,30 +754,6 @@ final class CoroutineScope
         }
 
         $this->secondaryFailures[] = $error;
-    }
-
-    /**
-     * @param callable(): mixed $callback
-     * @throws \Throwable
-     */
-    private static function settleRace(Deferred $winner, callable $callback): void
-    {
-        if ($winner->future()->isComplete()) {
-            return;
-        }
-
-        try {
-            $value = $callback();
-        } catch (Throwable $error) {
-            if (!$winner->future()->isComplete()) {
-                $winner->reject($error);
-            }
-
-            return;
-        }
-        if (!$winner->future()->isComplete()) {
-            $winner->resolve($value);
-        }
     }
 
     /**

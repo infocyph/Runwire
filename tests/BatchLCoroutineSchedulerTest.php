@@ -807,3 +807,24 @@ it('propagates the first rejected race outcome and cancels the other workers', f
     expect($cleaned)->toBeTrue()
         ->and($runtime->activeTaskCount())->toBe(0);
 });
+
+it('keeps the first settled race value when two already running callbacks finish', function (): void {
+    $runtime = new CoroutineRuntime();
+    $result = $runtime->run(static function (CoroutineScope $scope): mixed {
+        return $scope->race([
+            static function () use ($scope): string {
+                $scope->yieldNow();
+
+                return 'first';
+            },
+            static function () use ($scope): string {
+                $scope->yieldNow();
+
+                return 'second';
+            },
+        ]);
+    });
+
+    expect($result)->toBe('first')
+        ->and($runtime->activeTaskCount())->toBe(0);
+});

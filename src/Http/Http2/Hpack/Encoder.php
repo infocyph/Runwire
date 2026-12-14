@@ -55,26 +55,7 @@ final class Encoder
         $encoded = $this->encodePendingTableSize();
 
         foreach ($headers as [$rawName, $value]) {
-            $name = strtolower($rawName);
-            $neverIndex = isset(self::NEVER_INDEX[$name]);
-            $exact = $neverIndex ? null : $this->exactIndex($name, $value);
-            if ($exact !== null) {
-                $encoded .= IntegerCodec::encode($exact, 7, 0x80);
-
-                continue;
-            }
-
-            $nameIndex = $this->nameIndex($name);
-            $prefix = $neverIndex ? 0x10 : 0x40;
-            $prefixBits = $neverIndex ? 4 : 6;
-            $encoded .= IntegerCodec::encode($nameIndex ?? 0, $prefixBits, $prefix);
-            if ($nameIndex === null) {
-                $encoded .= $this->encodeString($name, $useHuffman);
-            }
-            $encoded .= $this->encodeString($value, $useHuffman);
-            if (!$neverIndex) {
-                $this->dynamic->add($name, $value);
-            }
+            $encoded .= $this->encodeField(strtolower($rawName), $value, $useHuffman);
         }
 
         return $encoded;
@@ -95,6 +76,30 @@ final class Encoder
         $this->dynamic->setMaxBytes($bytes);
         $this->pendingMinimumTableSize = min($this->pendingMinimumTableSize ?? $bytes, $bytes);
         $this->pendingTableSize = $bytes;
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     */
+    private function encodeField(string $name, string $value, bool $useHuffman): string
+    {
+        $neverIndex = isset(self::NEVER_INDEX[$name]);
+        $exact = $neverIndex ? null : $this->exactIndex($name, $value);
+        if ($exact !== null) {
+            return IntegerCodec::encode($exact, 7, 0x80);
+        }
+
+        $nameIndex = $this->nameIndex($name);
+        $encoded = IntegerCodec::encode($nameIndex ?? 0, $neverIndex ? 4 : 6, $neverIndex ? 0x10 : 0x40);
+        if ($nameIndex === null) {
+            $encoded .= $this->encodeString($name, $useHuffman);
+        }
+        $encoded .= $this->encodeString($value, $useHuffman);
+        if (!$neverIndex) {
+            $this->dynamic->add($name, $value);
+        }
+
+        return $encoded;
     }
 
     /**
