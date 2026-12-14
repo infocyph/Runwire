@@ -114,7 +114,9 @@ final class SignalBridge
         }
     }
 
-    /** @throws \Infocyph\Runwire\Exception\SupervisorException */
+    /**
+     * @throws \Infocyph\Runwire\Exception\SupervisorException
+     */
     private function dispatch(): void
     {
         if ($this->consumer === null || $this->pending === []) {
@@ -126,6 +128,9 @@ final class SignalBridge
         $previousMask = [];
         if (!pcntl_sigprocmask(SIG_BLOCK, [SIGTERM, SIGINT, SIGHUP, SIGCHLD], $previousMask)) {
             throw new SupervisorException('Unable to block supervisor signals for dispatch.');
+        }
+        if (!is_array($previousMask)) {
+            throw new SupervisorException('Unable to read supervisor signal mask.');
         }
         try {
             $signals = array_map(intval(...), array_keys($this->pending));

@@ -358,24 +358,22 @@ try {
     }
     $port = (int) $matches[1];
     $trials = ['direct', 'pool', 'pool', 'direct'];
-    $results = ['direct' => [], 'pool' => []];
-    foreach ($trials as $mode) {
-        $results[$mode][] = (new U10PoolNetworkTrial($port, $count, $concurrency, $mode === 'pool'))->run();
-    }
+    $directFirst = (new U10PoolNetworkTrial($port, $count, $concurrency, false))->run();
+    $poolFirst = (new U10PoolNetworkTrial($port, $count, $concurrency, true))->run();
+    $poolSecond = (new U10PoolNetworkTrial($port, $count, $concurrency, true))->run();
+    $directSecond = (new U10PoolNetworkTrial($port, $count, $concurrency, false))->run();
+    $results = ['direct' => [$directFirst, $directSecond], 'pool' => [$poolFirst, $poolSecond]];
     $summary = [];
     foreach ($results as $mode => $rows) {
         $rssValues = array_column($rows, 'rss_bytes');
         $fdValues = array_column($rows, 'peak_open_fds');
-        if ($rssValues === [] || $fdValues === []) {
-            throw new RuntimeException('Independent pool trial resource samples are missing.');
-        }
         $summary[$mode] = [
             'successful_requests' => array_sum(array_column($rows, 'successful_requests')),
             'rps' => round(u10Median(array_column($rows, 'rps')), 3),
             'p99_ms' => round(u10Median(array_column($rows, 'p99_ms')), 3),
             'cpu_parent_ms' => round(u10Median(array_column($rows, 'cpu_parent_ms')), 3),
-            'rss_bytes' => max($rssValues),
-            'peak_open_fds' => max($fdValues),
+            'rss_bytes' => max($rssValues[0], $rssValues[1]),
+            'peak_open_fds' => max($fdValues[0], $fdValues[1]),
             'reuse_hits' => array_sum(array_column($rows, 'reuse_hits')),
             'fresh_dials' => array_sum(array_column($rows, 'fresh_dials')),
             'reuse_hit_rate' => round(

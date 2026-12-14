@@ -47,7 +47,7 @@ it('delivers signals arriving during a supervisor signal consumer and restores t
     $bridge = new SignalBridge($loop);
     $delivered = [];
     $before = [];
-    expect(pcntl_sigprocmask(SIG_BLOCK, [], $before))->toBeTrue();
+    expect(pcntl_sigprocmask(SIG_BLOCK, [SIGUSR1], $before))->toBeTrue();
 
     try {
         $bridge->open(static function (array $signals) use ($loop, &$delivered): void {
@@ -66,13 +66,17 @@ it('delivers signals arriving during a supervisor signal consumer and restores t
         } finally {
             $loop->cancel($watchdog);
         }
+        $after = [];
+        expect(pcntl_sigprocmask(SIG_BLOCK, [SIGUSR1], $after))->toBeTrue();
+        $expected = array_unique([...$before, SIGUSR1]);
+        sort($expected);
+        sort($after);
+        expect($after)->toBe($expected)
+            ->and($delivered)->toBe([[SIGHUP], [SIGCHLD]]);
     } finally {
         $bridge->close();
+        pcntl_sigprocmask(SIG_SETMASK, $before);
     }
-    $after = [];
-    expect(pcntl_sigprocmask(SIG_BLOCK, [], $after))->toBeTrue()
-        ->and($after)->toBe($before)
-        ->and($delivered)->toBe([[SIGHUP], [SIGCHLD]]);
 });
 
 it('recycles one worker after replacement readiness and restores normal restart ownership', function (): void {

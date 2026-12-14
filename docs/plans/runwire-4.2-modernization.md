@@ -438,6 +438,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 - P00-02 (COMPAT, CONFIG, PERF, FLOW): preserve historical 4.0.1 certification separately, establish 4.1.1 and pinned-main API/behavior/measurement evidence, enforce dependency/source budgets, record tooling identity, include runtime worker changes in source-audit triggers, reconcile concurrency and explicitly restore deferred qualification. Pending.
 - P01/P04–P15 audit additions: cgroup hierarchy awareness (RUN04), IPC aggregate byte admission (PRC11), byte-preserving path encoding (FS09/SEC12), registration failure atomicity (EVT10/COR), tenant contention fairness (NET/HTC), fault injection on ownership transfer (SEC13), retained resources after churn (OPT30), machine-readable native/host capability matrix (HST). These refine existing IDs, not new independent feature engines. No production source changes yet.
 
+- P00-01c (FLOW-02, TYPE, OPS): [run 49253867655](https://github.com/infocyph/Runwire/actions/runs/49253867655) confirmed Psalm passed but PHPStan rejected redundant sample guards and native mask output type; all QA variants failed the new empty SIG_BLOCK test and Pint reported SignalBridge style. Construct two explicit trials per mode, retain ABBA order, use two measured resource values, validate mask output, test with a real nonempty signal set and restore caller mask. Original live lifecycle regression passed in inspected 8.4 logs; causal attribution remains unproven. Exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
