@@ -124,3 +124,32 @@ it('rejects invalid scoped chunk ranges before admitting any filesystem job', fu
         $executor->close();
     }
 });
+
+it('stops a scoped chunk read at EOF and does not prefetch after a consumer fails', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-chunk-eof-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'abc');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $path): void {
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            $chunks = [];
+            expect($files->readChunks($path, 10, static function (string $bytes) use (&$chunks): void {
+                $chunks[] = $bytes;
+            }, chunkBytes: 2))->toBe(3)
+                ->and($chunks)->toBe(['ab', 'c']);
+            $before = $executor->diagnostics()['submitted'];
+            expect(fn() => $files->readChunks($path, 3, static function (): never {
+                throw new \RuntimeException('consumer stopped');
+            }, chunkBytes: 1))->toThrow(\RuntimeException::class, 'consumer stopped');
+            expect($executor->diagnostics()['submitted'])->toBe($before + 1)
+                ->and($executor->diagnostics()['active'])->toBe(0)
+                ->and($executor->diagnostics()['queued'])->toBe(0);
+        });
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
