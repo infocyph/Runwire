@@ -135,7 +135,7 @@ final class WorkerContext
 
     /**
      * Attach the worker event loop and initialize background coroutine support when applicable.
-     * @throws \LogicException
+     * @throws \Throwable
      */
     public function attachLoop(LoopInterface $loop, float $backgroundShutdownGraceSeconds = 10.0): void
     {
@@ -291,7 +291,7 @@ final class WorkerContext
      * Register periodic worker work on the attached event loop.
      *
      * @param callable(): void $callback
-     * @throws \LogicException
+     * @throws \Throwable
      */
     public function every(string $name, float $intervalSeconds, callable $callback): PeriodicTaskHandle
     {

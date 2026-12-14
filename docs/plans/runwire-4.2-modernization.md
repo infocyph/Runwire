@@ -745,6 +745,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-10a / CORE / TYPE / EXEC-02: RUN07/FLOW-02: strict Psalm operand diagnostic corrected with float constant, no threshold change. Hosted CI pending.
 
+- P12-04a / CORE / TYPE / EXEC-02: RUN12: propagate existing periodic admission failure contract to attachLoop/every PHPDoc; no public PHP signature change. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
