@@ -171,6 +171,7 @@ trait ExecutorIpcTrait
             'readWatcher' => $readWatcher,
             'writeWatcher' => null,
             'inputBuffer' => '',
+            'inputOffset' => 0,
             'outputBuffer' => '',
             'job' => null,
         ];
@@ -199,17 +200,23 @@ trait ExecutorIpcTrait
             return;
         }
         $worker = $this->workers[$id];
-        $sent = $this->writePipe($worker['input'], substr($worker['inputBuffer'], 0, self::IO_CHUNK_BYTES));
+        $sent = $this->writePipe($worker['input'], substr($worker['inputBuffer'], $worker['inputOffset'], self::IO_CHUNK_BYTES));
         if ($sent === false || ($sent === 0 && feof($worker['input']))) {
             $this->retire($id, new RuntimeException('Executor subprocess input closed.'));
 
             return;
         }
-        $this->workers[$id]['inputBuffer'] = substr($worker['inputBuffer'], $sent);
-        if ($this->workers[$id]['inputBuffer'] === '' && $this->workers[$id]['writeWatcher'] !== null) {
-            $watcher = $this->workers[$id]['writeWatcher'];
+        $offset = $worker['inputOffset'] + $sent;
+        if ($offset < strlen($worker['inputBuffer'])) {
+            $this->workers[$id]['inputOffset'] = $offset;
+
+            return;
+        }
+        $this->workers[$id]['inputBuffer'] = '';
+        $this->workers[$id]['inputOffset'] = 0;
+        if ($worker['writeWatcher'] !== null) {
             $this->workers[$id]['writeWatcher'] = null;
-            $this->loop->cancel($watcher);
+            $this->loop->cancel($worker['writeWatcher']);
         }
     }
 }

@@ -87,7 +87,7 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | In progress; shared framing and HPACK state corrections |
 | P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; multiplex admission ownership |
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | In progress; shared frame encoding and close deadline cleanup |
-| P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | Pending |
+| P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | In progress; executor IPC buffer and prior admission fixes |
 | P11 | Async file handles and bounded worker-backed operations (FS) | In progress; checked file ranges and response bounds |
 | P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | In progress; lifecycle admission cleanup and resource probe work |
 | P13 | Native/host interoperability and faithful capability contracts (HST) | In progress; common lifecycle registration failure isolation |
@@ -269,7 +269,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | PRC08 | P0 | Process exit-status and signal fidelity | Pending |
 | PRC09 | P1 | Heartbeat and idle-timeout overhead audit | Pending |
 | PRC10 | P1 | Executor worker reuse optimization | Pending |
-| PRC11 | P1 | IPC serialization and copying optimization | Pending |
+| PRC11 | P1 | IPC serialization and copying optimization | Bounded packet admission and offset-based writes implemented; profile pending |
 | PRC12 | P0 | Bounded executor crash recovery | Pending |
 | PRC13 | P2 | Native PTY support feasibility | Pending |
 | PRC14 | P1 | Portable process resource accounting | Pending |
@@ -576,6 +576,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P05-02 / COR01 (CORE, STRUCT, TYPE, MEM): add additive CoroutineScope::map(array, callable, concurrency) for list inputs up to 100,000 values and 1–1024 cooperative workers, bounded further by existing scheduler admission. Fixed worker count, shared next index, input-order results; existing scope group owns failure/cancellation/join, no task per item or detached queue. Cooperative yield between items avoids monopolizing the reactor for synchronous callbacks. Tests exercise ordered results, concurrency two, empty input, invalid bounds and worker failure/cleanup. Explicit API and cap decisions are additive; no Composer changes. Historical declaration/source gate and exact-head QA pending. Streaming iterable results and map benchmark are not claimed.
 
 - P11-01 / FS06 / FS09 (CORE, DATA, TYPE, SEC): inspect AsyncFileSystem, AsyncFileOperationsInterface, AsyncFileHandleInterface, ScopedFiles, ScopedFileTransfer and authenticated worker read/write/stat/path operations. Reject read/write ranges whose exclusive end would overflow signed integer before admitting IPC; check returned byte length against requested read length and require complete write count consistent with the worker contract. Regression verifies neither job nor worker is allocated for overflowing ranges. Existing worker path/taint sanitizer and Composer manifest unchanged. Direct worker dispatch validation, byte-preserving filename support, handle affinity/generation/cleanup and atomic replacement still open; do not label the current path-based facade an implemented handle interface. Hosted QA pending.
+
+- P10-01 / PRC11 / OPT21 / OPT23 (PERF, MEM, DATA): review ProcessExecutor and ExecutorIpcTrait dispatch, write/read, retirement and response parsing. Replace repeated full unsent-tail substring copying with a worker-local offset into the same immutable admitted packet, copying at most 8192 bytes per write and releasing the buffer when transmitted. Preserve partial/zero-write handling, worker ownership, authenticated request bytes and aggregate packet limits. Regression queues large binary write then read with one worker and checks checksum and drain; existing full 1 MiB roundtrip retained. Measure IPC costs before claiming gain. Worker retirement when cancellation itself fails, nonblocking process handle and worker affinity remain open. Historical source ledger updated; runtime worker and Composer unchanged.
 
 ## 9. Open decisions and risks
 

@@ -337,3 +337,31 @@ it('rejects overflowing file ranges before allocating any worker job', function 
         $executor->close();
     }
 });
+
+it('reuses one executor worker after a large packet has been transmitted', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-packet-reuse-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $files = new AsyncFileSystem($executor);
+    $bytes = str_repeat("ab\0\xff", 65_536);
+    $results = [];
+
+    try {
+        $files->write($path, $bytes, static function (int $written, ?Throwable $error) use (&$results): void {
+            $results[] = [$written, $error];
+        });
+        $files->read($path, strlen($bytes), static function (string $read, ?Throwable $error) use (&$results): void {
+            $results[] = [hash('sha256', $read), $error];
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+
+        expect($results)->toBe([[strlen($bytes), null], [hash('sha256', $bytes), null]])
+            ->and($executor->diagnostics()['completed'])->toBe(2)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});

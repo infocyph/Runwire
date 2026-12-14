@@ -72,7 +72,7 @@ final class ProcessExecutor
 
     private int $submitted = 0;
 
-    /** @var array<int, array{process:resource, input:resource, output:resource, readWatcher:int, writeWatcher:?int, outputBuffer:string, inputBuffer:string, job:?int}> */
+    /** @var array<int, array{process:resource, input:resource, output:resource, readWatcher:int, writeWatcher:?int, outputBuffer:string, inputBuffer:string, inputOffset:int, job:?int}> */
     private array $workers = [];
 
     /**
@@ -445,6 +445,7 @@ final class ProcessExecutor
             $this->jobs[$jobId] = $job;
             $worker['job'] = $jobId;
             $worker['inputBuffer'] = $job['packet'];
+            $worker['inputOffset'] = 0;
             $worker['outputBuffer'] = '';
             $this->workers[$available] = $worker;
 
