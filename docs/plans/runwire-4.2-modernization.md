@@ -1023,6 +1023,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P18-09 / FLOW-01: correct exact Sphinx title underline warning from 3a10f87 docs run, keep warnings-as-errors enabled. Hosted exact-head validation pending.
 
+- P12-22 / RUN03/OBS07/TYPE: bounded proc stat identity parser validates PID, parent and start identity, rejects terminal process state and handles comm containing parentheses; RSS/PSS kB parser rejects missing, malformed or overflowing counters. No extension dependency. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
