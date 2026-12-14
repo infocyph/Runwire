@@ -172,7 +172,7 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
 
-it('does not replay terminal framing errors or lose a published GET response prefix', function (string $response, ?int $expectedStatus, string $expectedBody): void {
+it('retries only an empty transient disconnect and preserves terminal response framing', function (string $response, ?int $expectedStatus, string $expectedBody): void {
     $listener = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);
     \PHPUnit\Framework\Assert::assertIsResource($listener);
     stream_set_blocking($listener, false);
@@ -195,10 +195,13 @@ it('does not replay terminal framing errors or lose a published GET response pre
             return;
         }
         ++$attempts;
+        $reply = $response === '' && $attempts === 2
+            ? "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndone"
+            : $response;
         $peers[] = $peer;
         stream_set_blocking($peer, false);
         $request = '';
-        $watchers[] = $loop->onReadable($peer, static function ($socket, int $id) use ($loop, &$request, $response): void {
+        $watchers[] = $loop->onReadable($peer, static function ($socket, int $id) use ($loop, &$request, $reply): void {
             $chunk = fread($socket, 8_192);
             if (is_string($chunk)) {
                 $request .= $chunk;
@@ -208,7 +211,9 @@ it('does not replay terminal framing errors or lose a published GET response pre
             }
             $loop->cancel($id);
             expect($request)->toStartWith('GET /retry-after-head HTTP/1.1');
-            fwrite($socket, $response);
+            if ($reply !== '') {
+                fwrite($socket, $reply);
+            }
             stream_socket_shutdown($socket, STREAM_SHUT_WR);
         });
     });
@@ -231,13 +236,17 @@ it('does not replay terminal framing errors or lose a published GET response pre
     try {
         $client->start();
         $loop->run();
-        expect($attempts)->toBe(1)
+        expect($attempts)->toBe($response === '' ? 2 : 1)
             ->and($completed)->toBe(1)
             ->and($statuses)->toBe($expectedStatus === null ? [] : [$expectedStatus])
             ->and($body)->toBe($expectedBody)
-            ->and($failure)->toBeInstanceOf(RuntimeException::class)
             ->and($dialer->pendingCount())->toBe(0)
             ->and($numeric->pendingCount())->toBe(0);
+        if ($response === '') {
+            expect($failure)->toBeNull();
+        } else {
+            expect($failure)->toBeInstanceOf(RuntimeException::class);
+        }
     } finally {
         $loop->cancel($watchdog);
         $loop->cancel($accept);
@@ -259,4 +268,5 @@ it('does not replay terminal framing errors or lose a published GET response pre
     ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\npart", 200, 'part'],
     ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\n", null, ''],
     ["HTTP/1.1 20", null, ''],
+    ['', 200, 'done'],
 ]);
