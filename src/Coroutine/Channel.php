@@ -105,6 +105,10 @@ final class Channel
         }
 
         $this->assertWaiterCapacity();
+        if ($this->nextWaiterId === PHP_INT_MAX) {
+            throw new CoroutineOverflowException('Coroutine primitive waiter handle space is exhausted.');
+        }
+
         $id = $this->nextWaiterId++;
         $waiter = new PrimitiveWaiter($this->scheduler->deferred(), $cancellation);
         $this->receivers[$id] = $waiter;
@@ -143,6 +147,10 @@ final class Channel
         }
 
         $this->assertWaiterCapacity();
+        if ($this->nextWaiterId === PHP_INT_MAX) {
+            throw new CoroutineOverflowException('Coroutine primitive waiter handle space is exhausted.');
+        }
+
         $id = $this->nextWaiterId++;
         $waiter = new ChannelSendWaiter($this->scheduler->deferred(), $cancellation, $value);
         $this->senders[$id] = $waiter;

@@ -510,3 +510,22 @@ it('permits retry of a periodic task handle when its cancellation callback throw
         ->and($handle->cancel())->toBeFalse()
         ->and($attempts)->toBe(2);
 });
+
+it('rejects exhausted synchronization waiter identifiers without admitting a waiter', function (): void {
+    $runtime = new CoroutineRuntime();
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $semaphore = $scope->semaphore(1);
+        $semaphore->acquire();
+        $channel = $scope->channel();
+        foreach ([$semaphore, $channel] as $primitive) {
+            new \ReflectionProperty($primitive, 'nextWaiterId')->setValue($primitive, PHP_INT_MAX);
+        }
+        expect(fn() => $semaphore->acquire())->toThrow(CoroutineOverflowException::class)
+            ->and(fn(): mixed => $channel->receive())->toThrow(CoroutineOverflowException::class)
+            ->and(fn() => $channel->send('value'))->toThrow(CoroutineOverflowException::class);
+        $semaphore->release();
+        expect($semaphore->availablePermits())->toBe(1)
+            ->and($channel->size())->toBe(0);
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});
