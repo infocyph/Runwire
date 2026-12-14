@@ -10,6 +10,8 @@ use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Http1OutboundClient;
+use Infocyph\Runwire\Http\Client\Http2OutboundClient;
+use Infocyph\Runwire\Http\Client\HttpNegotiatingOutboundClient;
 use Infocyph\Runwire\Interop\Psr\PsrMessageBridge;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Loop\SelectLoop;
@@ -165,3 +167,46 @@ it('rolls back linked HTTP cancellation when the second token has no observer ca
         $dialSource->dispose();
     }
 });
+
+it('rejects the earliest expired request or dial deadline before any HTTP transport admission', function (string $client, bool $requestExpired): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $numeric = new Dialer($loop);
+    $racer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+    $version = $client === 'h1' ? ProtocolVersion::HTTP_1_1 : ProtocolVersion::HTTP_2;
+    $connect = match ($client) {
+        'h1' => Http1OutboundClient::connect(...),
+        'h2' => Http2OutboundClient::connect(...),
+        default => HttpNegotiatingOutboundClient::connect(...),
+    };
+    $errors = [];
+
+    try {
+        $connect(
+            $loop, $racer,
+            new ClientRequest('GET', 'https://localhost/', protocol: new ClientProtocolPolicy($version, [$version]),
+                deadline: $requestExpired ? new RequestDeadline(0) : RequestDeadline::unlimited()),
+            static function (): void {},
+            static function (): void {},
+            static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+                expect($connection)->toBeNull();
+                $errors[] = $error;
+            },
+            new DialOptions(deadline: $requestExpired ? RequestDeadline::unlimited() : new RequestDeadline(0)),
+        );
+        expect($errors)->toHaveCount(1);
+        $failure = $errors[0] ?? null;
+        \PHPUnit\Framework\Assert::assertInstanceOf(CancelledException::class, $failure);
+        expect($failure->reason)->toBe(CancellationReason::DEADLINE_EXCEEDED)
+            ->and($racer->pendingCount())->toBe(0)
+            ->and($numeric->pendingCount())->toBe(0)
+            ->and($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $racer->close();
+        $numeric->close();
+        $executor->close();
+    }
+})->with([
+    ['h1', true], ['h1', false], ['h2', true], ['h2', false], ['auto', true], ['auto', false],
+]);
