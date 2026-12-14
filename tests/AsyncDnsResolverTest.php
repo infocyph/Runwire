@@ -77,7 +77,7 @@ it('does not reinterpret a DNS completion callback exception as a second lookup 
         expect($addresses)->toBe(['127.0.0.1'])->and($error)->toBeNull();
         throw new \RuntimeException('consumer failed');
     };
-    expect(fn() => $handler->invoke(null, ['127.0.0.1'], null, $callback))
+    expect(fn(): mixed => $handler->invoke(null, ['127.0.0.1'], null, $callback))
         ->toThrow(\RuntimeException::class, 'consumer failed');
     expect($calls)->toBe(1);
 });
