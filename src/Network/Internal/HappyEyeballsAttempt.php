@@ -329,6 +329,12 @@ final class HappyEyeballsAttempt
         }
 
         if ($connection !== null) {
+            if ($this->overallDeadlineNs !== null && MonotonicTime::nowNanoseconds() >= $this->overallDeadlineNs) {
+                $connection->abort();
+                $this->finish(null, new RuntimeException('Overall hostname connection deadline exceeded.'));
+
+                return;
+            }
             $this->finish($connection, null);
 
             return;
