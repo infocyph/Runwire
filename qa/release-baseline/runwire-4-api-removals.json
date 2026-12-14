@@ -80,6 +80,7 @@
     "Infocyph\\Runwire\\Coroutine\\Barrier",
     "Infocyph\\Runwire\\Coroutine\\Internal\\CancellationWait",
     "Infocyph\\Runwire\\Coroutine\\Internal\\FutureSuspension",
+    "Infocyph\\Runwire\\Coroutine\\Internal\\TaskLocalState",
     "Infocyph\\Runwire\\Exception\\SupervisorException",
     "Infocyph\\Runwire\\Executor\\Internal\\ExecutorIpcTrait",
     "Infocyph\\Runwire\\Executor\\ProcessExecutor",

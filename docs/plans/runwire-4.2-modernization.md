@@ -116,7 +116,7 @@ All applicable 13 PHPForge families CORE/FLOW/PERF/COMPAT/TYPE/STRUCT/REQUEST/ME
 | OPT11 | Optimize watcher registration | Pending |
 | OPT12 | Reduce Fiber scheduling hops | Pending |
 | OPT13 | Optimize ready-queue management | Pending |
-| OPT14 | Minimize task-local state copying | Pending |
+| OPT14 | Minimize task-local state copying | PHP copy-on-write snapshot sharing implemented; profile pending |
 | OPT15 | Reduce cancellation callback allocations | Pending |
 | OPT16 | Optimize synchronization waiter retention | Pending |
 | OPT17 | Eliminate redundant validation | Pending |
@@ -545,6 +545,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P03-01a / OPT05–06 (PERF, MEM, DATA): ByteQueue discard now releases the shared budget once per discard instead of per consumed chunk, and full discard resets storage without iterating each chunk. Preserve partial head offsets, ordering and exact accounting, including another queue sharing the same budget; regression exercises zero, 128 chunks, partial discard, full drain and reuse. Full source review of ByteQueue and ByteBudget; existing single-chunk peek/read paths retained. Source ledger synchronized. Actual throughput/CPU comparison pending; no performance claim.
 
 - P03-01b / OPT10 (PERF, TYPE, DATA): inspect TimerQueue, monotonic deadline conversion and SelectLoop dispatch. Convert validated repeat interval to integer nanoseconds once and use it both as first delay and repeat interval; one-shot delay retains zero-allowed validation. Preserve ordering, overflow checks, cancellation and callback semantics. Add sub-resolution and zero repeat rejection/cleanup regression. Heap compaction and high-descriptor behavior remain EVT review targets. Source ledger updated; measured effect pending.
+
+- P03-01c / OPT14 (PERF, MEM, DATA): review TaskLocalState, TaskLocal and TaskLocalInheritance. Fork uses PHP array copy-on-write for all-SNAPSHOT entries rather than eagerly allocating and inserting an independent map; NONE entries are removed only in the child. Preserve original shallow snapshot semantics, strong key identity, child/parent isolation and defaults. Mixed inheritance can still require an array copy; measure both distributions before declaring an improvement. Regression covers independent mutations, two children and private entries. Historical ledger synchronized. CI/profile pending.
 
 ## 9. Open decisions and risks
 

@@ -28,12 +28,13 @@ final class TaskLocalState
     {
         $child = new self();
 
+        // Share the inherited array using PHP copy-on-write; only non-inherited
+        // entries require a child-specific copy. Values retain snapshot semantics.
+        $child->entries = $this->entries;
         foreach ($this->entries as $id => $entry) {
             if ($entry['key']->inheritance() !== TaskLocalInheritance::SNAPSHOT) {
-                continue;
+                unset($child->entries[$id]);
             }
-
-            $child->entries[$id] = $entry;
         }
 
         return $child;

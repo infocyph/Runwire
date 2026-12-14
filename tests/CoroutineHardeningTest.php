@@ -226,3 +226,26 @@ it('breaks a barrier generation on rejected wait registration rather than retain
     });
     expect($runtime->activeTaskCount())->toBe(0);
 });
+
+it('isolates task-local snapshot writes and excludes non-inherited entries across forks', function (): void {
+    $state = new \Infocyph\Runwire\Coroutine\Internal\TaskLocalState();
+    $snapshot = new \Infocyph\Runwire\Coroutine\TaskLocal('default');
+    $private = new \Infocyph\Runwire\Coroutine\TaskLocal('private-default', \Infocyph\Runwire\Coroutine\Enum\TaskLocalInheritance::NONE);
+    $state->set($snapshot, ['value' => 1]);
+    $state->set($private, 'parent-only');
+    $first = $state->fork();
+    $second = $state->fork();
+    $first->set($snapshot, ['value' => 2]);
+    $state->set($snapshot, ['value' => 3]);
+
+    expect($first->get($snapshot))->toBe(['value' => 2])
+        ->and($second->get($snapshot))->toBe(['value' => 1])
+        ->and($state->get($snapshot))->toBe(['value' => 3])
+        ->and($first->get($private))->toBe('private-default')
+        ->and($first->has($private))->toBeFalse()
+        ->and($state->get($private))->toBe('parent-only');
+
+    $second->clear();
+    expect($state->has($snapshot))->toBeTrue()
+        ->and($first->has($snapshot))->toBeTrue();
+});
