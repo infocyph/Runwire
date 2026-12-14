@@ -433,9 +433,7 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
-Observed candidate [9be3a57](https://github.com/infocyph/Runwire/commit/9be3a579c8a8199695093a35f6cb29cc605fe4d1), 119 PR commits: Source Audit, Release Candidate, Portable Native and Documentation passed; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49289379850): five QA lanes passed and sixth running at inspection; clean install passed; all three analysis lanes failed the same PHPStan booleanAnd.rightAlwaysTrue at ProcessTerminator.php:159. The repeated live PID observation is required; do not remove it to satisfy static analysis. Fresh exact-head checks required.
-
-Completed 9be3a57 evidence: all six PHP 8.4/8.5/8.6 prefer-lowest/stable QA lanes and clean install passed; all three analysis lanes failed the same process identity diagnostic. Implementation predecessor [ca6b496](https://github.com/infocyph/Runwire/commit/ca6b4963e0ba688ccdf42fec44b3ae0c998e2ce7), 130 PR commits; 388 production PHP files / 1,690,927 bytes. Eleven remediation/implementation/regression commits since 9be3a57. Exact predecessor checks: Process Platform Correctness: skipped; Real Hosted Runtime Acceptance: skipped; Swoole/OpenSwoole Coroutine: skipped; Source Audit: in_progress; HTTP/2 Independent Reference: skipped; Documentation — Sphinx RST: in_progress; Portable Native: in_progress; Security & Standards: in_progress; Release Candidate: success. No independent qualification or performance claim. Source-only ledger additions limited to reviewed changed types; authenticated worker and dependency declarations untouched.
+Observed candidate [5aa9762](https://github.com/infocyph/Runwire/commit/5aa97621858f38722d866540e6b1e9d25693ea83), 131 PR commits: Source Audit, Release Candidate, Portable Native and Documentation passed; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49291154497): clean install and four QA lanes passed at inspection; two QA lanes running; PHPStan and Composer audit passed on all three PHP versions, Psalm failed five diagnostics (AutoscaleWindowController strict float operand; WorkerContext attachLoop/every exception annotations; autoscale fixture throwing arrow return type and NoValue). Previous process identity diagnostic verified resolved. Fresh exact-head checks required.
 
 The main phase/candidate/OPT tables are the authoritative current dispositions; the chronological evidence below records historical findings as they existed at each revision, including pending states since superseded. Partial means work exists but the full acceptance contract is not closed. Blocked means a concrete dependency remains; pending means no verified implementation disposition yet. No completed phase inferred from an inventory or skipped checks.
 
@@ -744,6 +742,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P05-11 / CORE / FLOW / EXEC-02: COR05/COR09: regression qualifies existing collect-all behavior under reverse completion, deterministic spawn-order failure reporting and joined terminal tasks. No change to group exception contracts; full aggregation/fault matrix remains open. Hosted CI pending.
 
 - P01-14 / EXEC-02 / EXEC-03: reconcile current phase, candidate and workflow evidence for eleven batches; retain all unverified qualification and blocked persistent file handle obligations. Hosted exact-head CI required.
+
+- P12-10a / CORE / TYPE / EXEC-02: RUN07/FLOW-02: strict Psalm operand diagnostic corrected with float constant, no threshold change. Hosted CI pending.
 
 ## 9. Open decisions and risks
 

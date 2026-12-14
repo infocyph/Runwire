@@ -94,7 +94,7 @@ final class AutoscaleWindowController
         if ($sampleGap < $this->policy->sampleSeconds) {
             return $currentWorkers;
         }
-        if ($sampleGap >= 2 * $this->policy->sampleSeconds) {
+        if ($sampleGap >= 2.0 * $this->policy->sampleSeconds) {
             $this->resetPressure();
         }
         $this->lastSampleAt = $observedAtSeconds;
