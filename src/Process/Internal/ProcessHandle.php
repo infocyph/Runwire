@@ -118,8 +118,7 @@ final class ProcessHandle
     {
         $this->assertOwner();
         $deadline = MonotonicTime::deadlineAfterSeconds(MonotonicTime::nowNanoseconds(), $seconds);
-        while (is_resource($this->resource)
-            && (proc_get_status($this->resource)['running'] || $this->hasLiveDescendants())) {
+        while (!$this->stopped()) {
             $remaining = $deadline - MonotonicTime::nowNanoseconds();
             if ($remaining <= 0) {
                 return;
@@ -203,6 +202,18 @@ final class ProcessHandle
         }
 
         return $status;
+    }
+
+    /**
+     * Observe native termination without waiting or discarding the cached terminal status.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function stopped(): bool
+    {
+        $this->assertOwner();
+
+        return !is_resource($this->resource)
+            || (!$this->status()['running'] && !$this->hasLiveDescendants());
     }
 
     /**

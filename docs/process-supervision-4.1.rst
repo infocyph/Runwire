@@ -67,8 +67,12 @@ native ownership without waiting; its result throws rather than claiming
 exit. The same POSIX and noninteractive restrictions apply. Callers must
 drive the loop, and cancel/drain or close all handles before abandoning it.
 Failed launch rollback can still wait within the configured kill budget.
-Detached handles are bounded and reaped by the existing process registry;
-autonomous exceptional reaping after completion is not yet guaranteed.
+Ordinary asynchronous failures retain the native handle and poll termination
+without blocking until the configured post-kill deadline, before publishing
+the original failure. At that deadline, or if status/scheduling fails,
+remaining ownership is transferred to the bounded detached registry.
+Explicit abandonment still detaches immediately; registry reaping after
+abandonment requires subsequent registry activity.
 
 Output and input
 ----------------

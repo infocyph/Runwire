@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Process\Internal;
 
 use Closure;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
+use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Process\ProcessControl;
 use Infocyph\Runwire\Process\ProcessPolicy;
 use Infocyph\Runwire\Process\ProcessResult;
@@ -14,6 +15,8 @@ use Throwable;
 /** @internal Owns one validated subprocess and its complete I/O and cleanup state. */
 final class ProcessInvocation
 {
+    private ?int $retirementDeadline = null;
+
     /** @param array<int, resource> $pipes */
     private function __construct(
         private readonly ProcessPolicy $policy,
@@ -61,6 +64,25 @@ final class ProcessInvocation
         return $this->execution->advanceNonblocking($this->pipes, $this->io);
     }
 
+    /**
+     * Begin exceptional retirement while retaining the native handle until reap or deadline.
+     * The caller already owns the primary failure; cleanup errors must not replace it.
+     * @throws \Throwable
+     */
+    public function beginRetirement(): void
+    {
+        $this->retirementDeadline = MonotonicTime::deadlineAfterSeconds(
+            MonotonicTime::nowNanoseconds(),
+            $this->policy->postKillWaitSeconds,
+        );
+
+        try {
+            $this->handle->abort();
+        } finally {
+            ProcessIo::closePipes($this->pipes);
+        }
+    }
+
     /** Request cancellation on the next supervision turn. */
     public function cancel(): void
     {
@@ -70,7 +92,16 @@ final class ProcessInvocation
     /** @throws \Throwable */
     public function close(?Throwable $failure, bool $wait): void
     {
-        self::finishRun($this->input, $this->pipes, $this->handle, $this->signals, $failure, $this->policy, $wait);
+        self::finishRun(
+            $this->input,
+            $this->pipes,
+            $this->handle,
+            $this->signals,
+            $failure,
+            $this->policy,
+            $wait,
+            $this->retirementDeadline === null,
+        );
     }
 
     /** @throws \Throwable */
@@ -88,6 +119,19 @@ final class ProcessInvocation
         return $this->io->readiness($this->pipes, $this->execution->nextWaitMicros());
     }
 
+    /**
+     * Return zero when reap or deadline is reached; otherwise the bounded next poll delay.
+     * @throws \Throwable
+     */
+    public function retirementDelay(): float
+    {
+        if ($this->retirementDeadline === null || $this->handle->stopped()) {
+            return 0.0;
+        }
+
+        return min(0.01, max(0.0, ($this->retirementDeadline - MonotonicTime::nowNanoseconds()) / MonotonicTime::NANOSECONDS_PER_SECOND));
+    }
+
     private static function closure(?callable $consumer): ?Closure
     {
         return $consumer === null ? null : Closure::fromCallable($consumer);
@@ -97,10 +141,10 @@ final class ProcessInvocation
      * @param array<int, resource> $pipes
      * @throws \Throwable
      */
-    private static function finishRun(InputSource $input, array &$pipes, ?ProcessHandle $handle, ?ProcessSignals $signals, ?Throwable $primary, ProcessPolicy $policy, bool $wait): void
+    private static function finishRun(InputSource $input, array &$pipes, ?ProcessHandle $handle, ?ProcessSignals $signals, ?Throwable $primary, ProcessPolicy $policy, bool $wait, bool $terminate = true): void
     {
         $failure = $primary;
-        if ($primary !== null && $handle !== null) {
+        if ($terminate && $primary !== null && $handle !== null) {
             try {
                 $handle->abort();
                 if ($wait) {

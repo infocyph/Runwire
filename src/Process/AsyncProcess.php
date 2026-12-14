@@ -27,6 +27,8 @@ final class AsyncProcess
     /** @var list<int> */
     private array $handles = [];
 
+    private ?Throwable $retiringFailure = null;
+
     private bool $started = false;
 
     /** @internal @throws \LogicException */
@@ -61,7 +63,7 @@ final class AsyncProcess
             throw new LogicException('Cannot close an asynchronous process from its active I/O callback; request cancellation instead.');
         }
         if (!$this->isComplete()) {
-            $this->settle(null, new ProcessException('Asynchronous process was explicitly closed before completion.'));
+            $this->settle(null, $this->retiringFailure ?? new ProcessException('Asynchronous process was explicitly closed before completion.'));
         }
     }
 
@@ -130,6 +132,11 @@ final class AsyncProcess
             return;
         }
         ReadinessRegistration::cancel($this->loop, $this->handles);
+        if ($this->retiringFailure !== null) {
+            $this->pollRetirement($invocation, $this->retiringFailure);
+
+            return;
+        }
         $this->advancing = true;
         $result = null;
         $failure = null;
@@ -144,8 +151,10 @@ final class AsyncProcess
         } finally {
             $this->advancing = false;
         }
-        if ($result !== null || $failure !== null) {
-            $this->settle($result, $failure);
+        if ($failure !== null) {
+            $this->beginRetirement($invocation, $failure);
+        } elseif ($result !== null) {
+            $this->settle($result, null);
         }
     }
 
@@ -155,6 +164,38 @@ final class AsyncProcess
         if (getmypid() !== $this->ownerPid) {
             throw new LogicException('Asynchronous process cannot be used by a forked child.');
         }
+    }
+
+    /**
+     * Keep ownership and defer terminal publication while force termination is settling.
+     * @throws \Throwable
+     */
+    private function beginRetirement(ProcessInvocation $invocation, Throwable $failure): void
+    {
+        $this->retiringFailure = $failure;
+
+        try {
+            $invocation->beginRetirement();
+        } catch (Throwable) {
+            // A failing signal or pipe close must not replace the original failure.
+        }
+        $this->pollRetirement($invocation, $failure);
+    }
+
+    /** @throws \Throwable */
+    private function pollRetirement(ProcessInvocation $invocation, Throwable $failure): void
+    {
+        try {
+            $delay = $invocation->retirementDelay();
+            if ($delay > 0.0) {
+                $this->handles = [$this->loop->delay($delay, $this->advance(...))];
+
+                return;
+            }
+        } catch (Throwable) {
+            // If status or scheduling is unavailable, detach within the existing ownership bound.
+        }
+        $this->settle(null, $failure);
     }
 
     /** @throws \Throwable */
@@ -186,6 +227,7 @@ final class AsyncProcess
         $this->invocation = null;
         $this->result = $result;
         $this->failure = $failure;
+        $this->retiringFailure = null;
         $callback = $this->completed;
         $this->completed = null;
         $callback?->__invoke($this);

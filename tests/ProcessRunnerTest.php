@@ -835,3 +835,27 @@ it('preserves prelaunch cancellation and explicitly abandons a loop-owned proces
     expect($loop->diagnostics()->timersActive)->toBe(0)
         ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
 });
+
+it('reaps a failed asynchronous invocation before publishing its original callback error', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $pid = 0;
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo getmypid();flush();usleep(2000000);'])
+        ->output(IoMode::STREAM, IoMode::CAPTURE);
+    $handle = $runner->startAsync($loop, $command, static function (string $chunk) use (&$pid): void {
+        $pid = (int) $chunk;
+        throw new LogicException('stream consumer failed');
+    });
+    $notifications = 0;
+    $handle->onComplete(static function (\Infocyph\Runwire\Process\AsyncProcess $completed) use (&$notifications, &$pid): void {
+        expect($pid)->toBeGreaterThan(1)
+            ->and(posix_kill($pid, 0))->toBeFalse()
+            ->and(fn () => $completed->result())->toThrow(LogicException::class, 'stream consumer failed');
+        ++$notifications;
+    });
+    $loop->run();
+    expect($notifications)->toBe(1)
+        ->and($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+});
