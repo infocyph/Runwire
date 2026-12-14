@@ -941,6 +941,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-22 / EXEC-02/03: reconcile eleven committed remediation/implementation/regression/documentation batches, main phase and candidate status, exact CI findings and retirement limitations. All qualification remains open until hosted evidence.
 
+- P10-18 / FS05 / EXEC-02: exact 67f0dd7 sampled QA failure expects zero timers after stopping before the asynchronous reap timer. Preserve cancellation exactly-once, watcher and final zero-timer assertions; stop only on executor drain. All three predecessor analysis lanes and four active supporting workflows passed. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

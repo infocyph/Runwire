@@ -253,12 +253,12 @@ it('retires an active filesystem read on a paused worker exactly once', function
             },
         );
         // The executor's deferred pump assigns the read before this callback runs.
-        $loop->defer(static function () use ($executor, $filesystem, $id, $loop): void {
+        $loop->defer(static function () use ($executor, $filesystem, $id): void {
             expect($executor->diagnostics()['active'])->toBe(1)
                 ->and($filesystem->cancel($id))->toBeTrue()
                 ->and($filesystem->cancel($id))->toBeFalse();
-            $loop->stop();
         });
+        $executor->onDrained($loop->stop(...));
         $loop->run();
 
         expect($callbacks)->toHaveCount(1)
