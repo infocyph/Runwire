@@ -39,7 +39,7 @@ final class SupervisorAutoscaler
     /** @var Closure(WorkerGroup,int):void */
     private readonly Closure $spawn;
 
-    /** @var array<string, array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure}> */
+    /** @var array<string, array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure,memoryAware:bool}> */
     private array $configurations = [];
 
     /** @var array<string, int> */
@@ -83,6 +83,7 @@ final class SupervisorAutoscaler
             'controller' => new AutoscaleWindowController($policy),
             'policy' => $policy,
             'sample' => Closure::fromCallable($sample),
+            'memoryAware' => false,
         ];
     }
 
@@ -116,9 +117,10 @@ final class SupervisorAutoscaler
      * @param array<mixed> $metrics
      * @return int|null Maximum affordable workers, or null on invalid opted-in telemetry.
      */
-    private static function memoryCapacity(array $metrics, int $current): ?int
+    private static function memoryCapacity(array $metrics, int $current, bool &$memoryAware): ?int
     {
-        if (!array_key_exists('memoryHeadroomBytes', $metrics) && !array_key_exists('workerMemoryBytes', $metrics)) {
+        $memoryAware = $memoryAware || array_key_exists('memoryHeadroomBytes', $metrics) || array_key_exists('workerMemoryBytes', $metrics);
+        if (!$memoryAware) {
             return 1_024;
         }
         $headroom = $metrics['memoryHeadroomBytes'] ?? null;
@@ -131,9 +133,9 @@ final class SupervisorAutoscaler
     }
 
     /**
-     * @param array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure} $configuration
+     * @param array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure,memoryAware:bool} $configuration
      */
-    private function observe(array $configuration, int $current): ?int
+    private function observe(array &$configuration, int $current): ?int
     {
         try {
             $metrics = ($configuration['sample'])();
@@ -147,7 +149,7 @@ final class SupervisorAutoscaler
                 return null;
             }
 
-            $capacity = self::memoryCapacity($metrics, $current);
+            $capacity = self::memoryCapacity($metrics, $current, $configuration['memoryAware']);
             if ($capacity === null) {
                 $configuration['controller']->invalidateSample();
 
@@ -210,7 +212,7 @@ final class SupervisorAutoscaler
             return;
         }
         $group = ($this->getGroup)($name);
-        $target = $this->observe($configuration, $group->count);
+        $target = $this->observe($this->configurations[$name], $group->count);
         if ($target === null || $target === $group->count) {
             return;
         }

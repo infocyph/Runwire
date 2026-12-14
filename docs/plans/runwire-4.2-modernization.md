@@ -1009,6 +1009,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-19 / RUN06/07: existing explicit sample callback may supply memoryHeadroomBytes and positive workerMemoryBytes together; clamp scale-out to affordable slots using bounded integer arithmetic, never force memory-driven scale-in. Unknown/partial/invalid opted-in telemetry invalidates sample; legacy four-field callback unchanged. Policy fixed bounds still apply except memory gate restricts expansion. No automatic RSS assumption or signature changes. Hosted exact-head validation pending.
 
+- P12-20 / RUN06/07/SEC: once a group advertises either memory measurement key, later omission of both cannot silently restore unrestricted CPU-only scale-out. Persist opt-in per configured group across observation restart; invalid samples discard pressure. Reconfiguration before startup resets opt-in. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
