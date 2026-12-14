@@ -81,8 +81,6 @@ final class ControlServer
             lifetimeTimeoutSeconds: $this->options->lifetimeTimeoutSeconds,
         );
 
-        $this->loop = $loop;
-        $this->supervisor = $supervisor;
         $this->listener = UnixListener::bind(
             $this->options->path,
             new UnixListenerOptions(
@@ -93,17 +91,26 @@ final class ControlServer
             ),
             $limits,
         );
-        $this->listener->start($loop, function (Connection $connection) use ($loop): void {
-            new FramedConnection(
-                $loop,
-                $connection,
-                new LineCodec("\n", $this->options->maxRequestBytes),
-                function (string $frame, FramedConnection $session): void {
-                    $this->handle($frame, $session);
-                },
-                maxFramesPerTick: 8,
-            );
-        });
+        $this->loop = $loop;
+        $this->supervisor = $supervisor;
+
+        try {
+            $this->listener->start($loop, function (Connection $connection) use ($loop): void {
+                new FramedConnection(
+                    $loop,
+                    $connection,
+                    new LineCodec("\n", $this->options->maxRequestBytes),
+                    function (string $frame, FramedConnection $session): void {
+                        $this->handle($frame, $session);
+                    },
+                    maxFramesPerTick: 8,
+                );
+            });
+        } catch (\Throwable $error) {
+            $this->close();
+
+            throw $error;
+        }
     }
 
     /** Returns the configured Unix socket path. */

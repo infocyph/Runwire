@@ -13,6 +13,8 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     /** @var list<Closure> */
     private array $deferred = [];
 
+    public bool $rejectNextAdd = false;
+
     public bool $rejectNextAfter = false;
 
     public int $rejectAfterIn = 0;
@@ -34,6 +36,11 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     #[\Override]
     public function add(mixed $stream, ?Closure $read, ?Closure $write, int $flags): bool
     {
+        if ($this->rejectNextAdd) {
+            $this->rejectNextAdd = false;
+
+            return false;
+        }
         if (!is_resource($stream)) {
             return false;
         }
