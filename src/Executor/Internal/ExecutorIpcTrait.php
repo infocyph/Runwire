@@ -134,6 +134,20 @@ trait ExecutorIpcTrait
             return;
         }
 
+        $this->completeWorkerResponse($id, $jobId, $value, $error);
+    }
+
+    /**
+     * Publish decoded results and transfer file-session ownership before callbacks.
+     * @throws \Throwable
+     */
+    private function completeWorkerResponse(int $id, int $jobId, mixed $value, ?Throwable $error): void
+    {
+        if ($this->jobs[$jobId]['deadline']?->expired()) {
+            $this->expire($jobId);
+
+            return;
+        }
         $opened = $this->jobs[$jobId]['operation'] === 'file_open' && $error === null;
         if ($opened) {
             if ($value !== true) {
