@@ -19,8 +19,7 @@ final class NativeStreamWorker
 {
     /**
      * Attach a stream worker to an existing loop without taking loop ownership.
-     * @throws \LogicException
-     * @throws \RuntimeException
+     * @throws \Throwable
      */
     public static function attach(
         LoopInterface $loop,

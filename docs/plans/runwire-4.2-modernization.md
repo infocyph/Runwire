@@ -769,6 +769,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P13-02a / CORE / TYPE / EXEC-02: HST02/FLOW-02: explicit nonnegative remaining capacity proves positive fread range and retains overflow-safe over-limit probe. Hosted CI pending.
 
+- P12-04b / CORE / TYPE / EXEC-02: RUN12/FLOW-02: complete documented Throwable propagation through native stream/datagram attachment and background loop preparation, whose outer worker boundary already catches Throwable. Ledger only reviewed source changes. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -98,9 +98,7 @@ final class WorkerChildRuntime
     }
 
     /**
-     * @throws \InvalidArgumentException
-     * @throws \LogicException
-     * @throws \OverflowException
+     * @throws \Throwable
      */
     private static function prepareBackgroundLoop(WorkerGroup $group, WorkerContext $context): ?SelectLoop
     {

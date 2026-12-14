@@ -16,8 +16,7 @@ final class NativeDatagramWorker
 {
     /**
      * Attach a datagram worker to an existing loop without taking loop ownership.
-     * @throws \LogicException
-     * @throws \RuntimeException
+     * @throws \Throwable
      */
     public static function attach(
         LoopInterface $loop,
