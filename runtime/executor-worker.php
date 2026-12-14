@@ -82,7 +82,7 @@ function guardFilePath(array $args, string $name): string
  */
 function guardFileDataKind(array $args, string $name, string $path): void
 {
-    if ($name !== 'path' || (!isset($args['length']) && !isset($args['data']))) {
+    if ($name !== 'path' || (!isset($args['length']) && !isset($args['data']) && !isset($args['mode']))) {
         return;
     }
 
@@ -124,14 +124,166 @@ function guardFilePathPermissions(array $args, string $name, string $path, strin
     }
     $leafMode = file_exists($path) ? fileperms($path) : false;
     if ($leafMode !== false && $name === 'path') {
-        if (isset($args['length']) && ($leafMode & 0444) === 0) {
+        if ((isset($args['length']) || in_array($args['mode'] ?? null, ['read', 'read_write'], true)) && ($leafMode & 0444) === 0) {
             throw new RuntimeException('Restricted filesystem file is not readable.');
         }
-        if (isset($args['data']) && ($leafMode & 0222) === 0) {
+        if ((isset($args['data']) || in_array($args['mode'] ?? null, ['write', 'read_write'], true)) && ($leafMode & 0222) === 0) {
             throw new RuntimeException('Restricted filesystem file is not writable.');
         }
     }
 }
+
+/**
+ * Open exactly one regular-file descriptor per reserved worker.
+ * The owning executor never receives the stream resource.
+ *
+ * @param array<mixed> $args
+ * @param array{stream:resource,mode:string}|null $session
+ * @throws \Throwable
+ */
+function openFileSession(array $args, ?array &$session): bool
+{
+    $mode = $args['mode'] ?? null;
+    if ($session !== null || !in_array($mode, ['read', 'write', 'read_write'], true)) {
+        throw new InvalidArgumentException('Invalid or occupied executor file session.');
+    }
+    $path = guardFilePath($args, 'path');
+    $stream = fopen($path, $mode === 'read' ? 'rb' : 'c+b');
+    if ($stream === false) {
+        throw new RuntimeException('File session could not open its destination.');
+    }
+
+    try {
+        $stat = fstat($stream);
+        if ($stat === false || ($stat['mode'] & 0170000) !== 0100000) {
+            throw new RuntimeException('Executor file sessions require a regular file.');
+        }
+    } catch (Throwable $error) {
+        fclose($stream);
+
+        throw $error;
+    }
+    $session = ['stream' => $stream, 'mode' => $mode];
+
+    return true;
+}
+
+/**
+ * @param array{stream:resource,mode:string}|null $session
+ * @return resource
+ * @throws \RuntimeException
+ */
+function fileSessionStream(?array $session, string $access): mixed
+{
+    if ($session === null || ($access === 'read' && $session['mode'] === 'write')
+        || ($access === 'write' && $session['mode'] === 'read')) {
+        throw new RuntimeException('File session is closed or its mode forbids the operation.');
+    }
+
+    return $session['stream'];
+}
+
+/**
+ * @param array<mixed> $args
+ * @param array{stream:resource,mode:string}|null $session
+ * @throws \Throwable
+ */
+function readFileSession(array $args, ?array $session): string
+{
+    $length = $args['length'] ?? null;
+    $offset = $args['offset'] ?? null;
+    if (!is_int($length) || $length < 0 || $length > MAX_FILE_BYTES
+        || !is_int($offset) || $offset < 0 || $offset > PHP_INT_MAX - $length) {
+        throw new InvalidArgumentException('Invalid file session read range.');
+    }
+    $stream = fileSessionStream($session, 'read');
+    if (fseek($stream, $offset, SEEK_SET) !== 0) {
+        throw new RuntimeException('File session read offset cannot be positioned.');
+    }
+    $bytes = $length === 0 ? '' : stream_get_contents($stream, $length);
+    if ($bytes === false) {
+        throw new RuntimeException('File session read failed.');
+    }
+
+    return base64_encode($bytes);
+}
+
+/**
+ * @param array<mixed> $args
+ * @param array{stream:resource,mode:string}|null $session
+ * @throws \Throwable
+ */
+function writeFileSession(array $args, ?array $session): int
+{
+    $encoded = $args['data'] ?? null;
+    $offset = $args['offset'] ?? null;
+    if (!is_string($encoded) || strlen($encoded) > 1_400_000 || !is_int($offset) || $offset < 0) {
+        throw new InvalidArgumentException('Invalid file session write range.');
+    }
+    $data = base64_decode($encoded, true);
+    if (!is_string($data) || strlen($data) > MAX_FILE_BYTES || $offset > PHP_INT_MAX - strlen($data)) {
+        throw new InvalidArgumentException('File session payload exceeds its bounded range.');
+    }
+
+    return writeFileBytes(fileSessionStream($session, 'write'), $data, $offset);
+}
+
+/**
+ * @param resource $stream
+ * @throws \RuntimeException
+ */
+function writeFileBytes(mixed $stream, string $data, int $offset): int
+{
+    if (fseek($stream, $offset, SEEK_SET) !== 0) {
+        throw new RuntimeException('File write offset cannot be positioned.');
+    }
+    $length = strlen($data);
+    $written = 0;
+    while ($written < $length) {
+        $count = fwrite($stream, substr($data, $written, min(8192, $length - $written)));
+        if ($count === false || $count === 0) {
+            throw new RuntimeException('File write did not complete.');
+        }
+        $written += $count;
+    }
+    if (!fflush($stream)) {
+        throw new RuntimeException('File buffered write flush failed.');
+    }
+
+    return $written;
+}
+
+/**
+ * @param array{stream:resource,mode:string}|null $session
+ * @return array{size:int,mtime:int,mode:int}
+ * @throws \RuntimeException
+ */
+function statFileSession(?array $session): array
+{
+    $stat = fstat(fileSessionStream($session, 'stat'));
+    if ($stat === false) {
+        throw new RuntimeException('File session stat failed.');
+    }
+
+    return ['size' => $stat['size'], 'mtime' => $stat['mtime'], 'mode' => $stat['mode']];
+}
+
+/**
+ * @param array{stream:resource,mode:string}|null $session
+ * @throws \RuntimeException
+ */
+function syncFileSession(?array $session, bool $durable): bool
+{
+    $stream = fileSessionStream($session, 'write');
+    if (!fflush($stream) || ($durable && !fsync($stream))) {
+        throw new RuntimeException('File session flush or sync failed.');
+    }
+
+    return true;
+}
+
+/** @var array{stream:resource,mode:string}|null $session */
+$session = null;
 
 while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
     if (strlen($line) > MAX_MESSAGE_BYTES || !str_ends_with($line, "\n")) {
@@ -159,7 +311,17 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
             throw new InvalidArgumentException('Invalid worker arguments.');
         }
 
+        if ($session !== null && !in_array($request['op'], ['file_read', 'file_write', 'file_stat', 'file_flush', 'file_sync'], true)) {
+            throw new InvalidArgumentException('Reserved file session cannot execute unrelated operations.');
+        }
+
         $value = match ($request['op']) {
+            'file_open' => openFileSession($arguments, $session),
+            'file_read' => readFileSession($arguments, $session),
+            'file_write' => writeFileSession($arguments, $session),
+            'file_stat' => statFileSession($session),
+            'file_flush' => syncFileSession($session, false),
+            'file_sync' => syncFileSession($session, true),
             'dns' => (static function (array $args): array {
                 $host = $args['host'] ?? null;
                 if (!is_string($host) || strlen($host) > 253 || $host === '' || str_contains($host, "\0")) {
@@ -199,7 +361,7 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
                 $length = $args['length'] ?? null;
                 $offset = $args['offset'] ?? 0;
                 if (!is_int($length) || $length < 0 || $length > MAX_FILE_BYTES
-                    || !is_int($offset) || $offset < 0) {
+                    || !is_int($offset) || $offset < 0 || $offset > PHP_INT_MAX - $length) {
                     throw new InvalidArgumentException('Invalid bounded file read.');
                 }
                 $data = file_get_contents($path, false, null, $offset, $length);
@@ -218,7 +380,7 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
                     throw new InvalidArgumentException('Invalid bounded file write.');
                 }
                 $data = base64_decode($encoded, true);
-                if (!is_string($data) || strlen($data) > MAX_FILE_BYTES) {
+                if (!is_string($data) || strlen($data) > MAX_FILE_BYTES || $offset > PHP_INT_MAX - strlen($data)) {
                     throw new InvalidArgumentException('File write payload is invalid or exceeds the one-operation limit.');
                 }
                 $stream = fopen($path, 'c+b');
@@ -227,23 +389,7 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
                 }
 
                 try {
-                    if (fseek($stream, $offset, SEEK_SET) !== 0) {
-                        throw new RuntimeException('File write offset cannot be positioned.');
-                    }
-                    $length = strlen($data);
-                    $written = 0;
-                    while ($written < $length) {
-                        $count = fwrite($stream, substr($data, $written, min(8192, $length - $written)));
-                        if ($count === false || $count === 0) {
-                            throw new RuntimeException('File write did not complete.');
-                        }
-                        $written += $count;
-                    }
-                    if (!fflush($stream)) {
-                        throw new RuntimeException('File buffered write flush failed.');
-                    }
-
-                    return $written;
+                    return writeFileBytes($stream, $data, $offset);
                 } finally {
                     fclose($stream);
                 }
