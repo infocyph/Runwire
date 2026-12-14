@@ -763,6 +763,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P13-08 / CORE / TYPE / EXEC-02: HST02/HST06: reject out-of-range numeric ports in trusted host socket metadata and retain bare address fallback; valid upper endpoint still normalized. No forwarded-address trust added. Hosted CI pending.
 
+- P13-04a / HST04 / STRUCT-01 / CORE: consolidate final pending-byte and already-written Content-Length validation in existing RoadRunner assertion owner. Preserve pre-accounting validation and earlier valid-retry regression; avoid duplicated length checks. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

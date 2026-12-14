@@ -83,9 +83,7 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
                 return new WriteResult(WriteState::REJECTED_LIMIT, 0);
             }
 
-            if ($this->contentLength !== null && $length !== $this->contentLength - $this->bodyBytes) {
-                throw new LogicException('HTTP response body is shorter than declared Content-Length.');
-            }
+            $this->assertCompleteLength($length);
             $this->bodyBytes += $length;
 
             return $this->finish($finalChunk);
@@ -199,9 +197,9 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
     /**
      * @throws \LogicException
      */
-    private function assertCompleteLength(): void
+    private function assertCompleteLength(int $pendingBytes = 0): void
     {
-        if ($this->suppressesBody() || $this->contentLength === null || $this->bodyBytes === $this->contentLength) {
+        if ($this->suppressesBody() || $this->contentLength === null || $pendingBytes === $this->contentLength - $this->bodyBytes) {
             return;
         }
 
