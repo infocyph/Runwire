@@ -207,6 +207,7 @@ final class HappyEyeballsAttempt
 
             return;
         }
+
         try {
             $this->overallDeadlineNs = MonotonicTime::deadlineAfterSeconds($now, $this->remaining);
             $this->timeoutTimer = $this->loop->delay(
@@ -317,6 +318,7 @@ final class HappyEyeballsAttempt
 
     /**
      * @throws \LogicException
+     * @throws \Throwable
      */
     private function onCandidate(int $childId, ?Connection $connection, ?Throwable $error): void
     {
