@@ -855,6 +855,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-08 / PRC05 / FLOW-02 / STRUCT / EXEC-02: split IPC response handling at the decoded-result ownership boundary; recheck absolute deadline after decoding before publishing a handle or result. Existing error/retirement semantics retained; readWorker complexity finding addressed in source. Hosted exact-head validation pending.
 
+- P11-25 / FLOW-02 / SEC12 / EXEC-02: flatten permission checks without changing parent search, leaf mode, read/write or unrestricted-root conditions. Reproduced old worker fingerprint and refreshed exactly four previously authorized fingerprints daf0af7eafd003cc850cf66e22acf624ba77a7990cc71982213435accc45ee8e -> e9ce13fe9e354d49b3eada36212dcdc03f15f348343544fa9a3dad39925435a4; no package declarations, detector thresholds or taint scope changes. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

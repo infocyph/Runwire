@@ -161,13 +161,14 @@ function guardFilePathPermissions(array $args, string $name, string $path, strin
         throw new RuntimeException('Restricted filesystem parent lacks directory search permission.');
     }
     $leafMode = file_exists($path) ? fileperms($path) : false;
-    if ($leafMode !== false && $name === 'path') {
-        if ((isset($args['length']) || in_array($args['mode'] ?? null, ['read', 'read_write'], true)) && ($leafMode & 0444) === 0) {
-            throw new RuntimeException('Restricted filesystem file is not readable.');
-        }
-        if ((isset($args['data']) || in_array($args['mode'] ?? null, ['write', 'read_write'], true)) && ($leafMode & 0222) === 0) {
-            throw new RuntimeException('Restricted filesystem file is not writable.');
-        }
+    if ($leafMode === false || $name !== 'path') {
+        return;
+    }
+    if ((isset($args['length']) || in_array($args['mode'] ?? null, ['read', 'read_write'], true)) && ($leafMode & 0444) === 0) {
+        throw new RuntimeException('Restricted filesystem file is not readable.');
+    }
+    if ((isset($args['data']) || in_array($args['mode'] ?? null, ['write', 'read_write'], true)) && ($leafMode & 0222) === 0) {
+        throw new RuntimeException('Restricted filesystem file is not writable.');
     }
 }
 
