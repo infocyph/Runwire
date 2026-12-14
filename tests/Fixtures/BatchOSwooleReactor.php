@@ -13,6 +13,8 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     /** @var list<Closure> */
     private array $deferred = [];
 
+    public bool $rejectNextAfter = false;
+
     public bool $rejectNextDefer = false;
 
     private int $nextTimerId = 1;
@@ -43,9 +45,17 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
         return true;
     }
 
+    /**
+     * @throws \RuntimeException
+     */
     #[\Override]
     public function after(int $milliseconds, Closure $callback): int
     {
+        if ($this->rejectNextAfter) {
+            $this->rejectNextAfter = false;
+
+            throw new RuntimeException('Injected host timer rejection.');
+        }
         unset($milliseconds);
         $id = $this->nextTimerId++;
         $this->timers[$id] = ['callback' => $callback, 'repeat' => false];

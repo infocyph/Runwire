@@ -11,6 +11,7 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\RequestDeadline;
+use Throwable;
 use WeakReference;
 
 /** @internal Binds the established stream lifetime to one cancellation owner. */
@@ -60,18 +61,26 @@ final class ConnectionScopeOwnership
             return $binding;
         }
         if ($remaining <= 0) {
-            $connection->abort(CloseReason::LIFETIME_TIMEOUT);
-            $binding->dispose();
+            try {
+                $connection->abort(CloseReason::LIFETIME_TIMEOUT);
+            } finally {
+                $binding->dispose();
+            }
 
             return $binding;
         }
-        $timer = $loop->delay($remaining, static function () use ($weak): void {
-            $active = $weak->get();
-            if ($active instanceof Connection) {
-                $active->abort(CloseReason::LIFETIME_TIMEOUT);
-            }
-        });
-        $binding->deadlineTimer = $timer;
+        try {
+            $binding->deadlineTimer = $loop->delay($remaining, static function () use ($weak): void {
+                $active = $weak->get();
+                if ($active instanceof Connection) {
+                    $active->abort(CloseReason::LIFETIME_TIMEOUT);
+                }
+            });
+        } catch (Throwable $error) {
+            $binding->dispose();
+
+            throw $error;
+        }
 
         return $binding;
     }

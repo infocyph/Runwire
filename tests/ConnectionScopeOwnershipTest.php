@@ -6,11 +6,13 @@ namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\CancellationSource;
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\ConnectionFactory;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 use LogicException;
 use ReflectionProperty;
 use RuntimeException;
@@ -261,6 +263,37 @@ it('unregisters close observers without losing remaining listeners or terminal d
             ->and($loop->diagnostics()->readWatchers)->toBe(0);
     } finally {
         $connection->abort();
+        fclose($peer);
+    }
+});
+
+it('releases a rejected connection owner registration and permits a later bind', function (): void {
+    [$stream, $peer] = runwireConnectionScopePair();
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $connection = ConnectionFactory::accepted($loop, $stream);
+    $rejected = new CancellationSource();
+    $accepted = new CancellationSource();
+
+    try {
+        $reactor->rejectNextAfter = true;
+        $deadline = RequestDeadline::afterSeconds(5.0, hrtime(true));
+        expect(fn() => $connection->bindOwner($rejected->token(), $deadline))
+            ->toThrow(RuntimeException::class, 'Injected host timer rejection.');
+        expect($rejected->token()->subscriptionCount())->toBe(0)
+            ->and($connection->boundTo($rejected->token()))->toBeFalse();
+        $rejected->cancel(CancellationReason::HOST_CANCELLED);
+        expect($connection->state())->toBe(ConnectionState::OPEN);
+        $connection->bindOwner($accepted->token());
+        expect($connection->boundTo($accepted->token()))->toBeTrue();
+        $accepted->cancel(CancellationReason::HOST_CANCELLED);
+        expect($connection->state())->toBe(ConnectionState::CLOSED)
+            ->and($accepted->token()->subscriptionCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $connection->abort();
+        $rejected->dispose();
+        $accepted->dispose();
         fclose($peer);
     }
 });
