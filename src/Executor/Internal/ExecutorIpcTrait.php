@@ -247,11 +247,7 @@ trait ExecutorIpcTrait
         }
         fclose($worker['input']);
         fclose($worker['output']);
-        $status = proc_get_status($worker['process']);
-        if ($status['running']) {
-            proc_terminate($worker['process'], 9);
-        }
-        proc_close($worker['process']);
+        $this->retireProcess($worker['process']);
         if ($worker['job'] !== null) {
             $this->settle($worker['job'], null, $reason);
         } else {
@@ -261,6 +257,15 @@ trait ExecutorIpcTrait
             }
         }
         $this->schedulePump();
+    }
+
+    /** @param resource $process */
+    private function retireProcess(mixed $process): void
+    {
+        if (proc_get_status($process)['running']) {
+            proc_terminate($process, 9);
+        }
+        proc_close($process);
     }
 
     /**
@@ -301,8 +306,7 @@ trait ExecutorIpcTrait
         } catch (Throwable $error) {
             fclose($pipes[0]);
             fclose($pipes[1]);
-            proc_terminate($process, 9);
-            proc_close($process);
+            $this->retireProcess($process);
 
             throw $error;
         }

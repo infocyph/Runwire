@@ -923,6 +923,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-21 / EXEC-02/03: record exactly three observed source-changed network types and one internal transient exception addition from 6084b41 Source Audit. No removed or unexpected declaration changes; baseline and gate predicates unchanged. Hosted exact-head validation pending.
 
+- P10-13 / PRC04 / STRUCT/FLOW-02: route both regular worker retirement and watcher-registration rollback through one process termination owner; no behavioral change yet. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
