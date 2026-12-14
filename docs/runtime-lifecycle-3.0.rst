@@ -153,7 +153,7 @@ Further reading: :doc:`concurrency-handbook-3.0`,
 :doc:`supervision-handbook-3.0` and :doc:`troubleshooting-handbook-3.0`.
 
 Optional cgroup memory-aware scaling
-===================================
+====================================
 
 The native supervisor's explicit autoscale sampler can opt into memory
 admission by returning both ``memoryHeadroomBytes`` and

@@ -1021,6 +1021,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-24 / TYPE/EXEC-02: exact 3a10f87 PHPStan findings persist after reactor boundary change. Use typed ArrayObject capture for dynamic callable completion, retaining exact count, cancellation reason and no-admission assertions. Predecessor all six QA lanes passed. Hosted exact-head validation pending.
 
+- P18-09 / FLOW-01: correct exact Sphinx title underline warning from 3a10f87 docs run, keep warnings-as-errors enabled. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
