@@ -89,8 +89,8 @@ trait ExecutorIpcTrait
 
                 return;
             }
-            $this->fileSessions[$id] = true;
-            $value = $id;
+            $this->fileSessions[$id] = $jobId;
+            $value = $jobId;
         }
         $worker = $this->workers[$id] ?? throw new \LogicException('Executor response lost its worker ownership.');
         $worker['outputBuffer'] = '';

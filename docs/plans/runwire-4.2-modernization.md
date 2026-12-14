@@ -943,6 +943,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-18 / FS05 / EXEC-02: exact 67f0dd7 sampled QA failure expects zero timers after stopping before the asynchronous reap timer. Preserve cancellation exactly-once, watcher and final zero-timer assertions; stop only on executor drain. All three predecessor analysis lanes and four active supporting workflows passed. Hosted exact-head validation pending.
 
+- P11-32 / FS02/05/SEC12: use monotonic non-reused open-job identifier as handle capability, map worker to session independently. Affinity remains worker-bound internally; stale session cannot reach another descriptor even if a healthy worker is reused. Existing internal parameter names retained for source compatibility. Retirement behavior unchanged until close acknowledgement protocol. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

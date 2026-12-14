@@ -57,7 +57,7 @@ final class ProcessExecutor
 
     private int $failed = 0;
 
-    /** @var array<int, true> */
+    /** @var array<int, int> Worker generation to unique open-job session identifier. */
     private array $fileSessions = [];
 
     /** @var array<int, array{packet:string, operation:string, callback:Closure, worker:?int, timer:?int, subscription:?CancellationSubscription, deadline:?RequestDeadline, affinity:?int}> */
@@ -234,8 +234,9 @@ final class ProcessExecutor
     public function releaseFileSession(int $workerId): void
     {
         $this->assertProcessOwner();
-        if (isset($this->fileSessions[$workerId])) {
-            $this->retire($workerId, new CancelledException(CancellationReason::HOST_CANCELLED));
+        $worker = array_search($workerId, $this->fileSessions, true);
+        if ($worker !== false) {
+            $this->retire($worker, new CancelledException(CancellationReason::HOST_CANCELLED));
         }
     }
 
@@ -271,17 +272,18 @@ final class ProcessExecutor
     public function submitFileSession(int $workerId, string $operation, array $arguments, callable $completion, ?CancellationToken $token = null, ?RequestDeadline $deadline = null): int
     {
         $this->assertProcessOwner();
-        if (!isset($this->fileSessions[$workerId])) {
+        $worker = array_search($workerId, $this->fileSessions, true);
+        if ($worker === false) {
             throw new LogicException('Executor file session is closed.');
         }
         if (!in_array($operation, ['file_read', 'file_write', 'file_stat', 'file_flush', 'file_sync'], true)) {
             throw new InvalidArgumentException('Unsupported file session operation.');
         }
-        if ($this->workers[$workerId]['job'] !== null || array_any($this->jobs, static fn(array $job): bool => $job['affinity'] === $workerId)) {
+        if ($this->workers[$worker]['job'] !== null || array_any($this->jobs, static fn(array $job): bool => $job['affinity'] === $worker)) {
             throw new LogicException('Only one pending operation is permitted per file session.');
         }
 
-        return $this->admit($operation, $arguments, $completion, $token, $deadline, $workerId);
+        return $this->admit($operation, $arguments, $completion, $token, $deadline, $worker);
     }
 
     /**
