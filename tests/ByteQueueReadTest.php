@@ -106,3 +106,26 @@ it('peeks and consumes the active single chunk without leaking budget across par
         ->and($budget->used())->toBe(0);
 });
 
+
+it('releases aggregate discard bytes once and resets a fully discarded queue for reuse', function (): void {
+    $budget = new ByteBudget(1024);
+    $queue = new ByteQueue($budget);
+    $other = new ByteQueue($budget);
+    $other->append('other');
+    for ($i = 0; $i < 128; ++$i) {
+        $queue->append('abcd');
+    }
+    $queue->discard(0);
+    $queue->discard(257);
+    expect($queue->bytes())->toBe(255)
+        ->and($queue->front(4))->toBe('bcd')
+        ->and($budget->used())->toBe(260);
+    $queue->discard(255);
+    expect($queue->isEmpty())->toBeTrue()
+        ->and($budget->used())->toBe(5);
+    $queue->append('new');
+    expect($queue->read(3))->toBe('new')
+        ->and($budget->used())->toBe(5);
+    $other->clear();
+    expect($budget->used())->toBe(0);
+});

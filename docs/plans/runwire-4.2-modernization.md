@@ -80,7 +80,7 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P00 | Pin baseline, dependency/platform/protocol/public contracts, PHPForge checklist, real release artifacts, A/A and resource budgets, version decision | In progress; published A/A passed; additional resource evidence and exact-head verification open |
 | P01 | Full PHPForge audit of all production PHP files (386 baseline; 387 current) plus relevant tests/config/CI/docs; map real findings and overlaps | In progress; targeted remediation, full inventory and remaining semantic reviews tracked |
 | P02 | Architectural consolidation and code reduction, ownership and public contract audit; equivalent behavior or approved breaks | In progress; canonical framing consolidation |
-| P03 | Resource and execution-path optimization OPT01–35; A/B and matched correctness, no hot-path regression | Pending |
+| P03 | Resource and execution-path optimization OPT01–35; A/B and matched correctness, no hot-path regression | In progress; focused optimization batches, final measurements pending |
 | P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | Pending |
 | P05 | Structured concurrency/synchronization/deadline ownership (COR) | Pending |
 | P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | Pending |
@@ -107,8 +107,8 @@ All applicable 13 PHPForge families CORE/FLOW/PERF/COMPAT/TYPE/STRUCT/REQUEST/ME
 | OPT02 | Reduce per-request allocations | Pending |
 | OPT03 | Minimize intermediate HTTP parsing arrays | Pending |
 | OPT04 | Minimize string copying and concatenation | Pending |
-| OPT05 | Optimize network byte queues | Pending |
-| OPT06 | Optimize bounded read/write buffers | Pending |
+| OPT05 | Optimize network byte queues | Aggregate discard accounting and full-drain reset implemented; profile pending |
+| OPT06 | Optimize bounded read/write buffers | Shared-budget regression added; profile pending |
 | OPT07 | Reduce network syscalls | Pending |
 | OPT08 | Optimize TCP write batching | Pending |
 | OPT09 | Optimize HPACK encoding and decoding | Pending |
@@ -541,6 +541,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P00-03e (PERF, EXEC-03): [published baseline calibration 49259409303](https://github.com/infocyph/Runwire/actions/runs/49259409303) completed successfully. [Artifact 16740560932](https://github.com/infocyph/Runwire/actions/runs/49259409303/artifacts/16740560932), SHA-256 86064c1606225f24d361519898a8b46d3ac6e18d31fd5c8587d1518f9dbe3e9c. Published-vs-published median successful RPS 10853.849 / 10869.334, max CV 0.182%, p95 2.47ms and p99 2.58ms on both, peak process-tree RSS 131481600 / 132358144 bytes; both directional comparator verdicts passed. Baseline source 0576e233; calibration tooling 336d899; not a candidate A/B or release certification. Retain raw artifacts and require same-runner repeat at frozen candidate. Broader workload/native/PSS evidence remains open until release qualification.
 
 - P00-04a (FLOW-01, OPS, COMPAT): maintainer approved deferring selected expensive GitHub checks until release readiness. Keep PHPForge full 3-version analysis/6 QA lanes, Source Audit/API/dependency checks, package/source-budget guard, portable native and relevant docs on development PRs. Gate independent hyper-h2, real FPM/FrankenPHP/RoadRunner, Swoole-family and Windows/macOS matrices on non-draft PR or persistent release-qualification label; add labeled/ready_for_review triggers and manual dispatch while preserving existing main push lanes. Draft PR skip is explicitly not a pass. Before P16–P18 closure, require all four matrices actually successful for final exact revision, not skipped, plus security/QA and frozen certification. No repository branch protection changes or weakened test assertions; run targeted matrix early when necessary. Hosted workflow syntax and gate behavior pending.
+
+- P03-01a / OPT05–06 (PERF, MEM, DATA): ByteQueue discard now releases the shared budget once per discard instead of per consumed chunk, and full discard resets storage without iterating each chunk. Preserve partial head offsets, ordering and exact accounting, including another queue sharing the same budget; regression exercises zero, 128 chunks, partial discard, full drain and reuse. Full source review of ByteQueue and ByteBudget; existing single-chunk peek/read paths retained. Source ledger synchronized. Actual throughput/CPU comparison pending; no performance claim.
 
 ## 9. Open decisions and risks
 

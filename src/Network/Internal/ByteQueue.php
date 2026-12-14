@@ -91,23 +91,32 @@ final class ByteQueue
         if ($bytes < 0 || $bytes > $this->bytes) {
             throw new InvalidArgumentException('Discard length exceeds queued bytes.');
         }
+        if ($bytes === 0) {
+            return;
+        }
+        if ($bytes === $this->bytes) {
+            $this->clear();
+
+            return;
+        }
+
         $remaining = $bytes;
         while ($remaining > 0 && isset($this->chunks[$this->head])) {
             $available = strlen($this->chunks[$this->head]) - $this->headOffset;
             if ($remaining < $available) {
                 $this->headOffset += $remaining;
-                $this->bytes -= $remaining;
-                $this->budget?->release($remaining);
+                $remaining = 0;
 
-                return;
+                break;
             }
             $remaining -= $available;
-            $this->bytes -= $available;
-            $this->budget?->release($available);
             unset($this->chunks[$this->head]);
             ++$this->head;
             $this->headOffset = 0;
         }
+        $discarded = $bytes - $remaining;
+        $this->bytes -= $discarded;
+        $this->budget?->release($discarded);
         $this->compact();
     }
 

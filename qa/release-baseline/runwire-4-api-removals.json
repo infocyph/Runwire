@@ -112,6 +112,7 @@
     "Infocyph\\Runwire\\Metrics\\RuntimeMetrics",
     "Infocyph\\Runwire\\Network\\AsyncDnsResolver",
     "Infocyph\\Runwire\\Network\\Connection",
+    "Infocyph\\Runwire\\Network\\Internal\\ByteQueue",
     "Infocyph\\Runwire\\Network\\Internal\\ClientTlsHandshake",
     "Infocyph\\Runwire\\Network\\Internal\\ConnectionLifecycleOperationsTrait",
     "Infocyph\\Runwire\\Network\\Internal\\ConnectionScopeOwnership",
