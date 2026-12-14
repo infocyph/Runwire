@@ -127,16 +127,18 @@ it('maintains consistent allocator peaks and saturates the completed request cou
 
 it('preserves native RSS configuration across worker group resizing and rejects invalid limits', function (): void {
     $bootstrap = static function (): void {};
-    expect(WorkerGroup::callbacks('default', 1, $bootstrap)->maxRssBytes)->toBe(0)
-        ->and(fn() => WorkerGroup::callbacks('invalid', 1, $bootstrap, maxRssBytes: -1))
+    expect(WorkerGroup::callbacks('default', 1, $bootstrap)->maxRssBytes())->toBe(0)
+        ->and(fn() => WorkerGroup::callbacks('invalid', 1, $bootstrap)->withRssRecycle(-1))
         ->toThrow(InvalidArgumentException::class);
 
     if (PHP_OS_FAMILY !== 'Linux') {
-        expect(fn() => WorkerGroup::callbacks('rss', 1, $bootstrap, maxRssBytes: 1))
+        expect(fn() => WorkerGroup::callbacks('rss', 1, $bootstrap)->withRssRecycle(1))
             ->toThrow(InvalidArgumentException::class);
 
         return;
     }
-    $group = WorkerGroup::callbacks('rss', 1, $bootstrap, maxRssBytes: 1_048_576);
-    expect($group->withCount(2)->maxRssBytes)->toBe(1_048_576);
+    $group = WorkerGroup::callbacks('rss', 1, $bootstrap)->withRssRecycle(1_048_576);
+    expect($group->withCount(2)->maxRssBytes())->toBe(1_048_576)
+        ->and($group->withRssRecycle(0)->maxRssBytes())->toBe(0)
+        ->and($group->maxRssBytes())->toBe(1_048_576);
 });

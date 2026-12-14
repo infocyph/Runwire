@@ -24,8 +24,10 @@ final readonly class WorkerGroup
 
     public bool $reloadable;
 
+    private int $rssRecycleLimit;
+
     /**
-     * Create a worker group definition; positive maxRssBytes enables native Linux idle-worker recycling.
+     * Create a worker group definition.
      *
      * @param callable(WorkerContext): void $bootstrap
      * @throws \InvalidArgumentException
@@ -44,7 +46,6 @@ final readonly class WorkerGroup
         public float $shutdownTimeoutSeconds = 10.0,
         ?bool $reloadable = null,
         public WorkerRole $role = WorkerRole::CUSTOM,
-        public int $maxRssBytes = 0,
     ) {
         if ($name === '' || strlen($name) > 128 || preg_match('/^[A-Za-z0-9._:-]+$/D', $name) !== 1) {
             throw new InvalidArgumentException('Worker group name must be 1-128 safe identifier characters.');
@@ -77,9 +78,6 @@ final readonly class WorkerGroup
             throw new InvalidArgumentException('Worker timing exceeds the representable monotonic deadline.', previous: $error);
         }
 
-        if ($maxRssBytes < 0 || ($maxRssBytes > 0 && PHP_OS_FAMILY !== 'Linux')) {
-            throw new InvalidArgumentException('Native RSS recycling requires a nonnegative limit and Linux when enabled.');
-        }
         $privilegeDropPolicy->assertSupported();
 
         $closure = Closure::fromCallable($bootstrap);
@@ -107,7 +105,6 @@ final readonly class WorkerGroup
         float $shutdownTimeoutSeconds = 10.0,
         ?bool $reloadable = null,
         WorkerRole $role = WorkerRole::CUSTOM,
-        int $maxRssBytes = 0,
     ): self {
         return new self(
             name: $name,
@@ -122,8 +119,13 @@ final readonly class WorkerGroup
             shutdownTimeoutSeconds: $shutdownTimeoutSeconds,
             reloadable: $reloadable,
             role: $role,
-            maxRssBytes: $maxRssBytes,
         );
+    }
+
+    /** Return the native process-local RSS recycle limit; zero disables sampling. */
+    public function maxRssBytes(): int
+    {
+        return $this->rssRecycleLimit ?? 0;
     }
 
     /**
@@ -133,7 +135,30 @@ final readonly class WorkerGroup
      */
     public function withCount(int $count): self
     {
-        return new self(
+        return $this->copy($count, $this->maxRssBytes());
+    }
+
+    /**
+     * Return a native worker group with an explicit Linux RSS recycle threshold.
+     * @throws \InvalidArgumentException
+     * @throws \Infocyph\Runwire\Exception\SupervisorException
+     */
+    public function withRssRecycle(int $maxRssBytes): self
+    {
+        if ($maxRssBytes < 0 || ($maxRssBytes > 0 && PHP_OS_FAMILY !== 'Linux')) {
+            throw new InvalidArgumentException('Native RSS recycling requires a nonnegative limit and Linux when enabled.');
+        }
+
+        return $this->copy($this->count, $maxRssBytes);
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \Infocyph\Runwire\Exception\SupervisorException
+     */
+    private function copy(int $count, int $maxRssBytes): self
+    {
+        $group = new self(
             name: $this->name,
             count: $count,
             bootstrap: $this->bootstrap,
@@ -146,7 +171,9 @@ final readonly class WorkerGroup
             shutdownTimeoutSeconds: $this->shutdownTimeoutSeconds,
             reloadable: $this->reloadable,
             role: $this->role,
-            maxRssBytes: $this->maxRssBytes,
         );
+        $group->rssRecycleLimit = $maxRssBytes;
+
+        return $group;
     }
 }

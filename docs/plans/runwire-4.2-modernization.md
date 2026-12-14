@@ -309,7 +309,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
 | RUN01 | P0 | Runtime/host lifecycle architecture consolidation | Partial: shared ApplicationLifecycle registration cleanup (P12-01); native/host overlap review open |
-| RUN02 | P1 | Optional process RSS-based recycle policy | Implemented candidate: native Linux WorkerGroup maxRssBytes opt-in, worker-local periodic idle VmRSS measurement, planned memory-limit recycle, inherited resizing policy, disabled zero sampling, unsupported/invalid configuration rejected; deterministic and real supervisor recycle regressions committed. Hosted verification pending; soft process-local threshold, not a tree or hard limit |
+| RUN02 | P1 | Optional process RSS-based recycle policy | Implemented candidate: native Linux WorkerGroup::withRssRecycle opt-in, worker-local periodic idle VmRSS measurement, planned memory-limit recycle, inherited resizing policy, disabled zero sampling, unsupported/invalid configuration rejected; deterministic and real supervisor recycle regressions committed. Hosted verification pending; soft process-local threshold, not a tree or hard limit |
 | RUN03 | P1 | Aggregate process-tree memory accounting | Partial: P12-22–27 additive bounded Linux ProcessTreeMemoryProbe returns visible leader-thread descendants count and summed RSS/PSS, checks PID/parent/start identity and rejects incomplete RSS/overflow. RSS-only option avoids smaps. Non-atomic, not complete multi-thread/escaped-descendant accounting; supervisor integration and native qualification remain open |
 | RUN04 | P1 | Cgroup-aware capacity and resource pressure | Partial: nested cgroup and process affinity limits; P12-03 complexity remediation verified at 026f5a4; pressure/native qualification open; P12-14–18 verified hierarchy and tightest finite charged-memory headroom sampler implemented; unavailable/unsupported topology returns null; native qualification pending |
 | RUN05 | P0 | Descriptor and socket resource budgets | Pending |
@@ -448,7 +448,7 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
-W02-RUN02 objective: native process-local RSS recycling implemented in one coherent source/test/docs/audit/tracker batch. Exact-head verification pending; no new closure claim for RUN03/RUN06 or phase P12. See canonical RUN02 row and §1.1.
+W02-RUN02 objective: native process-local RSS recycling implemented in one coherent source/test/docs/audit/tracker batch. Source Audit at 183722a rejected changed existing 4.1.1 signatures despite the older migration ledger passing. Restore all three exact signatures, use new immutable WorkerGroup::withRssRecycle()/maxRssBytes() and internal bootstrap method instead. Existing compatibility gates unchanged; documentation, Release Candidate and Portable Native passed at 183722a. Fresh exact-head verification pending; no new closure claim for RUN03/RUN06 or phase P12. See canonical RUN02 row and §1.1.
 
 Execution reset: predecessor [ff46c06](https://github.com/infocyph/Runwire/commit/ff46c067900effad03cc766f220d82f5fd776930) 273 commits; [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49327339579) clean install and six QA lanes passed, three analysis lanes failed (sampled four PHPStan and one Psalm diagnostics in malformed initial autoscale sample fixture). Correct fixture to satisfy declared shape but supply non-finite CPU; no impossible branch or incomplete shape. Source Audit, Portable Native, Release Candidate and Documentation passed; four release-only lanes skipped. Mandatory closure protocol §1.1 added and PRC10/OPT22 reconciled, neither counted as a new feature. Current head verification pending.
 
@@ -1065,6 +1065,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P01-27 / EXEC-02/03: reconcile eleven committed CI/resource/scaling/regression/docs batches, exact predecessor QA success and remaining analysis/docs failures, additive source inventory and current qualification boundaries. No phase completion inferred.
 
 - W02-RUN02 / P12 / RUN02 / CORE/OPS/COMPAT/PERF-01 / EXEC-02: one coherent implementation objective with source, factory/resize propagation, native worker lifecycle, existing periodic owner and planned recycle path, real native supervisor and configuration tests, docs and exact additive signature ledger. Implementation candidate complete for specified process-local soft idle policy; exact-head hosted proof pending. No host policy changes, dependencies or new production types. Next W02 RUN03/OBS07 supervisor observation integration; no duplicate RSS implementation.
+
+- W02-RUN02 compatibility remediation / COMPAT / EXEC-02: exact [183722a Source Audit](https://github.com/infocyph/Runwire/actions/runs/49329689955) rejected existing 4.1.1 signature changes. Restore constructors and callbacks factory; new immutable group copy API and internal native enable method preserve old contracts, with policy propagation and regression coverage. Remove exactly three now-inapplicable older migration ledger declarations. No gate change; corrective work, not another feature closure.
 
 ## 9. Open decisions and risks
 

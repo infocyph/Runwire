@@ -65,8 +65,7 @@ it('replaces a self-recycling native worker without consuming the crash restart 
             restartPolicy: new RestartPolicy(maxRestarts: 0),
             recyclePolicy: new WorkerRecyclePolicy(maxRequests: $rss ? 0 : 1),
             shutdownTimeoutSeconds: 0.1,
-            maxRssBytes: $rss ? 1 : 0,
-        ));
+        )->withRssRecycle($rss ? 1 : 0));
 
         $safety = $loop->delay($rss ? 5.0 : 0.5, static function () use ($supervisor): void {
             $supervisor->stop(true);
