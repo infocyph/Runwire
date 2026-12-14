@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Filesystem;
 
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Executor\ProcessExecutor;
+use Infocyph\Runwire\Filesystem\Enum\FileAccessMode;
 use Infocyph\Runwire\RequestDeadline;
 use InvalidArgumentException;
 use RuntimeException;
@@ -14,12 +15,11 @@ use Throwable;
 /**
  * Explicit bounded filesystem operations on the shared off-loop PHP executor.
  *
- * Each operation owns its short-lived worker-local file handle. This facade
- * borrows the executor and never runs filesystem syscalls on the loop thread.
- * Native acceleration, sandbox traversal and crash-atomic writes are not
- * advertised by this preliminary backend.
+ * Independent operations use short-lived worker-local descriptors; open()
+ * reserves one worker for a persistent handle. No filesystem syscall runs on
+ * the loop thread. The caller owns the borrowed executor and opened handles.
  */
-final readonly class AsyncFileSystem
+final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
 {
     public const int MAX_OPERATION_BYTES = 1_048_576;
 
@@ -42,9 +42,40 @@ final readonly class AsyncFileSystem
      * @throws \LogicException
      * @throws \Throwable
      */
+    #[\Override]
     public function cancel(int $id): bool
     {
         return $this->executor->cancel($id);
+    }
+
+    /**
+     * Open one bounded, worker-owned regular-file session.
+     * @param callable(?AsyncFileHandleInterface, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    #[\Override]
+    public function open(
+        string $path,
+        FileAccessMode $mode,
+        callable $completion,
+        ?CancellationToken $token = null,
+        ?RequestDeadline $deadline = null,
+    ): int {
+        self::validatePath($path);
+
+        return $this->executor->openFileSession(
+            ['path' => $path, 'mode' => $mode->value, 'root' => $this->rootDirectory],
+            function (mixed $value, ?Throwable $error) use ($completion, $mode): void {
+                if ($error !== null || !is_int($value)) {
+                    $completion(null, $error ?? new RuntimeException('File worker returned invalid session identity.'));
+
+                    return;
+                }
+                $completion(new AsyncFileHandle($this->executor, $value, $mode), null);
+            },
+            $token,
+            $deadline,
+        );
     }
 
     /**
@@ -56,6 +87,7 @@ final readonly class AsyncFileSystem
      * @throws \OverflowException
      * @throws \Throwable
      */
+    #[\Override]
     public function read(
         string $path,
         int $length,
@@ -95,6 +127,7 @@ final readonly class AsyncFileSystem
      * @throws \OverflowException
      * @throws \Throwable
      */
+    #[\Override]
     public function rename(
         string $from,
         string $to,
@@ -128,6 +161,7 @@ final readonly class AsyncFileSystem
      * @throws \OverflowException
      * @throws \Throwable
      */
+    #[\Override]
     public function stat(
         string $path,
         callable $completion,
@@ -165,6 +199,7 @@ final readonly class AsyncFileSystem
      * @throws \OverflowException
      * @throws \Throwable
      */
+    #[\Override]
     public function unlink(
         string $path,
         callable $completion,
@@ -196,6 +231,7 @@ final readonly class AsyncFileSystem
      * @throws \OverflowException
      * @throws \Throwable
      */
+    #[\Override]
     public function write(
         string $path,
         string $bytes,
