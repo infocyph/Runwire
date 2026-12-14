@@ -747,6 +747,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-04a / CORE / TYPE / EXEC-02: RUN12: propagate existing periodic admission failure contract to attachLoop/every PHPDoc; no public PHP signature change. Hosted CI pending.
 
+- P12-09a / CORE / TYPE / EXEC-02: RUN07: eliminate both Psalm invalid return/NoValue findings by using a valid group fixture; test still checks duplicate timer ownership. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

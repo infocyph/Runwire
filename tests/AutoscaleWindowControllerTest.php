@@ -93,7 +93,7 @@ it('starts one autoscale observation timer per configured group across repeated 
     $autoscaler = new \Infocyph\Runwire\Supervisor\Internal\SupervisorAutoscaler(
         $loop,
         static fn(): bool => false,
-        static fn(string $name): \Infocyph\Runwire\Supervisor\WorkerGroup => throw new RuntimeException($name),
+        static fn(string $name): \Infocyph\Runwire\Supervisor\WorkerGroup => new \Infocyph\Runwire\Supervisor\WorkerGroup($name, 1, static function (): void {}),
         static function (): void {},
         static fn(): bool => false,
         static function (): void {},
