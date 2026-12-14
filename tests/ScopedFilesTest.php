@@ -87,6 +87,7 @@ it('writes scoped binary chunks sequentially while preserving bytes outside the 
     try {
         new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $path): void {
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            /** @return \Generator<int, string> */
             $chunks = static function (): \Generator {
                 yield "a\0";
                 yield 'bc';
@@ -97,5 +98,29 @@ it('writes scoped binary chunks sequentially while preserving bytes outside the 
     } finally {
         $executor->close();
         unlink($path);
+    }
+});
+
+it('rejects invalid scoped chunk ranges before admitting any filesystem job', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor): void {
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            $consume = static function (): void {};
+            expect($files->readChunks('unused', 0, $consume))->toBe(0)
+                ->and($files->writeChunks('unused', [], 0))->toBe(0)
+                ->and(fn() => $files->readChunks('unused', 1, $consume, offset: PHP_INT_MAX))->toThrow(\InvalidArgumentException::class)
+                ->and(fn() => $files->readChunks('unused', 1, $consume, chunkBytes: 0))->toThrow(\InvalidArgumentException::class)
+                ->and(fn() => $files->readChunks('unused', ScopedFiles::MAX_TRANSFER_BYTES + 1, $consume))->toThrow(\InvalidArgumentException::class)
+                ->and(fn() => $files->writeChunks('unused', [''], 1))->toThrow(\InvalidArgumentException::class)
+                ->and(fn() => $files->writeChunks('unused', [1], 1))->toThrow(\InvalidArgumentException::class)
+                ->and(fn() => $files->writeChunks('unused', ['ab'], 1))->toThrow(\InvalidArgumentException::class);
+        });
+        expect($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
     }
 });
