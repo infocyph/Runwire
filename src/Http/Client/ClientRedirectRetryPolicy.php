@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http\Client;
 
-use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -97,8 +97,7 @@ final readonly class ClientRedirectRetryPolicy
         bool $responseStarted,
     ): bool {
         return !$responseStarted
-            && $error instanceof RuntimeException
-            && !$error instanceof CancelledException
+            && $error instanceof TransientTransportException
             && $retriesUsed >= 0
             && $retriesUsed < $this->maxRetries
             && in_array($request->method, ['GET', 'HEAD'], true)

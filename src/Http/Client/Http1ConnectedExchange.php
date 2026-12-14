@@ -11,7 +11,9 @@ use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
+use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
+use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
@@ -134,8 +136,12 @@ final class Http1ConnectedExchange
                 },
             );
             $this->ownsCallbacks = true;
-            $this->closeObserver = $this->connection->registerCloseObserver(function (): void {
-                $this->finish(new RuntimeException('HTTP/1.1 connection closed during response.'));
+            $this->closeObserver = $this->connection->registerCloseObserver(function (Connection $connection, CloseReason $reason): void {
+                $message = 'HTTP/1.1 connection closed during response.';
+                $this->finish(match ($reason) {
+                    CloseReason::PEER_CLOSED, CloseReason::READ_ERROR, CloseReason::WRITE_ERROR => new TransientTransportException($message),
+                    default => new RuntimeException($message),
+                });
             });
             $this->armDeadline();
             $this->pump();

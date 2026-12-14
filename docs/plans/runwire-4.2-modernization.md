@@ -891,6 +891,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-31 / TYPE / SEC / FLOW-01: enforce positive worker generation at handle construction rather than oscillating empty-body formatting; actual executor generations start at one. Exact d23fe1c analysis all passed, sampled QA Pest passed, Pint sole reported failure. No policy changes. Hosted exact-head validation pending.
 
+- P08-11 / HTC06/SEC01 / TYPE: distinguish transient peer EOF before a head and read/write/peer closure from protocol, policy, TLS-unverified EOF, timeout, cancellation and unclassified RuntimeException. Explicit type is a security boundary, internal, extends existing RuntimeException. Narrow automatic replay to known transport failures; generic errors intentionally terminal. Unit test preserves safe methods/budget/response exposure guards. Numeric dial classification and independent wire tests follow. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

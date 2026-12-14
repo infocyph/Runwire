@@ -11,6 +11,7 @@ use Infocyph\Runwire\Http\Enum\OutboundUriSource;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Interop\Psr\PsrMessageBridge;
+use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Nyholm\Psr7\Request;
 
@@ -109,11 +110,12 @@ it('retries only safe bodyless requests prior to visible response under an expli
         'http://localhost/state',
         protocol: new ClientProtocolPolicy(ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true),
     );
-    expect($policy->shouldRetry($safe, 0, new RuntimeException('disconnected'), false))->toBeTrue()
-        ->and($policy->shouldRetry($safe, 1, new RuntimeException('disconnected'), false))->toBeFalse()
-        ->and($policy->shouldRetry($safe, 0, new RuntimeException('disconnected'), true))->toBeFalse()
+    expect($policy->shouldRetry($safe, 0, new TransientTransportException('disconnected'), false))->toBeTrue()
+        ->and($policy->shouldRetry($safe, 1, new TransientTransportException('disconnected'), false))->toBeFalse()
+        ->and($policy->shouldRetry($safe, 0, new TransientTransportException('disconnected'), true))->toBeFalse()
+        ->and($policy->shouldRetry($safe, 0, new RuntimeException('unclassified failure'), false))->toBeFalse()
         ->and($policy->shouldRetry($safe, 0, new InvalidArgumentException('bad config'), false))->toBeFalse()
-        ->and($policy->shouldRetry($post, 0, new RuntimeException('disconnected'), false))->toBeFalse()
+        ->and($policy->shouldRetry($post, 0, new TransientTransportException('disconnected'), false))->toBeFalse()
         ->and($policy->shouldRetry($safe, 0, new CancelledException(CancellationReason::HOST_CANCELLED), false))->toBeFalse();
 });
 
@@ -163,7 +165,7 @@ it('never treats case-variant extension methods as safe replay methods', functio
     $policy = new ClientRedirectRetryPolicy();
     foreach (['get', 'Head', 'head'] as $method) {
         $request = new ClientRequest($method, 'https://example.test/start');
-        expect($policy->shouldRetry($request, 0, new RuntimeException('disconnected'), false))->toBeFalse()
+        expect($policy->shouldRetry($request, 0, new TransientTransportException('disconnected'), false))->toBeFalse()
             ->and(fn() => $policy->redirect($request, '/next', 0))->toThrow(RuntimeException::class, 'Unsafe');
     }
 });

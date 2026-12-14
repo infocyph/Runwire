@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Http\Client;
 
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
+use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -63,6 +64,9 @@ final class Http1ClientResponseParser
         if ($this->done) {
 
             return;
+        }
+        if ($this->state === 'head' && $this->buffer === '') {
+            throw new TransientTransportException('HTTP/1.1 peer closed before a response head.');
         }
         if ($this->state !== 'until_eof' || $this->buffer !== '') {
 
