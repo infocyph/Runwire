@@ -709,6 +709,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-02a / FLOW-02 / CORE / MEM: PRC04/PRC05: transfer IPC assignment and watcher rollback to existing IPC owner, leaving pump responsible for admission and FIFO dispatch. Resolves nested complexity without new trait or gate changes. Hosted CI pending.
 
+- P09-06a / WS09 / FLOW-02: sendClosePayload owns rejected-write abort; remove duplicate caller aborts. Handoff already invokes peer EOF synchronously; avoid duplicate deferred EOF. Initial parser append is no-op for empty input. Preserve initialization rollback and correct blank before try. Addresses class complexity; exact-head CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -106,6 +106,7 @@ final class WebSocketSession
                 $this->handleEof();
             },
         );
+
         try {
             $connection->onClose(function (): void {
                 $this->finishClosed();
@@ -121,16 +122,9 @@ final class WebSocketSession
                 },
             );
 
-            if ($initialBytes !== '') {
-                $this->parser->append($initialBytes);
+            $this->parser->append($initialBytes);
+            if ($initialBytes !== '' || $connection->receivedBytes() > 0) {
                 $this->schedulePump();
-            } elseif ($connection->receivedBytes() > 0) {
-                $this->schedulePump();
-            }
-            if ($connection->peerReadClosed()) {
-                $this->loop->defer(function (): void {
-                    $this->handleEof();
-                });
             }
         } catch (Throwable $error) {
             $connection->abort(CloseReason::LOCAL_ABORT);
@@ -177,10 +171,7 @@ final class WebSocketSession
             return;
         }
 
-        $result = $this->close(1001, 'server shutdown');
-        if (!$result->accepted()) {
-            $this->connection->abort(CloseReason::LOCAL_ABORT);
-        }
+        $this->close(1001, 'server shutdown');
     }
 
     /**
@@ -530,10 +521,7 @@ final class WebSocketSession
         }
 
         if ($this->loop->now() - $this->lastActivityAt >= $this->options->idleTimeoutSeconds) {
-            $result = $this->close(1001, 'idle timeout');
-            if (!$result->accepted()) {
-                $this->connection->abort(CloseReason::LOCAL_ABORT);
-            }
+            $this->close(1001, 'idle timeout');
 
             return;
         }
@@ -584,14 +572,8 @@ final class WebSocketSession
         $reason = substr($reason, 0, 123);
 
         try {
-            $result = $this->close($code, $reason);
+            $this->close($code, $reason);
         } catch (Throwable) {
-            $this->connection->abort(CloseReason::PROTOCOL_ERROR);
-
-            return;
-        }
-
-        if (!$result->accepted()) {
             $this->connection->abort(CloseReason::PROTOCOL_ERROR);
         }
     }
