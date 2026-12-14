@@ -809,6 +809,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-09 / CORE / TYPE / EXEC-02: FS05/COR04: check scope cancellation and absolute caller deadline before each actual chunk dispatch; expired operations avoid even queue admission. User producer/consumer callback execution remains cooperative, not forcibly interrupted. Hosted CI pending.
 
+- P18-02 / CORE / TYPE / EXEC-02: P18/FS03/FS04: document new additive APIs, chunk and transfer ceilings, partial failure, no-op semantics, borrowed executor, cooperative deadline boundaries and distinct stable-file composition. Dedicated alias-safe copy remains open rather than asserting unsafe pathname identity. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

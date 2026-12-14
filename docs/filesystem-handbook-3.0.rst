@@ -95,9 +95,32 @@ Streaming and coroutine scopes
 
 `ScopedFileTransfer` offers bounded chunked transfer behavior under
 a coroutine scope, and `ScopedFiles` ties file operations to that scope.
-The existing 3.0 guide describes 16 KiB chunks and a 64 MiB total
-transfer policy for its documented path. Inspect the exact
-constructor/default values before changing production limits.
+The network transfer facade uses 16 KiB chunks and a 64 MiB total
+transfer ceiling. Runwire 4.2 also provides two additive scoped APIs:
+
+- ``readChunks($path, $maxBytes, $consume, $offset, $chunkBytes, $deadline)``
+  awaits one read at a time and calls the consumer with binary bytes and
+  their absolute offset. It returns the actual bytes consumed, stopping
+  at EOF or the ceiling. The consumer may suspend; no next chunk is
+  prefetched while it runs.
+- ``writeChunks($path, $chunks, $maxBytes, $offset, $deadline)`` awaits
+  each nonempty binary chunk from an iterable. It rejects a chunk larger
+  than the remaining byte budget or 1 MiB; previous writes are not rolled
+  back. It returns the actual bytes written, without truncating the file.
+
+Both use a 64 MiB maximum range; reads default to 16 KiB chunks and allow
+up to 1 MiB per chunk. Zero-byte reads and empty zero-byte writes are
+no-ops. The same absolute deadline is used for every file job; producer
+and consumer application code remains cooperative and must not block the
+reactor. The facade does not close its borrowed executor.
+
+A caller can compose a streaming copy for known distinct, stable files by
+writing each consumed chunk to a destination at its corresponding offset.
+Do not use pathname inequality to prove non-aliasing: hard links,
+symlinks and concurrent replacement can make two names identify the same
+file. There is no stable-handle copy, atomic replacement or durability
+guarantee; each chunk reopens its path. A dedicated alias-safe copy
+requires worker-owned handle identity.
 
 A practical pipeline is:
 
