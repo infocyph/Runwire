@@ -159,17 +159,15 @@ final class SupervisorAutoscaler
 
                 return null;
             }
-            $target = $configuration['controller']->observe(
+            return $configuration['controller']->observeWithinCapacity(
                 currentWorkers: $current,
                 cpuRatio: $metrics['cpuRatio'],
                 queued: $metrics['queued'],
                 successfulRps: $metrics['successfulRps'],
                 p99Milliseconds: $metrics['p99Milliseconds'],
                 observedAtSeconds: ($this->now)(),
+                maxAffordableWorkers: $capacity,
             );
-
-            // Memory admission can restrict expansion, not force a scale-in.
-            return $target > $current ? min($target, $capacity) : $target;
         } catch (Throwable) {
             // Missing or invalid measurements must never grant fork/kill authority.
             $configuration['controller']->invalidateSample();

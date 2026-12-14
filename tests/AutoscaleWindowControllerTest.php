@@ -239,3 +239,28 @@ it('does not lose memory opt-in when the first observation has invalid base tele
     }
     expect($group->count)->toBe(2);
 });
+
+it('does not spend cooldown or retain expansion votes when memory admission denies scaling', function (): void {
+    $gate = new AutoscaleWindowController(new AutoscalePolicy(
+        minWorkers: 1, maxWorkers: 8, sampleSeconds: 10, cooldownSeconds: 60, maxStepPerWindow: 3,
+    ));
+    expect($gate->observeWithinCapacity(2, 0.9, 20, 100, 300, 10, 2))->toBe(2)
+        ->and($gate->observeWithinCapacity(2, 0.9, 20, 100, 300, 20, 2))->toBe(2)
+        ->and($gate->lastChangeAt())->toBeNull()
+        ->and($gate->pendingWindows())->toBe(0)
+        ->and($gate->observeWithinCapacity(2, 0.9, 20, 100, 300, 30, 3))->toBe(2)
+        ->and($gate->observeWithinCapacity(2, 0.9, 20, 100, 300, 40, 3))->toBe(3)
+        ->and($gate->lastChangeAt())->toBe(40.0)
+        ->and($gate->observeWithinCapacity(3, 0.9, 20, 100, 300, 50, 8))->toBe(3);
+});
+
+it('applies memory admission to fixed overrides without introducing forced scale-in', function (): void {
+    $gate = new AutoscaleWindowController(new AutoscalePolicy(
+        minWorkers: 2, maxWorkers: 8, workerOverride: 4,
+    ));
+    expect($gate->observeWithinCapacity(2, 0.9, 20, 100, 300, 10, 2))->toBe(2)
+        ->and($gate->lastChangeAt())->toBeNull()
+        ->and($gate->observeWithinCapacity(2, 0.9, 20, 100, 300, 20, 3))->toBe(3)
+        ->and($gate->lastChangeAt())->toBe(20.0)
+        ->and($gate->observeWithinCapacity(5, 0.1, 0, 0, 0, 30, 5))->toBe(4);
+});

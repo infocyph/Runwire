@@ -64,6 +64,24 @@ final class AutoscaleWindowController
         float $p99Milliseconds,
         float $observedAtSeconds,
     ): int {
+        return $this->observeWithinCapacity(
+            $currentWorkers, $cpuRatio, $queued, $successfulRps, $p99Milliseconds, $observedAtSeconds, 1_024,
+        );
+    }
+
+    /**
+     * Apply expansion admission before recording a pressure vote or cooldown.
+     * @throws \InvalidArgumentException
+     */
+    public function observeWithinCapacity(
+        int $currentWorkers,
+        float $cpuRatio,
+        int $queued,
+        float $successfulRps,
+        float $p99Milliseconds,
+        float $observedAtSeconds,
+        int $maxAffordableWorkers,
+    ): int {
         $this->assertMonotonicSample($observedAtSeconds);
 
         $elapsed = $this->lastChangeAt === null
@@ -79,7 +97,10 @@ final class AutoscaleWindowController
             max(0, $elapsed),
         );
 
-        // Operator overrides and worker-count safety bounds take precedence.
+        // Memory admission restricts expansion without requiring a scale-in.
+        $desired = min($desired, max($currentWorkers, $maxAffordableWorkers));
+
+        // Operator overrides and worker-count safety bounds bypass pressure voting.
         if ($this->policy->fixed()
             || $currentWorkers < $this->policy->minWorkers
             || $currentWorkers > $this->policy->maxWorkers) {

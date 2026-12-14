@@ -246,6 +246,11 @@ telemetry should leave the system safe, not trigger arbitrary kill/fork.
 Hysteresis and cooldown
 -----------------------
 
+Memory-aware admission clamps the proposed expansion before a pressure
+vote or cooldown is committed. A denied expansion resets its pressure
+votes without consuming cooldown; an admitted partial expansion starts
+the normal cooldown. Memory headroom alone never requests scale-in.
+
 The controller uses repeated high/low pressure windows and monotonic
 cooldown to prevent oscillation. Scale-out and scale-in must remain
 bounded by the configured min/max and maximum step. A fixed operator
