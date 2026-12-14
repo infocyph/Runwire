@@ -11,6 +11,7 @@ use Infocyph\Runwire\Coroutine\Enum\TaskGroupFailureMode;
 use Infocyph\Runwire\Coroutine\Enum\TaskState;
 use Infocyph\Runwire\Coroutine\Exception\TaskGroupException;
 use Infocyph\Runwire\Coroutine\Internal\FiberScheduler;
+use Infocyph\Runwire\Coroutine\Internal\ScopeComposition;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
@@ -62,15 +63,9 @@ final class CoroutineScope
     public function awaitAll(array $futures): array
     {
         $this->assertOpen();
-        self::validateFutureList($futures);
-        $results = [];
-        foreach ($futures as $future) {
-            $results[] = $future->await();
-        }
 
-        return $results;
+        return ScopeComposition::awaitAll($this, $futures);
     }
-
     /**
      * Await the first settled borrowed future. Already settled inputs use list order.
      * The selected failure is thrown; other futures remain owned by their callers.
@@ -83,39 +78,9 @@ final class CoroutineScope
     public function awaitFirst(array $futures): array
     {
         $this->assertOpen();
-        self::validateFutureList($futures);
-        if ($futures === []) {
-            throw new \InvalidArgumentException('Await-first requires at least one future.');
-        }
 
-        $selection = $this->deferred();
-        $subscriptions = [];
-
-        try {
-            foreach ($futures as $index => $future) {
-                $handle = $future->subscribe(static function () use ($selection, $index): void {
-                    self::resolveIfPending($selection, $index);
-                });
-                if ($handle === null) {
-                    self::resolveIfPending($selection, $index);
-
-                    break;
-                }
-                $subscriptions[$index] = $handle;
-            }
-            $index = $selection->future()->await();
-            if (!is_int($index) || !isset($futures[$index])) {
-                throw new LogicException('Invalid future selection.');
-            }
-
-            return ['index' => $index, 'value' => $futures[$index]->result()];
-        } finally {
-            foreach ($subscriptions as $index => $handle) {
-                $futures[$index]->unsubscribe($handle);
-            }
-        }
+        return ScopeComposition::awaitFirst($this, $futures);
     }
-
     /**
      * Creates a reusable barrier bound to this scope's scheduler.
      * @throws \LogicException
@@ -354,18 +319,9 @@ final class CoroutineScope
     public function map(array $values, callable $callback, int $concurrency = 8): array
     {
         $this->assertOpen();
-        if (!array_is_list($values) || count($values) > 100_000 || $concurrency < 1 || $concurrency > 1_024) {
-            throw new \InvalidArgumentException('Concurrent map requires a bounded list and concurrency between 1 and 1024.');
-        }
-        if ($values === []) {
-            return [];
-        }
 
-        $operation = Closure::fromCallable($callback);
-
-        return $this->group(static fn(self $scope): array => $scope->mapWorkers($values, $operation, $concurrency));
+        return ScopeComposition::map($this, $values, $callback, $concurrency);
     }
-
     /**
      * Creates a mutex bound to this scope's scheduler.
      * @throws \LogicException
@@ -391,28 +347,9 @@ final class CoroutineScope
     public function race(array $callbacks): mixed
     {
         $this->assertOpen();
-        if ($callbacks === [] || !array_is_list($callbacks) || count($callbacks) > 1_024) {
-            throw new \InvalidArgumentException('Coroutine race requires 1 to 1024 callbacks.');
-        }
 
-        return $this->group(static function (self $scope) use ($callbacks): mixed {
-            $winner = $scope->deferred();
-            foreach ($callbacks as $callback) {
-                $scope->spawn(static function () use ($winner, $callback): void {
-                    if (!$winner->future()->isComplete()) {
-                        self::settleRace($winner, $callback);
-                    }
-                });
-            }
-
-            try {
-                return $winner->future()->await();
-            } finally {
-                $scope->cancelChildren(CancellationReason::HOST_CANCELLED);
-            }
-        });
+        return ScopeComposition::race($this, $callbacks);
     }
-
     /**
      * Register an owned-resource cleanup that runs when this scope closes.
      * The returned handle can be released only after an explicit ownership handoff.
@@ -558,49 +495,6 @@ final class CoroutineScope
         $this->scheduler->yieldNow();
     }
 
-    /** @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException */
-    private static function rejectIfPending(Deferred $winner, Throwable $error): void
-    {
-        if (!$winner->future()->isComplete()) {
-            $winner->reject($error);
-        }
-    }
-
-    /** @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException */
-    private static function resolveIfPending(Deferred $winner, mixed $value): void
-    {
-        if (!$winner->future()->isComplete()) {
-            $winner->resolve($value);
-        }
-    }
-
-    /**
-     * @param callable(): mixed $callback
-     * @throws \Throwable
-     */
-    private static function settleRace(Deferred $winner, callable $callback): void
-    {
-        try {
-            $value = $callback();
-        } catch (Throwable $error) {
-            self::rejectIfPending($winner, $error);
-
-            return;
-        }
-        self::resolveIfPending($winner, $value);
-    }
-
-    /**
-     * @param array<int, Future> $futures
-     * @throws \InvalidArgumentException
-     */
-    private static function validateFutureList(array $futures): void
-    {
-        if (!array_is_list($futures) || count($futures) > 1_024) {
-            throw new \InvalidArgumentException('Future selection requires a list of at most 1024 futures.');
-        }
-    }
-
     /**
      * @throws \LogicException
      * @throws \Throwable
@@ -733,39 +627,6 @@ final class CoroutineScope
         }
 
         unset($this->children[$task->id()]);
-    }
-
-    /**
-     * @template TValue
-     * @template TResult
-     * @param list<TValue> $values
-     * @param Closure(TValue): TResult $operation
-     * @return list<TResult>
-     * @throws \Throwable
-     */
-    private function mapWorkers(array $values, Closure $operation, int $concurrency): array
-    {
-        $count = count($values);
-        $next = 0;
-        $results = [];
-        $workers = [];
-        for ($worker = 0; $worker < min($concurrency, $count); ++$worker) {
-            $workers[] = $this->spawn(function () use ($values, $operation, $count, &$next, &$results): void {
-                while ($next < $count) {
-                    $index = $next++;
-                    $results[$index] = $operation($values[$index]);
-                    if ($next < $count) {
-                        $this->yieldNow();
-                    }
-                }
-            });
-        }
-        foreach ($workers as $task) {
-            $task->await();
-        }
-        ksort($results);
-
-        return array_values($results);
     }
 
     private function onTaskChange(Task $task): void

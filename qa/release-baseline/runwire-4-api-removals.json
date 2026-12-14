@@ -365,6 +365,7 @@
     }
   ],
   "addedTypes": [
+    "Infocyph\\Runwire\\Coroutine\\Internal\\ScopeComposition",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessExecution",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessIo",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessSignals",

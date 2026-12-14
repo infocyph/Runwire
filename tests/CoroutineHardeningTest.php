@@ -300,9 +300,7 @@ it('releases previously registered selection observers after a later future reje
                 ->toThrow(CoroutineOverflowException::class);
             $reusable = $first->future()->subscribe(static function (): void {});
             expect($reusable)->toBeInt();
-            if ($reusable !== null) {
-                $first->future()->unsubscribe($reusable);
-            }
+            $first->future()->unsubscribe($reusable);
         } finally {
             if ($handle !== null) {
                 $second->future()->unsubscribe($handle);
