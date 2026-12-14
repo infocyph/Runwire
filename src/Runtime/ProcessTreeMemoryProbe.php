@@ -72,6 +72,35 @@ final readonly class ProcessTreeMemoryProbe
         return $total === null || $value === null || $value > PHP_INT_MAX - $total ? null : $total + $value;
     }
 
+    /**
+     * Attribute a process to its direct child subtree after its parent was visited.
+     * @param array{pid:int,parent:int|null,rss:int,pss:int|null} $memory
+     * @param array{processCount:int,rssBytes:int,pssBytes:int|null} $empty
+     * @param array<int,int> $owners
+     * @param array<int,array{processCount:int,rssBytes:int,pssBytes:int|null}> $children
+     */
+    private static function attribute(
+        int $rootPid,
+        int $parent,
+        array $memory,
+        array $empty,
+        array &$owners,
+        array &$children,
+    ): bool {
+        $owner = $parent === $rootPid ? $memory['pid'] : ($owners[$parent] ?? null);
+        if ($owner === null) {
+            return false;
+        }
+        $subtotal = self::accumulate($children[$owner] ?? $empty, $memory);
+        if ($subtotal === null) {
+            return false;
+        }
+        $owners[$memory['pid']] = $owner;
+        $children[$owner] = $subtotal;
+
+        return true;
+    }
+
     /** @return list<int>|null */
     private function children(int $pid): ?array
     {
@@ -124,35 +153,6 @@ final readonly class ProcessTreeMemoryProbe
         }
 
         return ['total' => $total, 'children' => $children];
-    }
-
-    /**
-     * Attribute a process to its direct child subtree after its parent was visited.
-     * @param array{pid:int,parent:int|null,rss:int,pss:int|null} $memory
-     * @param array{processCount:int,rssBytes:int,pssBytes:int|null} $empty
-     * @param array<int,int> $owners
-     * @param array<int,array{processCount:int,rssBytes:int,pssBytes:int|null}> $children
-     */
-    private static function attribute(
-        int $rootPid,
-        int $parent,
-        array $memory,
-        array $empty,
-        array &$owners,
-        array &$children,
-    ): bool {
-        $owner = $parent === $rootPid ? $memory['pid'] : ($owners[$parent] ?? null);
-        if ($owner === null) {
-            return false;
-        }
-        $subtotal = self::accumulate($children[$owner] ?? $empty, $memory);
-        if ($subtotal === null) {
-            return false;
-        }
-        $owners[$memory['pid']] = $owner;
-        $children[$owner] = $subtotal;
-
-        return true;
     }
 
     /**

@@ -159,6 +159,7 @@ final class SupervisorAutoscaler
 
                 return null;
             }
+
             return $configuration['controller']->observeWithinCapacity(
                 currentWorkers: $current,
                 cpuRatio: $metrics['cpuRatio'],

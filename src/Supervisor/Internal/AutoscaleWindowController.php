@@ -65,7 +65,13 @@ final class AutoscaleWindowController
         float $observedAtSeconds,
     ): int {
         return $this->observeWithinCapacity(
-            $currentWorkers, $cpuRatio, $queued, $successfulRps, $p99Milliseconds, $observedAtSeconds, 1_024,
+            $currentWorkers,
+            $cpuRatio,
+            $queued,
+            $successfulRps,
+            $p99Milliseconds,
+            $observedAtSeconds,
+            1_024,
         );
     }
 

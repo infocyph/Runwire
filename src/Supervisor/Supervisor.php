@@ -55,9 +55,9 @@ final class Supervisor
 
     private readonly ReloadCoordinator $reloadCoordinator;
 
-    private readonly RestartCoordinator $restartCoordinator;
-
     private readonly SupervisorResources $resources;
+
+    private readonly RestartCoordinator $restartCoordinator;
 
     private readonly string $runtimeId;
 
