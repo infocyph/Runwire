@@ -486,6 +486,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P02-01a / HTS01 / OPT17 (STRUCT-04/05/08/10, TYPE, SEC, PERF): review ContentLengthParser, ResponseSemantics, RequestHeaderValidator, AuthorityValidator, H1 request syntax and H1 response head parser. Reuse existing canonical unsigned-decimal parser in ResponseSemantics, retaining response-specific exception class/messages, equal repeated lengths, overflow and conflicting-length rejection, and validate all values before conflict rejection. Use scalar agreement tracking rather than building/uniquing parsed array. No protocol-specific H1/H2 duplicate-field policy changes. Add boundary regression tests (absent/zero/leading zero/max/overflow/conflict/malformed); no new type or dependency. Hosted correctness and matched performance evidence pending.
 
+- P02-01b / HTS01 (STRUCT, SEC, TYPE, COMPAT): H1/H2 native response writers still implemented their own decimal normalization. Both now use ContentLengthParser, preserving protocol-specific validation ordering, error types/messages, field limits, header count and duplicate-length decisions. Keep H1/H2 framing and stream scheduling separate, including existing one-shot response and shared ResponseTerminalState contracts. Enumerate the H2 writer's body-only change in the historical ledger. Existing native response suites and P02-01a parser regressions cover the behavior; exact-head QA and matched hot-path measurement remain required.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

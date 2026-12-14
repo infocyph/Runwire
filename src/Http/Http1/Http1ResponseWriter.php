@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Http\Http1;
 use Closure;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\Internal\ContentLengthParser;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Http\Internal\ResponseTerminalState;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
@@ -17,6 +18,7 @@ use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use InvalidArgumentException;
 use LogicException;
+use OverflowException;
 
 /**
  * Serializes bounded HTTP/1.1 responses onto a network connection.
@@ -409,7 +411,7 @@ final class Http1ResponseWriter implements ResponseWriterInterface
                 throw new InvalidArgumentException('Response Transfer-Encoding is owned by Runwire.');
             }
             if ($field->name === 'content-length') {
-                $contentLengths[] = $this->parseContentLength(trim($field->value));
+                $contentLengths[] = $this->parseContentLength($field->value);
             }
             if ($field->name === 'connection' && $this->hasToken($field->value, 'close')) {
                 $close = true;
@@ -432,19 +434,13 @@ final class Http1ResponseWriter implements ResponseWriterInterface
      */
     private function parseContentLength(string $value): int
     {
-        if ($value === '' || preg_match('/^[0-9]+$/D', $value) !== 1) {
+        try {
+            return ContentLengthParser::parse($value);
+        } catch (OverflowException) {
+            throw new InvalidArgumentException('Response Content-Length exceeds platform range.');
+        } catch (InvalidArgumentException) {
             throw new InvalidArgumentException('Invalid response Content-Length.');
         }
-
-        $normalized = ltrim($value, '0');
-        $normalized = $normalized === '' ? '0' : $normalized;
-        $max = (string) PHP_INT_MAX;
-        if (strlen($normalized) > strlen($max)
-            || (strlen($normalized) === strlen($max) && strcmp($normalized, $max) > 0)) {
-            throw new InvalidArgumentException('Response Content-Length exceeds platform range.');
-        }
-
-        return (int) $normalized;
     }
 
     /**

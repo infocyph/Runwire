@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Http\Http2;
 use Closure;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\Internal\ContentLengthParser;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Http\Internal\ResponseTerminalState;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
@@ -14,6 +15,7 @@ use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\WriteResult;
 use InvalidArgumentException;
 use LogicException;
+use OverflowException;
 
 /**
  * Writes bounded HTTP/2 responses through stream-aware scheduling callbacks.
@@ -312,18 +314,13 @@ final class Http2ResponseWriter implements ResponseWriterInterface
      */
     private function parseLength(string $value): int
     {
-        $value = trim($value);
-        if ($value === '' || preg_match('/^[0-9]+$/D', $value) !== 1) {
+        try {
+            return ContentLengthParser::parse($value);
+        } catch (OverflowException) {
+            throw new InvalidArgumentException('Response Content-Length exceeds platform integer range.');
+        } catch (InvalidArgumentException) {
             throw new InvalidArgumentException('Invalid response Content-Length.');
         }
-        $normalized = ltrim($value, '0');
-        $normalized = $normalized === '' ? '0' : $normalized;
-        $max = (string) PHP_INT_MAX;
-        if (strlen($normalized) > strlen($max) || (strlen($normalized) === strlen($max) && strcmp($normalized, $max) > 0)) {
-            throw new InvalidArgumentException('Response Content-Length exceeds platform integer range.');
-        }
-
-        return (int) $normalized;
     }
 
     /**
