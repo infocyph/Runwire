@@ -493,3 +493,20 @@ it('prevents a stale periodic task handle from cancelling its replacement', func
         $registry->close();
     }
 });
+
+it('permits retry of a periodic task handle when its cancellation callback throws', function (): void {
+    $attempts = 0;
+    $handle = new \Infocyph\Runwire\Supervisor\PeriodicTaskHandle(static function () use (&$attempts): bool {
+        if (++$attempts === 1) {
+            throw new RuntimeException('cancel failed');
+        }
+
+        return true;
+    });
+    expect(fn() => $handle->cancel())->toThrow(RuntimeException::class, 'cancel failed');
+    expect($handle->cancelled())->toBeFalse()
+        ->and($handle->cancel())->toBeTrue()
+        ->and($handle->cancelled())->toBeTrue()
+        ->and($handle->cancel())->toBeFalse()
+        ->and($attempts)->toBe(2);
+});

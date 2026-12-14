@@ -18,6 +18,7 @@ final class PeriodicTaskHandle
 
     /**
      * Cancel the periodic task once.
+     * @throws \Throwable
      */
     public function cancel(): bool
     {
@@ -27,7 +28,13 @@ final class PeriodicTaskHandle
 
         $this->cancelled = true;
 
-        return ($this->canceller)();
+        try {
+            return ($this->canceller)();
+        } catch (\Throwable $error) {
+            $this->cancelled = false;
+
+            throw $error;
+        }
     }
 
     /**

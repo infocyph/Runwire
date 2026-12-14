@@ -173,6 +173,7 @@
     "Infocyph\\Runwire\\Supervisor\\Internal\\RuntimeMetricsAggregator",
     "Infocyph\\Runwire\\Supervisor\\Internal\\SignalBridge",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerOwnedResourceCleanup",
+    "Infocyph\\Runwire\\Supervisor\\PeriodicTaskHandle",
     "Infocyph\\Runwire\\Supervisor\\RestartPolicy",
     "Infocyph\\Runwire\\Supervisor\\Supervisor",
     "Infocyph\\Runwire\\Supervisor\\WorkerContext",
