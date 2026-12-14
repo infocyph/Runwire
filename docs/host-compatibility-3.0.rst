@@ -106,8 +106,8 @@ Transport and workload features
      - Inbound HTTP/1.1 upgrade and experimental outbound ws/wss TLS upgrade with shared masking, fragmentation and close
      - Outbound ws/wss client tests pass on supported paths; H2 extended CONNECT remains unavailable
    * - Asynchronous file I/O
-     - Bounded off-loop subprocess read/write/stat/rename/unlink, development-scoped Fiber adapter and file-to-network bridge
-     - No persistent file handles, symlink-safe sandbox, crash-atomic fsync, platform native AIO or final throughput certification
+     - Bounded off-loop operations, exclusive persistent worker handles, descriptor copy, opt-in same-directory replacement, native file fsync and scoped chunk adapters
+     - Requires CLI/process pipes and qualified host filesystem; no race-free sandbox, directory durability, native kernel AIO or final throughput certification
    * - Autoscaling
      - Real native fork/retire autoscale, crash restart, readiness and rolling generations
      - Native scaling, tested with mixed worker/resource workloads

@@ -16,14 +16,16 @@ admission limit throw an overflow exception. This is not a total process RSS
 limit: transient serialization and worker I/O buffers are separate. Invalid operations, cancellations and deadlines
 complete callbacks exactly once.
 
-The current facade offers bounded ``read``, offset ``write``,
-``stat``, ``rename``, ``unlink`` and ``cancel``. A single binary read
-or write is limited to 1 MiB. Larger transfers must be chunked by callers.
-The facade borrows the supplied executor; callers close the executor on
-scope/worker shutdown. Executor request strings must be valid UTF-8; invalid
-byte sequences are rejected before admission rather than silently replaced.
-Binary file contents are separately encoded and retain their original bytes.
-Non-UTF-8 filesystem names are not yet supported by the JSON worker protocol.
+The facade offers bounded ``read``, offset ``write``, ``stat``,
+``rename``, ``unlink``, ``cancel``, and the additive Runwire 4.2
+operations ``open``, ``copy`` and ``replace``. A single binary read,
+write or replacement payload is limited to 1 MiB. A worker-local copy
+is limited to 64 MiB. The facade borrows the supplied executor; callers
+close it on scope/worker shutdown. The facade transports paths and binary
+contents losslessly using bounded Base64 fields, including non-UTF-8 Unix
+filename bytes. Decoded paths still pass through the same worker-side
+authorization and file-kind checks. Direct raw JSON executor callers must
+supply valid UTF-8 strings or use the explicitly encoded path fields.
 
 .. code-block:: php
 
@@ -46,7 +48,8 @@ Non-UTF-8 filesystem names are not yet supported by the JSON worker protocol.
 
 **Important limitations:** This is not kernel async I/O, filesystem
 sandboxing, atomic durable replacement, cross-device atomic renaming,
-symlink/TOCTOU protection, or an indefinitely open file-descriptor API.
+or race-free symlink/TOCTOU protection. Open handles reserve a bounded
+worker slot; they do not expose native stream resources.
 No native filesystem accelerator is currently qualified or selected: the
 portable process-backed executor is the only supported implementation.
 Optional native loop extensions accelerate socket/event readiness, not disk
@@ -79,44 +82,66 @@ Rename, flush and crash durability boundaries
 the worker/OS, not that data survived power loss. ``rename`` delegates to
 ordinary host ``rename()`` and reports its exact success or failure.
 
-On supporting filesystems, a same-filesystem rename may give atomic name
-visibility, but Runwire does not guarantee atomic overwrite across file
-systems or network mounts, and provides no crash-durable replacement API.
-Cross-device rename may fail. A crash-safe replacement requires a verified
-same-directory temporary file, complete and checked writes, file
-``fsync``, a supported atomic rename and directory metadata synchronization.
-The current process worker performs none of that full transaction.
+On supporting local filesystems, ``AsyncFileSystem::replace`` is an
+opt-in same-directory replacement: it exclusively creates an owner-only
+stage, completes the write and buffered flush, optionally calls native
+file ``fsync`` (``syncFile: true``), checks stage identity and the
+same-device regular-file target, then publishes using host rename
+semantics. It refuses symbolic-link targets. The replacement is limited to
+1 MiB, and old metadata/permissions are not preserved. There is no
+explicit cross-device copy/delete fallback or directory fsync.
 
-Failure is returned via the worker completion error; there is no hidden
-fallback to a copy/delete that could falsely imply atomicity. This is an
-explicit unsupported capability, not an invitation to assume that
-``fflush``/``rename`` alone guarantee persistence. Path/symlink/TOCTOU and sandbox authorization remain separate threat
-boundaries; see the worker-side path-security tests below.
+This is **not** a crash-durable transaction. A cancelled operation or
+forcibly killed worker may leave a private ``.runwire-replace-*``
+stage or an unknown publication outcome. Ordinary worker-side failure
+attempts cleanup only if the stage still matches the opened descriptor.
+Reconcile the target state before retrying; stale stages require
+operator-controlled cleanup. The directory must be controlled by the
+application/operator, not concurrently writable by a hostile party.
 
 Portable open-file API contract and limitations
 -----------------------------------------------
 
-Runwire declares an ``AsyncFileOperationsInterface``
-for open, read, write, stat, rename, unlink and cancellation. An asynchronous
-open must deliver a worker-owned ``AsyncFileHandleInterface`` through a
-completion callback. ``FileAccessMode`` defines separate read/write roles.
-No blocking native stream resource may escape to the reactor.
+``AsyncFileSystem`` implements ``AsyncFileOperationsInterface`` and
+delivers an ``AsyncFileHandleInterface`` in the open completion callback.
+The concrete ``AsyncFileHandle`` keeps a regular file open in one exclusive
+executor worker. ``FileAccessMode::READ``, ``WRITE`` and
+``READ_WRITE`` restrict the permitted operations. The handle supports
+offset reads, writes, descriptor stat and explicit close. Its concrete
+``flush($completion, durable: true)`` requests native file fsync; the
+default flush only drains PHP buffering. Neither operation syncs the
+containing directory.
 
-These interfaces specify an API, **not** a working open-file backend.
-The existing ``AsyncFileSystem`` handles only short-lived worker-local
-read/write/stat/rename/unlink and does not currently implement open.
-Operation callbacks must be exactly once, error-aware, bounded by caller
-quotas, and subject to inherited cancellation/deadlines.
+Each handle consumes one configured worker slot until closed. Only one
+pending operation per handle is allowed; unrelated jobs wait if all
+workers are reserved. Close cancels outstanding operations and retires
+the worker generation using existing subprocess cleanup. A timed-out
+active job also invalidates its worker generation. Explicit close in an
+owned lifecycle is required; destructor cleanup is best-effort, and
+executor shutdown releases all remaining workers. Existing process reaping
+can synchronously wait for subprocess exit, so no nonblocking reaping
+guarantee is made. Drained notifications describe pending jobs, not live
+handle count. A handle cannot be transferred to a replacement worker.
+
+``AsyncFileSystem::copy`` opens both file descriptors in one worker,
+compares device/inode identities before writing, and rejects aliases
+(including hard links and symlinks resolving to the same file). It copies
+a bounded range with native stream copying and returns the actual byte
+count, preserving destination bytes outside that range. It does not
+collect file contents in reactor memory or promise a stable source
+snapshot, atomic copy, truncation or rollback on cancellation.
 
 .. code-block:: console
 
-   vendor/bin/pest tests/AsyncFileApiContractTest.php
+   vendor/bin/pest tests/AsyncFileApiContractTest.php tests/AsyncFileHandleTest.php
+   vendor/bin/pest tests/AsyncFilePathPolicyTest.php tests/AsyncFileSpecialFileSafetyTest.php
 
 Restricted worker-side paths
 ------------------------------------------------
 
 ``AsyncFileSystem($executor, rootDirectory: '/srv/app/data')`` enables an
-optional canonical-root boundary for read, write, stat, rename and unlink.
+optional canonical-root boundary for read, write, stat, rename, unlink,
+open, copy and replacement.
 Each subprocess rejects ``..`` traversal, symlink path components, missing
 parents and paths outside the configured absolute Unix directory before
 performing filesystem I/O. Restricted checks remain entirely off the reactor.

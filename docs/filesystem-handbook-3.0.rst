@@ -20,7 +20,10 @@ Objects and ownership
 
 `AsyncFileSystem` is a facade over a caller-supplied executor.
 `AsyncFileOperationsInterface` and `AsyncFileHandleInterface` define
-operation contracts. `ProcessExecutor` controls worker count, pending
+operation contracts, implemented by the worker-backed facade and handle.
+Each open handle reserves one worker until close, permits one outstanding
+operation and is invalidated if its worker generation retires.
+`ProcessExecutor` controls worker count, pending
 jobs, cancellation, drained notifications and lifecycle diagnostics.
 `ScopedFiles` integrates file jobs with coroutine/task ownership.
 
@@ -66,6 +69,15 @@ Available operations
    * - Call
      - Purpose
      - Cautions
+   * - `open`
+     - Persistent worker-local file descriptor
+     - One worker slot per handle; close explicitly
+   * - `copy`
+     - Bounded descriptor-to-descriptor range copy
+     - Rejects aliases; no truncation or cancellation rollback
+   * - `replace`
+     - Opt-in same-directory publication
+     - Owner-only stage; no directory durability guarantee
    * - `read`
      - Bounded binary read
      - Length, EOF, cancellation and max result size
@@ -114,13 +126,14 @@ no-ops. The same absolute deadline is used for every file job; producer
 and consumer application code remains cooperative and must not block the
 reactor. The facade does not close its borrowed executor.
 
-A caller can compose a streaming copy for known distinct, stable files by
-writing each consumed chunk to a destination at its corresponding offset.
-Do not use pathname inequality to prove non-aliasing: hard links,
-symlinks and concurrent replacement can make two names identify the same
-file. There is no stable-handle copy, atomic replacement or durability
-guarantee; each chunk reopens its path. A dedicated alias-safe copy
-requires worker-owned handle identity.
+For direct file-to-file transfer, prefer ``AsyncFileSystem::copy``,
+which opens both regular-file descriptors in one worker, checks device
+and inode identity before writing, and uses bounded native stream copying
+(up to 64 MiB). It refuses same-file aliases and preserves destination
+bytes outside the copied range. Path-based scoped chunks still reopen
+their path each time; do not treat them as a stable snapshot. Use an
+explicit persistent handle when stable descriptor identity is required.
+The caller retains responsibility for closing each handle.
 
 A practical pipeline is:
 
@@ -144,9 +157,11 @@ The async facade is **not** a sandbox or filesystem authorization
 service. Before opening a user-supplied path, the application must
 enforce its own allowed directory/tenant policy and defend against
 symlink, traversal and time-of-check/time-of-use races. The backend
-does not guarantee atomic replacement, crash-durable fsync, directory
-fsync, cross-filesystem rename atomicity or a fully portable locking
-contract.
+supports opt-in same-directory replacement and native file fsync on
+supporting hosts, but does not guarantee crash-durable replacement,
+directory fsync, cross-filesystem rename atomicity or a fully portable
+locking contract. Forced worker termination may leave a private stage or
+an unknown replacement outcome; reconcile before retrying.
 
 A successful callback means the worker reported success for the
 particular operation; it does not prove that another process cannot

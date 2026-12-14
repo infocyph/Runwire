@@ -82,17 +82,17 @@ Network, protocols and worker capabilities
      - Select and host reactors
      - Exactly one resource owner
    * - Async disk jobs
-     - Bounded subprocess-backed read/write/stat with opt-in root policy
+     - Bounded subprocess-backed operations and exclusive persistent file handles with opt-in root policy
      - Scope or worker-owned executor
      - No native disk AIO or race-free sandbox
    * - File/network transfer
-     - Experimental bounded chunk bridge
+     - Bounded descriptor copy and experimental network chunk bridge
      - TCP/Unix plus file executor
      - Slow-peer transfer path remains experimental, not a release-qualified general file sender
    * - Atomic file durability
-     - Crash-safe replace not yet implemented
+     - Opt-in same-directory replacement and native file fsync; final qualification pending
      - Host filesystem semantics
-     - No crash-durable or race-free sandbox guarantee
+     - No directory fsync, crash-durable or race-free sandbox guarantee
    * - Executable subprocess supervision
      - Cancellation, heartbeat, idle deadlines, inherited terminal I/O and bounded capture/streaming
      - Synchronous ProcessRunner; separate from prefork Supervisor

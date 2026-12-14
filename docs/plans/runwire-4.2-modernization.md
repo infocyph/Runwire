@@ -845,6 +845,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-23 / FS08/09 / SEC / DATA / EXEC-02: real worker regressions for optional native file fsync before replacement, owner-only publication, old hard-link identity/content, no leftover stage on success, symlink rejection and preadmission oversized payload rejection. These tests do not prove concurrent hostile-directory resistance or cancellation/crash recovery; exact-head hosted CI pending.
 
+- P18-03 / COMPAT / OPS / EXEC-02: synchronize async file I/O, filesystem handbook, feature table and host compatibility matrix with implemented persistent handle, lossless path, descriptor copy, native sync and bounded replacement contracts. Document reserved-worker capacity, single pending operation, explicit ownership, synchronous retirement and forced-cancellation staging/unknown-publication limitations. Do not advertise crash durability or real-host/performance certification. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
