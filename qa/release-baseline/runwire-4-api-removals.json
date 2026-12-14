@@ -402,6 +402,7 @@
     "Infocyph\\Runwire\\Process\\Internal\\ProcessIo",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessSignals",
     "Infocyph\\Runwire\\Process\\ProcessControl",
+    "Infocyph\\Runwire\\Runtime\\CgroupMemoryPressureProbe",
     "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerStream",
     "Infocyph\\Runwire\\Runtime\\Internal\\CgroupHierarchy",
     "Infocyph\\Runwire\\Supervisor\\Enum\\RestartBackoffMode",

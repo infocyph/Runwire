@@ -1001,6 +1001,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-15 / RUN04/CONFIG/OPS: cap native proc/cgroup file reads at 1 MiB with one overflow byte and suppress only disappearing-file read warnings within restored handler scope. Oversize/unavailable files remain unknown rather than partial parsed telemetry; no per-request sampling added. Hosted exact-head validation pending.
 
+- P12-16 / RUN04/OBS07: additive opt-in CgroupMemoryPressureProbe samples minimum finite memory.max minus memory.current across verified v2 ancestors, returns null on unavailable/unlimited/invalid topology or counters, zero when exhausted. Bounded reads; no RSS equivalence, no cgroup v1 or unsupported mount claim. Reviewed additive type inventory. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
