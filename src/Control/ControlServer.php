@@ -51,8 +51,7 @@ final class ControlServer
 
     /**
      * Opens the control socket and attaches it to the loop and supervisor.
-     * @throws \LogicException
-     * @throws \Infocyph\Runwire\Exception\ListenerException
+     * @throws \Throwable
      */
     public function open(LoopInterface $loop, Supervisor $supervisor): void
     {

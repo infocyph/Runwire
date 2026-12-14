@@ -793,6 +793,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P05-13a / FLOW-02 / EXEC-02: COR10: void task awaits are expressed as statement-bodied callbacks rather than returning void as mixed; three PHPStan findings corrected, original exception checks preserved. Hosted CI pending.
 
+- P12-12a / FLOW-02 / EXEC-02: RUN15: document rethrown host registration failure; Supervisor::runStarted already declares Throwable. No suppression. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
