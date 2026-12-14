@@ -9,7 +9,9 @@ require_once __DIR__ . '/Support/ProcessFixture.php';
 use Infocyph\Runwire\CancellationSource;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Executor\ProcessExecutor;
+use Infocyph\Runwire\Filesystem\AsyncFileHandleInterface;
 use Infocyph\Runwire\Filesystem\AsyncFileSystem;
+use Infocyph\Runwire\Filesystem\Enum\FileAccessMode;
 
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\RequestDeadline;
@@ -384,6 +386,43 @@ it('does not mutate a file when a queued write expires before dispatch', functio
             ->and($results[0][1])->toBeInstanceOf(CancelledException::class)
             ->and(file_get_contents($path))->toBe('original')
             ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
+
+it('retires an unacknowledged idle descriptor close before reusing capacity', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-close-timeout-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'fixture');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $files = new AsyncFileSystem($executor);
+    $handle = null;
+    $read = false;
+
+    try {
+        $files->open($path, FileAccessMode::READ, static function (?AsyncFileHandleInterface $opened, ?Throwable $error) use ($loop, &$handle): void {
+            expect($error)->toBeNull();
+            $handle = $opened;
+            $loop->stop();
+        });
+        $loop->run();
+        \PHPUnit\Framework\Assert::assertInstanceOf(AsyncFileHandleInterface::class, $handle);
+        pauseAsyncFileTestWorker($executor);
+        $handle->close();
+        $files->read($path, 7, static function (string $bytes, ?Throwable $error) use (&$read): void {
+            expect($error)->toBeNull()->and($bytes)->toBe('fixture');
+            $read = true;
+        }, deadline: RequestDeadline::afterSeconds(10.0, hrtime(true)));
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+
+        expect($read)->toBeTrue()
+            ->and((new ReflectionProperty(ProcessExecutor::class, 'nextWorkerId'))->getValue($executor))->toBe(3)
+            ->and($executor->diagnostics()['workers'])->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
     } finally {
         $executor->close();
         unlink($path);
