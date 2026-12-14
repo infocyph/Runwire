@@ -377,3 +377,65 @@ it('publishes a recoverable replacement and refuses invalid recovery authority',
         rmdir($root);
     }
 });
+
+it('leaves stages untouched when recovery proof is busy, forged or bound to another inode', function (): void {
+    $root = sys_get_temp_dir() . '/runwire-recover-negative-' . bin2hex(random_bytes(6));
+    expect(mkdir($root, 0700))->toBeTrue();
+    $path = $root . '/target';
+    $key = bin2hex(random_bytes(32));
+    $prefix = $root . '/.runwire-replace-' . hash('sha3-256', $key);
+    $stage = $prefix . '.stage';
+    $journal = $prefix . '.journal';
+    file_put_contents($path, 'original');
+    file_put_contents($stage, 'partial');
+    chmod($stage, 0600);
+    $identity = stat($stage);
+    \PHPUnit\Framework\Assert::assertIsArray($identity);
+    $record = 'v1:' . $identity['dev'] . ':' . $identity['ino'];
+    $authentic = $record . ':' . hash_hmac('sha3-256', $path . "\0" . $record, $key) . "\n";
+    file_put_contents($journal, $authentic);
+    chmod($journal, 0600);
+    $lock = fopen($journal, 'r+b');
+    \PHPUnit\Framework\Assert::assertIsResource($lock);
+    expect(flock($lock, LOCK_EX | LOCK_NB))->toBeTrue();
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $files = new AsyncFileSystem($executor, $root);
+    $results = [];
+
+    try {
+        $files->recoverReplacement($path, $key, function (bool $removed, ?Throwable $error) use ($files, $lock, $path, $key, $journal, $record, $identity, $stage, &$results): void {
+            $results[] = [$removed, $error?->getMessage()];
+            expect(is_file($stage))->toBeTrue();
+            flock($lock, LOCK_UN);
+            file_put_contents($journal, $record . ':' . str_repeat('0', 64) . "\n");
+            $files->recoverReplacement($path, $key, function (bool $removed, ?Throwable $error) use ($files, $path, $key, $journal, $identity, $stage, &$results): void {
+                $results[] = [$removed, $error?->getMessage()];
+                expect(is_file($stage))->toBeTrue();
+                $wrong = 'v1:' . $identity['dev'] . ':0';
+                file_put_contents($journal, $wrong . ':' . hash_hmac('sha3-256', $path . "\0" . $wrong, $key) . "\n");
+                $files->recoverReplacement($path, $key, static function (bool $removed, ?Throwable $error) use (&$results): void {
+                    $results[] = [$removed, $error?->getMessage()];
+                });
+            });
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($results)->toBe([
+            [false, 'Replacement recovery journal is busy or its identity changed.'],
+            [false, 'Replacement recovery receipt is missing or invalid.'],
+            [false, 'Replacement recovery stage identity does not match its receipt.'],
+        ])->and(file_get_contents($stage))->toBe('partial')
+            ->and(file_get_contents($path))->toBe('original')
+            ->and(is_file($journal))->toBeTrue();
+    } finally {
+        $executor->close();
+        fclose($lock);
+        foreach ([$stage, $journal, $path] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+        rmdir($root);
+    }
+});
