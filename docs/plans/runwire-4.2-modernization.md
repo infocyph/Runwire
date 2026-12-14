@@ -296,9 +296,9 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | RUN01 | P0 | Runtime/host lifecycle architecture consolidation | Partial: shared ApplicationLifecycle registration cleanup (P12-01); native/host overlap review open |
 | RUN02 | P1 | Optional process RSS-based recycle policy | Pending |
 | RUN03 | P1 | Aggregate process-tree memory accounting | Pending |
-| RUN04 | P1 | Cgroup-aware capacity and resource pressure | Partial: nested cgroup hierarchy probe remediation (P01-02); broader capacity/pressure qualification open |
+| RUN04 | P1 | Cgroup-aware capacity and resource pressure | Partial: nested cgroup hierarchy and process CPU affinity cap; pressure/native resource qualification open |
 | RUN05 | P0 | Descriptor and socket resource budgets | Pending |
-| RUN06 | P1 | Memory-aware worker autoscaling | Pending |
+| RUN06 | P1 | Memory-aware worker autoscaling | Pending implementation; effective CPU resource probe now also caps by process affinity (P12-02) |
 | RUN07 | P0 | Autoscaling hysteresis and stability audit | Pending |
 | RUN08 | P1 | Admission and overload feedback optimization | Pending |
 | RUN09 | P0 | Graceful reload and generation ownership audit | Pending |
@@ -620,6 +620,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P05-09 / COR04 / COR09 / SEC13 (CORE, FLOW, MEM): group() awaited its owned task but unconditionally closed the group's scope when the caller's await was cancelled. With a shared outer scope, the caller's task token need not own the group source; premature close could detach live children and timers. Explicitly cancel and await the admitted group task for cleanup when its caller's wait fails before completion, then close the scope; preserve the original caller error. Regression cancels a caller using a shared scope while a nested child sleeps and checks child cleanup precedes group shutdown. This relies on a functioning scheduler and cleanup waiter capacity; repeated backend loss remains open. Public signatures unchanged. Exact-head QA pending.
 
 - P06-04 / NET06 / HTC11 (CORE, DATA, MEM): idle pool expiry previously depended solely on reactor timer delivery. Record a monotonic expiry on admission and reject expired entries at borrow even if the expiry callback has not run. Preserve existing transport/tenant identity and health checks, timer cleanup and FIFO ordering. Hoist immutable key lookup outside scan. Regression waits beyond a short TTL without running the reactor and asserts expired socket is closed, not reused, and timer released. The test intentionally uses real monotonic time, not a mock clock; final hosted verification pending. Historical type ledger reconciled. H2 retirement and full independent peer qualification remain open.
+
+- P12-02 / RUN04 (CORE, DATA, OPS): SystemResourceProbe previously bounded CPU capacity using host count, cgroup quotas and cpusets but omitted the current Linux process affinity mask. Parse Cpus_allowed_list from /proc/self/status using existing validated sparse-set parser; take the minimum with existing candidates. Missing platform data leaves prior behavior unchanged; malformed present mask is conservative (one CPU). Regressions cover sparse affinity and malformed overlapping ranges. No new process spawning, dependencies, or memory-autoscaling claims. Host affinity and actual worker density measurement remain P16/P17 obligations; exact-head QA pending.
 
 ## 9. Open decisions and risks
 

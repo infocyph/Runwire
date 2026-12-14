@@ -127,3 +127,24 @@ it('does not probe membership traversal or an unverified mount root', function (
         }
     }
 });
+
+it('caps worker CPU capacity by process affinity as well as cgroup limits', function (): void {
+    $files = [
+        '/proc/self/status' => "Name:\tphp\nCpus_allowed_list:\t2,5-6\n",
+        '/sys/fs/cgroup/cpu.max' => '800000 100000',
+        '/sys/fs/cgroup/cpuset.cpus.effective' => '0-15',
+    ];
+    $probe = new SystemResourceProbe(
+        static fn(string $path): ?string => $files[$path] ?? null,
+        hostCpuCount: 32,
+    );
+    expect($probe->probe()->effectiveCpuCount)->toBe(3);
+});
+
+it('does not inflate capacity for malformed process affinity data', function (): void {
+    $probe = new SystemResourceProbe(
+        static fn(string $path): ?string => $path === '/proc/self/status' ? 'Cpus_allowed_list: 0-3,2-5' : null,
+        hostCpuCount: 32,
+    );
+    expect($probe->probe()->effectiveCpuCount)->toBe(1);
+});

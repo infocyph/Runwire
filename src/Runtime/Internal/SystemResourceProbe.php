@@ -52,6 +52,10 @@ final readonly class SystemResourceProbe
         $directories = CgroupHierarchy::directories($this->read(...));
         $hostCpu = $this->hostCpuCount ?? $this->detectHostCpuCount();
         $cpuCandidates = [$hostCpu];
+        $affinityCpu = $this->affinityCpuCount();
+        if ($affinityCpu !== null) {
+            $cpuCandidates[] = $affinityCpu;
+        }
         $quotaCpu = $this->quotaCpuCount($directories);
         if ($quotaCpu !== null) {
             $cpuCandidates[] = $quotaCpu;
@@ -152,6 +156,16 @@ final readonly class SystemResourceProbe
         }
 
         return $bytes;
+    }
+
+    private function affinityCpuCount(): ?int
+    {
+        $status = $this->read('/proc/self/status');
+        if ($status === null || preg_match('/^Cpus_allowed_list:[ \t]*([^\r\n]*)/m', $status, $match) !== 1) {
+            return null;
+        }
+
+        return self::parseCpuSet($match[1]) ?? 1;
     }
 
     /** @param list<string> $directories */
