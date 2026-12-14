@@ -825,6 +825,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-14 / CORE / OPS / EXEC-02: FS01/02/06/07/10: real worker regression covers read/write/stat/fsync, binary offset parity, one outstanding operation, bounded reserved-worker count, idempotent close and pinned work progressing ahead of an ordinary blocked job. All watchers must release. No test pass inferred. Hosted CI pending.
 
+- P11-15 / CORE / OPS / EXEC-02: FS02/05: close a pending write before transmission, observe exactly one cancelled completion and unchanged bytes; retired generation cannot operate or close replacement. Test also verifies read-only mode rejects writing. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

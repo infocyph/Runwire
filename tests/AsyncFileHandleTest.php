@@ -74,3 +74,51 @@ it('pins file operations to one worker despite ordinary work waiting for that wo
         unlink($path);
     }
 });
+
+it('cancels a queued handle operation once and does not reuse its retired generation', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-handle-cancel-');
+    Assert::assertIsString($path);
+    file_put_contents($path, 'original');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $files = new AsyncFileSystem($executor);
+    $calls = 0;
+    $replacementRead = false;
+
+    try {
+        $files->open($path, FileAccessMode::READ_WRITE, static function (?AsyncFileHandleInterface $handle, ?Throwable $error) use ($files, $path, &$calls, &$replacementRead): void {
+            expect($error)->toBeNull();
+            Assert::assertInstanceOf(AsyncFileHandle::class, $handle);
+            $handle->write('changed', static function (int $written, ?Throwable $failure) use (&$calls): void {
+                ++$calls;
+                expect($written)->toBe(0)->and($failure)->toBeInstanceOf(CancelledException::class);
+            });
+            $handle->close();
+            $handle->close();
+            expect(fn() => $handle->read(1, static function (): void {}))->toThrow(LogicException::class, 'closed');
+            $files->open($path, FileAccessMode::READ, static function (?AsyncFileHandleInterface $next, ?Throwable $failure) use ($handle, &$replacementRead): void {
+                expect($failure)->toBeNull();
+                Assert::assertInstanceOf(AsyncFileHandle::class, $next);
+                $handle->close();
+                expect(fn() => $next->write('forbidden', static function (): void {}))->toThrow(LogicException::class, 'forbids writing');
+                $next->read(8, static function (string $bytes, ?Throwable $readError) use ($next, &$replacementRead): void {
+                    expect($readError)->toBeNull()->and($bytes)->toBe('original');
+                    $replacementRead = true;
+                    $next->close();
+                });
+            });
+        });
+        $executor->onDrained(static function () use ($executor): void {
+            $executor->close();
+        });
+        $loop->run();
+
+        expect($calls)->toBe(1)
+            ->and($replacementRead)->toBeTrue()
+            ->and(file_get_contents($path))->toBe('original')
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
