@@ -610,3 +610,24 @@ it('rejects exhausted barrier handles before changing the arrival count', functi
     });
     expect($runtime->activeTaskCount())->toBe(0);
 });
+
+it('drains buffered channel values in order after rejecting blocked sends on close', function (): void {
+    $runtime = new CoroutineRuntime();
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $channel = $scope->channel(2);
+        $channel->send(null);
+        $channel->send(false);
+        $sender = $scope->spawn(static function () use ($channel): void {
+            $channel->send('not committed');
+        });
+        $scope->yieldNow();
+        expect($channel->close())->toBeTrue()
+            ->and($channel->close())->toBeFalse()
+            ->and($channel->receive())->toBeNull()
+            ->and($channel->receive())->toBeFalse()
+            ->and($channel->size())->toBe(0)
+            ->and(fn(): mixed => $channel->receive())->toThrow(\Infocyph\Runwire\Coroutine\Exception\ChannelClosedException::class)
+            ->and(fn(): mixed => $sender->await())->toThrow(\Infocyph\Runwire\Coroutine\Exception\ChannelClosedException::class);
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});
