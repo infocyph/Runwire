@@ -83,8 +83,11 @@ Ordinary asynchronous failures retain the native handle and poll termination
 without blocking until the configured post-kill deadline, before publishing
 the original failure. At that deadline, or if status/scheduling fails,
 remaining ownership is transferred to the bounded detached registry.
-Explicit abandonment still detaches immediately; registry reaping after
-abandonment requires subsequent registry activity.
+Explicit abandonment still detaches immediately. Driven async loops share
+one best-effort detached-registry retry timer per loop, for up to one second.
+If the loop is not driven, registration fails, or that budget expires,
+the bounded process registry retains ownership for subsequent launch-time
+reaping. This is not a guarantee of termination for uninterruptible children.
 
 Output and input
 ----------------

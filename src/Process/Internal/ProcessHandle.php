@@ -54,6 +54,17 @@ final class ProcessHandle
     }
 
     /**
+     * Return the number of detached native handles still owned by this process.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public static function detachedCount(): int
+    {
+        self::registryOwner();
+
+        return count(self::$detached);
+    }
+
+    /**
      * Reject new launches before a process can exceed bounded handle ownership.
      * @throws \Infocyph\Runwire\Exception\ProcessException
      * @throws \Infocyph\Runwire\Exception\ProcessStartException

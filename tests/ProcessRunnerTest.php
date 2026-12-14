@@ -832,8 +832,8 @@ it('preserves prelaunch cancellation and explicitly abandons a loop-owned proces
     expect($handle->isComplete())->toBeTrue()
         ->and(fn () => $handle->result())->toThrow(\Infocyph\Runwire\Exception\ProcessException::class);
     $loop->run();
-    ProcessHandle::reapDetached();
-    expect($loop->diagnostics()->timersActive)->toBe(0)
+    expect(ProcessHandle::detachedCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0)
         ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
 });
 
@@ -1007,3 +1007,23 @@ it('retains heartbeat and idle timeout semantics with the same control policy in
         ->and($renewals)->toBeGreaterThanOrEqual(1)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 })->with([false, true]);
+
+it('coalesces detached process retirement retries on one loop without a later spawn', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);']);
+    $first = $runner->startAsync($loop, $command);
+    $second = $runner->startAsync($loop, $command);
+    try {
+        $first->close();
+        $second->close();
+        expect($loop->diagnostics()->timersActive)->toBeLessThanOrEqual(1);
+        $loop->run();
+        expect(ProcessHandle::detachedCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $first->close();
+        $second->close();
+        ProcessHandle::reapDetached();
+    }
+});

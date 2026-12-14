@@ -10,6 +10,7 @@ use Infocyph\Runwire\Coroutine\Deferred;
 use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Loop\Internal\ReadinessRegistration;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Process\Internal\DetachedProcessReaper;
 use Infocyph\Runwire\Process\Internal\ProcessInvocation;
 use LogicException;
 use Throwable;
@@ -270,6 +271,9 @@ final class AsyncProcess
             $invocation?->close($failure, false);
         } catch (Throwable $error) {
             $failure ??= $error;
+        }
+        if ($failure !== null) {
+            DetachedProcessReaper::schedule($this->loop);
         }
         $this->invocation = null;
         $this->result = $result;
