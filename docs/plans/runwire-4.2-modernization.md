@@ -529,6 +529,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-05c (FLOW-02, TYPE, STRUCT): [49263555471](https://github.com/infocyph/Runwire/actions/runs/49263555471) all three analysis lanes failed; inspected log reports eight propagated Throwable diagnostics in executor read/write, cancel, expiry and pump. Document the actual propagation through these methods and direct filesystem/DNS cancel wrappers; preserve cleanup and caller-visible exceptions. Inspected QA passed Pest and all other tools except Pint on ConnectionScopeOwnership; normalize constructor layout and blank line before try. Eight other workflows passed including Source Audit. Exact-head verification pending.
 
+- P01-05d / NET01 / SEC13 (CORE, FLOW, MEM): preserve the old connection binding until replacement attachment succeeds; rejected observer/timer registration leaves the original cancellation authority intact. If the new attachment synchronously closes the connection, dispose the new binding without resurrecting ownership. Add injected replacement-timer rejection regression. A same-token transfer may now require an additional temporary observer slot; if unavailable the old binding remains, rather than discarding authority. Cleanup when the backend itself refuses cancellation remains a separate open fault case. Historical body change enumerated. CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -102,7 +102,7 @@ trait ConnectionLifecycleOperationsTrait
 
     /**
      * Explicitly rebind a live connection to a different cancellation owner.
-     * Existing ownership is preserved if the new token is already cancelled.
+     * Existing ownership is preserved if registration of a new owner fails before closing the stream.
      * @throws \LogicException
      * @throws \Infocyph\Runwire\Exception\CancelledException
      * @throws \OverflowException
@@ -115,9 +115,16 @@ trait ConnectionLifecycleOperationsTrait
         }
 
         $token->throwIfCancelled();
-        $this->scopeOwnership->dispose();
-        $this->scopeOwnership = null;
-        $this->bindOwner($token, $deadline);
+        $previous = $this->scopeOwnership;
+        $next = ConnectionScopeOwnership::attach($this, $this->loop, $token, $deadline);
+        if ($this->state() === ConnectionState::CLOSED) {
+            $next->dispose();
+
+            return;
+        }
+
+        $this->scopeOwnership = $next;
+        $previous->dispose();
     }
 
     /**

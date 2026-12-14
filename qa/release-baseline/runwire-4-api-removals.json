@@ -110,6 +110,7 @@
     "Infocyph\\Runwire\\Network\\AsyncDnsResolver",
     "Infocyph\\Runwire\\Network\\Connection",
     "Infocyph\\Runwire\\Network\\Internal\\ClientTlsHandshake",
+    "Infocyph\\Runwire\\Network\\Internal\\ConnectionLifecycleOperationsTrait",
     "Infocyph\\Runwire\\Network\\Internal\\ConnectionScopeOwnership",
     "Infocyph\\Runwire\\Network\\Internal\\TlsHandshake",
     "Infocyph\\Runwire\\Network\\Internal\\VerifiedOutboundTlsPeers",

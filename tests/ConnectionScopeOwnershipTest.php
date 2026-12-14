@@ -297,3 +297,33 @@ it('releases a rejected connection owner registration and permits a later bind',
         fclose($peer);
     }
 });
+
+it('preserves the previous connection owner when a replacement timer is rejected', function (): void {
+    [$stream, $peer] = runwireConnectionScopePair();
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $previous = new CancellationSource();
+    $next = new CancellationSource();
+    $connection = ConnectionFactory::accepted($loop, $stream);
+    $connection->bindOwner($previous->token());
+
+    try {
+        $reactor->rejectNextAfter = true;
+        $deadline = RequestDeadline::afterSeconds(5.0, hrtime(true));
+        expect(fn() => $connection->transferOwner($next->token(), $deadline))
+            ->toThrow(RuntimeException::class, 'Injected host timer rejection.');
+        expect($connection->boundTo($previous->token()))->toBeTrue()
+            ->and($previous->token()->subscriptionCount())->toBe(1)
+            ->and($next->token()->subscriptionCount())->toBe(0);
+        $next->cancel(CancellationReason::HOST_CANCELLED);
+        expect($connection->state())->toBe(ConnectionState::OPEN);
+        $previous->cancel(CancellationReason::HOST_CANCELLED);
+        expect($connection->state())->toBe(ConnectionState::CLOSED)
+            ->and($previous->token()->subscriptionCount())->toBe(0);
+    } finally {
+        $connection->abort();
+        $previous->dispose();
+        $next->dispose();
+        fclose($peer);
+    }
+});
