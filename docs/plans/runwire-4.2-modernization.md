@@ -82,13 +82,13 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P02 | Architectural consolidation and code reduction, ownership and public contract audit; equivalent behavior or approved breaks | In progress; shared HTTP/WS framing and ScopeComposition extracted; remaining overlap dispositions open |
 | P03 | Resource and execution-path optimization OPT01–35; A/B and matched correctness, no hot-path regression | In progress; focused optimization batches, final measurements pending |
 | P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | In progress; timer/defer registration, heap compaction and repeat deadline overflow retirement; backend qualification pending |
-| P05 | Structured concurrency/synchronization/deadline ownership (COR) | In progress; map/race/await-all/await-first implemented; aggregation, channel select and profiling open |
+| P05 | Structured concurrency/synchronization/deadline ownership (COR) | In progress; structured composition and terminal cancellation consumer release; aggregation, channel selection and profiling open |
 | P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; connection transfer rollback, DNS caller deadline and exact-once callback settlement, iterative pool grants; broader qualification open |
 | P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | In progress; shared framing, HPACK bounds and control-credit arithmetic; independent peer qualification pending |
 | P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; H1/H2 ownership, replay, GOAWAY, upload accounting, proxy credentials, bodyless framing, extension frames and request target validation; pooling and streaming open |
-| P09 | WebSocket consolidation, bounded features and interoperability (WS) | In progress; shared frame encoding and close deadline cleanup |
-| P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | In progress; executor IPC buffer and prior admission fixes |
-| P11 | Async file handles and bounded worker-backed operations (FS) | In progress; checked file ranges and response bounds |
+| P09 | WebSocket consolidation, bounded features and interoperability (WS) | In progress; shared frame encoding, rejected close and initialization rollback, terminal observer cleanup; peer qualification open |
+| P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | In progress; IPC buffer, admission rollback, deadline-before-dispatch and idle pending FIFO cleanup; platform/reaping qualification open |
+| P11 | Async file handles and bounded worker-backed operations (FS) | In progress; bounded ranges/results and expired queued write regression; persistent worker handles blocked |
 | P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | In progress; lifecycle admission cleanup and resource probe work |
 | P13 | Native/host interoperability and faithful capability contracts (HST) | In progress; common lifecycle registration failure isolation |
 | P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | In progress; ownership and protocol hardening |
@@ -132,7 +132,7 @@ All applicable 13 PHPForge families CORE/FLOW/PERF/COMPAT/TYPE/STRUCT/REQUEST/ME
 | OPT27 | Reduce OPcache production footprint | Baseline bootstrap/lifecycle/coroutine footprint artifacts collected; candidate comparison P17 |
 | OPT28 | Minimize tracing and diagnostics overhead | TraceScope and metrics reviewed; supervisor queued-byte aggregation corrected; broader diagnostics overhead pending |
 | OPT29 | Optimize GC policy using measured workloads | Pending |
-| OPT30 | Audit long-lived references and static state | Executor/cancellation/connection/suspension cleanup and retained-byte limits improved; complete retained-state audit open |
+| OPT30 | Audit long-lived references and static state | Partial: executor idle FIFO, cancellation consumer and WebSocket observer release; full retained-state audit open |
 | OPT31 | Profile PHP heap, RSS and native memory | Published footprint and RSS baseline captured; targeted heap results recorded; PSS/native measurement P17 |
 | OPT32 | Measure total process-tree resource consumption | Published tree RSS 131481600/132358144 bytes; queued-byte supervisor aggregation corrected; full tree/cgroup P17 |
 | OPT33 | Optimize idle CPU and wakeup frequency | Pending |
@@ -171,7 +171,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | COR03 | P1 | Structured race with loser cancellation | Implemented bounded first-settled callback race; QA pending |
 | COR04 | P1 | Deadline and cancellation composition | Partial: nested group cancellation joins before scope close (P05-09); broader deadline composition qualification open |
 | COR05 | P0 | Task-group failure aggregation audit | Failure-check defer rejection fallback implemented; remaining aggregation qualification open |
-| COR06 | P0 | Cancellation subscription lifecycle audit | Rejected and duplicate observation registration addressed; broader fault audit open |
+| COR06 | P0 | Cancellation subscription lifecycle audit | Partial: duplicate/rejected observation rollback and terminal consumer release (P05-08/10); backend rearm/cancel fault audit open |
 | COR07 | P2 | Channel selection across multiple channels | Pending |
 | COR08 | P1 | Task-local state inheritance optimization | Copy-on-write implemented and profiled; mixed-inheritance heap tradeoff remains |
 | COR09 | P0 | Bounded nested-task ownership | Partial: root admission rollback and nested group caller cancellation cleanup; broader ownership fault audit open |
@@ -251,8 +251,8 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | WS05 | P1 | Streaming large-message handling | Pending |
 | WS06 | P0 | Fragmentation and UTF-8 boundary audit | Pending |
 | WS07 | P1 | Ping/pong timeout and heartbeat efficiency | Pending |
-| WS08 | P0 | Backpressure and slow-consumer isolation | Pending |
-| WS09 | P0 | Close-handshake and cancellation audit | Failed close timer aborts transport; remaining constructor and peer churn qualification open |
+| WS08 | P0 | Backpressure and slow-consumer isolation | Partial: rejected close-frame admission aborts instead of retaining a closing connection (P09-03); sustained slow-peer isolation open |
+| WS09 | P0 | Close-handshake and cancellation audit | Partial: close timer and write rejection abort, initialization rollback, terminal observer and heartbeat cleanup (P09-01/03–06); peer churn qualification open |
 | WS10 | P0 | Independent interoperability and churn qualification | Pending |
 
 ### Process execution and executor (P10)
@@ -263,13 +263,13 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | PRC02 | P1 | Coroutine-aware process waiting | Pending |
 | PRC03 | P1 | Nonblocking bounded input/output streaming | Pending |
 | PRC04 | P0 | Shared process and executor lifecycle consolidation | Pending |
-| PRC05 | P1 | Bounded concurrent process admission | Pending |
+| PRC05 | P1 | Bounded concurrent process admission | Partial: executor effective absolute deadline checked before worker allocation (P10-02); native process admission and platform qualification open |
 | PRC06 | P0 | Process termination and reaping audit | Pending |
 | PRC07 | P0 | Linux descendant ownership qualification | Pending |
 | PRC08 | P0 | Process exit-status and signal fidelity | Pending |
 | PRC09 | P1 | Heartbeat and idle-timeout overhead audit | Pending |
 | PRC10 | P1 | Executor worker reuse optimization | Pending |
-| PRC11 | P1 | IPC serialization and copying optimization | Bounded packet admission and offset-based writes implemented; profile pending |
+| PRC11 | P1 | IPC serialization and copying optimization | Partial: bounded packets, offset writes, idle FIFO tombstone cleanup (P10-01/03); IPC profile pending |
 | PRC12 | P0 | Bounded executor crash recovery | Partial: executor admission rollback and bounded packets; crash recovery matrix open |
 | PRC13 | P2 | Native PTY support feasibility | Pending |
 | PRC14 | P1 | Portable process resource accounting | Pending |
@@ -282,8 +282,8 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | FS02 | P1 | Worker-owned persistent file handles | Blocked on worker protocol/affinity and reviewed sanitizer fingerprint refresh |
 | FS03 | P1 | Chunked asynchronous reads and writes | Pending |
 | FS04 | P1 | Streaming file copy and transfer | Pending |
-| FS05 | P0 | Cancellation and handle cleanup | Pending |
-| FS06 | P0 | Per-handle and aggregate byte budgets | One-operation ranges/results and executor aggregate packets bounded; handle budgets pending |
+| FS05 | P0 | Cancellation and handle cleanup | Partial: expired queued writes rejected without mutation or worker spawn (P10-02/P11-02); persistent handle cancellation remains blocked |
+| FS06 | P0 | Per-handle and aggregate byte budgets | Partial: one-operation ranges/results, aggregate executor packet budgets and pre-dispatch deadline check; persistent handle budgets pending |
 | FS07 | P2 | Explicit native flush/fsync semantics | Pending |
 | FS08 | P1 | Opt-in atomic replacement where natively supported | Pending |
 | FS09 | P0 | Filesystem TOCTOU and special-file audit | Partial: path range/result checks; byte-preserving paths and TOCTOU worker audit blocked by pinned sanitizer |
@@ -341,7 +341,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | SEC10 | P0 | Worker IPC authentication and replay boundaries | Partial: aggregate packet bound and reject lossy JSON input; full authentication/replay audit open |
 | SEC11 | P0 | Privilege-reduction and descriptor inheritance audit | Pending |
 | SEC12 | P0 | Filesystem authorization boundaries | Partial: file range and response validation; worker authorization and byte-path review blocked |
-| SEC13 | P0 | Cancellation and cleanup failure isolation | Partial: registration rollback, GOAWAY failure isolation, repeat deadline retirement and async DNS exactly-once settlement; backend fault matrix open |
+| SEC13 | P0 | Cancellation and cleanup failure isolation | Partial: registration rollback, GOAWAY/async DNS isolation, WebSocket admission/close rollback and cancellation consumer release; full backend fault matrix open |
 | SEC14 | P0 | Secret and diagnostic redaction | Partial: sensitive HPACK never-index representation fixed; broader redaction audit open |
 
 ### Observability (P15)
@@ -434,6 +434,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 ### Current status snapshot (supersedes historical batch notes)
 
 Observed candidate [6037a66](https://github.com/infocyph/Runwire/commit/6037a6697e549cdf31d303ed0bfef0bb4905b712), 96 PR commits: Source Audit, package, portable native and documentation passed; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49285209008) failed QA/analysis. PHP 8.6 analysis PHPStan and composer audit passed; Psalm missing mixed return annotation on ReflectionMethod test. Inspected QA PHP 8.5 stable log: Pint blank line before continue in H2 session and PHPCS unused maxBytes in upload test; PHP 8.4 lowest also reported Rector failure, requiring exact-head recheck. Prior source-ledger remediation verified. New remediation requires fresh hosted verification.
+
+Implementation predecessor [1e34047](https://github.com/infocyph/Runwire/commit/1e340471a47051726cdc52af74810d3c8302f25d), 107 PR commits, 388 production PHP files / 1,690,395 bytes. Eleven batches since 6037a66, including three diagnostic fixes, WebSocket lifecycle remediation, executor dispatch/FIFO cleanup, filesystem expiry regression and cancellation observer cleanup. Exact predecessor checks at inspection: Documentation — Sphinx RST: in_progress; Source Audit: in_progress; HTTP/2 Independent Reference: skipped; Real Hosted Runtime Acceptance: skipped; Swoole/OpenSwoole Coroutine: skipped; Release Candidate: success; Portable Native: pending; Process Platform Correctness: skipped; Security & Standards: in_progress. No local test or final certification claimed. Persistent filesystem handles remain blocked; worker script and pinned sanitizer untouched. No cancellation guarantee for already dispatched filesystem mutation.
 
 The main phase/candidate/OPT tables are the authoritative current dispositions; the chronological evidence below records historical findings as they existed at each revision, including pending states since superseded. Partial means work exists but the full acceptance contract is not closed. Blocked means a concrete dependency remains; pending means no verified implementation disposition yet. No completed phase inferred from an inventory or skipped checks.
 
@@ -694,6 +696,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P05-10 / COR06 / OPT30 / MEM: release cancellation consumer closure at terminal close instead of retaining suspended-task captures for the lifetime of an externally held wait. Save consumer locally for actual cancellation delivery; existing once-only tests retained and add weak-reference regression. Hosted CI pending; no public contract changes.
 
 - P09-06 / WS09 / SEC13: Connection handoff can synchronously close the transport, and registering a close observer on an already closed connection executes it immediately. Do not start heartbeat or append initial data after that terminal notification. Add host-defer rejection regression for P09-04 initialization rollback. Hosted CI pending.
+
+- P01-12 / EXEC-02 / EXEC-03: reconcile current phase/candidate/OPT rows with eleven batches, exact predecessor CI evidence and production footprint. Preserve pending independent, platform and performance acceptance. No unsupported capability promoted; fresh candidate CI required.
 
 ## 9. Open decisions and risks
 
