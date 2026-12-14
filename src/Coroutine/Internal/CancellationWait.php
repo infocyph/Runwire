@@ -26,6 +26,8 @@ final class CancellationWait
 
     private ?int $deadlineTimer = null;
 
+    private bool $started = false;
+
     private ?CancellationSubscription $subscription = null;
 
     /** @param callable(CancelledException): void $onCancelled */
@@ -63,26 +65,26 @@ final class CancellationWait
      */
     public function start(): void
     {
-        if ($this->closed) {
+        if ($this->closed || $this->started) {
             return;
         }
 
-        $this->subscription = $this->token->onCancel(function (CancellationToken $token): void {
-            if ($this->closed) {
-                return;
-            }
-
-            $reason = $token->reason() ?? CancellationReason::HOST_CANCELLED;
-            $error = new CancelledException($reason);
-            $this->close();
-            ($this->onCancelled)($error);
-        });
-        if ($this->isClosed() || $this->token->isCancelled()) {
-            return;
-        }
+        $this->started = true;
 
         try {
-            $this->scheduleDeadline();
+            $this->subscription = $this->token->onCancel(function (CancellationToken $token): void {
+                if ($this->closed) {
+                    return;
+                }
+
+                $reason = $token->reason() ?? CancellationReason::HOST_CANCELLED;
+                $error = new CancelledException($reason);
+                $this->close();
+                ($this->onCancelled)($error);
+            });
+            if (!$this->isClosed() && !$this->token->isCancelled()) {
+                $this->scheduleDeadline();
+            }
         } catch (Throwable $error) {
             $this->close();
 

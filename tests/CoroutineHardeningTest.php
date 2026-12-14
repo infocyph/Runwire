@@ -358,3 +358,28 @@ it('selects an already settled future without consuming pending waiter capacity'
     });
     expect($runtime->activeTaskCount())->toBe(0);
 });
+
+it('starts cancellation observation once and closes all owned registrations', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $source = new CancellationSource(RequestDeadline::afterSeconds(10.0, hrtime(true)));
+    $calls = 0;
+    $wait = new CancellationWait($loop, $source->token(), static function () use (&$calls): void {
+        ++$calls;
+    });
+
+    try {
+        $wait->start();
+        $wait->start();
+        expect($source->token()->subscriptionCount())->toBe(1)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $wait->close();
+        $wait->start();
+        expect($source->token()->subscriptionCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+        $source->cancel(CancellationReason::WORKER_SHUTDOWN);
+        expect($calls)->toBe(0);
+    } finally {
+        $wait->close();
+        $source->dispose();
+    }
+});
