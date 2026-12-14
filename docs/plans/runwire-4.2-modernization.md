@@ -442,6 +442,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P00-02a (FLOW-01/02, CONFIG, SEC10): source-audit triggers, lint and risk scan now include runtime worker files; master-plan updates also trigger evidence collection while the plan exists. Existing source scan and gates retained. Hosted validation pending.
 
+- P00-02b (COMPAT, CONFIG-02, EXEC-03): published annotated 4.1.1 tag resolves to pinned main 0576e233b99b67489e41258837f5ea01b1c6944d. Source audit now checks out exact PR head, retains historical 3.1-to-4.0 ledger gate, captures 4.1.1 declaration diff, enforces require/require-dev/suggest equality against verified Composer blob, hashes artifacts. Full additive compatibility dispositions (including added interface methods and enum cases), behavioral evidence, and resolved tooling provenance remain pending. CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
