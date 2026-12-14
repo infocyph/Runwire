@@ -110,6 +110,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      * Schedule a one-shot timer.
      * @throws \InvalidArgumentException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     #[\Override]
     public function delay(float $seconds, callable $callback): int
@@ -221,6 +222,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      * Host coroutine callbacks may request stop while suspended.
      * @throws \LogicException
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     #[\Override]
     public function run(): void
@@ -258,6 +260,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
     /**
      * Request that the running bridge resume its host coroutine and stop.
+     * @throws \Throwable
      */
     #[\Override]
     public function stop(): void
@@ -307,6 +310,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
     /**
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     private function cancelTimer(int $id): bool
     {

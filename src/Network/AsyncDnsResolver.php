@@ -39,6 +39,7 @@ final readonly class AsyncDnsResolver implements DnsResolverInterface
      * @throws \InvalidArgumentException
      * @throws \LogicException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     #[\Override]
     public function resolve(

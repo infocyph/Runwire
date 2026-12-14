@@ -53,6 +53,7 @@ final readonly class AsyncFileSystem
      * @throws \InvalidArgumentException
      * @throws \LogicException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function read(
         string $path,
@@ -91,6 +92,7 @@ final readonly class AsyncFileSystem
      * @throws \LogicException
      * @throws \InvalidArgumentException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function rename(
         string $from,
@@ -123,6 +125,7 @@ final readonly class AsyncFileSystem
      * @throws \LogicException
      * @throws \InvalidArgumentException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function stat(
         string $path,
@@ -159,6 +162,7 @@ final readonly class AsyncFileSystem
      * @throws \LogicException
      * @throws \InvalidArgumentException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function unlink(
         string $path,
@@ -189,6 +193,7 @@ final readonly class AsyncFileSystem
      * @throws \InvalidArgumentException
      * @throws \LogicException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function write(
         string $path,

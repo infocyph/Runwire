@@ -94,6 +94,9 @@ trait ExecutorIpcTrait
         $this->settle($jobId, $value, $error);
     }
 
+    /**
+     * @throws \Throwable
+     */
     private function retire(int $id, Throwable $reason): void
     {
         $worker = $this->workers[$id] ?? null;
