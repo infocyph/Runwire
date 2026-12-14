@@ -143,6 +143,10 @@ final class Http2ClientHandshake
 
         $block = $this->encoder->encode($this->requestHeaders($method, $scheme, $authority, $path, $headers));
         if (strlen($block) > min($this->peerSettings->maxFrameSize, 16_384)) {
+            // The encoder has advanced without publishing this block. Drain
+            // accepted responses, but never issue another request on this encoder.
+            $this->closed = true;
+
             throw new RuntimeException('HTTP/2 request HEADERS exceeds the supported single-frame bound.');
         }
         $this->lastIssuedStreamId = $streamId;

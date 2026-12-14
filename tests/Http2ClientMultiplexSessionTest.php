@@ -611,3 +611,36 @@ it('rejects proxy credentials before serializing an HTTP2 origin request', funct
     expect($session->activeCount())->toBe(0);
     $session->close();
 });
+
+it('retires outbound admission after an unsent oversized HPACK block', function (): void {
+    $session = new Http2ClientMultiplexSession(2);
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $callback = static function (): void {};
+    $completed = [];
+    $session->request(
+        new ClientRequest('GET', 'https://example.test/accepted'),
+        $callback,
+        $callback,
+        static function (?Throwable $error) use (&$completed): void {
+            $completed[] = $error;
+        },
+    );
+    $oversized = new ClientRequest('GET', 'https://example.test/large', Headers::fromArray([
+        'x-large' => str_repeat('z', 32_768),
+    ]));
+    expect(fn() => $session->request($oversized, $callback, $callback, $callback))
+        ->toThrow(RuntimeException::class, 'single-frame bound');
+    expect($session->ready())->toBeFalse()
+        ->and($session->activeCount())->toBe(1);
+    expect(fn() => $session->request(
+        new ClientRequest('GET', 'https://example.test/next'),
+        $callback,
+        $callback,
+        $callback,
+    ))->toThrow(RuntimeException::class, 'admission');
+    $session->receive(new Frame(FrameType::HEADERS->value, 0x5, 1, (new Encoder())->encode([[':status', '200']])));
+    expect($completed)->toBe([null])
+        ->and($session->activeCount())->toBe(0);
+    $session->close();
+});
