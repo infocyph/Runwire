@@ -1031,6 +1031,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-25 / RUN03/SEC/TYPE: revalidate recorded parent/start identities for all sampled processes at observation completion; an exited/reparented/reused PID invalidates returned totals. Cannot guarantee atomic topology or discover children created after enumeration. Hosted exact-head validation pending.
 
+- P12-26 / RUN03/OBS07/EXEC-02: deterministic multilevel process tree, parenthesized comm, missing PSS, RSS-only read suppression, missing/malformed memory, cycles, mismatched parent/PID and strict process limit regression cases. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
