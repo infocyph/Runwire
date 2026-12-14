@@ -723,29 +723,33 @@ it('maps input in order using at most the configured number of structured worker
 it('joins map workers after failure and rejects invalid map bounds', function (): void {
     $runtime = new CoroutineRuntime();
     $active = 0;
+    $started = 0;
 
-    $runtime->run(static function (CoroutineScope $scope) use (&$active): void {
+    $runtime->run(static function (CoroutineScope $scope): void {
         expect($scope->map([], static fn(int $value): int => $value))->toBe([])
             ->and(fn() => $scope->map([1], static fn(int $value): int => $value, concurrency: 0))->toThrow(\InvalidArgumentException::class);
     });
 
-    expect(fn() => $runtime->run(static fn(CoroutineScope $scope): array => $scope->map(
-        [1, 2, 3, 4],
-        static function (int $value) use ($scope, &$active): int {
-            ++$active;
-            try {
-                if ($value === 1) {
-                    throw new RuntimeException('map worker failed');
-                }
-                $scope->yieldNow();
+    expect(static function () use ($runtime, &$active, &$started): void {
+        $runtime->run(static function (CoroutineScope $scope) use (&$active, &$started): array {
+            return $scope->map([1, 2, 3, 4], static function (int $value) use ($scope, &$active, &$started): int {
+                ++$active;
+                ++$started;
+                try {
+                    $scope->yieldNow();
+                    if ($value === 1) {
+                        throw new RuntimeException('map worker failed');
+                    }
+                    $scope->yieldNow();
 
-                return $value;
-            } finally {
-                --$active;
-            }
-        },
-        concurrency: 2,
-    )))->toThrow(RuntimeException::class, 'map worker failed');
-    expect($active)->toBe(0)
+                    return $value;
+                } finally {
+                    --$active;
+                }
+            }, concurrency: 2);
+        });
+    })->toThrow(RuntimeException::class, 'map worker failed');
+    expect($started)->toBeGreaterThanOrEqual(2)
+        ->and($active)->toBe(0)
         ->and($runtime->activeTaskCount())->toBe(0);
 });

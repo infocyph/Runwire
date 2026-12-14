@@ -302,7 +302,7 @@ final class CachedDnsResolver implements DnsResolverInterface
         }
     }
 
-    /** @return Closure(list<string>, ?Throwable): void|null */
+    /** @return null|Closure(list<string>, ?Throwable): void */
     private function detachWaiter(int $id): ?Closure
     {
         $waiter = $this->waiters[$id] ?? null;
