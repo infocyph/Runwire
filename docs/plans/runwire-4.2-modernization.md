@@ -881,6 +881,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-28a / FLOW-01: align empty multiline constructor braces with repository PER formatting; hosted Pint confirmation needed. Hosted exact-head validation pending.
 
+- P11-30 / FLOW-01 / SEC12: insert the missing blank line before descriptor return in executor worker, byte-level whitespace-only change. Reproduced old worker fingerprint, update exactly four existing authorized fingerprints e9ce13fe9e354d49b3eada36212dcdc03f15f348343544fa9a3dad39925435a4 -> b1e3e3ce556fe1437540a4deb16b4dddcb874635c045a91c461e33646c0289e7. No policy or dependency change. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

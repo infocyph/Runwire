@@ -206,6 +206,7 @@ function createFileSession(array $args): array
 
         throw $error;
     }
+
     return ['stream' => $stream, 'mode' => $mode];
 }
 
