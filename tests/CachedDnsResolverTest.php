@@ -345,3 +345,24 @@ it('preserves the cancellation owner reason for a coalesced DNS caller', functio
         $source->dispose();
     }
 })->with(CancellationReason::cases());
+
+it('rejects a late successful DNS result before its caller deadline timer dispatches', function (): void {
+    $loop = new SelectLoop();
+    $upstream = cachedDnsFake();
+    $resolver = new CachedDnsResolver($loop, $upstream);
+    $results = [];
+    $resolver->resolve('example.org', static function (array $addresses, ?Throwable $error) use (&$results): void {
+        $results[] = [$addresses, $error];
+    }, deadline: RequestDeadline::afterSeconds(0.01, hrtime(true)));
+    $resolver->resolve('example.org', static function (array $addresses, ?Throwable $error) use (&$results): void {
+        $results[] = [$addresses, $error];
+    });
+    usleep(20_000);
+    $upstream->complete(1, ['8.8.8.8']);
+    expect($results)->toHaveCount(2)
+        ->and($results[0][0])->toBe([])
+        ->and($results[0][1])->toBeInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class)
+        ->and($results[1])->toBe([['8.8.8.8'], null])
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+    $resolver->close();
+});

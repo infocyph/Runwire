@@ -196,7 +196,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | NET11 | P1 | Datagram overload and packet-loss diagnostics | Pending |
 | NET12 | P2 | Inherited listener/socket activation evaluation | Pending |
 | NET13 | P2 | Native nonblocking DNS backend evaluation | Pending |
-| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Partial: registration rollback and all five cancellation reasons (P06-01/02); TTL/tenant qualification open |
+| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Partial: caller cancellation reasons, admission rollback and success-delivery deadline enforced (P06-01/02/05); TTL/tenant qualification open |
 
 ### Inbound HTTP/1.1 and HTTP/2 (P07)
 
@@ -640,6 +640,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P07-05 / HTS10 / SEC02 / TYPE: Use equivalent ceiling division without overflowing when a positive byte count approaches PHP_INT_MAX; preserve independent control ceiling. Regression confirms saturation and bounded consumption. Hosted CI pending; no public signature, dependency or gate changes.
 
 - P08-03 / HTC11 / HTS11 / SEC13: Settle every refused stream before surfacing the first consumer callback exception. Accepted streams remain owned until normal completion or transport shutdown. Regression covers one failing callback and two refused streams; independent peer certification remains open. Hosted CI pending; no public signature, dependency or gate changes.
+
+- P06-05 / NET14 / COR06 / CORE: Record the shortest monotonic caller deadline and refuse successful delivery after expiry even when the loop has not dispatched the timer; unrelated coalesced callers still receive the shared result. The PHP_INT_MAX sentinel is treated as unlimited, which is beyond practical monotonic runtime range. Regression uses delayed upstream completion. Negative-result and cache qualification remain open. Hosted CI pending; no public signature, dependency or gate changes.
 
 ## 9. Open decisions and risks
 

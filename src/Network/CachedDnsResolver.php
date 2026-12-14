@@ -32,7 +32,7 @@ final class CachedDnsResolver implements DnsResolverInterface
     /** @var array<string,array{lookup:int,job:int,waiters:array<int,true>}> */
     private array $pending = [];
 
-    /** @var array<int,array{host:string,callback:Closure,subscription:?CancellationSubscription,timer:?int,deferred:?int}> */
+    /** @var array<int,array{host:string,callback:Closure,subscription:?CancellationSubscription,timer:?int,deferred:?int,deadline:?int}> */
     private array $waiters = [];
 
     /**
@@ -126,8 +126,10 @@ final class CachedDnsResolver implements DnsResolverInterface
             throw new OverflowException('DNS cache hostname capacity exhausted.');
         }
         $id = $this->nextId++;
+        $deadlineAt = min($deadline?->monotonicNanoseconds ?? PHP_INT_MAX, $token?->deadline()->monotonicNanoseconds ?? PHP_INT_MAX);
         $this->waiters[$id] = ['host' => $host, 'callback' => Closure::fromCallable($completion),
-            'subscription' => null, 'timer' => null, 'deferred' => null];
+            'subscription' => null, 'timer' => null, 'deferred' => null,
+            'deadline' => $deadlineAt === PHP_INT_MAX ? null : $deadlineAt];
         if ($this->rejectCancelledCaller($id, $token, $deadline)) {
             return $id;
         }
@@ -326,8 +328,13 @@ final class CachedDnsResolver implements DnsResolverInterface
     /** @param list<string> $addresses */
     private function settle(int $id, array $addresses, ?Throwable $error): void
     {
+        $deadlineAt = $this->waiters[$id]['deadline'] ?? null;
         $callback = $this->detachWaiter($id);
         if ($callback !== null) {
+            if ($error === null && $deadlineAt !== null && hrtime(true) >= $deadlineAt) {
+                $addresses = [];
+                $error = new CancelledException(CancellationReason::DEADLINE_EXCEEDED);
+            }
             $callback($addresses, $error);
         }
     }
