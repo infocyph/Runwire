@@ -1039,6 +1039,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-29 / RUN06/EXEC-02: regression verifies incomplete initial CPU/queue telemetry carrying memory keys cannot authorize later CPU-only expansion. Hosted exact-head validation pending.
 
+- P18-10 / RUN03/OBS07/COMPAT: document exact process-tree observation shape, missing/overflow behavior, RSS-only mode and leader-thread/non-atomic limits. Do not claim global accounting or automatic worker memory estimation. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

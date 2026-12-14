@@ -176,3 +176,24 @@ not support arbitrary mounts or cgroup v1 pressure sampling. Sample
 outside request hot paths and retain an operator safety reserve.
 Separate worker groups can observe overlapping headroom; this option
 does not reserve memory globally or guarantee avoidance of OOM.
+
+Optional process-tree memory observation
+----------------------------------------
+
+``ProcessTreeMemoryProbe::sample($rootPid)`` observes a bounded Linux
+process tree through procfs, returning a process count, summed RSS bytes
+and summed PSS bytes when available. It validates PID, parent and process
+start identities during and after the walk. Missing RSS, invalid
+identity, repeated PID or exceeded process count yields ``null``
+instead of a partial total. Missing or overflowing PSS leaves the RSS
+sample available with a null PSS field. Use ``includePss: false`` for
+RSS-only observations that avoid the more expensive smaps reads.
+
+The observation is non-atomic and enumerates children of process leader
+threads only. It cannot account for detached/reparented descendants,
+children created by other threads or processes appearing after their
+parent was enumerated. RSS counts shared pages repeatedly; PSS
+apportions shared pages. Neither is equivalent to charged cgroup memory,
+PHP allocator usage or a reservation. Keep sampling periodic and bounded;
+do not run the tree walk on the request hot path. No automatic recycle
+or scale-out decision is derived from this optional probe.
