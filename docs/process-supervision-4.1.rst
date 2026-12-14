@@ -51,9 +51,24 @@ Existing synchronous ``run()``
 retains its readiness wait. Process-wide signal ownership, inherited input
 and Windows are rejected before cooperative spawn. Callbacks must still
 return promptly. Task cancellation propagates through the existing bounded
-exception cleanup, which may block during forced termination; autonomous
-loop-managed handles and asynchronous failure reaping are not yet provided
-by this entry point.
+exception cleanup, which may block during forced termination; independent loop-owned handles are available through ``startAsync()`` below.
+Asynchronous failure reaping remains incomplete.
+
+Independent loop-owned execution
+--------------------------------
+
+``ProcessRunner::startAsync($loop, $command, ...)`` returns an
+``AsyncProcess`` handle immediately after validated launch. Drive the
+owning loop to completion, use ``onComplete()`` for one pending terminal
+observer, and read ``result()`` only after completion. ``cancel()`` requests
+normal bounded escalation and retains the terminal result. ``close()``
+explicitly abandons the invocation, force-terminates and detaches outstanding
+native ownership without waiting; its result throws rather than claiming
+exit. The same POSIX and noninteractive restrictions apply. Callers must
+drive the loop, and cancel/drain or close all handles before abandoning it.
+Failed launch rollback can still wait within the configured kill budget.
+Detached handles are bounded and reaped by the existing process registry;
+autonomous exceptional reaping after completion is not yet guaranteed.
 
 Output and input
 ----------------

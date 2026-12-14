@@ -25,7 +25,11 @@ final class ProcessExecution
 
     private readonly ProcessTermination $termination;
 
+    private bool $cancellationRequested = false;
+
     private ?int $nextHeartbeatAt;
+
+    private int $nextWaitMicros = 0;
 
     private ?int $postExitDeadline = null;
 
@@ -47,9 +51,31 @@ final class ProcessExecution
      * @param array<int, resource> $pipes
      * @throws \Throwable
      */
+    public function advanceNonblocking(array &$pipes, ProcessIo $io): ?ProcessResult
+    {
+        return $this->advance($pipes, $io, false);
+    }
+
+    /** Create the I/O budget for this invocation. */
+    public function createIo(InputSource $input, OutputSink $stdout, OutputSink $stderr): ProcessIo
+    {
+        return new ProcessIo(
+            $input,
+            $stdout,
+            $stderr,
+            $this->command->maxOutputBytes,
+            $this->control?->unlimitedStreaming === true ? PHP_INT_MAX : $this->control?->streamLimitBytes,
+            $this->control?->idleTimeoutNanoseconds === null ? null : $this->startedAt,
+        );
+    }
+
+    /**
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
     public function execute(array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr): ProcessResult
     {
-        return $this->drive($pipes, $input, $stdout, $stderr, null);
+        return $this->executeIo($pipes, $this->createIo($input, $stdout, $stderr), null);
     }
 
     /**
@@ -59,7 +85,35 @@ final class ProcessExecution
      */
     public function executeCooperatively(array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr, CoroutineScope $scope): ProcessResult
     {
-        return $this->drive($pipes, $input, $stdout, $stderr, $scope);
+        return $this->executeIo($pipes, $this->createIo($input, $stdout, $stderr), $scope);
+    }
+
+    /**
+     * Drive a prepared invocation with the blocking or coroutine driver.
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    public function executeIo(array &$pipes, ProcessIo $io, ?CoroutineScope $scope): ProcessResult
+    {
+        while (($result = $this->advance($pipes, $io, $scope === null)) === null) {
+            if ($scope !== null) {
+                $io->waitInScope($scope, $pipes, $this->nextWaitMicros);
+            }
+        }
+
+        return $result;
+    }
+
+    /** Return the next status/deadline fallback interval. */
+    public function nextWaitMicros(): int
+    {
+        return $this->nextWaitMicros;
+    }
+
+    /** Request cancellation without closing live pipes inside caller callbacks. */
+    public function requestCancellation(): void
+    {
+        $this->cancellationRequested = true;
     }
 
     /**
@@ -67,7 +121,7 @@ final class ProcessExecution
      * @param array<int, resource> $pipes
      * @throws \Throwable
      */
-    private function advance(array &$pipes, ProcessIo $io, ?CoroutineScope $scope): ?ProcessResult
+    private function advance(array &$pipes, ProcessIo $io, bool $blocking): ?ProcessResult
     {
         $now = MonotonicTime::nowNanoseconds();
         $status = $this->process->status();
@@ -81,10 +135,10 @@ final class ProcessExecution
             return $this->result($status, $io);
         }
 
-        $overflowed = $io->pump($pipes, $scope === null ? $this->waitMicros($now, $running, $treeActive, $idleDeadline) : 0);
+        $overflowed = $io->pump($pipes, $blocking ? $this->waitMicros($now, $running, $treeActive, $idleDeadline) : 0);
         $this->termination->observeOutputLimit($this->process, $this->command, $overflowed, $running);
-        if ($scope !== null) {
-            $io->waitInScope($scope, $pipes, $this->waitMicros(MonotonicTime::nowNanoseconds(), $running, $treeActive, $idleDeadline));
+        if (!$blocking) {
+            $this->nextWaitMicros = $this->waitMicros(MonotonicTime::nowNanoseconds(), $running, $treeActive, $idleDeadline);
         }
 
         return null;
@@ -107,28 +161,6 @@ final class ProcessExecution
         if ($treeActive && $now >= $this->postExitDeadline) {
             ProcessIo::closePipes($pipes);
         }
-    }
-
-    /**
-     * @param array<int, resource> $pipes
-     * @throws \Throwable
-     */
-    private function drive(array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr, ?CoroutineScope $scope): ProcessResult
-    {
-        $io = new ProcessIo(
-            $input,
-            $stdout,
-            $stderr,
-            $this->command->maxOutputBytes,
-            $this->control?->unlimitedStreaming === true ? PHP_INT_MAX : $this->control?->streamLimitBytes,
-            $this->control?->idleTimeoutNanoseconds === null ? null : $this->startedAt,
-        );
-
-        while (($result = $this->advance($pipes, $io, $scope)) === null) {
-            // Each advance owns a bounded synchronous or coroutine readiness wait.
-        }
-
-        return $result;
     }
 
     /**
@@ -166,13 +198,13 @@ final class ProcessExecution
             $this->termination->request($this->process, $this->command, TerminationReason::INTERRUPTED, $now, $running);
         }
         $control = $this->control;
-        if (!$running || $control === null || $this->termination->reason() !== TerminationReason::EXITED) {
+        if (!$running || $this->termination->reason() !== TerminationReason::EXITED) {
             return $now;
         }
 
-        if ($control->isCancelled($now)) {
+        if ($this->cancellationRequested || $control?->isCancelled($now) === true) {
             $this->termination->request($this->process, $this->command, TerminationReason::CANCELLED, MonotonicTime::nowNanoseconds(), true);
-        } else {
+        } elseif ($control !== null) {
             $this->renewHeartbeat($control, $now);
         }
 

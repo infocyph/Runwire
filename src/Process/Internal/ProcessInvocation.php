@@ -1,0 +1,141 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Infocyph\Runwire\Process\Internal;
+
+use Closure;
+use Infocyph\Runwire\Coroutine\CoroutineScope;
+use Infocyph\Runwire\Process\ProcessControl;
+use Infocyph\Runwire\Process\ProcessPolicy;
+use Infocyph\Runwire\Process\ProcessResult;
+use Throwable;
+
+/** @internal Owns one validated subprocess and its complete I/O and cleanup state. */
+final class ProcessInvocation
+{
+    /** @param array<int, resource> $pipes */
+    private function __construct(
+        private readonly ProcessPolicy $policy,
+        private readonly InputSource $input,
+        private readonly ProcessHandle $handle,
+        private readonly ?ProcessSignals $signals,
+        private readonly ProcessExecution $execution,
+        private readonly ProcessIo $io,
+        private array $pipes,
+    ) {}
+
+    /**
+     * Acquire subprocess resources with rollback on partial launch.
+     * @throws \Throwable
+     */
+    public static function open(PreparedCommand $prepared, ProcessPolicy $policy, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control): self
+    {
+        $command = $prepared->command;
+        $input = new InputSource($command->stdin, $policy->maxStdinBytes);
+        $handle = null;
+        $pipes = [];
+        $signals = null;
+
+        try {
+            if ($control?->handleSignals === true) {
+                $signals = new ProcessSignals();
+                $signals->open();
+            }
+            $stdout = new OutputSink($command->stdoutMode, self::closure($stdoutConsumer));
+            $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
+            ProcessLauncher::start($prepared, $handle, $pipes);
+            $execution = new ProcessExecution($policy, $command, $handle, $control, $signals);
+
+            return new self($policy, $input, $handle, $signals, $execution, $execution->createIo($input, $stdout, $stderr), $pipes);
+        } catch (Throwable $error) {
+            self::finishRun($input, $pipes, $handle, $signals, $error, $policy, true);
+
+            throw $error;
+        }
+    }
+
+    /** @throws \Throwable */
+    public function advance(): ?ProcessResult
+    {
+        return $this->execution->advanceNonblocking($this->pipes, $this->io);
+    }
+
+    /** Request cancellation on the next supervision turn. */
+    public function cancel(): void
+    {
+        $this->execution->requestCancellation();
+    }
+
+    /** @throws \Throwable */
+    public function close(?Throwable $failure, bool $wait): void
+    {
+        self::finishRun($this->input, $this->pipes, $this->handle, $this->signals, $failure, $this->policy, $wait);
+    }
+
+    /** @throws \Throwable */
+    public function execute(?CoroutineScope $scope): ProcessResult
+    {
+        return $this->execution->executeIo($this->pipes, $this->io, $scope);
+    }
+
+    /**
+     * @return array{read:list<resource>,write:list<resource>,micros:int}
+     * @throws \Throwable
+     */
+    public function readiness(): array
+    {
+        return $this->io->readiness($this->pipes, $this->execution->nextWaitMicros());
+    }
+
+    private static function closure(?callable $consumer): ?Closure
+    {
+        return $consumer === null ? null : Closure::fromCallable($consumer);
+    }
+
+    /**
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    private static function finishRun(InputSource $input, array &$pipes, ?ProcessHandle $handle, ?ProcessSignals $signals, ?Throwable $primary, ProcessPolicy $policy, bool $wait): void
+    {
+        $failure = $primary;
+        if ($primary !== null && $handle !== null) {
+            try {
+                $handle->abort();
+                if ($wait) {
+                    $handle->awaitStopped($policy->postKillWaitSeconds);
+                }
+            } catch (Throwable) {
+                // The original process failure remains primary; remaining cleanup must still run.
+            }
+        }
+
+        try {
+            $input->close();
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+
+        try {
+            ProcessIo::closePipes($pipes);
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+
+        try {
+            $handle?->close(wait: false);
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+
+        try {
+            $signals?->close();
+        } catch (Throwable $cleanupFailure) {
+            $failure ??= $cleanupFailure;
+        }
+        if ($primary === null && $failure !== null) {
+            throw $failure;
+        }
+    }
+}

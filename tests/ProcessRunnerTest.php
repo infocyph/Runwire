@@ -786,3 +786,52 @@ it('preserves existing process cancellation and rejects signal ownership before 
             ->toThrow(ProcessStartException::class);
     });
 });
+
+it('runs independent loop-owned native processes with terminal notification and no watchers left', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $first = $runner->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'usleep(30000);echo stream_get_contents(STDIN);'])->stdin('first'));
+    $second = $runner->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'fwrite(STDERR,"second");exit(7);']));
+    $notifications = 0;
+    $first->onComplete(static function (\Infocyph\Runwire\Process\AsyncProcess $handle) use (&$notifications): void {
+        expect($handle->result()->stdout)->toBe('first');
+        ++$notifications;
+    });
+    expect($first->isComplete())->toBeFalse()
+        ->and(fn () => $first->result())->toThrow(LogicException::class);
+    $loop->run();
+    expect($first->result()->successful())->toBeTrue()
+        ->and($second->result()->stderr)->toBe('second')
+        ->and($second->result()->exitCode)->toBe(7)
+        ->and($notifications)->toBe(1)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('cancels an independent process on the loop and preserves its terminal result', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $handle = processRunner()->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);'])->terminationGrace(0.05));
+    $loop->delay(0.02, $handle->cancel(...));
+    $loop->run();
+    expect($handle->isComplete())->toBeTrue()
+        ->and($handle->result()->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('preserves prelaunch cancellation and explicitly abandons a loop-owned process without waiting', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);']);
+    $cancelled = $runner->startAsync($loop, $command, control: new ProcessControl(cancelled: static fn (): bool => true));
+    expect($cancelled->isComplete())->toBeTrue()
+        ->and($cancelled->result()->terminationReason)->toBe(TerminationReason::CANCELLED);
+    $handle = $runner->startAsync($loop, $command);
+    $handle->close();
+    expect($handle->isComplete())->toBeTrue()
+        ->and(fn () => $handle->result())->toThrow(\Infocyph\Runwire\Exception\ProcessException::class);
+    $loop->run();
+    ProcessHandle::reapDetached();
+    expect($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+});

@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Coroutine\Internal;
 
 use Closure;
 use Infocyph\Runwire\Coroutine\Task;
+use Infocyph\Runwire\Loop\Internal\ReadinessRegistration;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Throwable;
 
@@ -30,25 +31,10 @@ final readonly class LoopWaitSuspension implements Suspension
      */
     public static function forStreams(LoopInterface $loop, array $read, array $write, float $seconds): self
     {
-        return new self($loop, static function (Closure $wake) use ($loop, $read, $write, $seconds): array {
-            $handles = [];
-
-            try {
-                foreach ($read as $stream) {
-                    $handles[] = $loop->onReadable($stream, $wake);
-                }
-                foreach ($write as $stream) {
-                    $handles[] = $loop->onWritable($stream, $wake);
-                }
-                $handles[] = $loop->delay($seconds, $wake);
-            } catch (Throwable $error) {
-                self::cancelHandles($loop, $handles);
-
-                throw $error;
-            }
-
-            return $handles;
-        });
+        return new self(
+            $loop,
+            static fn(Closure $wake): array => ReadinessRegistration::register($loop, $read, $write, $seconds, $wake),
+        );
     }
 
     /**
@@ -66,7 +52,7 @@ final readonly class LoopWaitSuspension implements Suspension
                 return;
             }
 
-            self::cancelHandles($this->loop, $handles);
+            ReadinessRegistration::cancel($this->loop, $handles);
             $state->closeCancellation();
             $error === null
                 ? $scheduler->resume($task)
@@ -93,15 +79,6 @@ final readonly class LoopWaitSuspension implements Suspension
         }
     }
 
-    /** @param list<int> $handles */
-    private static function cancelHandles(LoopInterface $loop, array &$handles): void
-    {
-        foreach ($handles as $handle) {
-            $loop->cancel($handle);
-        }
-        $handles = [];
-    }
-
     /**
      * Retain registration results unless a custom loop settled during registration.
      * @param list<int> $handles
@@ -113,7 +90,7 @@ final readonly class LoopWaitSuspension implements Suspension
         $registered = ($this->register)($wake);
         $handles = is_int($registered) ? [$registered] : $registered;
         if ($state->isSettled()) {
-            self::cancelHandles($this->loop, $handles);
+            ReadinessRegistration::cancel($this->loop, $handles);
         }
     }
 }

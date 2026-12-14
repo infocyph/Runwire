@@ -78,19 +78,35 @@ final class ProcessIo
     }
 
     /**
+     * Describe the next pipe wait without acquiring watchers.
+     * @param array<int, resource> $pipes
+     * @return array{read:list<resource>,write:list<resource>,micros:int}
+     * @throws \Throwable
+     */
+    public function readiness(array $pipes, int $micros): array
+    {
+        if ($micros === 0 || (isset($pipes[0]) && $this->stdinBuffer === '' && !$this->input->isResource())) {
+            return ['read' => [], 'write' => [], 'micros' => 0];
+        }
+        [$read, $write] = $this->selectSets($pipes, $this->input, $this->stdinBuffer);
+
+        return ['read' => $read, 'write' => $write, 'micros' => $micros];
+    }
+
+    /**
      * Suspend the caller on current pipe readiness, with a bounded status/deadline fallback.
      * @param array<int, resource> $pipes
      * @throws \Throwable
      */
     public function waitInScope(CoroutineScope $scope, array $pipes, int $micros): void
     {
-        if ($micros === 0 || (isset($pipes[0]) && $this->stdinBuffer === '' && !$this->input->isResource())) {
+        $wait = $this->readiness($pipes, $micros);
+        if ($wait['micros'] === 0) {
             $scope->yieldNow();
 
             return;
         }
-        [$read, $write] = $this->selectSets($pipes, $this->input, $this->stdinBuffer);
-        $scope->waitStreams($read, $write, $micros / 1_000_000);
+        $scope->waitStreams($wait['read'], $wait['write'], $wait['micros'] / 1_000_000);
     }
 
     /** The producer may release an input handle between event-loop iterations. */
