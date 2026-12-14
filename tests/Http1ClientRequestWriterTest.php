@@ -161,3 +161,14 @@ it('rejects an upload source exceeding the remaining body budget before accounti
         ->and($writer->done())->toBeTrue()
         ->and($writer->next())->toBe('');
 });
+
+it('rejects spaces in HTTP1 request targets while preserving encoded spaces', function (): void {
+    $protocol = runwireHttp1ClientPolicy();
+    foreach (['/a b', '/path?q=a b'] as $target) {
+        $request = new ClientRequest('GET', 'http://example.test' . $target, protocol: $protocol);
+        expect(fn() => new Http1ClientRequestWriter($request))
+            ->toThrow(InvalidArgumentException::class, 'origin-form request target');
+    }
+    $valid = new ClientRequest('GET', 'http://example.test/a%20b', protocol: $protocol);
+    expect((new Http1ClientRequestWriter($valid))->next())->toStartWith("GET /a%20b HTTP/1.1\r\n");
+});

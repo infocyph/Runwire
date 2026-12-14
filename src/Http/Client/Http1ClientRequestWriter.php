@@ -228,7 +228,7 @@ final class Http1ClientRequestWriter
         if ($query !== null) {
             $target .= '?' . $query;
         }
-        if (!str_starts_with($target, '/') || str_contains($target, "\r") || str_contains($target, "\n")) {
+        if (!str_starts_with($target, '/') || preg_match('/[\x00-\x20\x7F]/', $target) === 1) {
 
             throw new InvalidArgumentException('Invalid HTTP/1.1 origin-form request target.');
         }

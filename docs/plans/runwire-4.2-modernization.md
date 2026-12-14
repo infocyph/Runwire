@@ -669,6 +669,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-07 / CORE / FLOW: NET14/COR06: Apply caller absolute deadline to ordinary late failures as well as successes; preserve already-classified cancellation reasons. Coalesced non-expired waiter still receives exact upstream result. Extend deadline regression. Hosted CI pending.
 
+- P08-10 / CORE / FLOW: HTC13/SEC01: Reject raw whitespace/control bytes in the emitted origin-form target, aligning with H2 request-line validation while retaining percent-encoded spaces. Regression checks path and query. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
