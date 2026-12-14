@@ -257,3 +257,35 @@ it('reuses one worker across acknowledged closes without reusing session identit
         unlink($path);
     }
 });
+
+it('retires an idle session when bounded cleanup admission is saturated', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-handle-saturated-');
+    Assert::assertIsString($path);
+    file_put_contents($path, 'fixture');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 0);
+    $files = new AsyncFileSystem($executor);
+    $generation = new ReflectionProperty(ProcessExecutor::class, 'nextWorkerId');
+    $read = false;
+
+    try {
+        $files->open($path, FileAccessMode::READ, static function (?AsyncFileHandleInterface $handle, ?Throwable $error) use ($files, $path, &$read): void {
+            expect($error)->toBeNull();
+            Assert::assertInstanceOf(AsyncFileHandle::class, $handle);
+            $files->read($path, 7, static function (string $bytes, ?Throwable $failure) use (&$read): void {
+                expect($failure)->toBeNull()->and($bytes)->toBe('fixture');
+                $read = true;
+            });
+            $handle->close();
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+
+        expect($read)->toBeTrue()
+            ->and($generation->getValue($executor))->toBe(3)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});

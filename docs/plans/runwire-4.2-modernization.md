@@ -953,6 +953,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-36 / FS02/05/SEC12: real persistent descriptors reopened on same subprocess, unique session identity verified; stale raw session submit/release cannot affect replacement descriptor. Hosted exact-head validation pending.
 
+- P11-37 / FS05/PRC12: exercise maxQueue zero, occupied admission, close fallback retirement and ordinary work progressing on replacement generation without exceeding configured capacity. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
