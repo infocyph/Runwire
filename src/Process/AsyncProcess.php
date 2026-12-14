@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Process;
 
 use Closure;
+use Infocyph\Runwire\Coroutine\CoroutineScope;
+use Infocyph\Runwire\Coroutine\Deferred;
 use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Loop\Internal\ReadinessRegistration;
 use Infocyph\Runwire\Loop\LoopInterface;
@@ -19,6 +21,8 @@ final class AsyncProcess
 
     private bool $advancing = false;
 
+    private ?Deferred $awaiter = null;
+
     /** @var (Closure(self): void)|null */
     private ?Closure $completed = null;
 
@@ -31,6 +35,8 @@ final class AsyncProcess
 
     private bool $started = false;
 
+    private int $wakeGeneration = 0;
+
     /** @internal @throws \LogicException */
     public function __construct(
         private readonly LoopInterface $loop,
@@ -42,6 +48,32 @@ final class AsyncProcess
             throw new LogicException('Unable to determine asynchronous process owner.');
         }
         $this->ownerPid = $pid;
+    }
+
+    /**
+     * Wait in a coroutine on the owning loop without taking process ownership.
+     * One pending waiter is supported; cancelling it does not cancel the process.
+     * @throws \Throwable
+     */
+    public function await(CoroutineScope $scope): ProcessResult
+    {
+        $this->assertOwner();
+        if ($this->isComplete()) {
+            return $this->result();
+        }
+        if (!$scope->usesLoop($this->loop) || $this->awaiter !== null) {
+            throw new LogicException('Asynchronous process requires its owning loop and at most one pending coroutine waiter.');
+        }
+        $deferred = $scope->deferred();
+        $this->awaiter = $deferred;
+
+        try {
+            $deferred->future()->await();
+
+            return $this->result();
+        } finally {
+            $this->awaiter = null;
+        }
     }
 
     /** Request graceful cancellation on the owning loop. @throws \LogicException */
@@ -115,7 +147,7 @@ final class AsyncProcess
         $this->started = true;
 
         try {
-            $this->handles = [$this->loop->defer($this->advance(...))];
+            $this->handles = [$this->loop->defer($this->wakeCallback())];
         } catch (Throwable $error) {
             $this->settle(null, $error);
 
@@ -188,7 +220,7 @@ final class AsyncProcess
         try {
             $delay = $invocation->retirementDelay();
             if ($delay > 0.0) {
-                $this->handles = [$this->loop->delay($delay, $this->advance(...))];
+                $this->handles = [$this->loop->delay($delay, $this->wakeCallback())];
 
                 return;
             }
@@ -203,13 +235,13 @@ final class AsyncProcess
     {
         $wait = $invocation->readiness();
         $this->handles = $wait['micros'] === 0
-            ? [$this->loop->defer($this->advance(...))]
+            ? [$this->loop->defer($this->wakeCallback())]
             : ReadinessRegistration::register(
                 $this->loop,
                 $wait['read'],
                 $wait['write'],
                 $wait['micros'] / 1_000_000,
-                $this->advance(...),
+                $this->wakeCallback(),
             );
     }
 
@@ -228,8 +260,27 @@ final class AsyncProcess
         $this->result = $result;
         $this->failure = $failure;
         $this->retiringFailure = null;
+        $awaiter = $this->awaiter;
+        $this->awaiter = null;
         $callback = $this->completed;
         $this->completed = null;
-        $callback?->__invoke($this);
+
+        try {
+            $awaiter?->resolve(null);
+        } finally {
+            $callback?->__invoke($this);
+        }
+    }
+
+    /** @return Closure(): void */
+    private function wakeCallback(): Closure
+    {
+        $generation = ++$this->wakeGeneration;
+
+        return function () use ($generation): void {
+            if ($generation === $this->wakeGeneration) {
+                $this->advance();
+            }
+        };
     }
 }

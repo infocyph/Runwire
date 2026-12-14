@@ -13,6 +13,7 @@ use Infocyph\Runwire\Coroutine\Exception\TaskGroupException;
 use Infocyph\Runwire\Coroutine\Internal\FiberScheduler;
 use Infocyph\Runwire\Coroutine\Internal\ScopeComposition;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use LogicException;
@@ -471,6 +472,15 @@ final class CoroutineScope
     public function unregisterShutdown(int $id): void
     {
         unset($this->shutdownCallbacks[$id]);
+    }
+
+    /**
+     * Test loop identity for independently owned asynchronous resources.
+     * @internal
+     */
+    public function usesLoop(LoopInterface $loop): bool
+    {
+        return $this->scheduler->loop() === $loop;
     }
 
     /**

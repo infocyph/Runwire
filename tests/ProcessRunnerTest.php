@@ -927,3 +927,31 @@ it('retains first terminal status across repeated owned termination observations
         $handle->close(wait: false);
     }
 });
+
+it('awaits an independent process in its owning coroutine loop without replacing its completion observer', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $handle = processRunner()->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'usleep(20000);echo "awaited";']));
+    $notifications = 0;
+    $handle->onComplete(static function () use (&$notifications): void { ++$notifications; });
+    $result = $runtime->run(static fn (\Infocyph\Runwire\Coroutine\CoroutineScope $scope): ProcessResult => $handle->await($scope));
+    expect($result->stdout)->toBe('awaited')
+        ->and($notifications)->toBe(1)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('detaches a cancelled process waiter without cancelling independent ownership', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $handle = processRunner()->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'usleep(200000);echo "still running";']));
+    $result = $runtime->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($handle): ProcessResult {
+        $waiter = $scope->spawn(static fn (): ProcessResult => $handle->await($scope));
+        $scope->sleep(0.01);
+        $waiter->cancel();
+        expect(fn () => $waiter->await())->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+        expect($handle->isComplete())->toBeFalse();
+
+        return $handle->await($scope);
+    });
+    expect($result->successful())->toBeTrue()->and($result->stdout)->toBe('still running');
+});

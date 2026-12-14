@@ -426,11 +426,6 @@ final class ProcessExecutor
         }
     }
 
-    /**
-     * Canceled queued jobs can leave stale IDs in the FIFO while its one
-     * worker is busy. Compact only at a bounded threshold, preserving
-     * submission order of active jobs without an unbounded tombstone list.
-     */
     /** Stop topology admission once and settle every job despite callback failures. */
     private function beginClose(): ?Throwable
     {
@@ -463,6 +458,11 @@ final class ProcessExecutor
         return $failure;
     }
 
+    /**
+     * Canceled queued jobs can leave stale IDs in the FIFO while its one
+     * worker is busy. Compact only at a bounded threshold, preserving
+     * submission order of active jobs without an unbounded tombstone list.
+     */
     private function compactPendingQueue(): void
     {
         $capacity = $this->maxWorkers + $this->maxQueue;
