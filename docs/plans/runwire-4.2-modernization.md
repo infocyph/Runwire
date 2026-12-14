@@ -433,9 +433,7 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
-Observed candidate [6037a66](https://github.com/infocyph/Runwire/commit/6037a6697e549cdf31d303ed0bfef0bb4905b712), 96 PR commits: Source Audit, package, portable native and documentation passed; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49285209008) failed QA/analysis. PHP 8.6 analysis PHPStan and composer audit passed; Psalm missing mixed return annotation on ReflectionMethod test. Inspected QA PHP 8.5 stable log: Pint blank line before continue in H2 session and PHPCS unused maxBytes in upload test; PHP 8.4 lowest also reported Rector failure, requiring exact-head recheck. Prior source-ledger remediation verified. New remediation requires fresh hosted verification.
-
-Implementation predecessor [1e34047](https://github.com/infocyph/Runwire/commit/1e340471a47051726cdc52af74810d3c8302f25d), 107 PR commits, 388 production PHP files / 1,690,395 bytes. Eleven batches since 6037a66, including three diagnostic fixes, WebSocket lifecycle remediation, executor dispatch/FIFO cleanup, filesystem expiry regression and cancellation observer cleanup. Exact predecessor checks at inspection: Documentation — Sphinx RST: in_progress; Source Audit: in_progress; HTTP/2 Independent Reference: skipped; Real Hosted Runtime Acceptance: skipped; Swoole/OpenSwoole Coroutine: skipped; Release Candidate: success; Portable Native: pending; Process Platform Correctness: skipped; Security & Standards: in_progress. No local test or final certification claimed. Persistent filesystem handles remain blocked; worker script and pinned sanitizer untouched. No cancellation guarantee for already dispatched filesystem mutation.
+Observed candidate [23c9079](https://github.com/infocyph/Runwire/commit/23c90791da30794dd55524a4c45f527c45d75a13), 108 PR commits: source audit, package and docs passed; portable running at initial inspection; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49287806874): PHPStan ProcessExecutor 82/80 and pump 13/12, WebSocketSession 84/80; inspected PHP 8.6 Psalm passed. QA reports two weak-reference regressions, four Pint files and CachedDnsResolver Rector new-method-call syntax. No threshold or suppression changes; fresh exact-head qualification required.
 
 The main phase/candidate/OPT tables are the authoritative current dispositions; the chronological evidence below records historical findings as they existed at each revision, including pending states since superseded. Partial means work exists but the full acceptance contract is not closed. Blocked means a concrete dependency remains; pending means no verified implementation disposition yet. No completed phase inferred from an inventory or skipped checks.
 
@@ -698,6 +696,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P09-06 / WS09 / SEC13: Connection handoff can synchronously close the transport, and registering a close observer on an already closed connection executes it immediately. Do not start heartbeat or append initial data after that terminal notification. Add host-defer rejection regression for P09-04 initialization rollback. Hosted CI pending.
 
 - P01-12 / EXEC-02 / EXEC-03: reconcile current phase/candidate/OPT rows with eleven batches, exact predecessor CI evidence and production footprint. Preserve pending independent, platform and performance acceptance. No unsupported capability promoted; fresh candidate CI required.
+
+- P05-10a / FLOW-02 / CORE / MEM: COR06/OPT30: test unique captured state instead of stateless closure and avoid expectation retaining the referent; move nullable non-readonly property into sorted property group. Hosted CI pending.
 
 ## 9. Open decisions and risks
 

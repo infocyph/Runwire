@@ -19,12 +19,12 @@ use Throwable;
  */
 final class CancellationWait
 {
-    /** @var (Closure(CancelledException): void)|null */
-    private ?Closure $onCancelled;
-
     private bool $closed = false;
 
     private ?int $deadlineTimer = null;
+
+    /** @var Closure(CancelledException): void|null */
+    private ?Closure $onCancelled;
 
     private bool $started = false;
 

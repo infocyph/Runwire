@@ -420,16 +420,19 @@ it('cancels and joins a nested group before closing it when its caller is cancel
 it('releases a cancellation wait consumer when observation closes', function (): void {
     $loop = new \Infocyph\Runwire\Loop\SelectLoop();
     $source = new CancellationSource();
-    $observer = static function (): void {};
-    $reference = \WeakReference::create($observer);
+    $marker = new \stdClass();
+    $observer = static function () use ($marker): void {
+        $marker->called = true;
+    };
+    $reference = \WeakReference::create($marker);
     $wait = new CancellationWait($loop, $source->token(), $observer);
-    unset($observer);
+    unset($observer, $marker);
 
     try {
         $wait->start();
-        expect($reference->get())->not->toBeNull();
+        expect($reference->get() !== null)->toBeTrue();
         $wait->close();
-        expect($reference->get())->toBeNull()
+        expect($reference->get() === null)->toBeTrue()
             ->and($source->token()->subscriptionCount())->toBe(0);
     } finally {
         $wait->close();
