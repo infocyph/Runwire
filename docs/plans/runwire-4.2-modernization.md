@@ -997,6 +997,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-19 / FLOW-01: exact Pint blank_line_before_statement remediation; no behavior or gate changes. Hosted exact-head validation pending.
 
+- P12-14 / RUN04/STRUCT: retain conventional root fallback for existing CPU/memory capacity detection, but expose strict verified unified mount resolution for pressure sampling. Unsupported/malformed topology yields null rather than falsely reporting host-root usage as container headroom. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
