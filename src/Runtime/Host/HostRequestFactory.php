@@ -130,7 +130,7 @@ final class HostRequestFactory
         try {
             $body = '';
             while (!feof($stream)) {
-                $readBytes = 1 + min(8_191, $maxBodyBytes - strlen($body));
+                $readBytes = 1 + min(8_191, max(0, $maxBodyBytes - strlen($body)));
                 $chunk = fread($stream, $readBytes);
                 if ($chunk === false) {
                     throw new RuntimeException('Unable to read the host request body stream.');

@@ -433,9 +433,7 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
-Observed candidate [5aa9762](https://github.com/infocyph/Runwire/commit/5aa97621858f38722d866540e6b1e9d25693ea83), 131 PR commits: Source Audit, Release Candidate, Portable Native and Documentation passed; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49291154497): clean install and four QA lanes passed at inspection; two QA lanes running; PHPStan and Composer audit passed on all three PHP versions, Psalm failed five diagnostics (AutoscaleWindowController strict float operand; WorkerContext attachLoop/every exception annotations; autoscale fixture throwing arrow return type and NoValue). Previous process identity diagnostic verified resolved. Fresh exact-head checks required.
-
-Completed 5aa9762 evidence: all six QA lanes passed; all three PHPStan and Composer audit runs passed; Psalm alone failed five diagnostics per lane. Implementation predecessor [aa4dd0c](https://github.com/infocyph/Runwire/commit/aa4dd0c6472b63a7c09b5547849d41c1d46f1e6a), 142 PR commits; 388 production PHP files / 1,691,095 bytes. Eleven remediation/implementation commits since 5aa9762. Exact predecessor checks: Real Hosted Runtime Acceptance: skipped; Release Candidate: pending; Process Platform Correctness: skipped; HTTP/2 Independent Reference: skipped; Swoole/OpenSwoole Coroutine: skipped; Documentation — Sphinx RST: in_progress; Security & Standards: queued; Portable Native: in_progress; Source Audit: in_progress. Source-only migration ledger expanded only for reviewed HostRequestFactory implementation; no dependency change, no suppression or threshold change. No real host, throughput, or independent protocol certification inferred.
+Observed candidate [1187240](https://github.com/infocyph/Runwire/commit/118724067907736feb94a8eedb2c2621a3df4eda), 143 PR commits: Source Audit, Portable Native and Documentation passed; Release Candidate pending at initial inspection; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49292807215): clean install and four QA lanes passed, two running at inspection. Three analysis lanes failed; inspected logs show PHPStan fread length range and Psalm three native/background attach exception annotations plus uninitialized RoadRunner fixture URI. Fresh candidate checks required.
 
 The main phase/candidate/OPT tables are the authoritative current dispositions; the chronological evidence below records historical findings as they existed at each revision, including pending states since superseded. Partial means work exists but the full acceptance contract is not closed. Blocked means a concrete dependency remains; pending means no verified implementation disposition yet. No completed phase inferred from an inventory or skipped checks.
 
@@ -768,6 +766,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P13-04a / HST04 / STRUCT-01 / CORE: consolidate final pending-byte and already-written Content-Length validation in existing RoadRunner assertion owner. Preserve pre-accounting validation and earlier valid-retry regression; avoid duplicated length checks. Hosted CI pending.
 
 - P01-15 / EXEC-02 / EXEC-03: reconcile host and supervisor candidate/phase evidence for eleven remediation/implementation commits; preserve pending real-host, independent, and performance qualification and persistent worker-handle blockers. Hosted exact-head CI required.
+
+- P13-02a / CORE / TYPE / EXEC-02: HST02/FLOW-02: explicit nonnegative remaining capacity proves positive fread range and retains overflow-safe over-limit probe. Hosted CI pending.
 
 ## 9. Open decisions and risks
 
