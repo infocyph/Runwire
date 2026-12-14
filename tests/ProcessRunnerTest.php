@@ -984,3 +984,26 @@ it('counts pending launch reservations and live async handles against one native
         }
     }
 });
+
+it('retains heartbeat and idle timeout semantics with the same control policy in native async drivers', function (bool $independent): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(300000);'])->terminationGrace(0.05);
+    $renewals = 0;
+    $control = new ProcessControl(
+        heartbeat: static function () use (&$renewals): bool { ++$renewals; return true; },
+        heartbeatIntervalSeconds: 0.01,
+        idleTimeoutSeconds: 0.08,
+    );
+    if ($independent) {
+        $handle = $runner->startAsync($loop, $command, control: $control);
+        $loop->run();
+        $result = $handle->result();
+    } else {
+        $result = $runtime->run(static fn (\Infocyph\Runwire\Coroutine\CoroutineScope $scope): ProcessResult => $runner->runInScope($scope, $command, control: $control));
+    }
+    expect($result->terminationReason)->toBe(TerminationReason::IDLE_TIMEOUT)
+        ->and($renewals)->toBeGreaterThanOrEqual(1)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+})->with([false, true]);

@@ -138,7 +138,12 @@ final class ProcessExecution
         $overflowed = $io->pump($pipes, $blocking ? $this->waitMicros($now, $running, $treeActive, $idleDeadline) : 0);
         $this->termination->observeOutputLimit($this->process, $this->command, $overflowed, $running);
         if (!$blocking) {
-            $this->nextWaitMicros = $this->waitMicros(MonotonicTime::nowNanoseconds(), $running, $treeActive, $idleDeadline);
+            $this->nextWaitMicros = $this->waitMicros(
+                MonotonicTime::nowNanoseconds(),
+                $running,
+                $treeActive,
+                $this->idleDeadline($io->lastActivityAt),
+            );
         }
 
         return null;
@@ -194,6 +199,17 @@ final class ProcessExecution
         return !$hasOutputPipes || ($postExitDeadline !== null && $now >= $postExitDeadline);
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
+    private function idleDeadline(?int $activity): ?int
+    {
+        $timeout = $this->control?->idleTimeoutNanoseconds;
+
+        return $activity === null || $timeout === null ? null : MonotonicTime::addNanoseconds($activity, $timeout);
+    }
+
     /** @throws \Throwable */
     private function observeControls(bool $running, int $now): int
     {
@@ -207,22 +223,18 @@ final class ProcessExecution
 
         if ($this->cancellationRequested || $control?->isCancelled($now) === true) {
             $this->termination->request($this->process, $this->command, TerminationReason::CANCELLED, MonotonicTime::nowNanoseconds(), true);
-        } elseif ($control !== null) {
-            $this->renewHeartbeat($control, $now);
+
+            return MonotonicTime::nowNanoseconds();
         }
 
-        return MonotonicTime::nowNanoseconds();
+        return $control === null ? $now : $this->renewHeartbeat($control, MonotonicTime::nowNanoseconds());
     }
 
     /** @throws \Throwable */
     private function observeIdle(?int $activity, bool $running, int $now): ?int
     {
-        $timeout = $this->control?->idleTimeoutNanoseconds;
-        if ($activity === null || $timeout === null) {
-            return null;
-        }
-        $deadline = MonotonicTime::addNanoseconds($activity, $timeout);
-        if ($running && $now >= $deadline) {
+        $deadline = $this->idleDeadline($activity);
+        if ($running && $deadline !== null && $now >= $deadline) {
             $this->termination->request($this->process, $this->command, TerminationReason::IDLE_TIMEOUT, $now, true);
         }
 
@@ -244,21 +256,23 @@ final class ProcessExecution
     }
 
     /** @throws \Throwable */
-    private function renewHeartbeat(ProcessControl $control, int $now): void
+    private function renewHeartbeat(ProcessControl $control, int $now): int
     {
         $interval = $control->heartbeatIntervalNanoseconds;
         $heartbeat = $control->heartbeat;
         if ($this->nextHeartbeatAt === null || $now < $this->nextHeartbeatAt || $heartbeat === null || $interval === null) {
-            return;
+            return $now;
         }
         $renewed = $heartbeat();
         $now = MonotonicTime::nowNanoseconds();
         if (!$renewed) {
             $this->termination->request($this->process, $this->command, TerminationReason::HEARTBEAT_LOST, $now, true);
 
-            return;
+            return MonotonicTime::nowNanoseconds();
         }
         $this->nextHeartbeatAt = MonotonicTime::addNanoseconds($now, $interval);
+
+        return $now;
     }
 
     /**

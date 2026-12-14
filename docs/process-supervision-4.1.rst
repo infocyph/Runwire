@@ -36,7 +36,10 @@ are synchronous and must return promptly: a blocked callback cannot be
 preempted by the runner.
 
 Idle time measures observed pipe input progress or output bytes, including
-truncated output. It cannot measure fully inherited or discarded descriptors.
+truncated output. Asynchronous readiness waits use the latest observed
+activity deadline after each bounded I/O turn, rather than the previous
+turn's idle deadline. Heartbeat timing uses a fresh monotonic reading
+after cancellation probes; no-control execution avoids that extra reading. It cannot measure fully inherited or discarded descriptors.
 Total and idle deadlines use monotonic time. Unlimited total duration requires
 explicit allowUnlimitedTimeout policy and unlimitedTimeout control; cleanup
 still has finite escalation deadlines.
