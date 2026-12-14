@@ -144,6 +144,8 @@ it('rejects an upload source exceeding the remaining body budget before accounti
         #[\Override]
         public function read(int $maxBytes = PHP_INT_MAX): string
         {
+            expect($maxBytes)->toBeIn([2, 4]);
+
             return 'abcd';
         }
 

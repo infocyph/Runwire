@@ -677,6 +677,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-06a / FLOW-02 / EXEC-02: Psalm MissingClosureReturnType on reflection result; annotate mixed without suppression. Hosted CI pending.
 
+- P08-09a / FLOW-02 / EXEC-02: PHPCS unused parameter corrected by asserting actual requested allowance in malicious producer, while intentionally returning oversized data. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
