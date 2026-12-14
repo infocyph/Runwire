@@ -268,3 +268,48 @@ it('rejects a root task without retaining scheduler admission when host defer fa
         ->and($runtime->activeTaskCount())->toBe(0)
         ->and($called)->toBeTrue();
 });
+
+it('awaits borrowed futures in input order and selects the earliest settled future', function (): void {
+    $runtime = new CoroutineRuntime();
+    $result = $runtime->run(static function (CoroutineScope $scope): array {
+        $first = $scope->deferred();
+        $second = $scope->deferred();
+        $scope->spawn(static function () use ($scope, $first, $second): void {
+            $second->resolve('second');
+            $scope->yieldNow();
+            $first->resolve('first');
+        });
+        $futures = [$first->future(), $second->future()];
+        $winner = $scope->awaitFirst($futures);
+
+        return [$winner, $scope->awaitAll($futures), $scope->awaitAll([])];
+    });
+
+    expect($result)->toBe([['index' => 1, 'value' => 'second'], ['first', 'second'], []])
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('releases previously registered selection observers after a later future rejects admission', function (): void {
+    $runtime = new CoroutineRuntime(policy: new CoroutinePolicy(maxFutureWaiters: 1));
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $first = $scope->deferred();
+        $second = $scope->deferred();
+        $handle = $second->future()->subscribe(static function (): void {});
+        try {
+            expect(fn() => $scope->awaitFirst([$first->future(), $second->future()]))
+                ->toThrow(CoroutineOverflowException::class);
+            $reusable = $first->future()->subscribe(static function (): void {});
+            expect($reusable)->toBeInt();
+            if ($reusable !== null) {
+                $first->future()->unsubscribe($reusable);
+            }
+        } finally {
+            if ($handle !== null) {
+                $second->future()->unsubscribe($handle);
+            }
+        }
+        $first->resolve('ready');
+        expect($scope->awaitFirst([$first->future(), $second->future()]))->toBe(['index' => 0, 'value' => 'ready']);
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});

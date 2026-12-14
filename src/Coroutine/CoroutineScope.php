@@ -52,6 +52,71 @@ final class CoroutineScope
     ) {}
 
     /**
+     * Await borrowed futures in input order without taking cancellation ownership.
+     *
+     * @param array<int, Future> $futures
+     * @return list<mixed>
+     * @throws \InvalidArgumentException
+     * @throws \Throwable
+     */
+    public function awaitAll(array $futures): array
+    {
+        $this->assertOpen();
+        self::validateFutureList($futures);
+        $results = [];
+        foreach ($futures as $future) {
+            $results[] = $future->await();
+        }
+
+        return $results;
+    }
+
+    /**
+     * Await the first settled borrowed future. Already settled inputs use list order.
+     * The selected failure is thrown; other futures remain owned by their callers.
+     *
+     * @param array<int, Future> $futures
+     * @return array{index:int,value:mixed}
+     * @throws \InvalidArgumentException
+     * @throws \Throwable
+     */
+    public function awaitFirst(array $futures): array
+    {
+        $this->assertOpen();
+        self::validateFutureList($futures);
+        if ($futures === []) {
+            throw new \InvalidArgumentException('Await-first requires at least one future.');
+        }
+
+        $selection = $this->deferred();
+        $subscriptions = [];
+
+        try {
+            foreach ($futures as $index => $future) {
+                $handle = $future->subscribe(static function () use ($selection, $index): void {
+                    self::resolveRaceIfPending($selection, $index);
+                });
+                if ($handle === null) {
+                    self::resolveRaceIfPending($selection, $index);
+
+                    break;
+                }
+                $subscriptions[$index] = $handle;
+            }
+            $index = $selection->future()->await();
+            if (!is_int($index) || !isset($futures[$index])) {
+                throw new LogicException('Invalid future selection.');
+            }
+
+            return ['index' => $index, 'value' => $futures[$index]->result()];
+        } finally {
+            foreach ($subscriptions as $index => $handle) {
+                $futures[$index]->unsubscribe($handle);
+            }
+        }
+    }
+
+    /**
      * Creates a reusable barrier bound to this scope's scheduler.
      * @throws \LogicException
      * @throws \Throwable
@@ -523,6 +588,17 @@ final class CoroutineScope
             return;
         }
         self::resolveRaceIfPending($winner, $value);
+    }
+
+    /**
+     * @param array<int, Future> $futures
+     * @throws \InvalidArgumentException
+     */
+    private static function validateFutureList(array $futures): void
+    {
+        if (!array_is_list($futures) || count($futures) > 1_024) {
+            throw new \InvalidArgumentException('Future selection requires a list of at most 1024 futures.');
+        }
     }
 
     /**

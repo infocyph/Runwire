@@ -167,7 +167,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
 | COR01 | P1 | Bounded concurrent map operations | Implemented scope map; correctness and final profile pending |
-| COR02 | P1 | Await-all and await-first primitives | Pending |
+| COR02 | P1 | Await-all and await-first primitives | Bounded borrowed-future operations implemented; exact-head QA pending |
 | COR03 | P1 | Structured race with loser cancellation | Implemented bounded first-settled callback race; QA pending |
 | COR04 | P1 | Deadline and cancellation composition | Pending |
 | COR05 | P0 | Task-group failure aggregation audit | Pending |
@@ -590,6 +590,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P05-03 / COR03 (CORE, STRUCT, MEM, TYPE): additive CoroutineScope::race() executes a bounded list of 1–1024 callbacks using the existing child group and deferred-result owner. First settled success or error wins; subsequent outcomes cannot overwrite it; group cancellation and join settle losers before return, using HOST_CANCELLED for intentional loser cancellation. Scheduler/task/observer limits still apply; no detached tasks, busy polling or new dependency. Regressions cover first success and first failure with sibling cleanup. This is a callback race, not arbitrary Future selection or first-success semantics; COR02/COR07 remain open. Historical changed-type ledger already includes CoroutineScope. Exact-head CI and performance evidence pending.
 
 - P05-03a / P07-01a (FLOW-02, TYPE, STRUCT): [49273004439](https://github.com/infocyph/Runwire/actions/runs/49273004439) all three analysis and six QA lanes failed; inspected diagnostics found race list-contract contradiction, two stale inferred completion checks across a potentially suspending callback, HPACK encode complexity 13, and CoroutineScope style. Keep runtime list validation with array input annotation, check terminal Future state in distinct completion helpers after arbitrary callback execution, and arrange static helpers before private instance methods. Extract HPACK per-field emission with the same indexing and dynamic-table update order. Add two-running-callback regression to preserve first outcome. Source Audit, portable native, package and docs passed at 8e05d37; four extended matrices skipped intentionally. Exact-head verification pending; no analyzer configuration changes.
+
+- P05-04 / COR02 (CORE, STRUCT, MEM, TYPE): add CoroutineScope::awaitAll() and awaitFirst() using existing Future/Deferred observation rather than spawning intermediary tasks. Input cap 1024; await-all preserves input order and throws observed failure in that order, not fail-fast across unrelated borrowed futures; await-first returns index/value or throws selected failure, with list-order tie resolution for already-settled futures. Neither takes ownership or cancels borrowed futures. All partial subscriptions are removed on failure/cancellation/return. Regressions cover completion order, reusable waiter capacity after rejected registration and already-completed input. Same-scheduler futures and existing waiter capacity are required for progress; cross-reactor bridging is not advertised. Exact-head CI pending, historical changed-type ledger already covers CoroutineScope.
 
 ## 9. Open decisions and risks
 
