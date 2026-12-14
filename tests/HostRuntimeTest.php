@@ -422,3 +422,11 @@ it('validates positive host request limits including the maximum integer allowan
         ->and(fn() => $factory->fromServer([], 'ab', 1))->toThrow(InvalidArgumentException::class, 'exceeds')
         ->and($factory->fromServer([], 'ab', PHP_INT_MAX)->body->read())->toBe('ab');
 });
+
+it('does not classify an explicit zero HTTPS host flag as encryption', function (): void {
+    $factory = new HostRequestFactory();
+    expect($factory->fromServer(['HTTPS' => '0'], '', 16)->encrypted)->toBeFalse()
+        ->and($factory->fromServer(['HTTPS' => 'OFF'], '', 16)->encrypted)->toBeFalse()
+        ->and($factory->fromServer(['HTTPS' => '1'], '', 16)->encrypted)->toBeTrue()
+        ->and($factory->fromServer(['HTTPS' => 'off', 'REQUEST_SCHEME' => 'https'], '', 16)->encrypted)->toBeTrue();
+});

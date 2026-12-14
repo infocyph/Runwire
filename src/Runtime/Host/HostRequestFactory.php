@@ -78,7 +78,7 @@ final class HostRequestFactory
     private function encrypted(array $server): bool
     {
         $https = $server['HTTPS'] ?? null;
-        if (is_string($https) && $https !== '' && strtolower($https) !== 'off') {
+        if (is_string($https) && !in_array(strtolower($https), ['', 'off', '0'], true)) {
             return true;
         }
 

@@ -751,6 +751,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P13-02 / CORE / TYPE / EXEC-02: HST02/SEC01: align fromServer and fromGlobals positive bounds; cap the one-byte over-limit probe before addition, so PHP_INT_MAX cannot become float. Regression checks public normalization boundaries; live PHP input qualification remains. Hosted CI pending.
 
+- P13-03 / CORE / TYPE / EXEC-02: HST02/HST06: HTTPS='0' no longer implies encrypted transport; preserve explicit host REQUEST_SCHEME fallback without trusting forwarding headers. Regression checks flag variants. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
