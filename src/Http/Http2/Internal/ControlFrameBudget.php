@@ -72,7 +72,7 @@ final class ControlFrameBudget
         $limit = min($this->maxPerSecond, 100_000) * 8;
         $this->earnedWindowUpdates = min(
             $limit,
-            $this->earnedWindowUpdates + intdiv($bytes + 8_191, 8_192),
+            $this->earnedWindowUpdates + 1 + intdiv($bytes - 1, 8_192),
         );
     }
 

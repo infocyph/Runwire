@@ -37,3 +37,12 @@ it('does not exempt PING or SETTINGS floods using outbound DATA credits', functi
     expect(fn() => $budget->consume(FrameType::PING))
         ->toThrow(ConnectionError::class);
 });
+
+it('caps outbound credit even for the maximum platform byte count', function (): void {
+    $budget = new ControlFrameBudget(new SelectLoop(), 1);
+    $budget->creditOutboundData(PHP_INT_MAX);
+    for ($index = 0; $index < 9; ++$index) {
+        $budget->consume(FrameType::WINDOW_UPDATE);
+    }
+    expect(fn() => $budget->consume(FrameType::WINDOW_UPDATE))->toThrow(ConnectionError::class);
+});
