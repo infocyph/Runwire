@@ -120,7 +120,7 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
                 continue;
             }
             if (is_string($values)) {
-                $headers[strtolower($name)] = $values;
+                $headers[$name] = $values;
 
                 continue;
             }
@@ -130,7 +130,7 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
 
             $list = self::headerValues($values);
             if ($list !== []) {
-                $headers[strtolower($name)] = $list;
+                $headers[$name] = $list;
             }
         }
 

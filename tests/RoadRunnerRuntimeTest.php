@@ -44,6 +44,7 @@ it('normalizes RoadRunner host requests into the common HTTP contract', function
         /** @var array<string, list<string>> */
         public array $headers = [
             'x-trace-id' => ['one', 'two'],
+            'X-Trace-Id' => ['three'],
             'content-type' => ['application/json'],
         ];
 
@@ -91,7 +92,7 @@ it('normalizes RoadRunner host requests into the common HTTP contract', function
     expect($request->method)->toBe('POST')
         ->and($request->target)->toBe('/rr?q=1')
         ->and($request->version)->toBe(ProtocolVersion::HTTP_2)
-        ->and($request->headers->all('x-trace-id'))->toBe(['one', 'two'])
+        ->and($request->headers->all('x-trace-id'))->toBe(['one', 'two', 'three'])
         ->and($request->body->read())->toBe('{"ok":true}')
         ->and($request->peerAddress)->toBe('203.0.113.7:44321')
         ->and($request->encrypted)->toBeTrue();
