@@ -116,10 +116,11 @@ final class InputSource
             return '';
         }
 
-        $this->bytesProduced += strlen($chunk);
-        if ($this->bytesProduced > $this->maxBytes) {
+        $length = strlen($chunk);
+        if ($length > $this->maxBytes - $this->bytesProduced) {
             throw new ProcessException('stdin exceeds the process policy byte limit.');
         }
+        $this->bytesProduced += $length;
 
         return $chunk;
     }

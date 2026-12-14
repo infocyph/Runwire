@@ -738,3 +738,9 @@ it('reaps the interactive child when a lifecycle callback throws', function (): 
         unlink($marker);
     }
 });
+
+it('rejects process input beyond its remaining byte allowance before accounting', function (): void {
+    $source = new \Infocyph\Runwire\Process\Internal\InputSource('abcde', 4);
+    expect($source->pull(3))->toBe('abc');
+    expect(fn() => $source->pull(2))->toThrow(\Infocyph\Runwire\Exception\ProcessException::class, 'byte limit');
+});

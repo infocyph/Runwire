@@ -711,6 +711,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P09-06a / WS09 / FLOW-02: sendClosePayload owns rejected-write abort; remove duplicate caller aborts. Handoff already invokes peer EOF synchronously; avoid duplicate deferred EOF. Initial parser append is no-op for empty input. Preserve initialization rollback and correct blank before try. Addresses class complexity; exact-head CI pending.
 
+- P10-04 / CORE / TYPE / FLOW: PRC03/TYPE: validate produced chunk against remaining input allowance before addition, preserving the configured byte limit and avoiding integer overflow. Regression covers a multi-chunk input crossing its cumulative budget. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
