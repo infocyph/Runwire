@@ -70,6 +70,45 @@ Here `sleep()` is coroutine scheduling, not `usleep()` in an event-loop
 callback. See :doc:`coroutine-network-3.0` for ownership and callback
 contracts; use the public PHP declarations for exact types.
 
+Bounded task and future composition
+------------------------------------
+
+The scope supports four explicit composition patterns:
+
+- ``map($values, $callback, $concurrency)`` processes a list of at most
+  100,000 values with up to 1,024 cooperating workers (default eight).
+  Results preserve input order, and the scope cancels and joins siblings
+  if a worker fails. Existing scheduler and cancellation limits still apply.
+- ``race($callbacks)`` runs one to 1,024 callbacks and returns or throws the
+  first settled outcome. Losers are cancelled and joined before return.
+  This is not a first-success race.
+- ``awaitAll($futures)`` awaits a list of at most 1,024 existing futures in
+  input order and throws an encountered failure in that order.
+- ``awaitFirst($futures)`` waits for one of one to 1,024 existing futures
+  and returns an array with ``index`` and ``value`` keys or throws the
+  selected failure. Already completed inputs are considered in list order.
+
+The future operations borrow existing futures on the same scheduler.
+They release their observations when they return or fail, but do not
+cancel the underlying work. The caller retains that ownership.
+None of these operations creates OS threads or makes arbitrary blocking
+PHP calls asynchronous.
+
+.. code-block:: php
+
+   use Infocyph\Runwire\Coroutine\CoroutineRuntime;
+   use Infocyph\Runwire\Coroutine\CoroutineScope;
+
+   $runtime = new CoroutineRuntime();
+   $values = $runtime->run(static function (CoroutineScope $scope): array {
+       return $scope->map([1, 2, 3], static fn(int $value): int => $value * 2, 2);
+   });
+
+If a host rejects the deferred notification of an unobserved child
+failure, the scope falls back to immediate failure recording and sibling
+cancellation. Normal deferred checks retain the opportunity for a caller
+to observe the child failure explicitly.
+
 Cancellation and deadlines
 --------------------------
 

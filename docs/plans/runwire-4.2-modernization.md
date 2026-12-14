@@ -82,10 +82,10 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P02 | Architectural consolidation and code reduction, ownership and public contract audit; equivalent behavior or approved breaks | In progress; canonical framing consolidation |
 | P03 | Resource and execution-path optimization OPT01–35; A/B and matched correctness, no hot-path regression | In progress; focused optimization batches, final measurements pending |
 | P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | In progress; timer and defer registration fixes |
-| P05 | Structured concurrency/synchronization/deadline ownership (COR) | In progress; scheduler admission/suspension rollback and bounded ordered map; other combinators open |
+| P05 | Structured concurrency/synchronization/deadline ownership (COR) | In progress; map/race/await-all/await-first implemented; aggregation, channel select and profiling open |
 | P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; DNS registration rollback and earlier connection ownership work |
 | P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | In progress; shared framing and HPACK state corrections |
-| P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; multiplex admission ownership |
+| P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; H1 queued/H2 multiplex admission rollback; pooling and streaming open |
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | In progress; shared frame encoding and close deadline cleanup |
 | P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | In progress; executor IPC buffer and prior admission fixes |
 | P11 | Async file handles and bounded worker-backed operations (FS) | In progress; checked file ranges and response bounds |
@@ -95,7 +95,7 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P15 | Bounded low-overhead diagnostics/metrics (OBS) | In progress: finite snapshot durations and saturating supervisor aggregation; remaining diagnostics evidence open |
 | P16 | Full codebase re-audit, source/dependency/contract reconciliation, unsupported modes and exact native/platform/host qualification | Pending |
 | P17 | Comparative and frozen sustained performance/resource certification with all required artifacts | Pending |
-| P18 | Docs, upgrade guide, examples, release-readiness evidence and human merge/tag approval | Pending |
+| P18 | Docs, upgrade guide, examples, release-readiness evidence and human merge/tag approval | In progress; incremental concurrency documentation; final release evidence pending |
 
 ## 4. PHPForge and resource optimization tracker
 
@@ -173,7 +173,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | COR05 | P0 | Task-group failure aggregation audit | Failure-check defer rejection fallback implemented; remaining aggregation qualification open |
 | COR06 | P0 | Cancellation subscription lifecycle audit | Pending |
 | COR07 | P2 | Channel selection across multiple channels | Pending |
-| COR08 | P1 | Task-local state inheritance optimization | Pending |
+| COR08 | P1 | Task-local state inheritance optimization | Copy-on-write implemented and profiled; mixed-inheritance heap tradeoff remains |
 | COR09 | P0 | Bounded nested-task ownership | Root admission atomicity and prior child cancellation cleanup; broader audit open |
 | COR10 | P1 | Semaphore and mutex fairness qualification | Pending |
 | COR11 | P1 | Deadlock diagnostics improvement | Pending |
@@ -596,6 +596,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P05-05 / COR05 / EVT10 (CORE, FLOW, MEM): reviewed task terminal notification, group failure observer and scheduler dispatch. Task::notifyChange deliberately isolates observer exceptions; if registering the scope's deferred fail-fast check threw, that exception was swallowed and sibling cancellation could be lost. Extract failure-check registration and synchronously record/cancel on backend rejection, preserving original child error rather than scheduler registration error. Normal successfully registered checks retain the observation grace window; failure fallback intentionally does not. Regression injects one rejected host defer and verifies original error, sibling finally and zero retained timers/tasks. Rename terminal deferred helpers now shared by race and future selection. General reactor loss/rearm failure, multi-failure aggregation and cleanup under repeated backend failure remain open. CI pending.
 
 - P08-02 / HTC10 / SEC13 (CORE, FLOW, MEM): review PooledHttp1Session, BoundedConnectionPool and OutboundHttpHandle. If caller-deadline registration fails after a queued pool acquisition, the original catch only cancelled/disposed its handle, leaving the pool timer and waiter until eventual dispatch. Complete the rejected handle and cancel the queued lease immediately; callback checks settled ownership before starting an exchange or reporting completion. Regression injects failure on the second host timer registration, with real loopback listener, and checks unchanged active lease, zero waiting count, restored timer/parent-observer counts and no rejected completion. Historical source ledger updated. Backend cancellation errors and session-wide close fanout remain open. Hosted CI pending.
+
+- P18-01 / EXEC-02 (COMPAT, OPS, STRUCT): update concurrency handbook for bounded map/race/await-all/await-first, their distinct borrowed/owned cancellation semantics and host failure notification fallback. No release-readiness declaration. Record outstanding filesystem protocol decision: non-UTF-8 names remain explicitly rejected; implementing byte-preserving transport or persistent worker-owned handles requires changes to runtime/executor-worker.php and review of its file-wide hash-pinned taint-sanitizer policy in composer.json (four entries). The manifest freeze has been preserved; do not bypass the existing reviewed sanitizer or weaken its gate. Seek a narrowly scoped policy-only fingerprint refresh alongside audited worker code and regression tests when undertaking FS01/02/09. Intermediate 9a1a6f0 source audit 49273848200, portable 49273848177, package 49273848008 and docs 49273848204 passed; its Security & Standards run was cancelled by newer commits, not passed. 4ec96a3 source/package/docs passed, analysis cancelled. Exact-head CI remains required.
 
 ## 9. Open decisions and risks
 
