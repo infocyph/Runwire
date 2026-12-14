@@ -63,7 +63,7 @@ trait ExecutorIpcTrait
         }
 
         $value = $response['value'] ?? null;
-        if ($this->jobs[$jobId]['operation'] === 'read') {
+        if (in_array($this->jobs[$jobId]['operation'], ['read', 'file_read'], true)) {
             $value = is_string($value) ? base64_decode($value, true) : false;
             if ($value === false) {
                 throw new RuntimeException('Executor returned invalid file data.');
@@ -128,9 +128,28 @@ trait ExecutorIpcTrait
             return;
         }
 
+        $opened = $this->jobs[$jobId]['operation'] === 'file_open' && $error === null;
+        if ($opened) {
+            if ($value !== true) {
+                $this->retire($id, new RuntimeException('Executor returned an invalid file session result.'));
+
+                return;
+            }
+            $this->fileSessions[$id] = true;
+            $value = $id;
+        }
         $this->workers[$id]['outputBuffer'] = '';
         $this->workers[$id]['job'] = null;
-        $this->settle($jobId, $value, $error);
+
+        try {
+            $this->settle($jobId, $value, $error);
+        } catch (Throwable $failure) {
+            if ($opened) {
+                $this->retire($id, $failure);
+            }
+
+            throw $failure;
+        }
     }
 
     /**
@@ -142,7 +161,7 @@ trait ExecutorIpcTrait
         if ($worker === null) {
             return;
         }
-        unset($this->workers[$id]);
+        unset($this->workers[$id], $this->fileSessions[$id]);
         $this->loop->cancel($worker['readWatcher']);
         if ($worker['writeWatcher'] !== null) {
             $this->loop->cancel($worker['writeWatcher']);
@@ -156,6 +175,11 @@ trait ExecutorIpcTrait
         proc_close($worker['process']);
         if ($worker['job'] !== null) {
             $this->settle($worker['job'], null, $reason);
+        } else {
+            $pending = array_find_key($this->jobs, static fn(array $job): bool => $job['affinity'] === $id);
+            if ($pending !== null) {
+                $this->settle($pending, null, $reason);
+            }
         }
         $this->schedulePump();
     }
@@ -166,6 +190,9 @@ trait ExecutorIpcTrait
      */
     private function startWorker(): int
     {
+        if ($this->nextWorkerId === PHP_INT_MAX) {
+            throw new RuntimeException('Executor worker generation identifiers exhausted.');
+        }
         $script = dirname(__DIR__, 3) . '/runtime/executor-worker.php';
         $pipes = [];
         $nullDevice = '/dev/null';

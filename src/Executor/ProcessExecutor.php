@@ -57,7 +57,10 @@ final class ProcessExecutor
 
     private int $failed = 0;
 
-    /** @var array<int, array{packet:string, operation:string, callback:Closure, worker:?int, timer:?int, subscription:?CancellationSubscription, deadline:?RequestDeadline}> */
+    /** @var array<int, true> */
+    private array $fileSessions = [];
+
+    /** @var array<int, array{packet:string, operation:string, callback:Closure, worker:?int, timer:?int, subscription:?CancellationSubscription, deadline:?RequestDeadline, affinity:?int}> */
     private array $jobs = [];
 
     private int $nextJobId = 1;
@@ -219,12 +222,83 @@ final class ProcessExecutor
         ?CancellationToken $token = null,
         ?RequestDeadline $deadline = null,
     ): int {
+        if (!in_array($operation, ['dns', 'read', 'write', 'stat', 'rename', 'unlink', 'sleep'], true)) {
+            throw new InvalidArgumentException('Unsupported executor operation.');
+        }
+
+        return $this->admit($operation, $arguments, $completion, $token, $deadline, null);
+    }
+
+    /**
+     * Reserve one worker for a single persistent file session.
+     * @internal
+     * @param array<string,mixed> $arguments
+     * @param callable(mixed, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    public function openFileSession(array $arguments, callable $completion, ?CancellationToken $token = null, ?RequestDeadline $deadline = null): int
+    {
+        $this->assertProcessOwner();
+        $opening = count(array_filter($this->jobs, static fn(array $job): bool => $job['operation'] === 'file_open'));
+        if (count($this->fileSessions) + $opening >= $this->maxWorkers) {
+            throw new OverflowException('Executor file session capacity exhausted.');
+        }
+
+        return $this->admit('file_open', $arguments, $completion, $token, $deadline, null);
+    }
+
+    /**
+     * Submit one operation to the session's exclusive worker generation.
+     * @internal
+     * @param array<string,mixed> $arguments
+     * @param callable(mixed, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    public function submitFileSession(int $workerId, string $operation, array $arguments, callable $completion, ?CancellationToken $token = null, ?RequestDeadline $deadline = null): int
+    {
+        $this->assertProcessOwner();
+        if (!isset($this->fileSessions[$workerId])) {
+            throw new LogicException('Executor file session is closed.');
+        }
+        if (!in_array($operation, ['file_read', 'file_write', 'file_stat', 'file_flush', 'file_sync'], true)) {
+            throw new InvalidArgumentException('Unsupported file session operation.');
+        }
+        if ($this->workers[$workerId]['job'] !== null || array_any($this->jobs, static fn(array $job): bool => $job['affinity'] === $workerId)) {
+            throw new LogicException('Only one pending operation is permitted per file session.');
+        }
+
+        return $this->admit($operation, $arguments, $completion, $token, $deadline, $workerId);
+    }
+
+    /**
+     * Release the reserved worker and any outstanding session operation.
+     * @internal
+     * @throws \Throwable
+     */
+    public function releaseFileSession(int $workerId): void
+    {
+        $this->assertProcessOwner();
+        if (isset($this->fileSessions[$workerId])) {
+            $this->retire($workerId, new CancelledException(CancellationReason::HOST_CANCELLED));
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $arguments
+     * @param callable(mixed, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    private function admit(
+        string $operation,
+        array $arguments,
+        callable $completion,
+        ?CancellationToken $token,
+        ?RequestDeadline $deadline,
+        ?int $affinity,
+    ): int {
         $this->assertProcessOwner();
         if ($this->closed) {
             throw new LogicException('Executor is closed.');
-        }
-        if (!in_array($operation, ['dns', 'read', 'write', 'stat', 'rename', 'unlink', 'sleep'], true)) {
-            throw new InvalidArgumentException('Unsupported executor operation.');
         }
         if (count($this->jobs) >= $this->maxWorkers + $this->maxQueue) {
             throw new OverflowException('Executor capacity exhausted.');
@@ -261,6 +335,7 @@ final class ProcessExecutor
             'timer' => null,
             'subscription' => null,
             'deadline' => null,
+            'affinity' => $affinity,
         ];
         $this->retainedPacketBytes += $packetBytes;
         $this->pending->enqueue($id);
@@ -334,9 +409,12 @@ final class ProcessExecutor
      * @throws \RuntimeException
      * @throws \Throwable
      */
-    private function availableWorker(): ?int
+    private function availableWorker(?int $affinity): ?int
     {
-        $available = array_find_key($this->workers, static fn(array $worker): bool => $worker['job'] === null);
+        if ($affinity !== null) {
+            return isset($this->fileSessions[$affinity]) && $this->workers[$affinity]['job'] === null ? $affinity : null;
+        }
+        $available = array_find_key($this->workers, fn(array $worker, int $id): bool => $worker['job'] === null && !isset($this->fileSessions[$id]));
         if ($available !== null) {
             return $available;
         }
@@ -423,7 +501,7 @@ final class ProcessExecutor
         if ($this->closed) {
             return;
         }
-        while (($jobId = $this->nextQueuedJob()) !== null) {
+        for ($remaining = $this->pending->count(); $remaining > 0 && ($jobId = $this->nextQueuedJob()) !== null; --$remaining) {
             if ($this->jobs[$jobId]['deadline']?->expired()) {
                 $this->expire($jobId);
 
@@ -431,17 +509,18 @@ final class ProcessExecutor
             }
 
             try {
-                $available = $this->availableWorker();
+                $available = $this->availableWorker($this->jobs[$jobId]['affinity']);
             } catch (Throwable $error) {
                 $this->settle($jobId, null, $error);
 
                 return;
             }
             if ($available === null) {
-                // Preserve FIFO order when all workers are occupied.
-                $this->pending->unshift($jobId);
+                // Scan a bounded FIFO pass so reserved work can proceed even
+                // when unrelated jobs are waiting for an unreserved worker.
+                $this->pending->enqueue($jobId);
 
-                return;
+                continue;
             }
 
             if (!$this->assignWorker($available, $jobId)) {
