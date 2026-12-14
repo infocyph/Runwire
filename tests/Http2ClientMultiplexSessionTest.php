@@ -660,3 +660,17 @@ it('rejects nonzero content length before admitting bodyless HTTP2 requests', fu
     expect($session->request($valid, $callback, $callback, $callback)['stream'])->toBe(1);
     $session->close();
 });
+
+it('ignores unknown HTTP2 extension frames after SETTINGS without losing stream ownership', function (): void {
+    $session = new Http2ClientMultiplexSession();
+    $session->start();
+    $extension = new Frame(0xF0, 0, 1, 'opaque');
+    expect(fn() => $session->receive($extension))->toThrow(RuntimeException::class, 'first frame');
+    $session->receive(FrameWriter::settings());
+    $callback = static function (): void {};
+    $session->request(new ClientRequest('GET', 'https://example.test/'), $callback, $callback, $callback);
+    expect($session->receive($extension))->toBe('')
+        ->and($session->receive(new Frame(0xF0, 0, 99, 'opaque')))->toBe('')
+        ->and($session->activeCount())->toBe(1);
+    $session->close();
+});

@@ -134,7 +134,7 @@ final class Http2ClientMultiplexSession
                 || $frame->streamId !== $this->continuationStreamId)) {
             throw new RuntimeException('HTTP/2 connection interleaved a frame during CONTINUATION.');
         }
-        if ($frame->streamId === 0 || $frame->knownType() === FrameType::SETTINGS) {
+        if ($frame->streamId === 0 || in_array($frame->knownType(), [null, FrameType::SETTINGS], true)) {
             return $this->control($frame);
         }
         // The peer may have queued stream credit before observing END_STREAM or RST_STREAM.

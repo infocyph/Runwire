@@ -661,6 +661,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-07 / CORE / FLOW: HTC03/SEC01: H2 emits END_STREAM on bodyless request HEADERS; reject conflicting nonzero or malformed Content-Length before HPACK mutation, matching H1 contract. Valid zero remains accepted. Hosted CI pending.
 
+- P08-08 / CORE / FLOW: HTC16/HTS16: Route unrecognized frame types to the existing handshake extension handling regardless of stream ID; first-frame SETTINGS and contiguous header block checks remain enforced. Regression checks active and unallocated stream IDs. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
