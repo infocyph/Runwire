@@ -25,6 +25,7 @@ final readonly class FutureSuspension implements Suspension
      * @throws \Infocyph\Runwire\Coroutine\Exception\CoroutineOverflowException
      * @throws \OverflowException
      * @throws \LogicException
+     * @throws \Throwable
      */
     #[\Override]
     public function arm(FiberScheduler $scheduler, Task $task): void
@@ -61,7 +62,13 @@ final readonly class FutureSuspension implements Suspension
             }
         }
 
-        $waiterId = $this->future->subscribe($finishFuture);
+        try {
+            $waiterId = $this->future->subscribe($finishFuture);
+        } catch (Throwable $error) {
+            $state->closeCancellation();
+
+            throw $error;
+        }
         $state->setHandle($waiterId);
         if ($waiterId === null) {
             $finishFuture();

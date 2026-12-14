@@ -533,6 +533,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P02-02b / WS01 (STRUCT-04/05, TYPE, SEC, PERF): consolidate duplicate minimal frame-length encoding in WebSocketWireCodec into one private header encoder; preserve separate client opcode/payload validation, fresh cryptographic masks, FIN handling and server unmasked output. Keep incremental peer parsing independent. Test exact known wire boundaries 0/125/126/65535/65536 in both directions and independently decode mask. Historical body change enumerated; matched WS workload performance not yet established. CI pending.
 
+- P01-06a / COR / EVT10 / SEC13 (CORE, FLOW, MEM, TYPE): full source inspection of CancellationWait, FutureSuspension, LoopWaitSuspension, SuspensionState, FutureState, ReadyQueue, PrimitiveWaiter, ChannelSendWaiter, Future, Deferred and CoroutinePolicy; targeted FiberScheduler, CoroutineRuntime and CoroutineScope registration/dispatch paths. Confirmed two partial-registration leaks: deadline timer rejection after cancellation subscription, and future waiter capacity failure after cancellation observation. Roll back both, document propagated exceptions, add regressions for saturated future and injected host timer rejection. Existing FutureState waiter cap and FIFO ReadyQueue retained. Further scheduler defer failure and primitive lifecycle review required. Historical body changes enumerated. Hosted verification pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -10,6 +10,7 @@ use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
+use Throwable;
 
 /**
  * Coordinates cancellation and deadline wake-ups for a suspended coroutine.
@@ -58,6 +59,7 @@ final class CancellationWait
      * Begin observing cancellation and deadline expiry.
      * @throws \LogicException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function start(): void
     {
@@ -79,7 +81,13 @@ final class CancellationWait
             return;
         }
 
-        $this->scheduleDeadline();
+        try {
+            $this->scheduleDeadline();
+        } catch (Throwable $error) {
+            $this->close();
+
+            throw $error;
+        }
     }
 
     private function isClosed(): bool

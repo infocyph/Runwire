@@ -9,7 +9,12 @@ use Infocyph\Runwire\Coroutine\CoroutinePolicy;
 use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Coroutine\Exception\CoroutineOverflowException;
+use Infocyph\Runwire\Coroutine\Internal\CancellationWait;
+use Infocyph\Runwire\Loop\SwooleLoop;
+use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use RuntimeException;
 
 
 it('cleans child cancellation ownership when task admission is rejected', function (): void {
@@ -150,4 +155,46 @@ it('enforces one channel waiter per primitive without leaking the accepted suspe
         ->and($runtime->activeTaskCount())->toBe(0)
         ->and($loop->diagnostics()->deferredBacklog)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('releases cancellation observation when a future rejects a waiter', function (): void {
+    $runtime = new CoroutineRuntime(policy: new CoroutinePolicy(maxFutureWaiters: 1));
+
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $future = $scope->deferred()->future();
+        $occupied = $future->subscribe(static function (): void {});
+        $before = $scope->cancellation()->subscriptionCount();
+
+        try {
+            expect(fn(): mixed => $future->await())->toThrow(CoroutineOverflowException::class);
+            expect($scope->cancellation()->subscriptionCount())->toBe($before);
+        } finally {
+            if ($occupied !== null) {
+                $future->unsubscribe($occupied);
+            }
+        }
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});
+
+it('releases cancellation observation when a deadline timer cannot be registered', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $source = new CancellationSource(RequestDeadline::afterSeconds(10.0, hrtime(true)));
+    $called = false;
+    $wait = new CancellationWait($loop, $source->token(), static function () use (&$called): void {
+        $called = true;
+    });
+
+    try {
+        $reactor->rejectNextAfter = true;
+        expect(fn() => $wait->start())->toThrow(RuntimeException::class, 'Injected host timer rejection.');
+        expect($source->token()->subscriptionCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+        $source->cancel(CancellationReason::HOST_CANCELLED);
+        expect($called)->toBeFalse();
+    } finally {
+        $wait->close();
+        $source->dispose();
+    }
 });
