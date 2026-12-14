@@ -703,6 +703,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-03c / FLOW-02 / CORE / MEM: Pint blank_line_before_statement applies before try following completed guard, not immediately inside guard opening brace. Hosted CI pending.
 
+- P06-05b / FLOW-02 / CORE / MEM: Exact Rector diagnostic corrected using supported PHP 8.4 syntax. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

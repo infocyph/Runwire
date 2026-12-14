@@ -367,7 +367,7 @@ final class CachedDnsResolver implements DnsResolverInterface
      */
     private function watchCaller(int $id, ?CancellationToken $token, ?int $deadlineAt): void
     {
-        $remaining = $deadlineAt === null ? null : (new RequestDeadline($deadlineAt))->remainingSeconds();
+        $remaining = $deadlineAt === null ? null : new RequestDeadline($deadlineAt)->remainingSeconds();
         if ($remaining !== null) {
             $this->waiters[$id]['timer'] = $this->loop->delay(max(0, $remaining), function () use ($id): void {
                 $this->settle($id, [], new CancelledException(CancellationReason::DEADLINE_EXCEEDED));
