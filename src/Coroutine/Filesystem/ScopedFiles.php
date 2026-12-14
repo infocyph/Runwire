@@ -232,15 +232,6 @@ final readonly class ScopedFiles
         }
     }
 
-    /** @throws \Infocyph\Runwire\Exception\CancelledException */
-    private function checkChunkDeadline(?RequestDeadline $deadline): void
-    {
-        $this->scope->cancellation()->throwIfCancelled();
-        if ($deadline?->expired()) {
-            throw new CancelledException(CancellationReason::DEADLINE_EXCEEDED);
-        }
-    }
-
     /**
      * @param callable(callable(mixed, ?Throwable): void): int $dispatch
      * @throws \LogicException
@@ -266,6 +257,15 @@ final readonly class ScopedFiles
             // No effect after a settled job; it prevents orphaned queued jobs
             // when an unrelated scope failure interrupts a pending await.
             $this->files->cancel($jobId);
+        }
+    }
+
+    /** @throws \Infocyph\Runwire\Exception\CancelledException */
+    private function checkChunkDeadline(?RequestDeadline $deadline): void
+    {
+        $this->scope->cancellation()->throwIfCancelled();
+        if ($deadline?->expired()) {
+            throw new CancelledException(CancellationReason::DEADLINE_EXCEEDED);
         }
     }
 }

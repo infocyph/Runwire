@@ -867,6 +867,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P18-04 / COMPAT / FLOW-02: add missing public method documentation on AsyncFileHandle::mode; retain source-wide PublicApiDocumentationTest unchanged. Hosted exact-head validation pending.
 
+- P11-27 / FLOW-01: align ScopedFiles private methods with PHPForge Pint ordered_class_elements; no behavioral change. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
