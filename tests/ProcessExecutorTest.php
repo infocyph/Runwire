@@ -573,3 +573,37 @@ it('counts peak queued work independently of occupied executor workers', functio
         $executor->close();
     }
 });
+
+it('rolls back executor admission when the cancellation observer limit is exhausted', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 0);
+    $source = new CancellationSource();
+    try {
+        for ($i = 0; $i < 64; ++$i) {
+            $source->token()->onCancel(static function (): void {});
+        }
+        $before = $executor->diagnostics();
+        $called = false;
+        expect(fn () => $executor->submit('sleep', ['milliseconds' => 1], static function () use (&$called): void {
+            $called = true;
+        }, token: $source->token()))->toThrow(OverflowException::class);
+        expect($executor->diagnostics())->toBe($before)
+            ->and($source->token()->subscriptionCount())->toBe(64)
+            ->and($called)->toBeFalse()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+
+        $completed = false;
+        $executor->submit('sleep', ['milliseconds' => 1], static function (mixed $value, ?Throwable $error) use (&$completed): void {
+            expect($error)->toBeNull()
+                ->and($value)->toBe(1);
+            $completed = true;
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($completed)->toBeTrue()
+            ->and($executor->diagnostics()['submitted'])->toBe(1);
+    } finally {
+        $source->dispose();
+        $executor->close();
+    }
+});

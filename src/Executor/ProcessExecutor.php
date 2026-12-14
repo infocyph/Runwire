@@ -262,12 +262,18 @@ final class ProcessExecutor
         $this->retainedPacketBytes += $packetBytes;
         $this->pending->enqueue($id);
         ++$this->submitted;
-        $this->peakPending = max($this->peakPending, $this->queuedCount());
+        $queued = $this->queuedCount();
 
-        $this->attachCancellation($id, $token);
-        $this->attachDeadline($id, $deadline, $token);
+        try {
+            $this->attachCancellation($id, $token);
+            $this->attachDeadline($id, $deadline, $token);
+            $this->schedulePump();
+        } catch (Throwable $error) {
+            $this->rollbackAdmission($id);
 
-        $this->schedulePump();
+            throw $error;
+        }
+        $this->peakPending = max($this->peakPending, $queued);
 
         return $id;
     }
@@ -461,16 +467,39 @@ final class ProcessExecutor
         return count($this->jobs) - $active;
     }
 
+    private function rollbackAdmission(int $id): void
+    {
+        $job = $this->jobs[$id] ?? null;
+        if ($job === null) {
+            return;
+        }
+        unset($this->jobs[$id]);
+        $this->retainedPacketBytes -= strlen($job['packet']);
+        --$this->submitted;
+        $job['subscription']?->unsubscribe();
+        $this->compactPendingQueue();
+        if ($job['timer'] !== null) {
+            $this->loop->cancel($job['timer']);
+        }
+    }
+
     private function schedulePump(): void
     {
-        if ($this->closed || $this->pumpScheduled) {
+        if ($this->closed || $this->pumpScheduled || $this->jobs === []) {
             return;
         }
         $this->pumpScheduled = true;
-        $this->loop->defer(function (): void {
+
+        try {
+            $this->loop->defer(function (): void {
+                $this->pumpScheduled = false;
+                $this->pump();
+            });
+        } catch (Throwable $error) {
             $this->pumpScheduled = false;
-            $this->pump();
-        });
+
+            throw $error;
+        }
     }
 
     private function settle(int $id, mixed $value, ?Throwable $error): void
