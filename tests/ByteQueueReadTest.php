@@ -129,3 +129,20 @@ it('releases aggregate discard bytes once and resets a fully discarded queue for
     $other->clear();
     expect($budget->used())->toBe(0);
 });
+
+it('reuses fully drained multi-chunk queues without retaining byte charges', function (): void {
+    $budget = new ByteBudget(64);
+    $queue = new ByteQueue($budget);
+    $other = new ByteQueue($budget);
+    $other->append('held');
+    for ($i = 0; $i < 100; ++$i) {
+        $queue->append('ab');
+        $queue->append('cd');
+        expect($queue->read(4))->toBe('abcd')
+            ->and($queue->bytes())->toBe(0)
+            ->and($budget->used())->toBe(4);
+    }
+    $queue->append('again');
+    expect($queue->read(5))->toBe('again')
+        ->and($budget->used())->toBe(4);
+});

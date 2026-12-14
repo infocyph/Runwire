@@ -433,7 +433,7 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
-Observed predecessor: [cd8cdbe](https://github.com/infocyph/Runwire/commit/cd8cdbe2f30ff6e1cf1c58276f6f11c0ab6da7d5), 71 PR commits, 388 production PHP files / 1,687,992 bytes; Composer unchanged. [Source Audit](https://github.com/infocyph/Runwire/actions/runs/49277934568), package, portable native and docs passed. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49277934867): all six QA lanes passed, PHPStan class complexity 83/80 in SystemResourceProbe failed on PHP 8.4/8.5/8.6; Psalm passed in inspected 8.5 lane. Four extended matrices skipped by policy. P12-03 addresses the diagnostic; new revision verification pending.
+Verified predecessor: [026f5a4](https://github.com/infocyph/Runwire/commit/026f5a4dbf14e1417f16c7312c96b004706865bc), 72 PR commits. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49280548695), [Source Audit](https://github.com/infocyph/Runwire/actions/runs/49280547665), [Portable Native](https://github.com/infocyph/Runwire/actions/runs/49280547620), [Release Candidate](https://github.com/infocyph/Runwire/actions/runs/49280547800) and [documentation](https://github.com/infocyph/Runwire/actions/runs/49280547732) passed; four extended matrices skipped. P12-03 complexity remediation verified on that predecessor. Subsequent batches require exact-head verification.
 
 The main phase/candidate/OPT tables are the authoritative current dispositions; the chronological evidence below records historical findings as they existed at each revision, including pending states since superseded. Partial means work exists but the full acceptance contract is not closed. Blocked means a concrete dependency remains; pending means no verified implementation disposition yet. No completed phase inferred from an inventory or skipped checks.
 
@@ -624,6 +624,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P12-02 / RUN04 (CORE, DATA, OPS): SystemResourceProbe previously bounded CPU capacity using host count, cgroup quotas and cpusets but omitted the current Linux process affinity mask. Parse Cpus_allowed_list from /proc/self/status using existing validated sparse-set parser; take the minimum with existing candidates. Missing platform data leaves prior behavior unchanged; malformed present mask is conservative (one CPU). Regressions cover sparse affinity and malformed overlapping ranges. No new process spawning, dependencies, or memory-autoscaling claims. Host affinity and actual worker density measurement remain P16/P17 obligations; exact-head QA pending.
 
 - P12-03 / RUN04 / FLOW-02 / STRUCT-01: simplify CPU minimum selection with host fallback for absent limits and flatten legacy quota validation. Preserve sparse affinity, missing, malformed, fractional quota and host limits; no detector or dependency changes. Existing SystemResourceProbeCgroupTest regressions retained; exact-head hosted analysis and QA pending.
+
+- P03-02 / OPT05 / OPT06 / NET02 / MEM: Reset sparse chunk storage immediately after a fully drained multi-chunk read, retaining the shared budget charge of unrelated queues. Regression exercises repeated drain/reuse. Targeted performance and retained-allocation evidence still required. Hosted CI pending; no public signature, dependency, or gate changes.
 
 ## 9. Open decisions and risks
 
