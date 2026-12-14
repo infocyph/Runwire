@@ -651,6 +651,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-10 / FLOW-02 / EXEC-02: Exact Source Audit output lists five source_changed types and no unexpected declarations. Add only Http1ClientRequestWriter, FrameWriter, HPACK Decoder/IntegerCodec and ControlFrameBudget to the historical sorted source inventory; no changes to declaration allowlist or gate. Hosted CI pending.
 
+- P03-02a / FLOW-02 / EXEC-02: Resolve ByteQueue read complexity 14/12 by placing empty-storage reset in the common compaction owner and eliminating impossible single-part branch on multi-chunk path. Existing P03-02 shared-budget regressions retained; no hot-path gain claimed. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

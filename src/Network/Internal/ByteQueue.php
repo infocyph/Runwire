@@ -228,17 +228,18 @@ final class ByteQueue
         // Account the aggregate read only once and defer compaction until the
         // end of the batch rather than re-scanning on each consumed chunk.
         $this->budget?->release($requested - $remaining);
-        if ($this->bytes === 0) {
-            $this->clear();
-        } else {
-            $this->compact();
-        }
+        $this->compact();
 
-        return count($parts) === 1 ? $parts[0] : implode('', $parts);
+        return implode('', $parts);
     }
 
     private function compact(): void
     {
+        if ($this->bytes === 0) {
+            $this->clear();
+
+            return;
+        }
         if ($this->head < self::COMPACT_HEAD || $this->head * 2 < $this->head + count($this->chunks)) {
             return;
         }
