@@ -133,3 +133,18 @@ it('attributes descendant memory to its direct child subtree in a single observa
     ]);
     expect((new ProcessTreeMemoryProbe(static fn(string $path): ?string => $files[$path] ?? null, 3))->sampleBreakdown(10))->toBeNull();
 });
+
+it('keeps a root-only breakdown empty and rejects incomplete descendant attribution', function (): void {
+    $files = memoryTreeFiles();
+    $files['/proc/10/task/10/children'] = '';
+    $probe = new ProcessTreeMemoryProbe(static fn(string $path): ?string => $files[$path] ?? null);
+    expect($probe->sampleBreakdown(10))->toBe([
+        'total' => ['processCount' => 1, 'rssBytes' => 102_400, 'pssBytes' => null],
+        'children' => [],
+    ]);
+
+    $files = memoryTreeFiles();
+    unset($files['/proc/13/status']);
+    $incomplete = new ProcessTreeMemoryProbe(static fn(string $path): ?string => $files[$path] ?? null);
+    expect($incomplete->sampleBreakdown(10))->toBeNull();
+});

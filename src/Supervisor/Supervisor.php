@@ -28,6 +28,7 @@ use Infocyph\Runwire\Supervisor\Internal\RestartCoordinator;
 use Infocyph\Runwire\Supervisor\Internal\ShutdownCoordinator;
 use Infocyph\Runwire\Supervisor\Internal\SignalBridge;
 use Infocyph\Runwire\Supervisor\Internal\SupervisorAutoscaler;
+use Infocyph\Runwire\Supervisor\Internal\SupervisorResources;
 use Infocyph\Runwire\Supervisor\Internal\SupervisorStatusBuilder;
 use Infocyph\Runwire\Supervisor\Internal\WorkerChildRuntime;
 use Infocyph\Runwire\Supervisor\Internal\WorkerLifecycleCoordinator;
@@ -55,6 +56,8 @@ final class Supervisor
     private readonly ReloadCoordinator $reloadCoordinator;
 
     private readonly RestartCoordinator $restartCoordinator;
+
+    private readonly SupervisorResources $resources;
 
     private readonly string $runtimeId;
 
@@ -88,9 +91,6 @@ final class Supervisor
     /** @var array<string, WorkerGroup> */
     private array $groups = [];
 
-    /** @var array<string, int> */
-    private array $rssRecycleLimits = [];
-
     private bool $running = false;
 
     private bool $started = false;
@@ -108,6 +108,7 @@ final class Supervisor
     {
         $this->loop = $loop ?? new SelectLoop();
         $this->masterPid = posix_getpid();
+        $this->resources = new SupervisorResources($this->masterPid);
         $this->runtimeId = bin2hex(random_bytes(16));
         $this->shutdownCoordinator = new ShutdownCoordinator($this->loop);
         $this->signalBridge = new SignalBridge($this->loop);
@@ -292,20 +293,7 @@ final class Supervisor
      */
     public function rssRecycle(string $group, int $maxRssBytes): self
     {
-        if ($this->started) {
-            throw new LogicException('Cannot modify RSS recycle configuration after supervisor startup.');
-        }
-        if (!isset($this->groups[$group])) {
-            throw new InvalidArgumentException('RSS recycling requires an already registered worker group.');
-        }
-        if ($maxRssBytes < 0 || ($maxRssBytes > 0 && PHP_OS_FAMILY !== 'Linux')) {
-            throw new InvalidArgumentException('Native RSS recycling requires a nonnegative limit and Linux when enabled.');
-        }
-        if ($maxRssBytes === 0) {
-            unset($this->rssRecycleLimits[$group]);
-        } else {
-            $this->rssRecycleLimits[$group] = $maxRssBytes;
-        }
+        $this->resources->configureRssRecycle($group, $maxRssBytes, $this->started, isset($this->groups[$group]));
 
         return $this;
     }
@@ -366,19 +354,7 @@ final class Supervisor
      */
     public function sampleProcessMemory(?ProcessTreeMemoryProbe $probe = null, bool $includePss = false): ?array
     {
-        if (posix_getpid() !== $this->masterPid) {
-            throw new LogicException('Process memory must be sampled by the owning supervisor.');
-        }
-        $sample = ($probe ?? new ProcessTreeMemoryProbe())->sampleBreakdown($this->masterPid, $includePss);
-        if ($sample === null) {
-            return null;
-        }
-        $workers = array_intersect_key($sample['children'], $this->children);
-        if (count($workers) !== count($this->children)) {
-            return null;
-        }
-
-        return ['total' => $sample['total'], 'workers' => $workers];
+        return $this->resources->sample($this->children, $probe, $includePss);
     }
 
     /**
@@ -798,7 +774,7 @@ final class Supervisor
     private function runChild(WorkerGroup $group, int $slot, int $generation, mixed $childReady): never
     {
         $this->normalizeChildProcess();
-        WorkerChildRuntime::runConfigured($group, $slot, $generation, $childReady, $this->rssRecycleLimits[$group->name] ?? 0);
+        WorkerChildRuntime::runConfigured($group, $slot, $generation, $childReady, $this->resources->rssRecycleLimit($group->name));
     }
 
     /** @throws \Throwable */

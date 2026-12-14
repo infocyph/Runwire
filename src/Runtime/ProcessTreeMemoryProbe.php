@@ -117,26 +117,42 @@ final readonly class ProcessTreeMemoryProbe
                 return null;
             }
             $total = $next;
-            if (!$breakdown || $memory['parent'] === null) {
-                continue;
-            }
-
-            // Breadth-first traversal visits a parent before its descendants.
-            $owner = $memory['parent'] === $rootPid
-                ? $memory['pid']
-                : ($owners[$memory['parent']] ?? null);
-            if ($owner === null) {
+            if ($breakdown && $memory['parent'] !== null
+                && !self::attribute($rootPid, $memory['parent'], $memory, $empty, $owners, $children)) {
                 return null;
             }
-            $owners[$memory['pid']] = $owner;
-            $subtotal = self::accumulate($children[$owner] ?? $empty, $memory);
-            if ($subtotal === null) {
-                return null;
-            }
-            $children[$owner] = $subtotal;
         }
 
         return ['total' => $total, 'children' => $children];
+    }
+
+    /**
+     * Attribute a process to its direct child subtree after its parent was visited.
+     * @param array{pid:int,parent:int|null,rss:int,pss:int|null} $memory
+     * @param array{processCount:int,rssBytes:int,pssBytes:int|null} $empty
+     * @param array<int,int> $owners
+     * @param array<int,array{processCount:int,rssBytes:int,pssBytes:int|null}> $children
+     */
+    private static function attribute(
+        int $rootPid,
+        int $parent,
+        array $memory,
+        array $empty,
+        array &$owners,
+        array &$children,
+    ): bool {
+        $owner = $parent === $rootPid ? $memory['pid'] : ($owners[$parent] ?? null);
+        if ($owner === null) {
+            return false;
+        }
+        $subtotal = self::accumulate($children[$owner] ?? $empty, $memory);
+        if ($subtotal === null) {
+            return false;
+        }
+        $owners[$memory['pid']] = $owner;
+        $children[$owner] = $subtotal;
+
+        return true;
     }
 
     /**
