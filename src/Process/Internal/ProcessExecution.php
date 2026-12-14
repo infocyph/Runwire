@@ -67,7 +67,7 @@ final class ProcessExecution
      * @param array<int, resource> $pipes
      * @throws \Throwable
      */
-    private function advance(array &$pipes, ProcessIo $io, bool $blocking): ?ProcessResult
+    private function advance(array &$pipes, ProcessIo $io, ?CoroutineScope $scope): ?ProcessResult
     {
         $now = MonotonicTime::nowNanoseconds();
         $status = $this->process->status();
@@ -81,8 +81,11 @@ final class ProcessExecution
             return $this->result($status, $io);
         }
 
-        $overflowed = $io->pump($pipes, $blocking ? $this->waitMicros($now, $running, $treeActive, $idleDeadline) : 0);
+        $overflowed = $io->pump($pipes, $scope === null ? $this->waitMicros($now, $running, $treeActive, $idleDeadline) : 0);
         $this->termination->observeOutputLimit($this->process, $this->command, $overflowed, $running);
+        if ($scope !== null) {
+            $io->waitInScope($scope, $pipes, $this->waitMicros(MonotonicTime::nowNanoseconds(), $running, $treeActive, $idleDeadline));
+        }
 
         return null;
     }
@@ -121,8 +124,8 @@ final class ProcessExecution
             $this->control?->idleTimeoutNanoseconds === null ? null : $this->startedAt,
         );
 
-        while (($result = $this->advance($pipes, $io, $scope === null)) === null) {
-            $scope?->sleep(0.001);
+        while (($result = $this->advance($pipes, $io, $scope)) === null) {
+            // Each advance owns a bounded synchronous or coroutine readiness wait.
         }
 
         return $result;

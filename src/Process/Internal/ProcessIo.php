@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Process\Internal;
 
+use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Process\Enum\IoMode;
@@ -74,6 +75,22 @@ final class ProcessIo
         $this->writeInput($write, $pipes, $this->stdinBuffer, $this->input, $this->lastActivityAt);
 
         return $this->readOutputs($read, $pipes, $this->stdout, $this->stderr, $this->limit, $this->outputAccepted, $this->lastActivityAt, $this->streamLimit, $this->streamAccepted);
+    }
+
+    /**
+     * Suspend the caller on current pipe readiness, with a bounded status/deadline fallback.
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    public function waitInScope(CoroutineScope $scope, array $pipes, int $micros): void
+    {
+        if ($micros === 0 || (isset($pipes[0]) && $this->stdinBuffer === '' && !$this->input->isResource())) {
+            $scope->yieldNow();
+
+            return;
+        }
+        [$read, $write] = $this->selectSets($pipes, $this->input, $this->stdinBuffer);
+        $scope->waitStreams($read, $write, $micros / 1_000_000);
     }
 
     /** The producer may release an input handle between event-loop iterations. */

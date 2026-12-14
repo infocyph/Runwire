@@ -275,8 +275,8 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| PRC01 | P1 | Event-loop-managed asynchronous process handle | Partial: shared single-turn execution state extracted; independently owned loop-managed handle and readiness-driven driver remain open |
-| PRC02 | P1 | Coroutine-aware process waiting | Partial: additive POSIX ProcessRunner::runInScope uses nonblocking bounded pipe turns and scope suspension, preserves policy/control/result semantics; readiness-driven scheduling, asynchronous exceptional cleanup and platform qualification open |
+| PRC01 | P1 | Event-loop-managed asynchronous process handle | Partial: shared single-turn execution state and coroutine readiness-driven bounded driver implemented; independently owned loop-managed handle remains open |
+| PRC02 | P1 | Coroutine-aware process waiting | Partial: additive POSIX ProcessRunner::runInScope uses nonblocking bounded pipe turns and scope suspension, preserves policy/control/result semantics; readiness-driven composite watcher/deadline suspension implemented; asynchronous exceptional cleanup and platform qualification open |
 | PRC03 | P1 | Nonblocking bounded input/output streaming | Partial: existing nonblocking bounded pipe pump, pre-accumulation stdin byte check P10-04; broader streaming and async handle qualification open |
 | PRC04 | P0 | Shared process and executor lifecycle consolidation | Partial: IPC assignment and watcher rollback moved to existing IPC owner (P10-02a); process/executor lifecycle integration and nonblocking reaping remain open; response publication shape and deferred drain revalidation P10-08a/10; P10-13/14 centralize subprocess termination and active reap ownership; broader process/executor integration open |
 | PRC05 | P1 | Bounded concurrent process admission | Partial: absolute deadline at allocation, pipe transmission and response delivery (P10-02/06/07); native process admission/platform qualification open; post-decode absolute deadline enforcement P10-08 |
@@ -448,6 +448,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+W02 PRC01/02 readiness: replace fixed 1ms coroutine polling with one composite readiness/deadline suspension, reusing LoopWaitSuspension cancellation/settlement ownership. Bounded per-wait read/write watcher count, first readiness/deadline wins, sibling watcher and timer teardown, partial-registration rollback. Process uses existing select sets and supervision deadlines; no parallel pipe engine. Regressions for readiness, timeout and failed registration cleanup. Independent loop-owned handle and asynchronous exceptional cleanup remain open, hosted verification pending.
 
 W02 PRC01/02: reuse one process execution state machine and bounded I/O pump for synchronous and cooperative coroutine drivers; additive ProcessRunner::runInScope POSIX entry, reject Windows/process-wide signal ownership/inherited input before launch, preserve existing signatures. Regression fixtures cover sibling progress, stdin/stdout/stderr, cancellation and rejection. Existing exceptional cleanup may synchronously await bounded termination; independent loop-owned handle, readiness scheduling and asynchronous failure reap remain open. Hosted verification pending. No PRC01/02 closure claimed.
 

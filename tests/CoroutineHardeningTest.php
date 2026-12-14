@@ -637,3 +637,45 @@ it('drains buffered channel values in order after rejecting blocked sends on clo
     });
     expect($runtime->activeTaskCount())->toBe(0);
 });
+
+it('settles a composite readiness wait once and removes every sibling watcher and timer', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    try {
+        $runtime->run(static function (CoroutineScope $scope) use ($pair): void {
+            $scope->waitStreams([$pair[0]], [$pair[1]], 1.0);
+        });
+        expect($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+        $runtime->run(static function (CoroutineScope $scope) use ($pair): void {
+            $scope->waitStreams([$pair[0]], [], 0.001);
+        });
+        expect($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        fclose($pair[0]);
+        fclose($pair[1]);
+    }
+});
+
+it('rolls back composite readiness registration when a later stream already has a watcher', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    $existing = $loop->onReadable($pair[1], static function (): void {});
+    try {
+        expect(fn () => $runtime->run(static function (CoroutineScope $scope) use ($pair): void {
+            $scope->waitStreams([$pair[0], $pair[1]], [], 1.0);
+        }))->toThrow(\InvalidArgumentException::class);
+        expect($loop->diagnostics()->readWatchers)->toBe(1)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $loop->cancel($existing);
+        fclose($pair[0]);
+        fclose($pair[1]);
+    }
+});

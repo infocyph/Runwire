@@ -378,6 +378,24 @@ final class FiberScheduler
     }
 
     /**
+     * Suspend until any registered stream becomes ready or the fallback deadline expires.
+     * @param list<resource> $read
+     * @param list<resource> $write
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function suspendStreams(array $read, array $write, float $seconds): void
+    {
+        $this->requireCurrentTask();
+        if (count($read) + count($write) > 8 || !is_finite($seconds) || $seconds <= 0.0) {
+            throw new \InvalidArgumentException('Stream wait requires at most eight watchers and a finite positive timeout.');
+        }
+        if (Fiber::suspend(LoopWaitSuspension::forStreams($this->loop, $read, $write, $seconds)) !== null) {
+            throw new LogicException('Loop-backed coroutine resumed with an unexpected payload.');
+        }
+    }
+
+    /**
      * Scheduler wakeups are required to resume without a payload.
      *
      * @param resource $stream

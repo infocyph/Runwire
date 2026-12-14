@@ -12,15 +12,43 @@ use Throwable;
 /** @internal */
 final readonly class LoopWaitSuspension implements Suspension
 {
-    /** @var Closure(Closure(): void): int */
+    /** @var Closure(Closure(): void): (int|list<int>) */
     private Closure $register;
 
-    /** @param callable(Closure(): void): int $register */
+    /** @param callable(Closure(): void): (int|list<int>) $register */
     public function __construct(
         private LoopInterface $loop,
         callable $register,
     ) {
         $this->register = $register(...);
+    }
+
+    /**
+     * Register a bounded set of readiness watchers and a fallback deadline as one suspension.
+     * @param list<resource> $read
+     * @param list<resource> $write
+     */
+    public static function forStreams(LoopInterface $loop, array $read, array $write, float $seconds): self
+    {
+        return new self($loop, static function (Closure $wake) use ($loop, $read, $write, $seconds): array {
+            $handles = [];
+
+            try {
+                foreach ($read as $stream) {
+                    $handles[] = $loop->onReadable($stream, $wake);
+                }
+                foreach ($write as $stream) {
+                    $handles[] = $loop->onWritable($stream, $wake);
+                }
+                $handles[] = $loop->delay($seconds, $wake);
+            } catch (Throwable $error) {
+                self::cancelHandles($loop, $handles);
+
+                throw $error;
+            }
+
+            return $handles;
+        });
     }
 
     /**
@@ -31,15 +59,14 @@ final readonly class LoopWaitSuspension implements Suspension
     public function arm(FiberScheduler $scheduler, Task $task): void
     {
         $state = new SuspensionState();
-        $finish = function (?Throwable $error = null) use ($state, $scheduler, $task): void {
+        /** @var list<int> $handles */
+        $handles = [];
+        $finish = function (?Throwable $error = null) use ($state, $scheduler, $task, &$handles): void {
             if (!$state->beginSettlement()) {
                 return;
             }
 
-            $handle = $state->takeHandle();
-            if ($handle !== null) {
-                $this->loop->cancel($handle);
-            }
+            self::cancelHandles($this->loop, $handles);
             $state->closeCancellation();
             $error === null
                 ? $scheduler->resume($task)
@@ -58,11 +85,24 @@ final readonly class LoopWaitSuspension implements Suspension
         }
 
         try {
-            $state->setHandle(($this->register)(static fn() => $finish()));
+            $registered = ($this->register)(static fn() => $finish());
+            $handles = is_int($registered) ? [$registered] : $registered;
+            if ($state->isSettled()) {
+                self::cancelHandles($this->loop, $handles);
+            }
         } catch (Throwable $error) {
             $state->closeCancellation();
 
             throw $error;
         }
+    }
+
+    /** @param list<int> $handles */
+    private static function cancelHandles(LoopInterface $loop, array &$handles): void
+    {
+        foreach ($handles as $handle) {
+            $loop->cancel($handle);
+        }
+        $handles = [];
     }
 }

@@ -462,6 +462,19 @@ final class CoroutineScope
     }
 
     /**
+     * Wait for any bounded stream readiness or the fallback timeout.
+     * @internal
+     * @param list<resource> $read
+     * @param list<resource> $write
+     * @throws \Throwable
+     */
+    public function waitStreams(array $read, array $write, float $seconds): void
+    {
+        $this->assertOpen();
+        $this->scheduler->suspendStreams($read, $write, $seconds);
+    }
+
+    /**
      * @param resource $stream
      * @throws \LogicException
      * @throws \Throwable

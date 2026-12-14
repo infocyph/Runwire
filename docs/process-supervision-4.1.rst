@@ -44,13 +44,16 @@ Cooperative coroutine execution
 ``ProcessRunner::runInScope($scope, $command, ...)`` reuses the synchronous
 runner's validation, byte ceilings, exit status and termination state machine.
 On POSIX, it performs bounded zero-wait pipe turns and yields through the
-active coroutine scheduler between turns. Existing synchronous ``run()``
+active coroutine scheduler on current stream readiness, with a bounded
+status/deadline timer fallback when no pipe is ready. Each suspension
+cancels all sibling watchers and its timer on settlement or rollback.
+Existing synchronous ``run()``
 retains its readiness wait. Process-wide signal ownership, inherited input
 and Windows are rejected before cooperative spawn. Callbacks must still
 return promptly. Task cancellation propagates through the existing bounded
 exception cleanup, which may block during forced termination; autonomous
-loop-managed handles, readiness-driven scheduling and asynchronous failure
-reaping are not yet provided by this entry point.
+loop-managed handles and asynchronous failure reaping are not yet provided
+by this entry point.
 
 Output and input
 ----------------
