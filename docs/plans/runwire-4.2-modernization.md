@@ -973,6 +973,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-17 / HTC/CORE: route verified TLS H2 dial through same control composition as H1; protocol/peer policy stays unchanged, no new API signatures. Hosted exact-head validation pending.
 
+- P08-18 / HTC/CORE: negotiated TLS path shares connection-phase cancellation/deadline composition; plaintext delegated H1 remains unchanged and avoids duplicate linking. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
