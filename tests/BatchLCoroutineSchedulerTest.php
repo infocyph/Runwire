@@ -753,3 +753,57 @@ it('joins map workers after failure and rejects invalid map bounds', function ()
         ->and($active)->toBe(0)
         ->and($runtime->activeTaskCount())->toBe(0);
 });
+
+it('returns the first race outcome only after the losing worker is cleaned up', function (): void {
+    $runtime = new CoroutineRuntime();
+    $cleaned = false;
+
+    $result = $runtime->run(static function (CoroutineScope $scope) use (&$cleaned): mixed {
+        return $scope->race([
+            static function () use ($scope, &$cleaned): string {
+                try {
+                    $scope->sleep(5.0);
+
+                    return 'late';
+                } finally {
+                    $cleaned = true;
+                }
+            },
+            static function () use ($scope): string {
+                $scope->yieldNow();
+
+                return 'winner';
+            },
+        ]);
+    });
+
+    expect($result)->toBe('winner')
+        ->and($cleaned)->toBeTrue()
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('propagates the first rejected race outcome and cancels the other workers', function (): void {
+    $runtime = new CoroutineRuntime();
+    $cleaned = false;
+    expect(static function () use ($runtime, &$cleaned): void {
+        $runtime->run(static function (CoroutineScope $scope) use (&$cleaned): mixed {
+            return $scope->race([
+                static function () use ($scope, &$cleaned): int {
+                    try {
+                        $scope->sleep(5.0);
+
+                        return 1;
+                    } finally {
+                        $cleaned = true;
+                    }
+                },
+                static function (): never {
+                    throw new RuntimeException('first race failure');
+                },
+            ]);
+        });
+    })->toThrow(RuntimeException::class, 'first race failure');
+
+    expect($cleaned)->toBeTrue()
+        ->and($runtime->activeTaskCount())->toBe(0);
+});

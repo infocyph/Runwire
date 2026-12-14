@@ -314,6 +314,39 @@ final class CoroutineScope
     }
 
     /**
+     * Run a bounded list of callbacks and return or throw the first settled outcome.
+     * Losing tasks are cancelled and joined before this method returns.
+     *
+     * @template TResult
+     * @param list<callable(): TResult> $callbacks
+     * @return TResult
+     * @throws \InvalidArgumentException
+     * @throws \Throwable
+     */
+    public function race(array $callbacks): mixed
+    {
+        $this->assertOpen();
+        if ($callbacks === [] || !array_is_list($callbacks) || count($callbacks) > 1_024) {
+            throw new \InvalidArgumentException('Coroutine race requires 1 to 1024 callbacks.');
+        }
+
+        return $this->group(static function (self $scope) use ($callbacks): mixed {
+            $winner = $scope->deferred();
+            foreach ($callbacks as $callback) {
+                $scope->spawn(static function () use ($winner, $callback): void {
+                    self::settleRace($winner, $callback);
+                });
+            }
+
+            try {
+                return $winner->future()->await();
+            } finally {
+                $scope->cancelChildren(CancellationReason::HOST_CANCELLED);
+            }
+        });
+    }
+
+    /**
      * Register an owned-resource cleanup that runs when this scope closes.
      * The returned handle can be released only after an explicit ownership handoff.
      *
@@ -687,6 +720,30 @@ final class CoroutineScope
         }
 
         $this->secondaryFailures[] = $error;
+    }
+
+    /**
+     * @param callable(): mixed $callback
+     * @throws \Throwable
+     */
+    private static function settleRace(Deferred $winner, callable $callback): void
+    {
+        if ($winner->future()->isComplete()) {
+            return;
+        }
+
+        try {
+            $value = $callback();
+        } catch (Throwable $error) {
+            if (!$winner->future()->isComplete()) {
+                $winner->reject($error);
+            }
+
+            return;
+        }
+        if (!$winner->future()->isComplete()) {
+            $winner->resolve($value);
+        }
     }
 
     /**

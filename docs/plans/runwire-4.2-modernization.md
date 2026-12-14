@@ -168,7 +168,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | --- | --- | --- | --- |
 | COR01 | P1 | Bounded concurrent map operations | Implemented scope map; correctness and final profile pending |
 | COR02 | P1 | Await-all and await-first primitives | Pending |
-| COR03 | P1 | Structured race with loser cancellation | Pending |
+| COR03 | P1 | Structured race with loser cancellation | Implemented bounded first-settled callback race; QA pending |
 | COR04 | P1 | Deadline and cancellation composition | Pending |
 | COR05 | P0 | Task-group failure aggregation audit | Pending |
 | COR06 | P0 | Cancellation subscription lifecycle audit | Pending |
@@ -586,6 +586,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - Release scheduling: retain development QA/analysis/source/package/portable/docs; independent HTTP/2, Windows/macOS, hosted runtime and Swoole matrices remain gated by release-qualification or ready-for-review. Full frozen resource/performance qualification remains separately gated. P16–P18 cannot close until all implementation and qualification requirements are met; never count skipped or cancelled jobs as passes. P01–P15 are now in progress, not complete.
 
 - Integration remediation / P05 / P07 / P09 / P12 (FLOW-02, STRUCT, TYPE): [49271482560](https://github.com/infocyph/Runwire/actions/runs/49271482560) failed all three analysis and six QA lanes; inspected PHPStan reported map() cognitive complexity 16 and HPACK encode() 17 (limit 12). Extract structured worker orchestration and pending table-size emission into cohesive private methods; retain original concurrency and wire behavior. Fix Pint ordering/spacing in encoder and DNS resolver, explicitly consume test request parameter, and initialize WebSocket heartbeat handle in constructor before callback registration rather than as redundant property default. Inspected Pest passed; previous exact-head source audit, portable native, package and documentation passed. No threshold, dependency or suppression changes. New exact-head validation pending.
+
+- P05-03 / COR03 (CORE, STRUCT, MEM, TYPE): additive CoroutineScope::race() executes a bounded list of 1–1024 callbacks using the existing child group and deferred-result owner. First settled success or error wins; subsequent outcomes cannot overwrite it; group cancellation and join settle losers before return, using HOST_CANCELLED for intentional loser cancellation. Scheduler/task/observer limits still apply; no detached tasks, busy polling or new dependency. Regressions cover first success and first failure with sibling cleanup. This is a callback race, not arbitrary Future selection or first-success semantics; COR02/COR07 remain open. Historical changed-type ledger already includes CoroutineScope. Exact-head CI and performance evidence pending.
 
 ## 9. Open decisions and risks
 
