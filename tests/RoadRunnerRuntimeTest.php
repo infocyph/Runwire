@@ -38,7 +38,7 @@ function roadRunnerRuntimeRequest(string $target): HttpRequest
 }
 
 it('normalizes RoadRunner host requests into the common HTTP contract', function (string $uri, string $target): void {
-    $hostRequest = new class {
+    $hostRequest = new class($uri) {
         public string $body = '{"ok":true}';
 
         /** @var array<string, list<string>> */
@@ -54,14 +54,13 @@ it('normalizes RoadRunner host requests into the common HTTP contract', function
 
         public string $remoteAddr = '203.0.113.7:44321';
 
-        public string $uri;
+        public function __construct(public string $uri) {}
 
         public function getRemoteAddr(): string
         {
             return $this->remoteAddr;
         }
     };
-    $hostRequest->uri = $uri;
     $httpWorker = new class($hostRequest) {
         private ?object $request;
 

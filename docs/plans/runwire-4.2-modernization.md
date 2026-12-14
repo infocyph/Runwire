@@ -771,6 +771,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-04b / CORE / TYPE / EXEC-02: RUN12/FLOW-02: complete documented Throwable propagation through native stream/datagram attachment and background loop preparation, whose outer worker boundary already catches Throwable. Ledger only reviewed source changes. Hosted CI pending.
 
+- P13-07a / CORE / TYPE / EXEC-02: HST07: fix Psalm MissingConstructor by constructing the URI fixture with its input; preserve all parameterized assertions. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
