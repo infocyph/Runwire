@@ -22,7 +22,7 @@ final class IdleConnectionPool
 
     private bool $closed = false;
 
-    /** @var array<int, array{key:string, connection:Connection, observer:?int, timer:?int}> */
+    /** @var array<int, array{key:string, connection:Connection, observer:?int, timer:?int, expires:float}> */
     private array $entries = [];
 
     private int $nextId = 1;
@@ -109,6 +109,7 @@ final class IdleConnectionPool
             'connection' => $connection,
             'observer' => null,
             'timer' => null,
+            'expires' => $this->loop->now() + $this->idleTtlSeconds,
         ];
 
         try {
@@ -174,8 +175,15 @@ final class IdleConnectionPool
             return null;
         }
 
+        $identity = $key->id();
+        $now = $this->loop->now();
         foreach ($this->entries as $id => $entry) {
-            if ($entry['key'] !== $key->id()) {
+            if ($entry['expires'] <= $now) {
+                $this->discard($id);
+
+                continue;
+            }
+            if ($entry['key'] !== $identity) {
                 continue;
             }
             $connection = $this->release($id);

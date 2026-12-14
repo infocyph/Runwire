@@ -120,6 +120,7 @@
     "Infocyph\\Runwire\\Network\\BoundedConnectionPool",
     "Infocyph\\Runwire\\Network\\CachedDnsResolver",
     "Infocyph\\Runwire\\Network\\Connection",
+    "Infocyph\\Runwire\\Network\\IdleConnectionPool",
     "Infocyph\\Runwire\\Network\\Internal\\ByteQueue",
     "Infocyph\\Runwire\\Network\\Internal\\ClientTlsHandshake",
     "Infocyph\\Runwire\\Network\\Internal\\ConnectionLifecycleOperationsTrait",

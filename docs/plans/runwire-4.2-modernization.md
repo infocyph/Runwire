@@ -188,7 +188,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | NET03 | P1 | Adaptive but bounded I/O chunk sizing | Pending |
 | NET04 | P0 | Connection-level and worker-level budget coordination | Partial: shared ByteBudget regression and queued-byte aggregation; global coordination open |
 | NET05 | P1 | Pool fairness across isolation keys | FIFO grant failure dispatch made iterative; cross-key stress qualification open |
-| NET06 | P0 | Pool exhaustion and stale-socket qualification | Partial: failed FIFO grants drained iteratively (P06-03); stale-socket/exhaustion matrix open |
+| NET06 | P0 | Pool exhaustion and stale-socket qualification | Partial: iterative FIFO grants and hard idle expiry at borrow (P06-03/04); stale-socket/exhaustion matrix open |
 | NET07 | P0 | Native half-close semantics audit | Pending |
 | NET08 | P1 | TLS shutdown and close-notify qualification | Pending |
 | NET09 | P1 | TCP keepalive configuration audit | Pending |
@@ -233,7 +233,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTC08 | P2 | Request/response streaming compression evaluation | Pending |
 | HTC09 | P1 | Connection, stream and total timeout separation | Pending |
 | HTC10 | P0 | Connection-level and per-stream cancellation | H2 pre-admission and H1 queued deadline rollback implemented; peer qualification pending |
-| HTC11 | P0 | Idle connection and GOAWAY retirement | Pending |
+| HTC11 | P0 | Idle connection and GOAWAY retirement | Partial: H1 idle-store monotonic expiry enforced even before timer delivery (P06-04); H2 GOAWAY retirement audit open |
 | HTC12 | P1 | Proxy integration lifecycle consolidation | Pending |
 | HTC13 | P0 | Redirect destination and credential isolation | Pending |
 | HTC14 | P1 | Optional PSR interoperability completeness audit | Pending |
@@ -618,6 +618,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P01-09a / EXEC-02/03 / FLOW-02: reconcile current phase, task and OPT rows with committed implementation, distinguish partial and blocked work, record predecessor workflow outcomes and refresh source footprint. Fix missing blank lines between extracted CoroutineScope methods and replace Pest type expectation with PHPUnit assertIsInt (recognized by both analyzers) before unsubscribe. No production behavior or quality gate change. Current-head verification pending.
 
 - P05-09 / COR04 / COR09 / SEC13 (CORE, FLOW, MEM): group() awaited its owned task but unconditionally closed the group's scope when the caller's await was cancelled. With a shared outer scope, the caller's task token need not own the group source; premature close could detach live children and timers. Explicitly cancel and await the admitted group task for cleanup when its caller's wait fails before completion, then close the scope; preserve the original caller error. Regression cancels a caller using a shared scope while a nested child sleeps and checks child cleanup precedes group shutdown. This relies on a functioning scheduler and cleanup waiter capacity; repeated backend loss remains open. Public signatures unchanged. Exact-head QA pending.
+
+- P06-04 / NET06 / HTC11 (CORE, DATA, MEM): idle pool expiry previously depended solely on reactor timer delivery. Record a monotonic expiry on admission and reject expired entries at borrow even if the expiry callback has not run. Preserve existing transport/tenant identity and health checks, timer cleanup and FIFO ordering. Hoist immutable key lookup outside scan. Regression waits beyond a short TTL without running the reactor and asserts expired socket is closed, not reused, and timer released. The test intentionally uses real monotonic time, not a mock clock; final hosted verification pending. Historical type ledger reconciled. H2 retirement and full independent peer qualification remain open.
 
 ## 9. Open decisions and risks
 

@@ -128,3 +128,27 @@ it('evicts idle sockets on unsolicited response bytes or deadline without stale 
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('does not borrow an expired idle connection before its timer has been dispatched', function (): void {
+    $loop = new SelectLoop();
+    $pool = new IdleConnectionPool($loop, maxIdle: 1, idleTtlSeconds: 0.001);
+    $key = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-idle-expiry.sock'), 'worker');
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $connection = new Connection($loop, $socket);
+
+    try {
+        expect($pool->store($key, $connection))->toBeTrue();
+        usleep(5_000);
+        expect($pool->take($key))->toBeNull()
+            ->and($connection->state())->toBe(ConnectionState::CLOSED)
+            ->and($pool->count())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $pool->close();
+        $connection->abort();
+        fclose($peer);
+    }
+});
