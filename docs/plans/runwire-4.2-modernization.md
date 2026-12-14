@@ -653,6 +653,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P03-02a / FLOW-02 / EXEC-02: Resolve ByteQueue read complexity 14/12 by placing empty-storage reset in the common compaction owner and eliminating impossible single-part branch on multi-chunk path. Existing P03-02 shared-budget regressions retained; no hot-path gain claimed. Hosted CI pending.
 
+- P06-05a / FLOW-02 / EXEC-02: Remove PHPStan redundant nullsafe property access and the PHP_INT_MAX unlimited sentinel. Calculate earliest explicit/token deadline once; watcher uses same absolute deadline. Deadline enforcement remains independent of timer dispatch. Existing DNS deadline regression retained. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

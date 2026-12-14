@@ -126,16 +126,18 @@ final class CachedDnsResolver implements DnsResolverInterface
             throw new OverflowException('DNS cache hostname capacity exhausted.');
         }
         $id = $this->nextId++;
-        $deadlineAt = min($deadline?->monotonicNanoseconds ?? PHP_INT_MAX, $token?->deadline()->monotonicNanoseconds ?? PHP_INT_MAX);
+        $deadlineAt = $deadline->monotonicNanoseconds ?? null;
+        $tokenDeadline = $token?->deadline()->monotonicNanoseconds;
+        $deadlineAt = $deadlineAt === null ? $tokenDeadline : min($deadlineAt, $tokenDeadline ?? $deadlineAt);
         $this->waiters[$id] = ['host' => $host, 'callback' => Closure::fromCallable($completion),
             'subscription' => null, 'timer' => null, 'deferred' => null,
-            'deadline' => $deadlineAt === PHP_INT_MAX ? null : $deadlineAt];
+            'deadline' => $deadlineAt];
         if ($this->rejectCancelledCaller($id, $token, $deadline)) {
             return $id;
         }
 
         try {
-            $this->watchCaller($id, $token, $deadline);
+            $this->watchCaller($id, $token, $deadlineAt);
             if (isset($this->waiters[$id])) {
                 $this->dispatch($host, $id, $entry);
             }
@@ -363,13 +365,9 @@ final class CachedDnsResolver implements DnsResolverInterface
      * @throws \LogicException
      * @throws \OverflowException
      */
-    private function watchCaller(int $id, ?CancellationToken $token, ?RequestDeadline $deadline): void
+    private function watchCaller(int $id, ?CancellationToken $token, ?int $deadlineAt): void
     {
-        $remaining = $deadline?->remainingSeconds();
-        $tokenRemaining = $token?->deadline()->remainingSeconds();
-        if ($tokenRemaining !== null) {
-            $remaining = $remaining === null ? $tokenRemaining : min($remaining, $tokenRemaining);
-        }
+        $remaining = $deadlineAt === null ? null : (new RequestDeadline($deadlineAt))->remainingSeconds();
         if ($remaining !== null) {
             $this->waiters[$id]['timer'] = $this->loop->delay(max(0, $remaining), function () use ($id): void {
                 $this->settle($id, [], new CancelledException(CancellationReason::DEADLINE_EXCEEDED));
