@@ -981,6 +981,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-20 / HTC/CORE/EXEC-02: exercise expired request and dial deadline with direct H1, H2 and negotiated TLS, exactly one cancellation and zero DNS/socket/timer admission. Hosted exact-head validation pending.
 
+- P08-21 / HTC/CORE/OPS: queued DNS cancellation by either distinct parent token retains reason and clears both subscriptions, pending races, workers and timers before any socket admission. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

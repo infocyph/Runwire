@@ -210,3 +210,48 @@ it('rejects the earliest expired request or dial deadline before any HTTP transp
 })->with([
     ['h1', true], ['h1', false], ['h2', true], ['h2', false], ['auto', true], ['auto', false],
 ]);
+
+it('cancels queued HTTP DNS through either distinct token and releases both observers', function (bool $cancelRequest): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $numeric = new Dialer($loop);
+    $racer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+    $requestSource = new CancellationSource();
+    $dialSource = new CancellationSource();
+    $errors = [];
+
+    try {
+        Http1OutboundClient::connect(
+            $loop, $racer,
+            new ClientRequest('GET', 'http://localhost/', protocol: new ClientProtocolPolicy(
+                ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true,
+            ), cancellation: $requestSource->token()),
+            static function (): void {},
+            static function (): void {},
+            static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+                expect($connection)->toBeNull();
+                $errors[] = $error;
+            },
+            new DialOptions(cancellation: $dialSource->token()),
+        );
+        expect($racer->pendingCount())->toBe(1);
+        ($cancelRequest ? $requestSource : $dialSource)->cancel(CancellationReason::SCOPE_FAILED);
+        $loop->run();
+        expect($errors)->toHaveCount(1);
+        $failure = $errors[0] ?? null;
+        \PHPUnit\Framework\Assert::assertInstanceOf(CancelledException::class, $failure);
+        expect($failure->reason)->toBe(CancellationReason::SCOPE_FAILED)
+            ->and($requestSource->token()->subscriptionCount())->toBe(0)
+            ->and($dialSource->token()->subscriptionCount())->toBe(0)
+            ->and($racer->pendingCount())->toBe(0)
+            ->and($numeric->pendingCount())->toBe(0)
+            ->and($executor->diagnostics()['workers'])->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $racer->close();
+        $numeric->close();
+        $executor->close();
+        $requestSource->dispose();
+        $dialSource->dispose();
+    }
+})->with([true, false]);
