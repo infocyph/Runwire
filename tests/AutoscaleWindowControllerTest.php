@@ -87,3 +87,31 @@ it('requires fresh sustained autoscale evidence after a missed sampling window',
         ->and($gate->pendingWindows())->toBe(1)
         ->and($gate->observe(2, 0.9, 20, 100, 300, 40))->toBe(3);
 });
+
+it('starts one autoscale observation timer per configured group across repeated starts', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $autoscaler = new \Infocyph\Runwire\Supervisor\Internal\SupervisorAutoscaler(
+        $loop,
+        static fn(): bool => false,
+        static fn(string $name): \Infocyph\Runwire\Supervisor\WorkerGroup => throw new RuntimeException($name),
+        static function (): void {},
+        static fn(): bool => false,
+        static function (): void {},
+        static function (): void {},
+        static fn(): float => 0.0,
+    );
+    $autoscaler->configure('group', new AutoscalePolicy(), static fn(): array => [
+        'cpuRatio' => 0.5,
+        'queued' => 0,
+        'successfulRps' => 1.0,
+        'p99Milliseconds' => 1.0,
+    ]);
+    try {
+        $autoscaler->start();
+        $autoscaler->start();
+        expect($loop->diagnostics()->timersActive)->toBe(1);
+    } finally {
+        $autoscaler->stop();
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0);
+});

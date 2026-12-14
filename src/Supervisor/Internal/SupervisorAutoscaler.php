@@ -90,6 +90,9 @@ final class SupervisorAutoscaler
     public function start(): void
     {
         foreach ($this->configurations as $name => $configuration) {
+            if (isset($this->timers[$name])) {
+                continue;
+            }
             $this->timers[$name] = $this->loop->repeat(
                 $configuration['policy']->sampleSeconds,
                 function () use ($name): void {

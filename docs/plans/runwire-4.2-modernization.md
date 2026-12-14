@@ -735,6 +735,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-08 / CORE / MEM / EXEC-02: RUN12/SEC13: retain reentrant cancellation guard while permitting retry if underlying cancellation throws; successful and false completions remain idempotent. Regression covers failure, retry and terminal state. Hosted CI pending.
 
+- P12-09 / CORE / MEM / EXEC-02: RUN07/RUN12: duplicate start or partial start retry must not overwrite live repeat handles. Existing timer remains owned and stop clears it. Regression starts coordinator twice. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
