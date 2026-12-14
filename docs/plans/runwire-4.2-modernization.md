@@ -837,6 +837,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-20 / FS04/09/10 / SEC / DATA / MEM: additive AsyncFileSystem::copy with <=64 MiB source/destination range on one worker, independent offsets and bounded response count. Open both regular-file endpoints through existing path/mode guard; compare descriptor dev/ino before any write and refuse unavailable identity or same-file aliases. Use native bounded stream_copy_to_stream without data IPC, preserve destination bytes outside range; no truncation, source snapshot, cancellation rollback, atomicity or directory durability promise. Zero-length copy performs no filesystem syscall. Review same-directory/root assumptions and refresh exactly four worker fingerprints 966cd88b951ed461f84c0e21fa79594f849a6cd13d5c925c7643faca7ae2da1e -> 52a4ea0dc2fe52b9f721260f671edcc9b75944056e5134001cb489530c17846e; declarations and remaining policy unchanged. Tests and performance evidence pending.
 
+- P11-21 / CORE / OPS / EXEC-02: FS04/09/10: real one-job bounded copy with independent offsets, binary and untouched range parity; same path, hard-link and unrestricted symlink aliases rejected before mutation. Four submissions for one valid and three rejected operations; no IPC chunk data or measured performance claim. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -166,3 +166,50 @@ it('keeps a persistent descriptor bound to the original file after pathname repl
         }
     }
 });
+
+it('copies a bounded file range on one worker without IPC chunks and rejects aliases', function (): void {
+    $source = tempnam(sys_get_temp_dir(), 'runwire-native-copy-source-');
+    Assert::assertIsString($source);
+    $target = tempnam(sys_get_temp_dir(), 'runwire-native-copy-target-');
+    Assert::assertIsString($target);
+    $alias = $source . '.hard';
+    $symlink = $source . '.symlink';
+    file_put_contents($source, "a\0bcdef");
+    file_put_contents($target, '01234567');
+    expect(link($source, $alias))->toBeTrue()
+        ->and(symlink($source, $symlink))->toBeTrue();
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 8);
+    $files = new AsyncFileSystem($executor);
+    $results = [];
+
+    try {
+        $files->copy($source, $target, 5, static function (int $bytes, ?Throwable $error) use (&$results): void {
+            expect($error)->toBeNull();
+            $results[] = $bytes;
+        }, fromOffset: 1, toOffset: 2);
+        foreach ([$source, $alias, $symlink] as $same) {
+            $files->copy($source, $same, 3, static function (int $bytes, ?Throwable $error) use (&$results): void {
+                Assert::assertInstanceOf(\RuntimeException::class, $error);
+                expect($bytes)->toBe(0)->and($error->getMessage())->toContain('same file');
+                $results[] = 'alias rejected';
+            });
+        }
+        $executor->onDrained(static function () use ($executor): void {
+            $executor->close();
+        });
+        $loop->run();
+
+        expect($results)->toBe([5, 'alias rejected', 'alias rejected', 'alias rejected'])
+            ->and(file_get_contents($source))->toBe("a\0bcdef")
+            ->and(file_get_contents($target))->toBe("01\0bcde7")
+            ->and($executor->diagnostics()['submitted'])->toBe(4)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($symlink);
+        unlink($alias);
+        unlink($source);
+        unlink($target);
+    }
+});
