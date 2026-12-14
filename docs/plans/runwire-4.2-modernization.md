@@ -871,6 +871,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-28 / FLOW-01: order AsyncFileHandle public operations and private helpers using PHPForge's alphabetic method policy. No signature changes. Hosted exact-head validation pending.
 
+- P11-29 / FLOW-01: sort AsyncFileSystem constant declarations without changing names or values; no public signature or capability changes. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

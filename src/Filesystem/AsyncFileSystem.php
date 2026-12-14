@@ -21,9 +21,9 @@ use Throwable;
  */
 final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
 {
-    public const int MAX_OPERATION_BYTES = 1_048_576;
-
     public const int MAX_COPY_BYTES = 67_108_864;
+
+    public const int MAX_OPERATION_BYTES = 1_048_576;
 
     /**
      * Borrow an off-loop executor; optional root is checked inside each worker operation.
