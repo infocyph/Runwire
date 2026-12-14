@@ -82,7 +82,7 @@ final class Http1ConnectedExchange
         };
         $this->completion = Closure::fromCallable($onComplete);
         $this->writer = new Http1ClientRequestWriter($request);
-        $this->parser = new Http1ClientResponseParser(strcasecmp($request->method, 'HEAD') === 0);
+        $this->parser = new Http1ClientResponseParser($request->method === 'HEAD');
     }
 
     /**

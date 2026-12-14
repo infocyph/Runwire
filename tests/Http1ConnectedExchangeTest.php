@@ -15,7 +15,7 @@ use InvalidArgumentException;
 use Throwable;
 
 
-it('streams an independent HTTP/1.1 server response without retaining a body or reusing an unsafe socket', function (): void {
+it('streams an independent HTTP/1.1 server response without retaining a body or reusing an unsafe socket', function (string $method): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     \PHPUnit\Framework\Assert::assertIsArray($pair);
     \PHPUnit\Framework\Assert::assertCount(2, $pair);
@@ -25,7 +25,7 @@ it('streams an independent HTTP/1.1 server response without retaining a body or 
     $loop = new SelectLoop();
     $connection = new Connection($loop, $socket);
     $request = new ClientRequest(
-        'GET',
+        $method,
         'http://example.test/path?q=1',
         protocol: new ClientProtocolPolicy(
             preferred: ProtocolVersion::HTTP_1_1,
@@ -71,7 +71,7 @@ it('streams an independent HTTP/1.1 server response without retaining a body or 
     try {
         $exchange->start();
         $loop->run();
-        expect($wire)->toContain('GET /path?q=1 HTTP/1.1')
+        expect($wire)->toContain($method . ' /path?q=1 HTTP/1.1')
             ->and($status)->toBe(200)
             ->and($received)->toBe('hello')
             ->and($failure)->toBeNull()
@@ -88,7 +88,7 @@ it('streams an independent HTTP/1.1 server response without retaining a body or 
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
-});
+})->with(['GET', 'head', 'Head']);
 
 it('rejects silent plaintext fallback when a secure URI is requested', function (): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
