@@ -470,6 +470,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P01-02b / RUN04 (DATA, MEM, OPS): discover bounded unified cgroup v2 membership from procfs for verified conventional root mounts; evaluate minimum CPU quota, effective cpuset count and finite memory across visible ancestors, including unlimited leaf with limited parent. Reject traversal, excessive path depth and unverified nested mount mapping. Root fallback remains for mount namespaces with non-root mount mappings, custom mounts, and legacy v1; full v1 hierarchy/custom mount support and zero memory capacity representation remain open. This is startup/resource-probe work, not per-request sampling. Regression covers parent limits and rejected mappings; CI pending.
 
+- P01-02c (FLOW-02, STRUCT, RUN04): [49258245084](https://github.com/infocyph/Runwire/actions/runs/49258245084) PHPStan reported class cognitive complexity 100 and quota/directory method complexity 25/16; inspected PHP 8.4-lowest and 8.5-stable QA passed. Extract genuinely distinct mount discovery into internal CgroupHierarchy, separate v1/v2 quota parsing and retain the existing probe API. Enumerate the new internal type in the historical declaration ledger without relaxing its equality gate. PHPForge authoritative guide blob rechecked unchanged c1f68be02b22a4d3377b7be91f563b12e7f68955. Hosted verification pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
