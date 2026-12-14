@@ -406,26 +406,6 @@ final class ProcessExecutor
     }
 
     /**
-     * @throws \RuntimeException
-     * @throws \Throwable
-     */
-    private function availableWorker(?int $affinity): ?int
-    {
-        if ($affinity !== null) {
-            return isset($this->fileSessions[$affinity]) && $this->workers[$affinity]['job'] === null ? $affinity : null;
-        }
-        $available = array_find_key($this->workers, fn(array $worker, int $id): bool => $worker['job'] === null && !isset($this->fileSessions[$id]));
-        if ($available !== null) {
-            return $available;
-        }
-        if (count($this->workers) >= $this->maxWorkers) {
-            return null;
-        }
-
-        return $this->startWorker();
-    }
-
-    /**
      * Canceled queued jobs can leave stale IDs in the FIFO while its one
      * worker is busy. Compact only at a bounded threshold, preserving
      * submission order of active jobs without an unbounded tombstone list.
@@ -489,43 +469,6 @@ final class ProcessExecutor
             $this->loop->defer(static function () use ($callback): void {
                 $callback();
             });
-        }
-    }
-
-    /**
-     * @throws \LogicException
-     * @throws \Throwable
-     */
-    private function pump(): void
-    {
-        if ($this->closed) {
-            return;
-        }
-        for ($remaining = $this->pending->count(); $remaining > 0 && ($jobId = $this->nextQueuedJob()) !== null; --$remaining) {
-            if ($this->jobs[$jobId]['deadline']?->expired()) {
-                $this->expire($jobId);
-
-                continue;
-            }
-
-            try {
-                $available = $this->availableWorker($this->jobs[$jobId]['affinity']);
-            } catch (Throwable $error) {
-                $this->settle($jobId, null, $error);
-
-                return;
-            }
-            if ($available === null) {
-                // Scan a bounded FIFO pass so reserved work can proceed even
-                // when unrelated jobs are waiting for an unreserved worker.
-                $this->pending->enqueue($jobId);
-
-                continue;
-            }
-
-            if (!$this->assignWorker($available, $jobId)) {
-                return;
-            }
         }
     }
 
