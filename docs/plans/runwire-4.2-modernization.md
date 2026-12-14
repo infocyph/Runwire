@@ -777,6 +777,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P05-13 / CORE / TYPE / EXEC-02: COR10: regression qualifies queued permit ownership, cancellation skipping and FIFO handoff with no leaked permit or task. Backend fairness/profile still open. Hosted CI pending.
 
+- P05-14 / CORE / TYPE / EXEC-02: COR10: qualify mutex ownership transfer, cancelled middle waiter skipping and release of final owner. Existing non-recursive mutex contract retained. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

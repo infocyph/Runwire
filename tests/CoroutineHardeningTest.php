@@ -560,3 +560,35 @@ it('preserves semaphore FIFO handoff when a middle waiter is cancelled', functio
     expect($order)->toBe([1, 3])
         ->and($runtime->activeTaskCount())->toBe(0);
 });
+
+it('preserves mutex FIFO ownership when a middle waiter is cancelled', function (): void {
+    $runtime = new CoroutineRuntime();
+    $order = $runtime->run(static function (CoroutineScope $scope): array {
+        $mutex = $scope->mutex();
+        $mutex->lock();
+        $order = [];
+        $tasks = [];
+        foreach ([1, 2, 3] as $id) {
+            $tasks[] = $scope->spawn(static function () use ($mutex, $id, &$order): void {
+                $mutex->lock();
+                try {
+                    $order[] = $id;
+                } finally {
+                    $mutex->unlock();
+                }
+            });
+        }
+        $scope->yieldNow();
+        $tasks[1]->cancel(CancellationReason::HOST_CANCELLED);
+        $mutex->unlock();
+        $tasks[0]->await();
+        expect(fn(): mixed => $tasks[1]->await())->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+        $tasks[2]->await();
+        expect($mutex->isLocked())->toBeFalse()
+            ->and($mutex->ownerTaskId())->toBeNull();
+
+        return $order;
+    });
+    expect($order)->toBe([1, 3])
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
