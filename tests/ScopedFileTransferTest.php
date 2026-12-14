@@ -11,13 +11,14 @@ use Infocyph\Runwire\Coroutine\Filesystem\ScopedFileTransfer;
 use Infocyph\Runwire\Coroutine\Network\AsyncConnection;
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Filesystem\AsyncFileSystem;
+use Infocyph\Runwire\Filesystem\Enum\FileAccessMode;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\ConnectionLimits;
 use InvalidArgumentException;
 
 
-it('sends a 128 KiB binary file to a real socket with hash parity and worker cleanup', function (): void {
+it('sends a 128 KiB binary file to a real socket with hash parity and worker cleanup', function (bool $persistent): void {
     $path = tempnam(sys_get_temp_dir(), 'runwire-transfer-');
     \PHPUnit\Framework\Assert::assertIsString($path);
     $payload = str_repeat("A\0\xfeB", 32_768);
@@ -43,7 +44,7 @@ it('sends a 128 KiB binary file to a real socket with hash parity and worker cle
     });
     try {
         $runtime = new CoroutineRuntime($loop);
-        $sent = $runtime->run(static function (CoroutineScope $scope) use ($connection, $executor, $path, $loop, $watcher): int {
+        $sent = $runtime->run(static function (CoroutineScope $scope) use ($connection, $executor, $path, $loop, $watcher, $persistent): int {
             $scope->registerShutdown(static function () use ($executor): void {
                 $executor->close();
             });
@@ -52,7 +53,13 @@ it('sends a 128 KiB binary file to a real socket with hash parity and worker cle
             $streamer = new ScopedFileTransfer($files, $network);
             expect(static fn() => $streamer->send($path, 2, offset: PHP_INT_MAX))
                 ->toThrow(InvalidArgumentException::class);
-            $bytes = $streamer->send($path, 131_072, chunkBytes: 4_096);
+            if ($persistent) {
+                $handle = $files->open($path, FileAccessMode::READ);
+                $bytes = $streamer->sendFromHandle($handle, 131_072, chunkBytes: 4_096);
+                $handle->close();
+            } else {
+                $bytes = $streamer->send($path, 131_072, chunkBytes: 4_096);
+            }
             $network->close();
             $loop->cancel($watcher);
 
@@ -73,9 +80,9 @@ it('sends a 128 KiB binary file to a real socket with hash parity and worker cle
     }
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0);
-});
+})->with(['path' => false, 'persistent descriptor' => true]);
 
-it('receives real binary socket frames directly through scoped offset file writes', function (): void {
+it('receives real binary socket frames directly through scoped offset file writes', function (bool $persistent): void {
     $path = tempnam(sys_get_temp_dir(), 'runwire-recv-');
     \PHPUnit\Framework\Assert::assertIsString($path);
     $payload = str_repeat("a\0\xffB", 4_096);
@@ -91,14 +98,22 @@ it('receives real binary socket frames directly through scoped offset file write
     $connection = new Connection($loop, $stream);
     try {
         $runtime = new CoroutineRuntime($loop);
-        $bytes = $runtime->run(static function (CoroutineScope $scope) use ($connection, $executor, $path): int {
+        $bytes = $runtime->run(static function (CoroutineScope $scope) use ($connection, $executor, $path, $persistent): int {
             $scope->registerShutdown(static function () use ($executor): void {
                 $executor->close();
             });
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
             $network = new AsyncConnection($connection, $scope);
 
-            return (new ScopedFileTransfer($files, $network))->receive($path, 20_000, chunkBytes: 2_048);
+            $transfer = new ScopedFileTransfer($files, $network);
+            if (!$persistent) {
+                return $transfer->receive($path, 20_000, chunkBytes: 2_048);
+            }
+            $handle = $files->open($path, FileAccessMode::WRITE);
+            $bytes = $transfer->receiveToHandle($handle, 20_000, chunkBytes: 2_048);
+            $handle->close();
+
+            return $bytes;
         });
         expect($bytes)->toBe(strlen($payload))
             ->and(hash_file('sha256', $path))->toBe(hash('sha256', $payload))
@@ -111,7 +126,7 @@ it('receives real binary socket frames directly through scoped offset file write
     }
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0);
-});
+})->with(['path' => false, 'persistent descriptor' => true]);
 
 it('holds disk reads behind a deliberately stalled socket and remains timer-responsive', function (int $sendBudget): void {
     $path = tempnam(sys_get_temp_dir(), 'runwire-pressure-file-');

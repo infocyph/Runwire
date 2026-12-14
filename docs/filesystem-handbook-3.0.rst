@@ -138,6 +138,10 @@ explicit persistent handle when stable descriptor identity is required.
 scope, exposing bounded read/write/stat/flush on the same descriptor.
 Explicit close is idempotent and revokes the session immediately; scope
 shutdown also revokes it. The caller still owns the borrowed executor.
+``ScopedFileTransfer::sendFromHandle()`` and ``receiveToHandle()`` reuse
+that stable descriptor with the same bounded socket transfer and
+backpressure logic as the path-based operations; neither closes the
+handle or the connection.
 Callback-based handles remain the caller's explicit responsibility.
 ``ScopedFiles::replace`` awaits the same one-operation staged replacement,
 with optional file sync and the scope's cancellation/deadline. Both scoped
