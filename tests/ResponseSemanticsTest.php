@@ -6,6 +6,7 @@ use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Http2\Http2ResponseWriter;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
+use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\WriteResult;
 
@@ -69,4 +70,22 @@ it('rejects non-zero Content-Length on HTTP 205 responses', function (): void {
 
     expect(fn() => $writer->start(205, Headers::fromArray(['content-length' => '1'])))
         ->toThrow(InvalidArgumentException::class);
+});
+
+it('preserves response framing semantics through the canonical decimal parser', function (): void {
+    expect(ResponseSemantics::contentLength(new Headers()))->toBeNull()
+        ->and(ResponseSemantics::contentLength(new Headers([
+            new HeaderField('content-length', '000'),
+            new HeaderField('content-length', '0'),
+        ])))->toBe(0)
+        ->and(ResponseSemantics::contentLength(Headers::fromArray(['content-length' => (string) PHP_INT_MAX])))
+        ->toBe(PHP_INT_MAX);
+    expect(fn() => ResponseSemantics::contentLength(new Headers([
+        new HeaderField('content-length', '1'),
+        new HeaderField('content-length', '2'),
+    ])))->toThrow(InvalidArgumentException::class, 'Conflicting response Content-Length fields are forbidden.')
+        ->and(fn() => ResponseSemantics::contentLength(Headers::fromArray(['content-length' => '1e2'])))
+        ->toThrow(InvalidArgumentException::class, 'Invalid response Content-Length.')
+        ->and(fn() => ResponseSemantics::contentLength(Headers::fromArray(['content-length' => PHP_INT_MAX . '0'])))
+        ->toThrow(InvalidArgumentException::class, 'Response Content-Length exceeds platform integer range.');
 });

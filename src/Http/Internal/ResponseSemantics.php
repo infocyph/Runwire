@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Http\Internal;
 
 use Infocyph\Runwire\Http\Headers;
 use InvalidArgumentException;
+use OverflowException;
 
 /**
  * Centralizes protocol-independent final-response body semantics.
@@ -40,29 +41,24 @@ final readonly class ResponseSemantics
      */
     public static function contentLength(Headers $headers): ?int
     {
-        $lengths = [];
+        $length = null;
+        $conflicting = false;
         foreach ($headers->all('content-length') as $value) {
-            $value = trim($value);
-            if ($value === '' || preg_match('/^[0-9]+$/D', $value) !== 1) {
-                throw new InvalidArgumentException('Invalid response Content-Length.');
+            try {
+                $parsed = ContentLengthParser::parse($value);
+            } catch (OverflowException $error) {
+                throw new InvalidArgumentException('Response Content-Length exceeds platform integer range.', 0, $error);
+            } catch (InvalidArgumentException $error) {
+                throw new InvalidArgumentException('Invalid response Content-Length.', 0, $error);
             }
-
-            $normalized = ltrim($value, '0');
-            $normalized = $normalized === '' ? '0' : $normalized;
-            $max = (string) PHP_INT_MAX;
-            if (strlen($normalized) > strlen($max)
-                || (strlen($normalized) === strlen($max) && strcmp($normalized, $max) > 0)) {
-                throw new InvalidArgumentException('Response Content-Length exceeds platform integer range.');
-            }
-
-            $lengths[] = (int) $normalized;
+            $conflicting = $conflicting || ($length !== null && $length !== $parsed);
+            $length ??= $parsed;
         }
-
-        if (count(array_unique($lengths, SORT_REGULAR)) > 1) {
+        if ($conflicting) {
             throw new InvalidArgumentException('Conflicting response Content-Length fields are forbidden.');
         }
 
-        return $lengths[0] ?? null;
+        return $length;
     }
 
     /** Return a nonempty reason phrase, including for application-defined final statuses. */
