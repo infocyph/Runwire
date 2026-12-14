@@ -897,6 +897,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-09 / NET/OPS/SEC: numeric Dialer::connect and HappyEyeballsDialer::register now check the same process-owner invariant already required by cancellation, close and diagnostics. Reject inherited owners before new socket, DNS or race admission. Fork regression follows. Hosted exact-head validation pending.
 
+- P06-10 / NET/CORE/OBS: token cancellation now propagates its actual reason at numeric and logical dial ownership boundaries; explicit cancel(id) remains HOST_CANCELLED. Regression covers pre-cancelled hostname request without DNS or timer leakage. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

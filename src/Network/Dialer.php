@@ -226,8 +226,8 @@ final class Dialer
         if ($token === null || !array_key_exists($id, $this->pending)) {
             return;
         }
-        $subscription = $token->onCancel(function () use ($id): void {
-            $this->cancel($id);
+        $subscription = $token->onCancel(function () use ($id, $token): void {
+            $this->finish($id, null, new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
         });
         if (array_key_exists($id, $this->pending)) {
             $this->pending[$id]['subscription'] = $subscription;

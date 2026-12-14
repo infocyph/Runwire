@@ -94,3 +94,33 @@ it('rejects invalid pre-resolved candidates before reserving race capacity', fun
         ->and($loop->diagnostics()->timersActive)->toBe(0);
     $executor->close();
 });
+
+it('preserves the original cancellation reason for a pre-cancelled logical dial', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $dialer = new Dialer($loop);
+    $racer = new HappyEyeballsDialer($loop, $dialer, new AsyncDnsResolver($executor));
+    $source = new \Infocyph\Runwire\CancellationSource();
+    $source->cancel(\Infocyph\Runwire\Runtime\Enum\CancellationReason::SCOPE_FAILED);
+    $errors = [];
+
+    try {
+        $racer->connect('tcp://localhost:80', static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+            expect($connection)->toBeNull();
+            $errors[] = $error;
+        }, new \Infocyph\Runwire\Network\DialOptions(cancellation: $source->token()));
+        $loop->run();
+        expect($errors)->toHaveCount(1);
+        $failure = $errors[0] ?? null;
+        \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class, $failure);
+        expect($failure->reason)->toBe(\Infocyph\Runwire\Runtime\Enum\CancellationReason::SCOPE_FAILED)
+            ->and($racer->pendingCount())->toBe(0)
+            ->and($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $racer->close();
+        $dialer->close();
+        $executor->close();
+        $source->dispose();
+    }
+});
