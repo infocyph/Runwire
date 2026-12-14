@@ -178,6 +178,7 @@ final class HappyEyeballsDialer
      */
     private function register(callable $completion, DialOptions $options): int
     {
+        $this->assertProcessOwner();
         if ($this->closed) {
             throw new LogicException('Happy Eyeballs dialer is closed.');
         }

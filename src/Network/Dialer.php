@@ -115,6 +115,7 @@ final class Dialer
         callable $completion,
         ?DialOptions $options = null,
     ): int {
+        $this->assertProcessOwner();
         if ($this->closed) {
             throw new LogicException('Dialer is closed.');
         }
