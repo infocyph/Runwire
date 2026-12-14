@@ -252,3 +252,35 @@ function runwireBoundedConnectionPoolTestSocketPair(): array
 
     return [$pair[0], $pair[1]];
 }
+
+it('drains failing queued grants iteratively and preserves the first consumer error', function (): void {
+    $loop = new SelectLoop();
+    $pool = new BoundedConnectionPool($loop, maxActive: 1, maxWaiting: 129, enableMetrics: true);
+    $key = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-pool-failure.sock'), 'tenant');
+    $seen = [];
+
+    try {
+        $active = $pool->acquire($key, static function (): void {});
+        for ($i = 0; $i < 128; ++$i) {
+            $pool->acquire($key, static function () use ($i, &$seen): never {
+                $seen[] = $i;
+
+                throw new RuntimeException('consumer failure ' . $i);
+            });
+        }
+        $last = $pool->acquire($key, static function () use (&$seen): void {
+            $seen[] = 128;
+        });
+
+        expect(fn() => $pool->release($active))->toThrow(RuntimeException::class, 'consumer failure 0');
+        expect($seen)->toBe(range(0, 128))
+            ->and($pool->waitingCount())->toBe(0)
+            ->and($pool->activeCount())->toBe(1)
+            ->and($pool->metrics()['releases'])->toBe(129)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+        expect($pool->release($last))->toBeTrue()
+            ->and($pool->activeCount())->toBe(0);
+    } finally {
+        $pool->close();
+    }
+});

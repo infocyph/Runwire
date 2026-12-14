@@ -30,6 +30,8 @@ final class BoundedConnectionPool
 
     private bool $closed = false;
 
+    private bool $dispatching = false;
+
     /** @var array<string, int> */
     private array $metricCounts = [
         'acquisitions' => 0,
@@ -268,15 +270,27 @@ final class BoundedConnectionPool
      */
     private function dispatch(): void
     {
-        while (!$this->closed && count($this->active) < $this->maxActive && $this->waiting !== []) {
-            $id = array_key_first($this->waiting);
-            $entry = $this->waiting[$id];
-            unset($this->waiting[$id]);
-            $this->loop->cancel($entry['timer']);
-            if ($this->enableMetrics) {
-                ++$this->metricCounts['waiter_grants'];
+        if ($this->dispatching) {
+            return;
+        }
+
+        $this->dispatching = true;
+        $firstError = null;
+
+        try {
+            while (!$this->closed && count($this->active) < $this->maxActive && $this->waiting !== []) {
+                try {
+                    $this->grantNext();
+                } catch (Throwable $error) {
+                    $firstError ??= $error;
+                }
             }
-            $this->grant($id, $entry['key'], $entry['callback']);
+        } finally {
+            $this->dispatching = false;
+        }
+
+        if ($firstError !== null) {
+            throw $firstError;
         }
     }
 
@@ -299,6 +313,24 @@ final class BoundedConnectionPool
 
             throw $error;
         }
+    }
+
+    /**
+     * @throws \Throwable
+     */
+    private function grantNext(): void
+    {
+        $id = array_key_first($this->waiting);
+        if ($id === null) {
+            return;
+        }
+        $entry = $this->waiting[$id];
+        unset($this->waiting[$id]);
+        $this->loop->cancel($entry['timer']);
+        if ($this->enableMetrics) {
+            ++$this->metricCounts['waiter_grants'];
+        }
+        $this->grant($id, $entry['key'], $entry['callback']);
     }
 
     private function rejectWaiter(int $id, RuntimeException $error): void

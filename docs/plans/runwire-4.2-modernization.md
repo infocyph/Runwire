@@ -187,7 +187,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | NET02 | P1 | Read/write buffer allocation reduction | Pending |
 | NET03 | P1 | Adaptive but bounded I/O chunk sizing | Pending |
 | NET04 | P0 | Connection-level and worker-level budget coordination | Pending |
-| NET05 | P1 | Pool fairness across isolation keys | Pending |
+| NET05 | P1 | Pool fairness across isolation keys | FIFO grant failure dispatch made iterative; cross-key stress qualification open |
 | NET06 | P0 | Pool exhaustion and stale-socket qualification | Pending |
 | NET07 | P0 | Native half-close semantics audit | Pending |
 | NET08 | P1 | TLS shutdown and close-notify qualification | Pending |
@@ -606,6 +606,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P06-02 / NET14 / COR06 (CORE, DATA, OBS): cached DNS cancellation observer previously called public cancel(id), which classifies every explicit caller cancellation as HOST_CANCELLED. Preserve actual token cancellation reason in the shared waiter settlement path; direct public cancellation retains HOST_CANCELLED. Add parameterized coalesced DNS regression for all five cancellation reasons, including deadline, transport, worker shutdown and scope failure; unrelated waiter and shared upstream remain intact. Historical ledger already includes CachedDnsResolver. TTL boundary and negative-cache classification remain separate audit targets. Hosted CI pending.
 
 - P05-08 / COR06 / EVT10 (CORE, MEM, FLOW): CancellationWait::start() was repeatable and could overwrite live subscription/timer handles, leaving the original registrations unowned. Make start idempotent and terminal after rejected registration; wrap subscription and deadline admission in one rollback boundary. Preserve normal cancellation callback and closed-state behavior. Regression checks duplicate start, one timer/observer, close, rejected restart and no post-close callback. Existing internal type and historical ledger retained. Repeated backend timer rearm/cancel failures remain open; exact-head QA pending.
+
+- P06-03 / NET05 / NET06 (CORE, FLOW, MEM): inspect bounded pool grant/release/dispatch. Grant callback failure previously called release(), which recursively dispatched remaining queued waiters, potentially creating a stack proportional to the bounded but large waiter limit and replacing the original consumer error with a later one. Guard dispatch reentrancy, iterate grants, retain the first error and continue independent queued admissions. Regression queues 128 failing callbacks and one successful callback; checks FIFO order, first error, zero waiting/timers, exact releases and final active lease recovery. This does not certify arbitrary recursive user callbacks or reactor timer-cancellation failure. Historical ledger reconciled; exact-head QA pending.
 
 ## 9. Open decisions and risks
 

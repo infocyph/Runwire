@@ -117,6 +117,7 @@
     "Infocyph\\Runwire\\Metrics\\RuntimeMetrics",
     "Infocyph\\Runwire\\Metrics\\RuntimeMetricsSnapshot",
     "Infocyph\\Runwire\\Network\\AsyncDnsResolver",
+    "Infocyph\\Runwire\\Network\\BoundedConnectionPool",
     "Infocyph\\Runwire\\Network\\CachedDnsResolver",
     "Infocyph\\Runwire\\Network\\Connection",
     "Infocyph\\Runwire\\Network\\Internal\\ByteQueue",
