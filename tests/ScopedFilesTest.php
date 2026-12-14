@@ -153,3 +153,25 @@ it('stops a scoped chunk read at EOF and does not prefetch after a consumer fail
         unlink($path);
     }
 });
+
+it('leaves previously committed chunks intact and rejects the first over-budget chunk', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-chunk-partial-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, '012345');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $path): void {
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            expect(fn() => $files->writeChunks($path, ['ab', 'cd'], 3, offset: 1))
+                ->toThrow(\InvalidArgumentException::class, 'remaining byte budget');
+            expect($executor->diagnostics()['submitted'])->toBe(1)
+                ->and($executor->diagnostics()['queued'])->toBe(0);
+        });
+        expect(file_get_contents($path))->toBe('0ab345');
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
