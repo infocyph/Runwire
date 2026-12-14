@@ -26,7 +26,7 @@ final class PeriodicTaskRegistry
 
     private ?LoopInterface $loop = null;
 
-    /** @var array<string, array{interval: float, callback: Closure, timer: ?int}> */
+    /** @var array<string, array{interval: float, callback: Closure, timer: ?int, owner: object}> */
     private array $tasks = [];
 
     /**
@@ -124,11 +124,14 @@ final class PeriodicTaskRegistry
             throw new LogicException(sprintf('Worker periodic task limit of %d is exhausted.', self::MAX_TASKS));
         }
 
+        $owner = new \stdClass();
         $this->tasks[$name] = [
+            'owner' => $owner,
             'interval' => $intervalSeconds,
             'callback' => Closure::fromCallable($callback),
             'timer' => null,
         ];
+
         try {
             $this->schedule($name);
         } catch (Throwable $error) {
@@ -137,7 +140,9 @@ final class PeriodicTaskRegistry
             throw $error;
         }
 
-        return new PeriodicTaskHandle(fn(): bool => $this->cancel($name));
+        return new PeriodicTaskHandle(
+            fn(): bool => ($this->tasks[$name]['owner'] ?? null) === $owner && $this->cancel($name),
+        );
     }
 
     /**

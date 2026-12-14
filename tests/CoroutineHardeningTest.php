@@ -476,3 +476,20 @@ it('retries partial periodic loop attachment without duplicating an active timer
     }
     expect($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('prevents a stale periodic task handle from cancelling its replacement', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $registry = new \Infocyph\Runwire\Supervisor\Internal\PeriodicTaskRegistry();
+    $registry->attach($loop);
+    try {
+        $old = $registry->register('reused', 1.0, static function (): void {});
+        expect($registry->cancel('reused'))->toBeTrue();
+        $current = $registry->register('reused', 1.0, static function (): void {});
+        expect($old->cancel())->toBeFalse()
+            ->and($loop->diagnostics()->timersActive)->toBe(1)
+            ->and($current->cancel())->toBeTrue()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $registry->close();
+    }
+});
