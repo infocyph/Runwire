@@ -889,6 +889,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-19 / EXEC-02/03 / FLOW-02: reconcile twelve committed batches, current phase and candidate dispositions, exact predecessor CI failure evidence and frozen dependency declarations; no release gate inferred from skipped or pending runs.
 
+- P11-31 / TYPE / SEC / FLOW-01: enforce positive worker generation at handle construction rather than oscillating empty-body formatting; actual executor generations start at one. Exact d23fe1c analysis all passed, sampled QA Pest passed, Pint sole reported failure. No policy changes. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

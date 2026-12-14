@@ -18,12 +18,18 @@ final class AsyncFileHandle implements AsyncFileHandleInterface
 {
     private bool $closed = false;
 
-    /** @internal Created only by AsyncFileSystem::open(). */
+    /**
+     * @internal Created only by AsyncFileSystem::open().
+     * @throws \InvalidArgumentException
+     */
     public function __construct(
         private readonly ProcessExecutor $executor,
         private readonly int $workerId,
         private readonly FileAccessMode $accessMode,
     ) {
+        if ($workerId < 1) {
+            throw new InvalidArgumentException('File session generation must be positive.');
+        }
     }
 
     /**
