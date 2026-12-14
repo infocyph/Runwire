@@ -32,7 +32,7 @@ it('emits a bounded HTTP/1.1 request line and canonical authority without a body
         ->and($writer->next())->toBe('');
 });
 
-it('streams chunked binary uploads and validates final trailers', function (): void {
+it('streams chunked binary uploads and validates final trailers', function (int $bodyLimit): void {
     $source = new class implements ClientBodySourceInterface {
         private string $remaining = "ab\0cd";
 
@@ -61,14 +61,14 @@ it('streams chunked binary uploads and validates final trailers', function (): v
         }
     };
     $request = new ClientRequest('POST', 'http://example.test/upload', body: $source, protocol: runwireHttp1ClientPolicy());
-    $writer = new Http1ClientRequestWriter($request);
+    $writer = new Http1ClientRequestWriter($request, maxBodyBytes: $bodyLimit);
     expect($writer->next())->toContain("Transfer-Encoding: chunked\r\n\r\n")
         ->and($writer->next(3))->toBe("3\r\nab\0\r\n")
         ->and($writer->next(3))->toBe("2\r\ncd\r\n")
         ->and($writer->done())->toBeFalse()
         ->and($writer->next())->toBe("0\r\nx-end: yes\r\n\r\n")
         ->and($writer->done())->toBeTrue();
-});
+})->with([16_777_216, PHP_INT_MAX]);
 
 it('rejects unauthorized HTTP downgrade, mismatched Host and ambiguous request framing', function (): void {
     expect(fn() => new Http1ClientRequestWriter(new ClientRequest('GET', 'https://example.test/')))

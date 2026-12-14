@@ -237,7 +237,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTC12 | P1 | Proxy integration lifecycle consolidation | Pending |
 | HTC13 | P0 | Redirect destination and credential isolation | Pending |
 | HTC14 | P1 | Optional PSR interoperability completeness audit | Pending |
-| HTC15 | P1 | Request upload backpressure | Pending |
+| HTC15 | P1 | Request upload backpressure | Partial: overflow-safe H1 streaming read allowance (P08-04); full upload backpressure qualification open |
 | HTC16 | P0 | Independent real-peer acceptance tests | Pending |
 
 ### WebSocket (P09)
@@ -642,6 +642,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P08-03 / HTC11 / HTS11 / SEC13: Settle every refused stream before surfacing the first consumer callback exception. Accepted streams remain owned until normal completion or transport shutdown. Regression covers one failing callback and two refused streams; independent peer certification remains open. Hosted CI pending; no public signature, dependency or gate changes.
 
 - P06-05 / NET14 / COR06 / CORE: Record the shortest monotonic caller deadline and refuse successful delivery after expiry even when the loop has not dispatched the timer; unrelated coalesced callers still receive the shared result. The PHP_INT_MAX sentinel is treated as unlimited, which is beyond practical monotonic runtime range. Regression uses delayed upstream completion. Negative-result and cache qualification remain open. Hosted CI pending; no public signature, dependency or gate changes.
+
+- P08-04 / HTC15 / MEM / TYPE: Preserve the one-byte over-limit probe and requested chunk bound while avoiding PHP_INT_MAX + 1 on the first body read. Existing binary streaming/trailer regression now runs at default and maximum integer limits. Broader backpressure profile remains pending. Hosted CI pending; no public signature, dependency or gate changes.
 
 ## 9. Open decisions and risks
 

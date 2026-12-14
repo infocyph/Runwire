@@ -90,7 +90,7 @@ final class Http1ClientRequestWriter
 
             return $this->finalChunk($body->trailers());
         }
-        $bytes = $body->read(min($maxBodyChunkBytes, $this->maxBodyBytes - $this->bodyBytes + 1));
+        $bytes = $body->read(1 + min($maxBodyChunkBytes - 1, $this->maxBodyBytes - $this->bodyBytes));
         if ($bytes === '') {
 
             return '';
