@@ -406,3 +406,11 @@ it('does not reinsert an executing repeating timer during cancellation compactio
     $queue->cancel(1);
     expect($queue->count())->toBe(0);
 });
+
+it('retires a repeat whose next deadline exceeds the platform range', function (): void {
+    $queue = new \Infocyph\Runwire\Loop\Internal\TimerQueue();
+    $queue->addRepeat(1, 5_000_000_000.0, static function (): void {});
+    expect(fn() => $queue->rescheduleRepeat(1))->toThrow(OverflowException::class)
+        ->and($queue->count())->toBe(0)
+        ->and($queue->nextDeadline())->toBeNull();
+});

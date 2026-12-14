@@ -657,6 +657,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-03a / FLOW-02 / CORE / TYPE: Reduce control() complexity with guard clauses, retain first failure and continue refused stream settlement. Propagate Throwable documentation through receive/processFrames; existing P08-03 regressions retained. Hosted CI pending.
 
+- P04-03 / FLOW-02 / CORE / TYPE: If repeat rearm overflows the monotonic platform range, remove the timer instead of leaving a live record with no schedulable deadline. Regression directly exercises rearm overflow with a large interval. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

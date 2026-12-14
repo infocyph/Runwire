@@ -116,11 +116,17 @@ final class TimerQueue
             return;
         }
 
-        $deadline = $this->nextRepeatDeadline(
-            previousDeadline: $timer['deadline'],
-            interval: $timer['interval'],
-            now: MonotonicTime::nowNanoseconds(),
-        );
+        try {
+            $deadline = $this->nextRepeatDeadline(
+                previousDeadline: $timer['deadline'],
+                interval: $timer['interval'],
+                now: MonotonicTime::nowNanoseconds(),
+            );
+        } catch (OverflowException $error) {
+            $this->cancel($id);
+
+            throw $error;
+        }
         $this->timers[$id]['deadline'] = $deadline;
         $this->push($id, $deadline);
     }
