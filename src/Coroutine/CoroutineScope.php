@@ -94,10 +94,10 @@ final class CoroutineScope
         try {
             foreach ($futures as $index => $future) {
                 $handle = $future->subscribe(static function () use ($selection, $index): void {
-                    self::resolveRaceIfPending($selection, $index);
+                    self::resolveIfPending($selection, $index);
                 });
                 if ($handle === null) {
-                    self::resolveRaceIfPending($selection, $index);
+                    self::resolveIfPending($selection, $index);
 
                     break;
                 }
@@ -559,7 +559,7 @@ final class CoroutineScope
     }
 
     /** @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException */
-    private static function rejectRaceIfPending(Deferred $winner, Throwable $error): void
+    private static function rejectIfPending(Deferred $winner, Throwable $error): void
     {
         if (!$winner->future()->isComplete()) {
             $winner->reject($error);
@@ -567,7 +567,7 @@ final class CoroutineScope
     }
 
     /** @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException */
-    private static function resolveRaceIfPending(Deferred $winner, mixed $value): void
+    private static function resolveIfPending(Deferred $winner, mixed $value): void
     {
         if (!$winner->future()->isComplete()) {
             $winner->resolve($value);
@@ -583,11 +583,11 @@ final class CoroutineScope
         try {
             $value = $callback();
         } catch (Throwable $error) {
-            self::rejectRaceIfPending($winner, $error);
+            self::rejectIfPending($winner, $error);
 
             return;
         }
-        self::resolveRaceIfPending($winner, $value);
+        self::resolveIfPending($winner, $value);
     }
 
     /**
@@ -799,12 +799,7 @@ final class CoroutineScope
             return;
         }
 
-        $this->failureChecks[$task->id()] = $this->scheduler->loop()->defer(
-            function (int $id) use ($task): void {
-                unset($id);
-                $this->handleDeferredFailure($task);
-            },
-        );
+        $this->scheduleFailureCheck($task);
     }
 
     private function recordCollectAllFailure(int $taskId, Throwable $error): void
@@ -830,6 +825,21 @@ final class CoroutineScope
         }
 
         $this->secondaryFailures[] = $error;
+    }
+
+    private function scheduleFailureCheck(Task $task): void
+    {
+        try {
+            $this->failureChecks[$task->id()] = $this->scheduler->loop()->defer(
+                function (int $id) use ($task): void {
+                    unset($id);
+                    $this->handleDeferredFailure($task);
+                },
+            );
+        } catch (Throwable) {
+            // A rejected defer must not erase the original unobserved failure.
+            $this->handleDeferredFailure($task);
+        }
     }
 
     /**

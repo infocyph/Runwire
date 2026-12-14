@@ -313,3 +313,31 @@ it('releases previously registered selection observers after a later future reje
     });
     expect($runtime->activeTaskCount())->toBe(0);
 });
+
+it('propagates an unobserved task failure if the host rejects its failure check', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $runtime = new CoroutineRuntime($loop);
+    $cleaned = false;
+
+    expect(static function () use ($runtime, $reactor, &$cleaned): void {
+        $runtime->run(static function (CoroutineScope $scope) use ($reactor, &$cleaned): void {
+            $scope->spawn(static function () use ($scope, &$cleaned): void {
+                try {
+                    $scope->sleep(5.0);
+                } finally {
+                    $cleaned = true;
+                }
+            });
+            $scope->spawn(static function () use ($reactor): never {
+                $reactor->rejectNextDefer = true;
+
+                throw new RuntimeException('unobserved child failure');
+            });
+        });
+    })->toThrow(RuntimeException::class, 'unobserved child failure');
+
+    expect($cleaned)->toBeTrue()
+        ->and($runtime->activeTaskCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
