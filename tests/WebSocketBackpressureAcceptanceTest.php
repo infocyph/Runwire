@@ -135,11 +135,14 @@ it('does not retain new message and drain observers after WebSocket closure', fu
     try {
         $session = new WebSocketSession($loop, $connection);
         $connection->abort();
-        $observer = static function (): void {};
-        $reference = \WeakReference::create($observer);
+        $marker = new \stdClass();
+        $observer = static function () use ($marker): void {
+            $marker->called = true;
+        };
+        $reference = \WeakReference::create($marker);
         $session->onMessage($observer)->onDrain($observer);
-        unset($observer);
-        expect($reference->get())->toBeNull();
+        unset($observer, $marker);
+        expect($reference->get() === null)->toBeTrue();
     } finally {
         $connection->abort();
         fclose($peer);

@@ -699,6 +699,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P05-10a / FLOW-02 / CORE / MEM: COR06/OPT30: test unique captured state instead of stateless closure and avoid expectation retaining the referent; move nullable non-readonly property into sorted property group. Hosted CI pending.
 
+- P09-05a / FLOW-02 / CORE / MEM: WS09: weak-reference regression uses uniquely captured state, not possibly cached stateless closure; no production behavior changes. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
