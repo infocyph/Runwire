@@ -947,6 +947,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-33 / FS02/05/SEC12: authenticated private worker file_close protocol closes descriptor and clears session before successful acknowledgement; repeated/absent close rejected. Existing four authorized worker sanitizer fingerprints refreshed b1e3e3ce556fe1437540a4deb16b4dddcb874635c045a91c461e33646c0289e7 -> c00f7ad299da2c85cd702f946225268cb08f5a97d021976bd13c94f414402b8b, independently verified old bytes; no path sanitizer or dependency changes. Hosted verification pending; parent admission follows.
 
+- P11-34 / FS02/05/OPT23/SEC12: idle close revokes logical session immediately, queues bounded authenticated file_close with two-second deadline, reserves worker until true acknowledgement; pending operations still retire their worker. Failed/expired/saturated cleanup retires rather than reusing uncertain descriptor. Zero closing marker never accepted as a capability; opening capacity excludes closing sessions but job/worker limits remain enforced. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

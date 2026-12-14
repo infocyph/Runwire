@@ -71,6 +71,29 @@ trait ExecutorIpcTrait
         return $this->startWorker();
     }
 
+    /** @throws \Throwable */
+    private function closeFileSession(int $worker): void
+    {
+        if ($this->sessionBusy($worker)) {
+            $this->retire($worker, new \Infocyph\Runwire\Exception\CancelledException(\Infocyph\Runwire\Runtime\Enum\CancellationReason::HOST_CANCELLED));
+
+            return;
+        }
+        // Revoke the public session immediately but reserve the worker until
+        // authenticated close acknowledgement. Cleanup uses ordinary bounded admission.
+        $this->fileSessions[$worker] = 0;
+
+        try {
+            $this->admit('file_close', [], function (mixed $value, ?Throwable $error) use ($worker): void {
+                if ($error !== null || $value !== true) {
+                    $this->retire($worker, $error ?? new RuntimeException('Invalid file close acknowledgement.'));
+                }
+            }, null, \Infocyph\Runwire\RequestDeadline::afterSeconds(2.0, hrtime(true)), $worker);
+        } catch (Throwable $error) {
+            $this->retire($worker, $error);
+        }
+    }
+
     /**
      * Publish decoded results and transfer file-session ownership before callbacks.
      * @throws \Throwable
@@ -82,7 +105,11 @@ trait ExecutorIpcTrait
 
             return;
         }
-        $opened = $this->jobs[$jobId]['operation'] === 'file_open' && $error === null;
+        $operation = $this->jobs[$jobId]['operation'];
+        if ($operation === 'file_close' && $error === null && $value === true) {
+            unset($this->fileSessions[$id]);
+        }
+        $opened = $operation === 'file_open' && $error === null;
         if ($opened) {
             if ($value !== true) {
                 $this->retire($id, new RuntimeException('Executor returned an invalid file session result.'));
@@ -342,6 +369,12 @@ trait ExecutorIpcTrait
 
             throw $error;
         }
+    }
+
+    private function sessionBusy(int $worker): bool
+    {
+        return $this->workers[$worker]['job'] !== null
+            || array_any($this->jobs, static fn(array $job): bool => $job['affinity'] === $worker);
     }
 
     /**

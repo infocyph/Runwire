@@ -57,7 +57,7 @@ final class ProcessExecutor
 
     private int $failed = 0;
 
-    /** @var array<int, int> Worker generation to unique open-job session identifier. */
+    /** @var array<int, int> Worker generation to unique open-job session identifier; zero means closing. */
     private array $fileSessions = [];
 
     /** @var array<int, array{packet:string, operation:string, callback:Closure, worker:?int, timer:?int, subscription:?CancellationSubscription, deadline:?RequestDeadline, affinity:?int}> */
@@ -219,7 +219,7 @@ final class ProcessExecutor
     {
         $this->assertProcessOwner();
         $opening = count(array_filter($this->jobs, static fn(array $job): bool => $job['operation'] === 'file_open'));
-        if (count($this->fileSessions) + $opening >= $this->maxWorkers) {
+        if (count(array_filter($this->fileSessions)) + $opening >= $this->maxWorkers) {
             throw new OverflowException('Executor file session capacity exhausted.');
         }
 
@@ -234,9 +234,12 @@ final class ProcessExecutor
     public function releaseFileSession(int $workerId): void
     {
         $this->assertProcessOwner();
+        if ($workerId < 1) {
+            return;
+        }
         $worker = array_search($workerId, $this->fileSessions, true);
         if ($worker !== false) {
-            $this->retire($worker, new CancelledException(CancellationReason::HOST_CANCELLED));
+            $this->closeFileSession($worker);
         }
     }
 
@@ -272,14 +275,14 @@ final class ProcessExecutor
     public function submitFileSession(int $workerId, string $operation, array $arguments, callable $completion, ?CancellationToken $token = null, ?RequestDeadline $deadline = null): int
     {
         $this->assertProcessOwner();
-        $worker = array_search($workerId, $this->fileSessions, true);
+        $worker = $workerId > 0 ? array_search($workerId, $this->fileSessions, true) : false;
         if ($worker === false) {
             throw new LogicException('Executor file session is closed.');
         }
         if (!in_array($operation, ['file_read', 'file_write', 'file_stat', 'file_flush', 'file_sync'], true)) {
             throw new InvalidArgumentException('Unsupported file session operation.');
         }
-        if ($this->workers[$worker]['job'] !== null || array_any($this->jobs, static fn(array $job): bool => $job['affinity'] === $worker)) {
+        if ($this->sessionBusy($worker)) {
             throw new LogicException('Only one pending operation is permitted per file session.');
         }
 
