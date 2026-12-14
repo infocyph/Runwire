@@ -85,6 +85,7 @@
     "Infocyph\\Runwire\\Coroutine\\Internal\\CancellationWait",
     "Infocyph\\Runwire\\Coroutine\\Internal\\FiberScheduler",
     "Infocyph\\Runwire\\Coroutine\\Internal\\FutureSuspension",
+    "Infocyph\\Runwire\\Coroutine\\Internal\\LoopWaitSuspension",
     "Infocyph\\Runwire\\Coroutine\\Internal\\TaskLocalState",
     "Infocyph\\Runwire\\Coroutine\\Mutex",
     "Infocyph\\Runwire\\Coroutine\\Network\\AsyncDialer",

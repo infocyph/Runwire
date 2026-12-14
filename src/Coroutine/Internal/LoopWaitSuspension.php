@@ -85,11 +85,7 @@ final readonly class LoopWaitSuspension implements Suspension
         }
 
         try {
-            $registered = ($this->register)(static fn() => $finish());
-            $handles = is_int($registered) ? [$registered] : $registered;
-            if ($state->isSettled()) {
-                self::cancelHandles($this->loop, $handles);
-            }
+            $this->registerHandles($state, $handles, static fn() => $finish());
         } catch (Throwable $error) {
             $state->closeCancellation();
 
@@ -104,5 +100,20 @@ final readonly class LoopWaitSuspension implements Suspension
             $loop->cancel($handle);
         }
         $handles = [];
+    }
+
+    /**
+     * Retain registration results unless a custom loop settled during registration.
+     * @param list<int> $handles
+     * @param Closure(): void $wake
+     * @throws \Throwable
+     */
+    private function registerHandles(SuspensionState $state, array &$handles, Closure $wake): void
+    {
+        $registered = ($this->register)($wake);
+        $handles = is_int($registered) ? [$registered] : $registered;
+        if ($state->isSettled()) {
+            self::cancelHandles($this->loop, $handles);
+        }
     }
 }
