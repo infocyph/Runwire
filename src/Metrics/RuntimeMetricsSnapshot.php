@@ -160,6 +160,10 @@ final readonly class RuntimeMetricsSnapshot
     {
         $value = $data[$key] ?? 0.0;
 
-        return is_int($value) || is_float($value) ? max(0.0, (float) $value) : 0.0;
+        if (!is_int($value) && !is_float($value)) {
+            return 0.0;
+        }
+
+        return is_finite((float) $value) ? max(0.0, (float) $value) : 0.0;
     }
 }

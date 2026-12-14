@@ -214,3 +214,41 @@ it('retains aggregate queued-byte pressure across worker snapshots', function ()
         ->and($snapshot->queuedBytesLimit)->toBe(384)
         ->and(RuntimeMetricsAggregator::aggregate([])->queuedBytesCurrent)->toBe(0);
 });
+
+it('normalizes nonfinite metric durations at the snapshot decoding boundary', function (): void {
+    $decoded = RuntimeMetricsSnapshot::fromArray([
+        'schema_version' => RuntimeMetricsSnapshot::SCHEMA_VERSION,
+        'worker_age_seconds' => INF,
+        'worker_busy_seconds' => NAN,
+    ]);
+    expect($decoded?->workerAgeSeconds)->toBe(0.0)
+        ->and($decoded?->workerBusySeconds)->toBe(0.0);
+
+    $finite = RuntimeMetricsSnapshot::fromArray([
+        'schema_version' => RuntimeMetricsSnapshot::SCHEMA_VERSION,
+        'worker_age_seconds' => 2.5,
+        'worker_busy_seconds' => -1,
+    ]);
+    expect($finite?->workerAgeSeconds)->toBe(2.5)
+        ->and($finite?->workerBusySeconds)->toBe(0.0);
+});
+
+it('saturates aggregated metric counters rather than overflowing integer storage', function (): void {
+    $metric = ProtocolMetric::HTTP2_CONNECTIONS_TOTAL->value;
+    $first = new RuntimeMetricsSnapshot(
+        sampledAtMonotonicNanoseconds: 1,
+        requestsTotal: PHP_INT_MAX,
+        queuedBytesCurrent: PHP_INT_MAX,
+        protocol: [$metric => PHP_INT_MAX],
+    );
+    $second = new RuntimeMetricsSnapshot(
+        sampledAtMonotonicNanoseconds: 2,
+        requestsTotal: 1,
+        queuedBytesCurrent: 1,
+        protocol: [$metric => 1],
+    );
+    $snapshot = RuntimeMetricsAggregator::aggregate([$first, $second]);
+    expect($snapshot->requestsTotal)->toBe(PHP_INT_MAX)
+        ->and($snapshot->queuedBytesCurrent)->toBe(PHP_INT_MAX)
+        ->and($snapshot->protocol[$metric])->toBe(PHP_INT_MAX);
+});

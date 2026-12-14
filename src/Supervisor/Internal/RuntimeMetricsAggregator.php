@@ -92,33 +92,41 @@ final class RuntimeMetricsAggregator
     private static function addMap(array &$target, array $source): void
     {
         foreach ($target as $key => $value) {
-            $target[$key] = $value + ($source[$key] ?? 0);
+            $target[$key] = self::saturatingAdd($value, $source[$key] ?? 0);
         }
     }
 
     /** @param array<string, int> $totals */
     private static function addTotals(array &$totals, RuntimeMetricsSnapshot $snapshot): void
     {
-        $totals['requests_total'] += $snapshot->requestsTotal;
-        $totals['requests_active'] += $snapshot->requestsActive;
-        $totals['requests_failed'] += $snapshot->requestsFailedTotal;
-        $totals['connections_active'] += $snapshot->connectionsActive;
-        $totals['connections_accepted'] += $snapshot->connectionsAcceptedTotal;
-        $totals['connections_peak'] += $snapshot->connectionsPeak;
-        $totals['streams_peak'] += $snapshot->streamsPeak;
-        $totals['bytes_read'] += $snapshot->bytesReadTotal;
-        $totals['bytes_written'] += $snapshot->bytesWrittenTotal;
-        $totals['memory_current'] += $snapshot->memoryCurrentBytes;
-        $totals['memory_peak'] += $snapshot->memoryPeakBytes;
-        $totals['timers_active'] += $snapshot->timersActive;
-        $totals['deferred_backlog'] += $snapshot->deferredBacklog;
-        $totals['callback_overruns'] += $snapshot->callbackOverrunsTotal;
-        $totals['backpressure_events'] += $snapshot->backpressureEventsTotal;
-        $totals['queued_bytes_current'] += $snapshot->queuedBytesCurrent;
-        $totals['queued_bytes_peak'] += $snapshot->queuedBytesPeak;
-        $totals['queued_bytes_limit'] += $snapshot->queuedBytesLimit;
-        $totals['rejected_connections'] += $snapshot->rejectedConnectionsTotal;
-        $totals['rejected_requests'] += $snapshot->rejectedRequestsTotal;
+        $totals['requests_total'] = self::saturatingAdd($totals['requests_total'], $snapshot->requestsTotal);
+        $totals['requests_active'] = self::saturatingAdd($totals['requests_active'], $snapshot->requestsActive);
+        $totals['requests_failed'] = self::saturatingAdd($totals['requests_failed'], $snapshot->requestsFailedTotal);
+        $totals['connections_active'] = self::saturatingAdd($totals['connections_active'], $snapshot->connectionsActive);
+        $totals['connections_accepted'] = self::saturatingAdd($totals['connections_accepted'], $snapshot->connectionsAcceptedTotal);
+        $totals['connections_peak'] = self::saturatingAdd($totals['connections_peak'], $snapshot->connectionsPeak);
+        $totals['streams_peak'] = self::saturatingAdd($totals['streams_peak'], $snapshot->streamsPeak);
+        $totals['bytes_read'] = self::saturatingAdd($totals['bytes_read'], $snapshot->bytesReadTotal);
+        $totals['bytes_written'] = self::saturatingAdd($totals['bytes_written'], $snapshot->bytesWrittenTotal);
+        $totals['memory_current'] = self::saturatingAdd($totals['memory_current'], $snapshot->memoryCurrentBytes);
+        $totals['memory_peak'] = self::saturatingAdd($totals['memory_peak'], $snapshot->memoryPeakBytes);
+        $totals['timers_active'] = self::saturatingAdd($totals['timers_active'], $snapshot->timersActive);
+        $totals['deferred_backlog'] = self::saturatingAdd($totals['deferred_backlog'], $snapshot->deferredBacklog);
+        $totals['callback_overruns'] = self::saturatingAdd($totals['callback_overruns'], $snapshot->callbackOverrunsTotal);
+        $totals['backpressure_events'] = self::saturatingAdd($totals['backpressure_events'], $snapshot->backpressureEventsTotal);
+        $totals['queued_bytes_current'] = self::saturatingAdd($totals['queued_bytes_current'], $snapshot->queuedBytesCurrent);
+        $totals['queued_bytes_peak'] = self::saturatingAdd($totals['queued_bytes_peak'], $snapshot->queuedBytesPeak);
+        $totals['queued_bytes_limit'] = self::saturatingAdd($totals['queued_bytes_limit'], $snapshot->queuedBytesLimit);
+        $totals['rejected_connections'] = self::saturatingAdd($totals['rejected_connections'], $snapshot->rejectedConnectionsTotal);
+        $totals['rejected_requests'] = self::saturatingAdd($totals['rejected_requests'], $snapshot->rejectedRequestsTotal);
+    }
+
+    private static function saturatingAdd(int $left, int $right): int
+    {
+        $left = max(0, $left);
+        $right = max(0, $right);
+
+        return $right > PHP_INT_MAX - $left ? PHP_INT_MAX : $left + $right;
     }
 
     /** @return array<string, int> */

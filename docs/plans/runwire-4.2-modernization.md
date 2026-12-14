@@ -92,7 +92,7 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | In progress; lifecycle admission cleanup and resource probe work |
 | P13 | Native/host interoperability and faithful capability contracts (HST) | In progress; common lifecycle registration failure isolation |
 | P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | In progress; ownership and protocol hardening |
-| P15 | Bounded low-overhead diagnostics/metrics (OBS) | Pending |
+| P15 | Bounded low-overhead diagnostics/metrics (OBS) | In progress: finite snapshot durations and saturating supervisor aggregation; remaining diagnostics evidence open |
 | P16 | Full codebase re-audit, source/dependency/contract reconciliation, unsupported modes and exact native/platform/host qualification | Pending |
 | P17 | Comparative and frozen sustained performance/resource certification with all required artifacts | Pending |
 | P18 | Docs, upgrade guide, examples, release-readiness evidence and human merge/tag approval | Pending |
@@ -357,7 +357,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | OBS07 | P1 | Process and worker resource metrics | Pending |
 | OBS08 | P0 | Error and cancellation classification consolidation | Pending |
 | OBS09 | P2 | OpenTelemetry semantic alignment | Pending |
-| OBS10 | P0 | Bounded diagnostic cardinality and export cost | Pending |
+| OBS10 | P0 | Bounded diagnostic cardinality and export cost | In progress: finite decoded durations and bounded integer aggregation; export-cost qualification open |
 
 ## 6. Domain-specific acceptance contracts
 
@@ -578,6 +578,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P11-01 / FS06 / FS09 (CORE, DATA, TYPE, SEC): inspect AsyncFileSystem, AsyncFileOperationsInterface, AsyncFileHandleInterface, ScopedFiles, ScopedFileTransfer and authenticated worker read/write/stat/path operations. Reject read/write ranges whose exclusive end would overflow signed integer before admitting IPC; check returned byte length against requested read length and require complete write count consistent with the worker contract. Regression verifies neither job nor worker is allocated for overflowing ranges. Existing worker path/taint sanitizer and Composer manifest unchanged. Direct worker dispatch validation, byte-preserving filename support, handle affinity/generation/cleanup and atomic replacement still open; do not label the current path-based facade an implemented handle interface. Hosted QA pending.
 
 - P10-01 / PRC11 / OPT21 / OPT23 (PERF, MEM, DATA): review ProcessExecutor and ExecutorIpcTrait dispatch, write/read, retirement and response parsing. Replace repeated full unsent-tail substring copying with a worker-local offset into the same immutable admitted packet, copying at most 8192 bytes per write and releasing the buffer when transmitted. Preserve partial/zero-write handling, worker ownership, authenticated request bytes and aggregate packet limits. Regression queues large binary write then read with one worker and checks checksum and drain; existing full 1 MiB roundtrip retained. Measure IPC costs before claiming gain. Worker retirement when cancellation itself fails, nonblocking process handle and worker affinity remain open. Historical source ledger updated; runtime worker and Composer unchanged.
+
+- P15-01 / OBS10 (DATA, OBS, SEC): reject nonfinite decoded duration values using the existing invalid-value-to-zero policy; saturate supervisor aggregate counts at PHP_INT_MAX rather than allowing float promotion/type failure. Preserve enum cardinality, snapshot schema and ordinary counts. Saturated values are a representable ceiling, not exact counts beyond the integer range. Regressions cover NAN/INF, finite/negative duration and scalar/protocol counter overflow. Hosted QA and export-cost measurements pending.
 
 ## 9. Open decisions and risks
 
