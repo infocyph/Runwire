@@ -430,3 +430,15 @@ it('does not classify an explicit zero HTTPS host flag as encryption', function 
         ->and($factory->fromServer(['HTTPS' => '1'], '', 16)->encrypted)->toBeTrue()
         ->and($factory->fromServer(['HTTPS' => 'off', 'REQUEST_SCHEME' => 'https'], '', 16)->encrypted)->toBeTrue();
 });
+
+it('does not attach out-of-range socket ports to host peer or local addresses', function (): void {
+    $factory = new HostRequestFactory();
+    $request = $factory->fromServer([
+        'REMOTE_ADDR' => '2001:db8::1',
+        'REMOTE_PORT' => '65536',
+        'SERVER_ADDR' => '127.0.0.1',
+        'SERVER_PORT' => 65_535,
+    ], '', 16);
+    expect($request->peerAddress)->toBe('2001:db8::1')
+        ->and($request->localAddress)->toBe('127.0.0.1:65535');
+});

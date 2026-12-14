@@ -67,7 +67,7 @@ final class HostRequestFactory
             return $address;
         }
         $portString = (string) $port;
-        if ($portString === '' || preg_match('/^\d+$/D', $portString) !== 1) {
+        if ($portString === '' || preg_match('/^\d+$/D', $portString) !== 1 || (int) $portString > 65_535) {
             return $address;
         }
 
