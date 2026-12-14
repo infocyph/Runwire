@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Coroutine\Filesystem;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Filesystem\AsyncFileSystem;
 use Infocyph\Runwire\RequestDeadline;
+use InvalidArgumentException;
 use LogicException;
 use Throwable;
 
@@ -18,6 +19,10 @@ use Throwable;
  */
 final readonly class ScopedFiles
 {
+    public const int DEFAULT_CHUNK_BYTES = 16_384;
+
+    public const int MAX_TRANSFER_BYTES = 67_108_864;
+
     /**
      * Borrow the shared filesystem executor and its active coroutine scope.
      * @throws \Infocyph\Runwire\Exception\CancelledException
@@ -53,6 +58,40 @@ final readonly class ScopedFiles
         }
 
         return $result;
+    }
+
+    /**
+     * Read one bounded chunk at a time, stopping at EOF or the byte ceiling.
+     * The consumer receives the bytes and their absolute file offset; it may suspend.
+     * Each chunk reopens the path, so this is not a stable file snapshot.
+     *
+     * @param callable(string, int): void $consume
+     * @throws \Throwable
+     */
+    public function readChunks(
+        string $path,
+        int $maxBytes,
+        callable $consume,
+        int $offset = 0,
+        int $chunkBytes = self::DEFAULT_CHUNK_BYTES,
+        ?RequestDeadline $deadline = null,
+    ): int {
+        self::validateRange($maxBytes, $offset);
+        if ($chunkBytes < 1 || $chunkBytes > AsyncFileSystem::MAX_OPERATION_BYTES) {
+            throw new InvalidArgumentException('Scoped file chunk size is outside the operation budget.');
+        }
+
+        $total = 0;
+        while ($total < $maxBytes) {
+            $bytes = $this->read($path, min($chunkBytes, $maxBytes - $total), $offset + $total, $deadline);
+            if ($bytes === '') {
+                break;
+            }
+            $consume($bytes, $offset + $total);
+            $total += strlen($bytes);
+        }
+
+        return $total;
     }
 
     /**
@@ -153,6 +192,14 @@ final readonly class ScopedFiles
         }
 
         return $result;
+    }
+
+    /** @throws \InvalidArgumentException */
+    private static function validateRange(int $maxBytes, int $offset): void
+    {
+        if ($maxBytes < 0 || $maxBytes > self::MAX_TRANSFER_BYTES || $offset < 0 || $offset > PHP_INT_MAX - $maxBytes) {
+            throw new InvalidArgumentException('Scoped file transfer range is outside the byte budget.');
+        }
     }
 
     /**

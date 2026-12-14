@@ -51,3 +51,28 @@ it('awaits the shared async file executor within an owned Fiber and cleans every
         }
     }
 });
+
+it('consumes scoped binary file chunks in offset order without reading beyond the ceiling', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-chunks-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, "a\0bcdef");
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $runtime = new CoroutineRuntime($loop);
+
+    try {
+        $runtime->run(static function (CoroutineScope $scope) use ($executor, $path): void {
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            $chunks = [];
+            $count = $files->readChunks($path, 5, static function (string $bytes, int $offset) use (&$chunks): void {
+                $chunks[$offset] = $bytes;
+            }, offset: 1, chunkBytes: 2);
+            expect($count)->toBe(5)
+                ->and($chunks)->toBe([1 => "\0b", 3 => 'cd', 5 => 'e']);
+        });
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+    expect($runtime->activeTaskCount())->toBe(0);
+});
