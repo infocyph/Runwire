@@ -167,7 +167,8 @@
     "Infocyph\\Runwire\\Supervisor\\WorkerContext",
     "Infocyph\\Runwire\\Supervisor\\WorkerGroup",
     "Infocyph\\Runwire\\SwooleOptions",
-    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketWireCodec"
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketWireCodec",
+    "Infocyph\\Runwire\\WebSocket\\WebSocketSession"
   ],
   "declarations": [
     {

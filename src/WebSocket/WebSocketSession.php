@@ -60,7 +60,7 @@ final class WebSocketSession
 
     private ?int $fragmentOpcode = null;
 
-    private ?int $heartbeatTimer;
+    private ?int $heartbeatTimer = null;
 
     private float $lastActivityAt;
 
@@ -402,6 +402,7 @@ final class WebSocketSession
 
         $callback = $this->closeCallback;
         $this->closeCallback = null;
+        $this->messageCallback = null;
         $this->drainCallbacks = [];
 
         try {
@@ -634,10 +635,10 @@ final class WebSocketSession
             return;
         }
 
-        $this->pumpScheduled = true;
         $this->loop->defer(function (): void {
             $this->pump();
         });
+        $this->pumpScheduled = true;
     }
 
     /**
@@ -669,14 +670,21 @@ final class WebSocketSession
             return $result;
         }
 
-        $this->closeTimer ??= $this->loop->delay(
-            $this->options->closeTimeoutSeconds,
-            function (): void {
-                if (!$this->closed) {
-                    $this->connection->abort(CloseReason::LOCAL_ABORT);
-                }
-            },
-        );
+        try {
+            $this->closeTimer ??= $this->loop->delay(
+                $this->options->closeTimeoutSeconds,
+                function (): void {
+                    if (!$this->closed) {
+                        $this->connection->abort(CloseReason::LOCAL_ABORT);
+                    }
+                },
+            );
+        } catch (Throwable $error) {
+            // Without the deadline, a closing peer could retain the connection indefinitely.
+            $this->connection->abort(CloseReason::LOCAL_ABORT);
+
+            throw $error;
+        }
 
         if ($this->peerCloseReceived) {
             $this->connection->closeGracefully();

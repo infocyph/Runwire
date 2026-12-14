@@ -86,7 +86,7 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; DNS registration rollback and earlier connection ownership work |
 | P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | In progress; shared framing and HPACK state corrections |
 | P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; multiplex admission ownership |
-| P09 | WebSocket consolidation, bounded features and interoperability (WS) | Pending |
+| P09 | WebSocket consolidation, bounded features and interoperability (WS) | In progress; shared frame encoding and close deadline cleanup |
 | P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | Pending |
 | P11 | Async file handles and bounded worker-backed operations (FS) | Pending |
 | P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | In progress; lifecycle admission cleanup and resource probe work |
@@ -244,7 +244,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| WS01 | P1 | Consolidate client/server frame-processing primitives | Pending |
+| WS01 | P1 | Consolidate client/server frame-processing primitives | Shared wire encoder implemented; independent peer qualification remains |
 | WS02 | P1 | Graduate supported outbound paths from experimental status | Pending |
 | WS03 | P2 | Bounded permessage-deflate evaluation | Pending |
 | WS04 | P2 | HTTP/2 extended CONNECT evaluation | Pending |
@@ -252,7 +252,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | WS06 | P0 | Fragmentation and UTF-8 boundary audit | Pending |
 | WS07 | P1 | Ping/pong timeout and heartbeat efficiency | Pending |
 | WS08 | P0 | Backpressure and slow-consumer isolation | Pending |
-| WS09 | P0 | Close-handshake and cancellation audit | Pending |
+| WS09 | P0 | Close-handshake and cancellation audit | Failed close timer aborts transport; remaining constructor and peer churn qualification open |
 | WS10 | P0 | Independent interoperability and churn qualification | Pending |
 
 ### Process execution and executor (P10)
@@ -570,6 +570,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P12-01 / P13-01 / RUN11 / HST10 / SEC13 (CORE, FLOW, REQUEST, MEM): inspect ApplicationLifecycle, RequestFinalizer, RequestContext, RequestResetterRegistry, AdmissionController, ApplicationShutdown and WorkerDiagnosticsSampler. Lifecycle observer setup was outside the handler failure/finalization boundary after admission. Move it into the protected request execution and extract a private observer setup method; failed registration runs existing reset, accounting and admission release, never executes the handler. Regression saturates cancellation observers before admission, asserts completed context and zero active metrics, then admits another request at limit one. Shared runtime/host lifecycle retained; broader finalizer callback failure and actual hosted matrix remain open. Historical source ledger reconciled; hosted verification pending.
 
 - P08-01 / HTC10 / SEC13 (CORE, FLOW, SEC, MEM): inspect HttpOutboundDispatcher, PooledHttp1Session, OutboundHttpHandle, Http2MultiplexConnection, Http2ClientMultiplexSession and Http2ClientHandshake. Register timer and cancellation observation before admitting an H2 stream or mutating HPACK; unwind failed admission without consuming a stream ID, and close transport if post-encode queue admission fails rather than skip a stateful compressed block. Extend two-stream socket-pair fixture with saturated observer rejection and timer/stream recovery. Existing same-origin verification and shared stream cancellation retained. Session encoding failure after compression, H1 pending-pool rollback and unified pooling/retry/streaming remain separate open work. Historical ledger synchronized; hosted CI and independent real TLS peer qualification pending.
+
+- P09-01 / WS09 / SEC13 (CORE, FLOW, MEM): close handshake must not persist without its required deadline. Abort transport if close timer registration fails after writing a close frame, then surface the error; set pump latch only after successful defer, initialize nullable heartbeat handle for early teardown and drop message callback on terminal closure. Add fake-host deadline rejection regression asserting no remaining timer and closed transport. Constructor callback handoff failure and late observer/queue churn still require review. Historical source ledger updated; hosted verification pending.
 
 ## 9. Open decisions and risks
 

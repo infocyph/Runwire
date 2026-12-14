@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\ConnectionLimits;
+use Infocyph\Runwire\Network\Enum\ConnectionState;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrameParser;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketWireCodec;
 use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
+use RuntimeException;
 
 
 it('reuses one session lifecycle with correct masking when a verified client role is adopted', function (): void {
@@ -70,3 +74,23 @@ function runwireOwnedWebSocketClientRoleTestCase01(): void
         fclose($peer);
     }
 }
+
+it('aborts a WebSocket close handshake when its deadline cannot be registered', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket);
+    $session = new WebSocketSession($loop, $connection);
+    try {
+        $reactor->rejectNextAfter = true;
+        expect(fn() => $session->close())->toThrow(RuntimeException::class, 'Injected host timer rejection.');
+        expect($session->isClosed())->toBeTrue()
+            ->and($connection->state())->toBe(ConnectionState::CLOSED)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});
