@@ -949,6 +949,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-34 / FS02/05/OPT23/SEC12: idle close revokes logical session immediately, queues bounded authenticated file_close with two-second deadline, reserves worker until true acknowledgement; pending operations still retire their worker. Failed/expired/saturated cleanup retires rather than reusing uncertain descriptor. Zero closing marker never accepted as a capability; opening capacity excludes closing sessions but job/worker limits remain enforced. Hosted exact-head validation pending.
 
+- P11-35 / COMPAT/OPS: distinguish logical handle closure from physical descriptor release and worker reuse, retaining void close signature, constructor parameter name and existing access operations. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

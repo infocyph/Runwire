@@ -16,7 +16,7 @@ use Throwable;
  */
 interface AsyncFileHandleInterface
 {
-    /** Release the worker session and cancel outstanding operations. */
+    /** Revoke the session and cancel outstanding work; physical cleanup may complete asynchronously. */
     public function close(): void;
 
     /** Return the caller-authorized access mode. */

@@ -13,7 +13,7 @@ use LogicException;
 use RuntimeException;
 use Throwable;
 
-/** Worker-generation-bound file handle; no PHP stream resource escapes IPC. */
+/** Unique session-bound file handle; no PHP stream resource escapes IPC. */
 final class AsyncFileHandle implements AsyncFileHandleInterface
 {
     private bool $closed = false;
@@ -28,13 +28,13 @@ final class AsyncFileHandle implements AsyncFileHandleInterface
         private readonly FileAccessMode $accessMode,
     ) {
         if ($workerId < 1) {
-            throw new InvalidArgumentException('File session generation must be positive.');
+            throw new InvalidArgumentException('File session identifier must be positive.');
         }
     }
 
     /**
      * Best-effort cleanup if a caller discards an unclosed handle.
-     * Explicit close or executor shutdown is the deterministic ownership boundary.
+     * Explicit close revokes the session; executor drain or shutdown completes cleanup.
      */
     public function __destruct()
     {
