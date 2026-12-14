@@ -95,10 +95,11 @@ final readonly class SystemResourceProbe
                 return null;
             }
 
-            $count += $last - $first + 1;
-            if ($count > 1_000_000) {
+            $span = $last - $first;
+            if ($span >= 1_000_000 - $count) {
                 return null;
             }
+            $count += $span + 1;
             $previousEnd = $last;
         }
 
@@ -211,25 +212,33 @@ final readonly class SystemResourceProbe
         $v2 = $this->read('/sys/fs/cgroup/cpu.max');
         if ($v2 !== null) {
             $parts = preg_split('/\s+/', trim($v2));
-            if (
-                is_array($parts)
-                && count($parts) >= 2
-                && self::isDecimal($parts[0])
-                && self::isDecimal($parts[1])
-            ) {
-                return self::quotaToCpuCount((int) $parts[0], (int) $parts[1]);
+            if (!is_array($parts) || count($parts) !== 2) {
+                return 1;
+            }
+            $period = filter_var($parts[1], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($period === false) {
+                return 1;
+            }
+            if ($parts[0] !== 'max') {
+                $quota = filter_var($parts[0], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+                return $quota === false ? 1 : self::quotaToCpuCount($quota, $period);
             }
         }
 
         $quota = $this->read('/sys/fs/cgroup/cpu/cpu.cfs_quota_us');
         $period = $this->read('/sys/fs/cgroup/cpu/cpu.cfs_period_us');
-        if (
-            $quota !== null
-            && $period !== null
-            && preg_match('/^-?\d+$/D', $quota) === 1
-            && self::isDecimal($period)
-        ) {
-            return self::quotaToCpuCount((int) $quota, (int) $period);
+        if ($quota !== null || $period !== null) {
+            if ($quota === null || $period === null) {
+                return 1;
+            }
+            $quotaValue = filter_var($quota, FILTER_VALIDATE_INT, ['options' => ['min_range' => -1]]);
+            $periodValue = filter_var($period, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($quotaValue === false || $quotaValue === 0 || $periodValue === false) {
+                return 1;
+            }
+
+            return self::quotaToCpuCount($quotaValue, $periodValue);
         }
 
         return null;

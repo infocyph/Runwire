@@ -466,6 +466,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P01-01c / PRC11 / OPT30 (PERF, MEM): peak queued counting now subtracts active worker ownership from job count, scanning at most 64 workers instead of up to 10,064 jobs per submission. Same ownership formula as diagnostics, no new state or public signature. Exercise peak pending count with active worker and cancellations. Performance measurements and CI pending.
 
+- P01-02a / RUN04 (TYPE, DATA, MEM): review SystemResourceProbe and cgroup tests. Avoid cpuset span overflow before addition, reject malformed or unrepresentable CPU quota/period values conservatively at one CPU, retain unlimited sentinel semantics. Add overflow/malformed fixtures. No per-request reads or platform contract changes. CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

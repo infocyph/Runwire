@@ -57,3 +57,25 @@ it('rejects malformed resource probe overrides after constructor-bypassing hydra
     expect(fn(): \Infocyph\Runwire\Runtime\RuntimeEnvironmentProbe => new \Infocyph\Runwire\Runtime\RuntimeEnvironmentProbe($broken))
         ->toThrow(InvalidArgumentException::class, 'CPU count override must be positive');
 });
+
+it('does not inflate CPU capacity from overflowing or malformed cgroup counters', function (): void {
+    foreach ([
+        '999999999999999999999999999 100000',
+        '100000 999999999999999999999999999',
+        '100000 0',
+        'invalid 100000',
+        '200000 100000 extra',
+        'max invalid',
+    ] as $value) {
+        $probe = new SystemResourceProbe(
+            static fn(string $path): ?string => $path === '/sys/fs/cgroup/cpu.max' ? $value : null,
+            hostCpuCount: 32,
+        );
+        expect($probe->probe()->effectiveCpuCount)->toBe(1);
+    }
+    $probe = new SystemResourceProbe(
+        static fn(string $path): ?string => $path === '/sys/fs/cgroup/cpuset.cpus.effective' ? '0-' . PHP_INT_MAX : null,
+        hostCpuCount: 32,
+    );
+    expect($probe->probe()->effectiveCpuCount)->toBe(1);
+});
