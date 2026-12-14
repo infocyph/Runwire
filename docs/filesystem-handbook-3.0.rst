@@ -168,6 +168,21 @@ directory fsync, cross-filesystem rename atomicity or a fully portable
 locking contract. Forced worker termination may leave a private stage or
 an unknown replacement outcome; reconcile before retrying.
 
+For an operator-controlled restricted root, ``replaceRecoverable()`` accepts
+an application-retained single-use key (``bin2hex(random_bytes(32))``).
+Persist the key and exact target path before submission. The worker creates
+an exclusive owner-only journal, holds its exclusive lock, and fsyncs an
+HMAC-SHA3-256 receipt binding the target path to the stage device/inode
+before writing stage data. After the originating operation has settled and
+worker retirement is confirmed (or the originating process is independently
+confirmed stopped), ``recoverReplacement()`` can remove only a verified
+stage and its journal. A busy journal or invalid identity returns an error;
+missing proof or a missing stage returns false, not a publication verdict.
+The destination is never modified by recovery. Do not retry publication
+blindly or reuse a key. A kill between stage creation and durable receipt
+can still leave an unverified orphan; directory fsync, hostile concurrent
+path mutation and power-loss durability are not supported.
+
 A successful callback means the worker reported success for the
 particular operation; it does not prove that another process cannot
 modify that file immediately afterward.

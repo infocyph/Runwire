@@ -477,46 +477,95 @@ function assertReplacementTarget(mixed $stream, string $path): void
 }
 
 /**
- * Stage an owner-only file in the target directory and publish with host
- * rename semantics. A killed worker may leave a private stage for cleanup.
- *
+ * Derive two guarded private names from a caller-retained secret, not a directory scan.
  * @param array<mixed> $args
+ * @return array{string,string}
  * @throws \Throwable
  */
-function replaceFile(array $args): bool
+function replacementRecoveryPaths(array $args, string $path, string $key): array
 {
-    $encoded = $args['data'] ?? null;
-    $sync = $args['syncFile'] ?? false;
-    if (!is_string($encoded) || strlen($encoded) > 1_400_000 || !is_bool($sync)) {
-        throw new InvalidArgumentException('Invalid bounded replacement arguments.');
+    $root = decodeFilePath($args, 'root');
+    if ($root === null || !str_starts_with($path, '/') || preg_match('/\A[a-f0-9]{64}\z/', $key) !== 1) {
+        throw new InvalidArgumentException('Recoverable replacement requires a restricted root and a unique 32-byte hex key.');
     }
-    $bytes = base64_decode($encoded, true);
-    if ($bytes === false || strlen($bytes) > MAX_FILE_BYTES) {
-        throw new InvalidArgumentException('Replacement payload exceeds the one-operation limit.');
+    $prefix = rtrim(dirname($path), '/') . '/.runwire-replace-' . hash('sha3-256', $key);
+    $stage = guardFilePath(['path' => $prefix . '.stage', 'root' => $root, 'mode' => 'write'], 'path');
+    $journal = guardFilePath(['path' => $prefix . '.journal', 'root' => $root, 'mode' => 'write'], 'path');
+    if ($path === $stage || $path === $journal) {
+        throw new InvalidArgumentException('Replacement target conflicts with its recovery names.');
     }
-    $path = guardFilePath($args, 'path');
-    clearstatcache(true, $path);
-    if (is_link($path)) {
-        throw new RuntimeException('Atomic replacement refuses a symbolic link target.');
-    }
-    $stage = guardFilePath([
-        'path' => rtrim(dirname($path), '/') . '/.runwire-replace-' . bin2hex(random_bytes(16)),
-        'root' => decodeFilePath($args, 'root'),
-        'mode' => 'write',
-    ], 'path');
+
+    return [$stage, $journal];
+}
+
+/**
+ * Exclusively create an owner-only regular file.
+ * @return resource
+ * @throws \RuntimeException
+ */
+function openReplacementFile(string $path): mixed
+{
     $oldMask = umask(0077);
 
     try {
-        $stream = fopen($stage, 'x+b');
+        $stream = fopen($path, 'x+b');
     } finally {
         umask($oldMask);
     }
     if ($stream === false) {
-        throw new RuntimeException('Could not exclusively create the private replacement stage.');
+        throw new RuntimeException('Could not exclusively create a private replacement file.');
     }
+
+    return $stream;
+}
+
+/**
+ * Write the authenticated device/inode receipt before modifying stage data.
+ * @param resource $journal
+ * @param resource $stage
+ * @throws \Throwable
+ */
+function recordReplacementStage(mixed $journal, mixed $stage, string $path, string $key): void
+{
+    $identity = fstat($stage);
+    if ($identity === false || ($identity['mode'] & 0170000) !== 0100000 || $identity['nlink'] !== 1) {
+        throw new RuntimeException('Replacement stage identity is unavailable.');
+    }
+    $record = 'v1:' . $identity['dev'] . ':' . $identity['ino'];
+    $receipt = $record . ':' . hash_hmac('sha3-256', $path . "\0" . $record, $key) . "\n";
+    writeFileBytes($journal, $receipt, 0);
+    if (!fsync($journal)) {
+        throw new RuntimeException('Replacement recovery receipt sync failed.');
+    }
+}
+
+/**
+ * Remove an exclusively owned name only while its descriptor identity matches.
+ * @param resource $stream
+ * @throws \RuntimeException
+ */
+function removeReplacementFile(mixed $stream, string $path): void
+{
+    if (matchesReplacementStage($stream, $path) && !unlink($path)) {
+        throw new RuntimeException('Replacement file cleanup failed.');
+    }
+}
+
+/**
+ * Stage and publish with the existing regular-file and same-device checks.
+ * @param array<mixed> $args
+ * @param resource|null $journal
+ * @throws \Throwable
+ */
+function publishReplacement(array $args, string $path, string $stage, string $bytes, bool $sync, mixed $journal = null, ?string $key = null): bool
+{
+    $stream = openReplacementFile($stage);
     $published = false;
 
     try {
+        if ($journal !== null && $key !== null) {
+            recordReplacementStage($journal, $stream, $path, $key);
+        }
         writeFileBytes($stream, $bytes, 0);
         if ($sync && !fsync($stream)) {
             throw new RuntimeException('Replacement file sync failed.');
@@ -531,12 +580,145 @@ function replaceFile(array $args): bool
         return true;
     } finally {
         try {
-            if (!$published && matchesReplacementStage($stream, $stage) && !unlink($stage)) {
-                throw new RuntimeException('Replacement stage cleanup failed.');
+            if (!$published) {
+                removeReplacementFile($stream, $stage);
             }
         } finally {
             fclose($stream);
         }
+    }
+}
+
+/**
+ * Acquire the recovery journal before creating the stage and hold its lock until cleanup.
+ * @param array<mixed> $args
+ * @throws \Throwable
+ */
+function replaceWithReceipt(array $args, string $path, string $bytes, bool $sync, string $key): bool
+{
+    [$stage, $journalPath] = replacementRecoveryPaths($args, $path, $key);
+    $journal = openReplacementFile($journalPath);
+
+    try {
+        if (!flock($journal, LOCK_EX | LOCK_NB)) {
+            throw new RuntimeException('Could not exclusively lock replacement recovery journal.');
+        }
+
+        return publishReplacement($args, $path, $stage, $bytes, $sync, $journal, $key);
+    } finally {
+        try {
+            clearstatcache(true, $stage);
+            if (!file_exists($stage) && !is_link($stage)) {
+                removeReplacementFile($journal, $journalPath);
+            }
+        } finally {
+            fclose($journal);
+        }
+    }
+}
+
+/**
+ * Stage an owner-only file in the target directory and publish with host rename semantics.
+ * @param array<mixed> $args
+ * @throws \Throwable
+ */
+function replaceFile(array $args): bool
+{
+    $encoded = $args['data'] ?? null;
+    $sync = $args['syncFile'] ?? false;
+    $key = $args['recoveryKey'] ?? null;
+    if (!is_string($encoded) || strlen($encoded) > 1_400_000 || !is_bool($sync) || ($key !== null && !is_string($key))) {
+        throw new InvalidArgumentException('Invalid bounded replacement arguments.');
+    }
+    $bytes = base64_decode($encoded, true);
+    if ($bytes === false || strlen($bytes) > MAX_FILE_BYTES) {
+        throw new InvalidArgumentException('Replacement payload exceeds the one-operation limit.');
+    }
+    $path = guardFilePath($args, 'path');
+    clearstatcache(true, $path);
+    if (is_link($path)) {
+        throw new RuntimeException('Atomic replacement refuses a symbolic link target.');
+    }
+    if ($key !== null) {
+        return replaceWithReceipt($args, $path, $bytes, $sync, $key);
+    }
+    $stage = guardFilePath([
+        'path' => rtrim(dirname($path), '/') . '/.runwire-replace-' . bin2hex(random_bytes(16)),
+        'root' => decodeFilePath($args, 'root'),
+        'mode' => 'write',
+    ], 'path');
+
+    return publishReplacement($args, $path, $stage, $bytes, $sync);
+}
+
+/**
+ * Check a bounded receipt against the current regular stage entry without opening it.
+ * @param resource $journal
+ * @throws \RuntimeException
+ */
+function verifyReplacementReceipt(mixed $journal, string $stage, string $path, string $key): bool
+{
+    $receipt = stream_get_contents($journal, 257);
+    if ($receipt === false || preg_match('/\A(v1:[0-9]+:[0-9]+):([a-f0-9]{64})\n\z/', $receipt, $parts) !== 1
+        || !hash_equals(hash_hmac('sha3-256', $path . "\0" . $parts[1], $key), $parts[2])) {
+        throw new RuntimeException('Replacement recovery receipt is missing or invalid.');
+    }
+    clearstatcache(true, $stage);
+    if (!file_exists($stage)) {
+        return false;
+    }
+    $entry = lstat($stage);
+    if ($entry === false || ($entry['mode'] & 0170000) !== 0100000 || ($entry['mode'] & 0077) !== 0
+        || $entry['nlink'] !== 1 || $parts[1] !== 'v1:' . $entry['dev'] . ':' . $entry['ino']) {
+        throw new RuntimeException('Replacement recovery stage identity does not match its receipt.');
+    }
+
+    return true;
+}
+
+/**
+ * Recover a verified abandoned stage after its originating operation is drained.
+ * The journal lock rejects live ownership. Missing proof never authorizes deletion;
+ * the destination is never opened, removed or claimed to have been published.
+ * @param array<mixed> $args
+ * @throws \Throwable
+ */
+function recoverReplacement(array $args): bool
+{
+    $key = $args['recoveryKey'] ?? null;
+    if (!is_string($key)) {
+        throw new InvalidArgumentException('Replacement recovery key is required.');
+    }
+    $path = guardFilePath($args, 'path');
+    [$stage, $journalPath] = replacementRecoveryPaths($args, $path, $key);
+    clearstatcache(true, $journalPath);
+    if (!file_exists($journalPath)) {
+        return false;
+    }
+    $entry = lstat($journalPath);
+    if ($entry === false || ($entry['mode'] & 0170000) !== 0100000 || ($entry['mode'] & 0077) !== 0 || $entry['nlink'] !== 1) {
+        throw new RuntimeException('Replacement recovery journal is not an owner-only regular file.');
+    }
+    $journal = fopen($journalPath, 'rb');
+    if ($journal === false) {
+        throw new RuntimeException('Replacement recovery journal cannot be opened.');
+    }
+
+    try {
+        if (!flock($journal, LOCK_EX | LOCK_NB) || !matchesReplacementStage($journal, $journalPath)) {
+            throw new RuntimeException('Replacement recovery journal is busy or its identity changed.');
+        }
+        if (!verifyReplacementReceipt($journal, $stage, $path, $key)) {
+            return false;
+        }
+        if (!unlink($stage)) {
+            throw new RuntimeException('Verified replacement stage could not be removed.');
+        }
+        removeReplacementFile($journal, $journalPath);
+
+        return true;
+    } finally {
+        fclose($journal);
     }
 }
 
@@ -583,6 +765,7 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
             'file_sync' => syncFileSession($session, true),
             'copy' => copyFileRange($arguments),
             'replace' => replaceFile($arguments),
+            'recover_replace' => recoverReplacement($arguments),
             'dns' => (static function (array $args): array {
                 $host = $args['host'] ?? null;
                 if (!is_string($host) || strlen($host) > 253 || $host === '' || str_contains($host, "\0")) {

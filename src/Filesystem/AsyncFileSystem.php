@@ -167,6 +167,40 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
     }
 
     /**
+     * Remove only an authenticated, identity-matching abandoned stage.
+     * Call after the originating operation has settled and its worker ownership is drained.
+     * A false result means the publication outcome remains unknown; the target is never touched.
+     * @param callable(bool, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    public function recoverReplacement(
+        string $path,
+        string $recoveryKey,
+        callable $completion,
+        ?CancellationToken $token = null,
+        ?RequestDeadline $deadline = null,
+    ): int {
+        $this->validateRecovery($path, $recoveryKey);
+
+        return $this->executor->submit(
+            'recover_replace',
+            [
+                'path_b64' => base64_encode($path),
+                'root_b64' => base64_encode($this->rootDirectory ?? ''),
+                'recoveryKey' => $recoveryKey,
+            ],
+            static function (mixed $value, ?Throwable $error) use ($completion): void {
+                $completion(
+                    $error === null && $value === true,
+                    $error ?? (is_bool($value) ? null : new RuntimeException('Replacement recovery returned an invalid result.')),
+                );
+            },
+            $token,
+            $deadline,
+        );
+    }
+
+    /**
      * Rename a file using host filesystem semantics; no cross-device promise.
      *
      * @param callable(bool, ?Throwable):void $completion
@@ -217,25 +251,27 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
         ?CancellationToken $token = null,
         ?RequestDeadline $deadline = null,
     ): int {
-        self::validatePath($path);
-        if (strlen($bytes) > self::MAX_OPERATION_BYTES) {
-            throw new InvalidArgumentException('Replacement exceeds the one-operation byte budget.');
-        }
+        return $this->submitReplacement($path, $bytes, $completion, $syncFile, $token, $deadline, null);
+    }
 
-        return $this->executor->submit(
-            'replace',
-            [
-                'path_b64' => base64_encode($path),
-                'root_b64' => $this->rootDirectory === null ? null : base64_encode($this->rootDirectory),
-                'data' => base64_encode($bytes),
-                'syncFile' => $syncFile,
-            ],
-            static function (mixed $value, ?Throwable $error) use ($completion): void {
-                $completion($error === null && $value === true, $error ?? ($value === true ? null : new RuntimeException('Replacement worker returned an invalid result.')));
-            },
-            $token,
-            $deadline,
-        );
+    /**
+     * Opt in to an authenticated stage receipt using a unique caller-retained 32-byte hex key.
+     * Requires a stable restricted root. The key must never be reused for another attempt.
+     * @param callable(bool, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    public function replaceRecoverable(
+        string $path,
+        string $bytes,
+        string $recoveryKey,
+        callable $completion,
+        bool $syncFile = false,
+        ?CancellationToken $token = null,
+        ?RequestDeadline $deadline = null,
+    ): int {
+        $this->validateRecovery($path, $recoveryKey);
+
+        return $this->submitReplacement($path, $bytes, $completion, $syncFile, $token, $deadline, $recoveryKey);
     }
 
     /**
@@ -356,6 +392,52 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
     {
         if ($path === '' || str_contains($path, "\0") || strlen($path) > 4096 || str_contains($path, '://')) {
             throw new InvalidArgumentException('Filesystem path is empty, excessive, a stream wrapper or contains NUL.');
+        }
+    }
+
+    /**
+     * @param callable(bool, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    private function submitReplacement(
+        string $path,
+        string $bytes,
+        callable $completion,
+        bool $syncFile,
+        ?CancellationToken $token,
+        ?RequestDeadline $deadline,
+        ?string $recoveryKey,
+    ): int {
+        self::validatePath($path);
+        if (strlen($bytes) > self::MAX_OPERATION_BYTES) {
+            throw new InvalidArgumentException('Replacement exceeds the one-operation byte budget.');
+        }
+
+        return $this->executor->submit(
+            'replace',
+            [
+                'path_b64' => base64_encode($path),
+                'root_b64' => $this->rootDirectory === null ? null : base64_encode($this->rootDirectory),
+                'data' => base64_encode($bytes),
+                'syncFile' => $syncFile,
+                'recoveryKey' => $recoveryKey,
+            ],
+            static function (mixed $value, ?Throwable $error) use ($completion): void {
+                $completion($error === null && $value === true, $error ?? ($value === true ? null : new RuntimeException('Replacement worker returned an invalid result.')));
+            },
+            $token,
+            $deadline,
+        );
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     */
+    private function validateRecovery(string $path, string $recoveryKey): void
+    {
+        self::validatePath($path);
+        if ($this->rootDirectory === null || !str_starts_with($path, '/') || preg_match('/\A[a-f0-9]{64}\z/', $recoveryKey) !== 1) {
+            throw new InvalidArgumentException('Recoverable replacement requires a restricted root, absolute path and a unique 32-byte hex key.');
         }
     }
 }

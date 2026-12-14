@@ -295,3 +295,85 @@ it('rejects a replacement through a symbolic link without changing either name o
         rmdir($root);
     }
 });
+
+it('recovers only a receipt-authenticated abandoned replacement stage and never touches the destination', function (): void {
+    $root = sys_get_temp_dir() . '/runwire-recover-' . bin2hex(random_bytes(6));
+    expect(mkdir($root, 0700))->toBeTrue();
+    $path = $root . '/target';
+    $key = bin2hex(random_bytes(32));
+    $prefix = $root . '/.runwire-replace-' . hash('sha3-256', $key);
+    $stage = $prefix . '.stage';
+    $journal = $prefix . '.journal';
+    file_put_contents($path, 'original');
+    file_put_contents($stage, 'partial');
+    chmod($stage, 0600);
+    $identity = stat($stage);
+    \PHPUnit\Framework\Assert::assertIsArray($identity);
+    $record = 'v1:' . $identity['dev'] . ':' . $identity['ino'];
+    file_put_contents($journal, $record . ':' . hash_hmac('sha3-256', $path . "\0" . $record, $key) . "\n");
+    chmod($journal, 0600);
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $files = new AsyncFileSystem($executor, $root);
+    $results = [];
+
+    try {
+        $files->recoverReplacement($path, bin2hex(random_bytes(32)), function (bool $removed, ?Throwable $error) use ($files, $path, $key, &$results, $stage): void {
+            $results[] = [$removed, $error];
+            expect(is_file($stage))->toBeTrue();
+            $files->recoverReplacement($path, $key, static function (bool $removed, ?Throwable $error) use (&$results): void {
+                $results[] = [$removed, $error];
+            });
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($results)->toBe([[false, null], [true, null]])
+            ->and(file_exists($stage))->toBeFalse()
+            ->and(file_exists($journal))->toBeFalse()
+            ->and(file_get_contents($path))->toBe('original');
+    } finally {
+        $executor->close();
+        foreach ([$stage, $journal, $path] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+        rmdir($root);
+    }
+});
+
+it('publishes a recoverable replacement and refuses invalid recovery authority', function (): void {
+    $root = sys_get_temp_dir() . '/runwire-recover-publish-' . bin2hex(random_bytes(6));
+    expect(mkdir($root, 0700))->toBeTrue();
+    $path = $root . '/target';
+    $key = bin2hex(random_bytes(32));
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $files = new AsyncFileSystem($executor, $root);
+    $results = [];
+    try {
+        expect(fn() => $files->recoverReplacement($path, 'invalid', static function (): void {}))->toThrow(InvalidArgumentException::class)
+            ->and(fn() => (new AsyncFileSystem($executor))->replaceRecoverable($path, 'x', $key, static function (): void {}))
+            ->toThrow(InvalidArgumentException::class);
+        $files->replaceRecoverable($path, "new\0bytes", $key, function (bool $replaced, ?Throwable $error) use ($files, $path, $key, &$results): void {
+            $results[] = [$replaced, $error];
+            $files->recoverReplacement($path, $key, static function (bool $removed, ?Throwable $error) use (&$results): void {
+                $results[] = [$removed, $error];
+            });
+        }, syncFile: true);
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($results)->toBe([[true, null], [false, null]])
+            ->and(file_get_contents($path))->toBe("new\0bytes")
+            ->and(glob($root . '/.runwire-replace-*'))->toBe([]);
+    } finally {
+        $executor->close();
+        if (is_file($path)) {
+            unlink($path);
+        }
+        foreach (glob($root . '/.runwire-replace-*') ?: [] as $file) {
+            unlink($file);
+        }
+        rmdir($root);
+    }
+});
