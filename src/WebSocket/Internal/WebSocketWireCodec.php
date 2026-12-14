@@ -54,7 +54,7 @@ final readonly class WebSocketWireCodec
             throw new InvalidArgumentException('WebSocket client control or payload limits exceeded.');
         }
 
-        $header = self::header(($fin ? 0x80 : 0) | $opcode, $length, 0x80);
+        $header = self::header(($fin ? 0x80 : 0) + $opcode, $length, 0x80);
 
         $mask = random_bytes(4);
 
@@ -71,7 +71,7 @@ final readonly class WebSocketWireCodec
             throw new InvalidArgumentException('WebSocket opcode must be between 0 and 15.');
         }
 
-        return self::header(0x80 | $opcode, strlen($payload), 0) . $payload;
+        return self::header(0x80 + $opcode, strlen($payload), 0) . $payload;
     }
 
     /**
@@ -106,16 +106,21 @@ final readonly class WebSocketWireCodec
         return [$code, $reason];
     }
 
+    /**
+     * @param int<0, 255> $first
+     * @param non-negative-int $length
+     * @param 0|128 $maskFlag
+     */
     private static function header(int $first, int $length, int $maskFlag): string
     {
         $prefix = chr($first);
         if ($length < 126) {
-            return $prefix . chr($maskFlag | $length);
+            return $prefix . chr($maskFlag + $length);
         }
         if ($length <= 65_535) {
-            return $prefix . chr($maskFlag | 126) . pack('n', $length);
+            return $prefix . chr($maskFlag + 126) . pack('n', $length);
         }
 
-        return $prefix . chr($maskFlag | 127) . pack('NN', 0, $length);
+        return $prefix . chr($maskFlag + 127) . pack('NN', 0, $length);
     }
 }
