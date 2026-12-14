@@ -548,6 +548,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P03-01c / OPT14 (PERF, MEM, DATA): review TaskLocalState, TaskLocal and TaskLocalInheritance. Fork uses PHP array copy-on-write for all-SNAPSHOT entries rather than eagerly allocating and inserting an independent map; NONE entries are removed only in the child. Preserve original shallow snapshot semantics, strong key identity, child/parent isolation and defaults. Mixed inheritance can still require an array copy; measure both distributions before declaring an improvement. Regression covers independent mutations, two children and private entries. Historical ledger synchronized. CI/profile pending.
 
+- P03-01d (PERF-01, EXEC-03): add opt-in targeted development profile for aggregate byte discard, repeat timer churn and all-SNAPSHOT/mixed task-local forks. Same source workload copied to published 4.1.1 and exact candidate, five alternating paired runs, single allowed CPU, PHP 8.6, identical OPcache configuration, checked outcomes and per-workload median/CV/heap deltas. No new runtime dependency, automatic routine benchmark or relaxed certification threshold. This is diagnostic microprofile evidence only, not HTTP/host or frozen A/B certification. Run once on the optimized revision and record results; regressions require review. Final P00–P03 release qualification remains tracked.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

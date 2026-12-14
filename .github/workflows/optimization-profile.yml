@@ -1,0 +1,101 @@
+name: "Targeted Optimization Profile"
+
+on:
+  pull_request:
+    types: [labeled]
+    branches: [ "main", "master", "develop", "development" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: optimization-profile-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: true
+
+jobs:
+  profile:
+    if: github.event.label.name == 'optimization-profile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASELINE_SHA: '0576e233b99b67489e41258837f5ea01b1c6944d'
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Checkout published baseline
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/4.1.1
+          path: baseline
+          persist-credentials: false
+
+      - name: Checkout immutable candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Setup matched PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          tools: composer:v2
+          coverage: none
+
+      - name: Compare identical targeted workloads on one CPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
+          mkdir -p profile
+          printf '%s\n' "$BASELINE_SHA" "$CANDIDATE_SHA" > profile/revisions.txt
+          php -v > profile/php.txt
+          cpu="$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')"
+          echo "$cpu" > profile/cpu.txt
+          cp candidate/benchmarks/p03_targeted_profile.php baseline/benchmarks/p03_targeted_profile.php
+          for revision in baseline candidate; do
+            composer dump-autoload --working-dir="$revision" --no-dev --classmap-authoritative --no-interaction
+          done
+          for trial in 1 2 3 4 5; do
+            if (( trial % 2 == 1 )); then order=(baseline candidate); else order=(candidate baseline); fi
+            for revision in "${order[@]}"; do
+              taskset -c "$cpu" php -d opcache.enable_cli=0 "$revision/benchmarks/p03_targeted_profile.php" > "profile/$revision-$trial.json"
+              jq -e '(.workloads | length == 4) and all(.workloads[]; .correctness_passed and .elapsed_ns > 0)' "profile/$revision-$trial.json"
+            done
+          done
+          python3 - <<'PY'
+          import json
+          import statistics
+          from pathlib import Path
+
+          def trials(revision):
+              return [json.loads(Path(f"profile/{revision}-{i}.json").read_text())["workloads"] for i in range(1, 6)]
+
+          old, new = trials("baseline"), trials("candidate")
+          report = {}
+          for name in old[0]:
+              a = [row[name]["elapsed_ns"] for row in old]
+              b = [row[name]["elapsed_ns"] for row in new]
+              report[name] = {
+                  "baseline_median_ns": statistics.median(a),
+                  "candidate_median_ns": statistics.median(b),
+                  "elapsed_delta_percent": round((statistics.median(b) / statistics.median(a) - 1) * 100, 3),
+                  "baseline_cv_percent": round(statistics.pstdev(a) / statistics.mean(a) * 100, 3),
+                  "candidate_cv_percent": round(statistics.pstdev(b) / statistics.mean(b) * 100, 3),
+                  "baseline_peak_heap_delta_bytes": max(row[name]["peak_heap_delta_bytes"] for row in old),
+                  "candidate_peak_heap_delta_bytes": max(row[name]["peak_heap_delta_bytes"] for row in new),
+              }
+          result = {"release_certified": False, "workloads": report}
+          Path("profile/summary.json").write_text(json.dumps(result, indent=2) + "\n")
+          print(json.dumps(result, indent=2))
+          PY
+
+      - name: Preserve targeted evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runwire-targeted-optimization-profile
+          path: profile/
+          if-no-files-found: error
+          retention-days: 90
