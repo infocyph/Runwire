@@ -456,6 +456,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P00-01d (FLOW-02, TYPE, STRUCT): [run 49255556157](https://github.com/infocyph/Runwire/actions/runs/49255556157) reported 4 PHPStan diagnostics on test native mask output and one Psalm redundant guard in SignalBridge; PHP 8.6 stable Pest passed but Pint still rejected SignalBridge. Explicitly document PCNTL successful out-parameter list<int> at call sites (not analyzer suppression), remove contradictory array check, normalize constructor brace position and blank line before try. Other lanes cancelled by newer commits; exact-head CI pending.
 
+- P00-02h (PERF, FLOW, EXEC-03): restore previously disabled topology and affinity gates in the opt-in matched certification job on the exact benchmark runner, instead of redundant unrelated package matrix runners. Pin topology candidate to checkout SHA, validate baseline and physical-core separation, enforce taskset availability, retain full topology artifact with matched evidence. Remove three dead package workflow steps only after moving their checks to the authoritative job. Full frozen certification pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

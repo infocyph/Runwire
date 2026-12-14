@@ -148,6 +148,34 @@ jobs:
           }
           '
 
+      - name: Verify strict matched-runner CPU affinity and topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v taskset >/dev/null
+          output="release-certification/matched"
+          mkdir -p "$output"
+          GITHUB_SHA="$(git -C candidate rev-parse HEAD)" python3 candidate/benchmarks/release_topology_inventory.py > "$output/release-topology-inventory.json"
+          jq -e --arg baseline "$BASELINE_SHA" --arg candidate "${CANDIDATE_SHA,,}" '
+            .schema == "runwire-comparator-topology-v1"
+            and .published_baseline == $baseline
+            and .candidate_source == $candidate
+            and .experiment.paired_trials == 5
+            and .experiment.comparison_modes == ["aa", "ab"]
+            and .experiment.same_runner_calibration == true
+            and .experiment.regression_budget_percent == 2
+            and .experiment.trial_seconds == 180
+            and .experiment.warmup_seconds == 30
+            and .experiment.soak_seconds == 1800
+            and .isolation.mode == "pinned_distinct_physical_cores"
+            and .isolation.same_server_cpu_for_baseline_and_candidate == true
+            and .isolation.client_separate_physical_core == true
+            and .isolation.server_cpu != .isolation.client_cpu
+            and (.runner.allowed_logical_cores | length >= 2)
+          ' "$output/release-topology-inventory.json"
+          taskset -c "$(jq -r '.isolation.server_cpu' "$output/release-topology-inventory.json")" true
+          taskset -c "$(jq -r '.isolation.client_cpu' "$output/release-topology-inventory.json")" true
+
       - name: Install candidate and baseline dependencies
         shell: bash
         run: |

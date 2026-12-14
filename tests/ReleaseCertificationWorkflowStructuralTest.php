@@ -40,6 +40,8 @@ it('warms both revisions before every full measured trial and reports failed com
     $workflow = file_get_contents(dirname(__DIR__) . '/.github/workflows/release-certification.yml');
     \PHPUnit\Framework\Assert::assertIsString($workflow);
     expect($workflow)->toContain('RUNWIRE_COMPARISON_MODE: aa', 'release-certification/matched/aa', 'release-certification/matched/ab');
+    expect($workflow)->toContain('Verify strict matched-runner CPU affinity and topology', 'release-topology-inventory.json')
+        ->toContain('.published_baseline == $baseline', '.candidate_source == $candidate', '.isolation.client_separate_physical_core == true');
     $calibrationPosition = strpos($workflow, 'release-certification/matched/aa');
     $comparisonPosition = strpos($workflow, 'release-certification/matched/ab');
     \PHPUnit\Framework\Assert::assertIsInt($calibrationPosition);
