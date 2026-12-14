@@ -464,6 +464,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P01-01b / PRC11 / MEM (DATA, PERF, SEC): reviewed ProcessExecutor admission, settle/cancel/close/pump and ExecutorIpcTrait request lifecycle. Add constant-time 16 MiB aggregate retained request-packet admission, released exactly once on settlement, including cancel; count cap and 1.6 MB per-packet cap retained. New explicit safety ceiling may reject previously admitted large queues; document this policy. Does not bound transient serialization, callbacks, worker buffers or total RSS. Regression tests overflow, refund, re-admission and no subprocess for cancelled queue. CI pending.
 
+- P01-01c / PRC11 / OPT30 (PERF, MEM): peak queued counting now subtracts active worker ownership from job count, scanning at most 64 workers instead of up to 10,064 jobs per submission. Same ownership formula as diagnostics, no new state or public signature. Exercise peak pending count with active worker and cancellations. Performance measurements and CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

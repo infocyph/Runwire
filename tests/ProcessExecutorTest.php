@@ -549,3 +549,27 @@ it('bounds aggregate retained executor packets and releases admission on cancell
         $executor->close();
     }
 });
+
+it('counts peak queued work independently of occupied executor workers', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    try {
+        $first = $executor->submit('sleep', ['milliseconds' => 100], static function (): void {});
+        $loop->defer(static function () use ($executor, $first): void {
+            expect($executor->diagnostics()['active'])->toBe(1)
+                ->and($executor->diagnostics()['queued'])->toBe(0);
+            $second = $executor->submit('sleep', ['milliseconds' => 1], static function (): void {});
+            $third = $executor->submit('sleep', ['milliseconds' => 1], static function (): void {});
+            expect($executor->diagnostics()['peakQueued'])->toBe(2);
+            $executor->cancel($second);
+            $executor->cancel($third);
+            $executor->cancel($first);
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($executor->diagnostics()['cancelled'])->toBe(3)
+            ->and($executor->diagnostics()['queued'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});

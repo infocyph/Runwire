@@ -453,12 +453,12 @@ final class ProcessExecutor
 
     private function queuedCount(): int
     {
-        $queued = 0;
-        foreach ($this->jobs as $job) {
-            $queued += (int) ($job['worker'] === null);
+        $active = 0;
+        foreach ($this->workers as $worker) {
+            $active += (int) ($worker['job'] !== null);
         }
 
-        return $queued;
+        return count($this->jobs) - $active;
     }
 
     private function schedulePump(): void
