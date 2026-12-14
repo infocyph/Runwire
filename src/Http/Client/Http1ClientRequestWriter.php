@@ -95,14 +95,16 @@ final class Http1ClientRequestWriter
 
             return '';
         }
-        $this->bodyBytes += strlen($bytes);
-        if ($this->bodyBytes > $this->maxBodyBytes || strlen($bytes) > $maxBodyChunkBytes) {
+        $length = strlen($bytes);
+        if ($length > min($maxBodyChunkBytes, $this->maxBodyBytes - $this->bodyBytes)) {
             $this->done = true;
 
             throw new RuntimeException('HTTP/1.1 streaming upload exceeds the configured byte budget.');
         }
 
-        return dechex(strlen($bytes)) . "\r\n" . $bytes . "\r\n";
+        $this->bodyBytes += $length;
+
+        return dechex($length) . "\r\n" . $bytes . "\r\n";
     }
 
     private function authority(string $host, ?int $port): string

@@ -663,6 +663,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-08 / CORE / FLOW: HTC16/HTS16: Route unrecognized frame types to the existing handshake extension handling regardless of stream ID; first-frame SETTINGS and contiguous header block checks remain enforced. Regression checks active and unallocated stream IDs. Hosted CI pending.
 
+- P08-09 / CORE / FLOW: HTC15/TYPE: Validate returned chunk size against remaining total and chunk allowances before adding to accumulated body bytes. Reuse measured length for framing. Regression tests a misbehaving source. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

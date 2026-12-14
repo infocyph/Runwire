@@ -132,3 +132,32 @@ it('rejects pending or disallowed PSR destinations before serializing any HTTP/1
     expect(fn() => new Http1ClientRequestWriter($rejected))
         ->toThrow(InvalidArgumentException::class, 'not approved');
 });
+
+it('rejects an upload source exceeding the remaining body budget before accounting', function (): void {
+    $source = new class implements ClientBodySourceInterface {
+        #[\Override]
+        public function eof(): bool
+        {
+            return false;
+        }
+
+        #[\Override]
+        public function read(int $maxBytes = PHP_INT_MAX): string
+        {
+            return 'abcd';
+        }
+
+        #[\Override]
+        public function trailers(): ?Headers
+        {
+            return null;
+        }
+    };
+    $request = new ClientRequest('POST', 'http://example.test/upload', body: $source, protocol: runwireHttp1ClientPolicy());
+    $writer = new Http1ClientRequestWriter($request, maxBodyBytes: 5);
+    $writer->next();
+    expect($writer->next(4))->toBe("4\r\nabcd\r\n");
+    expect(fn() => $writer->next(4))->toThrow(RuntimeException::class, 'byte budget')
+        ->and($writer->done())->toBeTrue()
+        ->and($writer->next())->toBe('');
+});
