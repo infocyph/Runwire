@@ -965,6 +965,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-23 / EXEC-02/03: reconcile ten committed remediation/implementation/test/docs batches, exact predecessor evidence, session/worker distinction, fingerprint-only verification and remaining limits. No completed phase inferred.
 
+- P01-24 / EXEC-02/03: exact 7c76cd9 Security & Standards passed; Source Audit reported only AsyncFileHandleInterface source change (close lifecycle documentation), no declaration, added or removed type deltas. Record that exact reviewed source-only change without weakening gate. Hosted recheck pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

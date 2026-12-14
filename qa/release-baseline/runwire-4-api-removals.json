@@ -91,6 +91,7 @@
     "Infocyph\\Runwire\\Exception\\SupervisorException",
     "Infocyph\\Runwire\\Executor\\Internal\\ExecutorIpcTrait",
     "Infocyph\\Runwire\\Executor\\ProcessExecutor",
+    "Infocyph\\Runwire\\Filesystem\\AsyncFileHandleInterface",
     "Infocyph\\Runwire\\Filesystem\\AsyncFileOperationsInterface",
     "Infocyph\\Runwire\\Filesystem\\AsyncFileSystem",
     "Infocyph\\Runwire\\Http\\Client\\ClientProtocolPolicy",
