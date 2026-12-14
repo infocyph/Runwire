@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Runtime;
 
 use Closure;
 use Infocyph\Runwire\Runtime\Internal\CgroupHierarchy;
+use Infocyph\Runwire\Runtime\Internal\KernelResourceReader;
 
 /** Optional Linux cgroup v2 memory headroom sampler for periodic capacity decisions. */
 final readonly class CgroupMemoryPressureProbe
@@ -19,7 +20,7 @@ final readonly class CgroupMemoryPressureProbe
      */
     public function __construct(?callable $reader = null)
     {
-        $this->reader = $reader === null ? self::readFile(...) : $reader(...);
+        $this->reader = $reader === null ? KernelResourceReader::read(...) : $reader(...);
     }
 
     /**
@@ -58,22 +59,6 @@ final readonly class CgroupMemoryPressureProbe
         $number = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
 
         return is_int($number) ? $number : null;
-    }
-
-    private static function readFile(string $path): ?string
-    {
-        if (PHP_OS_FAMILY !== 'Linux' || !is_readable($path)) {
-            return null;
-        }
-        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
-
-        try {
-            $value = file_get_contents($path, false, null, 0, 1_048_577);
-        } finally {
-            restore_error_handler();
-        }
-
-        return is_string($value) && strlen($value) <= 1_048_576 ? $value : null;
     }
 
     private function read(string $path): ?string

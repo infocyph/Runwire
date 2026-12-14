@@ -1003,6 +1003,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-16 / RUN04/OBS07: additive opt-in CgroupMemoryPressureProbe samples minimum finite memory.max minus memory.current across verified v2 ancestors, returns null on unavailable/unlimited/invalid topology or counters, zero when exhausted. Bounded reads; no RSS equivalence, no cgroup v1 or unsupported mount claim. Reviewed additive type inventory. Hosted exact-head validation pending.
 
+- P12-17 / STRUCT/PERF-01: consolidate resource capacity and pressure native reads into one bounded Linux-only owner; no duplicate warning handling or unrestricted file read, injected readers unchanged. Reviewed additive internal type. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
