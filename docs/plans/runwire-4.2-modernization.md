@@ -919,6 +919,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-14 / TYPE/FLOW-01: document throwable from candidate abort, format checked timer initialization; resolves reported Psalm and Pint findings without swallowing cleanup errors. Hosted exact-head validation pending.
 
+- P06-15 / P08-15 / FLOW-01: use actual observed connection close reason; remove unused observer argument without weakening PHPCS, fix exact Dialer blank-line finding. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

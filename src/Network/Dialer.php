@@ -266,6 +266,7 @@ final class Dialer
         }
         if ($error !== 0) {
             $message = 'Outgoing connection failed: ' . socket_strerror($error);
+
             throw in_array($error, [SOCKET_ECONNREFUSED, SOCKET_ECONNRESET, SOCKET_ETIMEDOUT, SOCKET_ENETUNREACH, SOCKET_EHOSTUNREACH], true)
                 ? new TransientTransportException($message, $error)
                 : new RuntimeException($message, $error);

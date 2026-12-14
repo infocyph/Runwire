@@ -136,9 +136,9 @@ final class Http1ConnectedExchange
                 },
             );
             $this->ownsCallbacks = true;
-            $this->closeObserver = $this->connection->registerCloseObserver(function (Connection $connection, CloseReason $reason): void {
+            $this->closeObserver = $this->connection->registerCloseObserver(function (Connection $connection): void {
                 $message = 'HTTP/1.1 connection closed during response.';
-                $this->finish(match ($reason) {
+                $this->finish(match ($connection->closeReason()) {
                     CloseReason::PEER_CLOSED, CloseReason::READ_ERROR, CloseReason::WRITE_ERROR => new TransientTransportException($message),
                     default => new RuntimeException($message),
                 });
