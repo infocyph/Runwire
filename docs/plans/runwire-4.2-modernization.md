@@ -294,7 +294,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| FS01 | P1 | Complete existing asynchronous file-handle interface | Implemented: AsyncFileSystem implements AsyncFileOperationsInterface::open and concrete AsyncFileHandle read/write/stat/close (P11-11–13); hosted API and failure qualification pending |
+| FS01 | P1 | Complete existing asynchronous file-handle interface | Implemented: AsyncFileSystem implements AsyncFileOperationsInterface::open and concrete AsyncFileHandle read/write/stat/close (P11-11–13); additive ScopedFiles::open and scope-owned persistent ScopedFileHandle read/write/stat/flush/close; hosted API and failure qualification pending |
 | FS02 | P1 | Worker-owned persistent file handles | Implemented candidate: one exclusive worker per live handle, unique monotonic session identity independent of subprocess generation, bounded reservation and acknowledged close/reuse (P11-32–39); stale identity, saturation and paused-worker timeout regressions added; hosted churn and platform qualification pending |
 | FS03 | P1 | Chunked asynchronous reads and writes | Implemented: path-based sequential readChunks/writeChunks and stable persistent handle read/write; bounded ranges, EOF and partial-failure semantics; exact-head verification pending |
 | FS04 | P1 | Streaming file copy and transfer | Implemented: existing socket/file bridge plus scoped and callback single-worker descriptor copy with dev/ino alias refusal, independent offsets and bounded 64 MiB range (P11-20/21); platform/interoperability and performance qualification pending |
@@ -448,6 +448,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+W02 FS01/02/05: scope-owned persistent descriptor API, additive ScopedFiles::open and ScopedFileHandle, shared ScopedFileAwait job cancellation/primary-error handling and abandoned-open cleanup. Scope shutdown revokes retained wrapper, explicit close unregisters cleanup, one existing worker session/operation bound unchanged. Tests exercise stable descriptor across rename/path recreation, read/write/stat/flush, scope shutdown and expired preadmission. No worker protocol change; hosted verification and precise response/cancellation race evidence pending.
 
 W02 FS05/08 forced-death fixture: launch the real private worker source with EOF stdin, use its actual guarded stage/journal/receipt helpers in a disposable child, wait for the fsynced receipt and partial data boundary, forcibly terminate and reap the native child, then recover via the actual executor IPC operation. Assert target remains unchanged and both owned names disappear. No production fault hook or prefix scan. This is deterministic helper-boundary crash evidence, not arbitrary full-dispatch kill-point/power-loss qualification; hosted execution pending.
 

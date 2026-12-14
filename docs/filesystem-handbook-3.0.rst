@@ -134,7 +134,11 @@ and inode identity before writing, and uses bounded native stream copying
 bytes outside the copied range. Path-based scoped chunks still reopen
 their path each time; do not treat them as a stable snapshot. Use an
 explicit persistent handle when stable descriptor identity is required.
-The caller retains responsibility for closing each handle.
+``ScopedFiles::open()`` creates a ``ScopedFileHandle`` owned by the current
+scope, exposing bounded read/write/stat/flush on the same descriptor.
+Explicit close is idempotent and revokes the session immediately; scope
+shutdown also revokes it. The caller still owns the borrowed executor.
+Callback-based handles remain the caller's explicit responsibility.
 ``ScopedFiles::replace`` awaits the same one-operation staged replacement,
 with optional file sync and the scope's cancellation/deadline. Both scoped
 operations reject expired deadlines before job admission. Cancellation

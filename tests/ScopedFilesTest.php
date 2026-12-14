@@ -330,3 +330,56 @@ it('exposes recoverable publication through the scope without a separate worker 
         rmdir($root);
     }
 });
+
+it('owns a stable file session in the scope and revokes it even when the caller retains the wrapper', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-scoped-handle-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    $moved = $path . '.moved';
+    file_put_contents($path, 'original');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 2, 4);
+    try {
+        $retained = new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $path, $moved): \Infocyph\Runwire\Coroutine\Filesystem\ScopedFileHandle {
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            $handle = $files->open($path, \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ_WRITE);
+            $scope->registerShutdown($executor->close(...));
+            expect($files->rename($path, $moved))->toBeTrue()
+                ->and($files->write($path, 'new'))->toBe(3)
+                ->and($handle->read(8))->toBe('original')
+                ->and($handle->write('XX', 1))->toBe(2)
+                ->and($handle->stat()['size'])->toBe(8)
+                ->and($handle->flush())->toBeTrue();
+
+            return $handle;
+        });
+        expect(file_get_contents($moved))->toBe('oXXginal')
+            ->and(file_get_contents($path))->toBe('new')
+            ->and($executor->diagnostics()['workers'])->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+        $retained->close();
+    } finally {
+        $executor->close();
+        foreach ([$path, $moved] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+    }
+});
+
+it('rejects an expired scoped open before reserving a worker', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor): void {
+            $scope->registerShutdown($executor->close(...));
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            expect(fn() => $files->open('unused', \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ, new \Infocyph\Runwire\RequestDeadline(0)))
+                ->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+        });
+        expect($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});
