@@ -468,6 +468,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P01-02a / RUN04 (TYPE, DATA, MEM): review SystemResourceProbe and cgroup tests. Avoid cpuset span overflow before addition, reject malformed or unrepresentable CPU quota/period values conservatively at one CPU, retain unlimited sentinel semantics. Add overflow/malformed fixtures. No per-request reads or platform contract changes. CI pending.
 
+- P01-02b / RUN04 (DATA, MEM, OPS): discover bounded unified cgroup v2 membership from procfs for verified conventional root mounts; evaluate minimum CPU quota, effective cpuset count and finite memory across visible ancestors, including unlimited leaf with limited parent. Reject traversal, excessive path depth and unverified nested mount mapping. Root fallback remains for mount namespaces with non-root mount mappings, custom mounts, and legacy v1; full v1 hierarchy/custom mount support and zero memory capacity representation remain open. This is startup/resource-probe work, not per-request sampling. Regression covers parent limits and rejected mappings; CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

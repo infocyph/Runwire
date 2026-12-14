@@ -49,19 +49,20 @@ final readonly class SystemResourceProbe
      */
     public function probe(): SystemResources
     {
+        $directories = $this->unifiedCgroupDirectories();
         $hostCpu = $this->hostCpuCount ?? $this->detectHostCpuCount();
         $cpuCandidates = [$hostCpu];
-        $quotaCpu = $this->quotaCpuCount();
+        $quotaCpu = $this->quotaCpuCount($directories);
         if ($quotaCpu !== null) {
             $cpuCandidates[] = $quotaCpu;
         }
-        $cpusetCpu = $this->cpusetCpuCount();
+        $cpusetCpu = $this->cpusetCpuCount($directories);
         if ($cpusetCpu !== null) {
             $cpuCandidates[] = $cpusetCpu;
         }
 
         $hostMemory = $this->hostMemoryBytes ?? $this->detectHostMemoryBytes();
-        $cgroupMemory = $this->cgroupMemoryBytes();
+        $cgroupMemory = $this->cgroupMemoryBytes($directories);
         $effectiveMemory = match (true) {
             $hostMemory !== null && $cgroupMemory !== null => min($hostMemory, $cgroupMemory),
             $hostMemory !== null => $hostMemory,
@@ -135,11 +136,22 @@ final readonly class SystemResourceProbe
         return $bytes;
     }
 
-    private function cgroupMemoryBytes(): ?int
+    /** @param list<string> $directories */
+    private function cgroupMemoryBytes(array $directories): ?int
     {
-        $v2 = $this->read('/sys/fs/cgroup/memory.max');
-        if ($v2 !== null && self::isDecimal($v2)) {
-            return self::reasonableMemoryLimit((int) $v2);
+        $limit = null;
+        foreach ($directories as $directory) {
+            $value = $this->read($directory . '/memory.max');
+            if ($value === null || !self::isDecimal($value)) {
+                continue;
+            }
+            $bytes = self::reasonableMemoryLimit((int) $value);
+            if ($bytes !== null) {
+                $limit = $limit === null ? $bytes : min($limit, $bytes);
+            }
+        }
+        if ($limit !== null) {
+            return $limit;
         }
 
         $v1 = $this->read('/sys/fs/cgroup/memory/memory.limit_in_bytes');
@@ -150,28 +162,28 @@ final readonly class SystemResourceProbe
         return null;
     }
 
-    private function cpusetCpuCount(): ?int
+    /** @param list<string> $directories */
+    private function cpusetCpuCount(array $directories): ?int
     {
-        $malformed = false;
-        foreach ([
-            '/sys/fs/cgroup/cpuset.cpus.effective',
-            '/sys/fs/cgroup/cpuset.cpus',
-            '/sys/fs/cgroup/cpuset/cpuset.cpus',
-        ] as $path) {
-            $value = $this->read($path);
+        $limit = null;
+        foreach ($directories as $directory) {
+            $value = $this->read($directory . '/cpuset.cpus.effective')
+                ?? $this->read($directory . '/cpuset.cpus');
             if ($value === null) {
                 continue;
             }
-
             $count = self::parseCpuSet($value);
-            if ($count !== null) {
-                return $count;
+            if ($count === null) {
+                return 1;
             }
-            $malformed = true;
+            $limit = $limit === null ? $count : min($limit, $count);
         }
+        if ($limit !== null) {
+            return $limit;
+        }
+        $legacy = $this->read('/sys/fs/cgroup/cpuset/cpuset.cpus');
 
-        // A malformed effective cpuset must not silently grant every host CPU.
-        return $malformed ? 1 : null;
+        return $legacy === null ? null : (self::parseCpuSet($legacy) ?? 1);
     }
 
     private function detectHostCpuCount(): int
@@ -207,10 +219,15 @@ final readonly class SystemResourceProbe
         return $kilobytes * 1_024;
     }
 
-    private function quotaCpuCount(): ?int
+    /** @param list<string> $directories */
+    private function quotaCpuCount(array $directories): ?int
     {
-        $v2 = $this->read('/sys/fs/cgroup/cpu.max');
-        if ($v2 !== null) {
+        $limit = null;
+        foreach ($directories as $directory) {
+            $v2 = $this->read($directory . '/cpu.max');
+            if ($v2 === null) {
+                continue;
+            }
             $parts = preg_split('/\s+/', trim($v2));
             if (!is_array($parts) || count($parts) !== 2) {
                 return 1;
@@ -222,8 +239,15 @@ final readonly class SystemResourceProbe
             if ($parts[0] !== 'max') {
                 $quota = filter_var($parts[0], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
-                return $quota === false ? 1 : self::quotaToCpuCount($quota, $period);
+                if ($quota === false) {
+                    return 1;
+                }
+                $count = self::quotaToCpuCount($quota, $period) ?? 1;
+                $limit = $limit === null ? $count : min($limit, $count);
             }
+        }
+        if ($limit !== null) {
+            return $limit;
         }
 
         $quota = $this->read('/sys/fs/cgroup/cpu/cpu.cfs_quota_us');
@@ -254,5 +278,57 @@ final readonly class SystemResourceProbe
         $value = trim($value);
 
         return $value === '' ? null : $value;
+    }
+
+    /**
+     * Resolve a bounded hierarchy only when procfs confirms the conventional
+     * unified mount exposes its root. Other layouts retain root probing.
+     *
+     * @return list<string>
+     */
+    private function unifiedCgroupDirectories(): array
+    {
+        $root = '/sys/fs/cgroup';
+        $membership = $this->read('/proc/self/cgroup');
+        if ($membership === null || preg_match('/^0::(\/[^\r\n]*)$/m', $membership, $match) !== 1) {
+            return [$root];
+        }
+        $path = $match[1];
+        if ($path === '/' || strlen($path) > 4096 || str_contains($path, "\0")) {
+            return [$root];
+        }
+        $mountInfo = $this->read('/proc/self/mountinfo');
+        if ($mountInfo === null) {
+            return [$root];
+        }
+
+        $mounted = false;
+        foreach (explode("\n", $mountInfo) as $line) {
+            $parts = explode(' - ', $line, 2);
+            if (count($parts) !== 2 || !str_starts_with($parts[1], 'cgroup2 ')) {
+                continue;
+            }
+            $fields = explode(' ', $parts[0]);
+            if (($fields[3] ?? null) === '/' && ($fields[4] ?? null) === $root) {
+                $mounted = true;
+
+                break;
+            }
+        }
+        if (!$mounted) {
+            return [$root];
+        }
+
+        $segments = explode('/', substr($path, 1));
+        if (count($segments) > 64 || array_intersect($segments, ['', '.', '..']) !== []) {
+            return [$root];
+        }
+        $directories = [$root];
+        foreach ($segments as $segment) {
+            $root .= '/' . $segment;
+            $directories[] = $root;
+        }
+
+        return $directories;
     }
 }

@@ -79,3 +79,51 @@ it('does not inflate CPU capacity from overflowing or malformed cgroup counters'
     );
     expect($probe->probe()->effectiveCpuCount)->toBe(1);
 });
+
+it('respects finite parent limits for a nested unified cgroup with unlimited child limits', function (): void {
+    $cgroup = [
+        '/proc/self/cgroup' => '0::/services/worker',
+        '/proc/self/mountinfo' => '29 23 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup rw',
+        '/sys/fs/cgroup/cpu.max' => 'max 100000',
+        '/sys/fs/cgroup/services/cpu.max' => '200000 100000',
+        '/sys/fs/cgroup/services/worker/cpu.max' => 'max 100000',
+        '/sys/fs/cgroup/memory.max' => 'max',
+        '/sys/fs/cgroup/services/memory.max' => '268435456',
+        '/sys/fs/cgroup/services/worker/memory.max' => 'max',
+        '/sys/fs/cgroup/services/worker/cpuset.cpus.effective' => '2-5',
+    ];
+    $probe = new SystemResourceProbe(
+        static fn(string $path): ?string => $cgroup[$path] ?? null,
+        hostCpuCount: 32,
+        hostMemoryBytes: 2_147_483_648,
+    );
+    $resources = $probe->probe();
+    expect($resources->effectiveCpuCount)->toBe(2)
+        ->and($resources->effectiveMemoryBytes)->toBe(268_435_456);
+});
+
+it('does not probe membership traversal or an unverified mount root', function (): void {
+    foreach ([
+        ['0::/services/../other', '29 23 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup rw'],
+        ['0::/services/worker', '29 23 0:26 /services /sys/fs/cgroup rw - cgroup2 cgroup rw'],
+    ] as [$membership, $mount]) {
+        $paths = [];
+        $probe = new SystemResourceProbe(
+            static function (string $path) use (&$paths, $membership, $mount): ?string {
+                $paths[] = $path;
+
+                return match ($path) {
+                    '/proc/self/cgroup' => $membership,
+                    '/proc/self/mountinfo' => $mount,
+                    '/sys/fs/cgroup/cpu.max' => '300000 100000',
+                    default => null,
+                };
+            },
+            hostCpuCount: 32,
+        );
+        expect($probe->probe()->effectiveCpuCount)->toBe(3);
+        foreach ($paths as $path) {
+            expect($path)->not->toContain('/sys/fs/cgroup/services/');
+        }
+    }
+});
