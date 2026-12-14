@@ -439,3 +439,84 @@ it('leaves stages untouched when recovery proof is busy, forged or bound to anot
         rmdir($root);
     }
 });
+
+it('recovers an actual worker-stage receipt after its owning native process is forcibly reaped', function (): void {
+    $root = sys_get_temp_dir() . '/runwire-recover-killed-' . bin2hex(random_bytes(6));
+    expect(mkdir($root, 0700))->toBeTrue();
+    $path = $root . '/target';
+    $key = bin2hex(random_bytes(32));
+    $prefix = $root . '/.runwire-replace-' . hash('sha3-256', $key);
+    $stage = $prefix . '.stage';
+    $journal = $prefix . '.journal';
+    file_put_contents($path, 'original');
+    $script = <<<'PHP'
+require $argv[1];
+$args = ['path' => $argv[2], 'root' => dirname($argv[2])];
+$path = Infocyph\Runwire\Network\Internal\guardFilePath($args, 'path');
+[$stagePath, $journalPath] = Infocyph\Runwire\Network\Internal\replacementRecoveryPaths($args, $path, $argv[3]);
+$journal = Infocyph\Runwire\Network\Internal\openReplacementFile($journalPath);
+if (!flock($journal, LOCK_EX | LOCK_NB)) { exit(2); }
+$stage = Infocyph\Runwire\Network\Internal\openReplacementFile($stagePath);
+Infocyph\Runwire\Network\Internal\recordReplacementStage($journal, $stage, $path, $argv[3]);
+Infocyph\Runwire\Network\Internal\writeFileBytes($stage, 'partial', 0);
+fwrite(STDOUT, "ready\n");
+fflush(STDOUT);
+usleep(4000000);
+PHP;
+    $process = proc_open([PHP_BINARY, '-r', $script, __DIR__ . '/../runtime/executor-worker.php', $path, $key], [
+        0 => ['file', '/dev/null', 'r'],
+        1 => ['pipe', 'w'],
+        2 => ['file', '/dev/null', 'w'],
+    ], $pipes, null, ['RUNWIRE_EXECUTOR_IPC_KEY' => bin2hex(random_bytes(32))]);
+    \PHPUnit\Framework\Assert::assertIsResource($process);
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    try {
+        stream_set_blocking($pipes[1], false);
+        $ready = '';
+        $deadline = hrtime(true) + 1_000_000_000;
+        do {
+            $bytes = fread($pipes[1], 64);
+            if (is_string($bytes)) {
+                $ready .= $bytes;
+            }
+            if ($ready === "ready\n") {
+                break;
+            }
+            usleep(5_000);
+        } while (hrtime(true) < $deadline);
+        expect($ready)->toBe("ready\n")
+            ->and(file_get_contents($stage))->toBe('partial')
+            ->and(proc_terminate($process, 9))->toBeTrue();
+        fclose($pipes[1]);
+        unset($pipes[1]);
+        proc_close($process);
+
+        $result = null;
+        $files = new AsyncFileSystem($executor, $root);
+        $files->recoverReplacement($path, $key, static function (bool $removed, ?Throwable $error) use (&$result): void {
+            $result = [$removed, $error];
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($result)->toBe([true, null])
+            ->and(file_get_contents($path))->toBe('original')
+            ->and(file_exists($stage))->toBeFalse()
+            ->and(file_exists($journal))->toBeFalse();
+    } finally {
+        $executor->close();
+        if (is_resource($process)) {
+            proc_terminate($process, 9);
+            if (isset($pipes[1])) {
+                fclose($pipes[1]);
+            }
+            proc_close($process);
+        }
+        foreach ([$stage, $journal, $path] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+        rmdir($root);
+    }
+});
