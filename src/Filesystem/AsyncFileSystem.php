@@ -23,6 +23,8 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
 {
     public const int MAX_OPERATION_BYTES = 1_048_576;
 
+    public const int MAX_COPY_BYTES = 67_108_864;
+
     /**
      * Borrow an off-loop executor; optional root is checked inside each worker operation.
      * @throws \InvalidArgumentException
@@ -46,6 +48,52 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
     public function cancel(int $id): bool
     {
         return $this->executor->cancel($id);
+    }
+
+    /**
+     * Copy a bounded range on one worker using stable descriptor identity.
+     * Existing destination bytes outside the range are retained.
+     * @param callable(int, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    public function copy(
+        string $from,
+        string $to,
+        int $maxBytes,
+        callable $completion,
+        int $fromOffset = 0,
+        int $toOffset = 0,
+        ?CancellationToken $token = null,
+        ?RequestDeadline $deadline = null,
+    ): int {
+        self::validatePath($from);
+        self::validatePath($to);
+        if ($maxBytes < 0 || $maxBytes > self::MAX_COPY_BYTES || $fromOffset < 0 || $toOffset < 0
+            || $fromOffset > PHP_INT_MAX - $maxBytes || $toOffset > PHP_INT_MAX - $maxBytes) {
+            throw new InvalidArgumentException('Invalid async file copy range.');
+        }
+
+        return $this->executor->submit(
+            'copy',
+            [
+                'from_b64' => base64_encode($from),
+                'to_b64' => base64_encode($to),
+                'root_b64' => $this->rootDirectory === null ? null : base64_encode($this->rootDirectory),
+                'length' => $maxBytes,
+                'fromOffset' => $fromOffset,
+                'toOffset' => $toOffset,
+            ],
+            static function (mixed $value, ?Throwable $error) use ($completion, $maxBytes): void {
+                if ($error !== null || !is_int($value) || $value < 0 || $value > $maxBytes) {
+                    $completion(0, $error ?? new RuntimeException('File copy worker returned an invalid byte count.'));
+
+                    return;
+                }
+                $completion($value, null);
+            },
+            $token,
+            $deadline,
+        );
     }
 
     /**

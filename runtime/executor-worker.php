@@ -14,6 +14,7 @@ use Throwable;
  */
 const MAX_MESSAGE_BYTES = 1_600_000;
 const MAX_FILE_BYTES = 1_048_576;
+const MAX_COPY_BYTES = 67_108_864;
 
 $ipcKey = getenv('RUNWIRE_EXECUTOR_IPC_KEY');
 if (!is_string($ipcKey) || preg_match('/\A[0-9a-fA-F]{64}\z/', $ipcKey) !== 1) {
@@ -50,7 +51,7 @@ function guardFilePath(array $args, string $name): string
     if ($root === null) {
         return $path;
     }
-    if (!is_string($root) || $root === '' || str_contains($root, "\0")
+    if ($root === '' || strlen($root) > 4096 || str_contains($root, "\0")
         || str_contains($root, '://')) {
         throw new InvalidArgumentException('Invalid restricted filesystem path.');
     }
@@ -323,6 +324,86 @@ function syncFileSession(?array $session, bool $durable): bool
     return true;
 }
 
+/**
+ * Open one copy endpoint through the exact same descriptor and path policy.
+ * @param array<mixed> $args
+ * @return resource
+ * @throws \Throwable
+ */
+function openCopyEndpoint(array $args, string $name, string $mode): mixed
+{
+    $endpoint = null;
+    openFileSession([
+        'path' => decodeFilePath($args, $name),
+        'root' => decodeFilePath($args, 'root'),
+        'mode' => $mode,
+    ], $endpoint);
+
+    return fileSessionStream($endpoint, $mode);
+}
+
+/**
+ * Refuse aliases using the opened descriptors rather than path equality.
+ * @param resource $source
+ * @param resource $destination
+ * @throws \RuntimeException
+ */
+function assertDistinctFileIdentity(mixed $source, mixed $destination): void
+{
+    $from = fstat($source);
+    $to = fstat($destination);
+    if ($from === false || $to === false || $from['ino'] <= 0 || $to['ino'] <= 0) {
+        throw new RuntimeException('File copy requires available descriptor identity.');
+    }
+    if ($from['dev'] === $to['dev'] && $from['ino'] === $to['ino']) {
+        throw new RuntimeException('File copy source and destination identify the same file.');
+    }
+}
+
+/**
+ * Bounded descriptor-to-descriptor copy, preserving destination bytes outside
+ * the copied range. No whole-file IPC buffer, truncation or rollback promise.
+ *
+ * @param array<mixed> $args
+ * @throws \Throwable
+ */
+function copyFileRange(array $args): int
+{
+    $length = $args['length'] ?? null;
+    $fromOffset = $args['fromOffset'] ?? null;
+    $toOffset = $args['toOffset'] ?? null;
+    if (!is_int($length) || $length < 0 || $length > MAX_COPY_BYTES
+        || !is_int($fromOffset) || $fromOffset < 0 || $fromOffset > PHP_INT_MAX - $length
+        || !is_int($toOffset) || $toOffset < 0 || $toOffset > PHP_INT_MAX - $length) {
+        throw new InvalidArgumentException('Invalid bounded file copy range.');
+    }
+    if ($length === 0) {
+        return 0;
+    }
+    $source = openCopyEndpoint($args, 'from', 'read');
+
+    try {
+        $destination = openCopyEndpoint($args, 'to', 'write');
+
+        try {
+            assertDistinctFileIdentity($source, $destination);
+            if (fseek($destination, $toOffset, SEEK_SET) !== 0) {
+                throw new RuntimeException('File copy destination offset cannot be positioned.');
+            }
+            $copied = stream_copy_to_stream($source, $destination, $length, $fromOffset);
+            if ($copied === false || !fflush($destination)) {
+                throw new RuntimeException('File copy or buffered flush failed.');
+            }
+
+            return $copied;
+        } finally {
+            fclose($destination);
+        }
+    } finally {
+        fclose($source);
+    }
+}
+
 /** @var array{stream:resource,mode:string}|null $session */
 $session = null;
 
@@ -363,6 +444,7 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
             'file_stat' => statFileSession($session),
             'file_flush' => syncFileSession($session, false),
             'file_sync' => syncFileSession($session, true),
+            'copy' => copyFileRange($arguments),
             'dns' => (static function (array $args): array {
                 $host = $args['host'] ?? null;
                 if (!is_string($host) || strlen($host) > 253 || $host === '' || str_contains($host, "\0")) {
