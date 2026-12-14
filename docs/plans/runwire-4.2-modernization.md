@@ -905,6 +905,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-13 / HTC06/HTC13 / SEC01: extend existing independent TCP peer regression with ambiguous CL/TE and truncated-head cases, requiring one attempt, one failure callback, no leaked watchers and no published body. Original published-prefix test retained. Hosted exact-head validation pending.
 
+- P06-12 / NET/TYPE/OPS: calculate relative duration from one sampled monotonic clock and schedule remaining time after conversion; settle overflow or timer-registration failure before DNS, avoiding stranded logical race admission. Regression uses finite but unrepresentable timeout. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

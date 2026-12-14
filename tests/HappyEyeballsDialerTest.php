@@ -151,3 +151,27 @@ it('rejects an expired logical dial before DNS or socket admission', function ()
         $executor->close();
     }
 });
+
+it('settles an unrepresentable hostname deadline without leaking race capacity', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $dialer = new Dialer($loop);
+    $racer = new HappyEyeballsDialer($loop, $dialer, new AsyncDnsResolver($executor), 1);
+    $errors = [];
+
+    try {
+        $racer->connect('tcp://localhost:80', static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+            expect($connection)->toBeNull();
+            $errors[] = $error;
+        }, new \Infocyph\Runwire\Network\DialOptions(connectTimeoutSeconds: PHP_FLOAT_MAX));
+        expect($errors)->toHaveCount(1)
+            ->and($errors[0])->toBeInstanceOf(OverflowException::class)
+            ->and($racer->pendingCount())->toBe(0)
+            ->and($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $racer->close();
+        $dialer->close();
+        $executor->close();
+    }
+});

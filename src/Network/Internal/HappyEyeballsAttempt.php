@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Network\Internal;
 use Closure;
 use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Dialer;
@@ -190,10 +191,11 @@ final class HappyEyeballsAttempt
      */
     private function begin(): void
     {
+        $now = MonotonicTime::nowNanoseconds();
         $this->remaining = $this->options->connectTimeoutSeconds;
 
         foreach ([$this->options->deadline, $this->options->cancellation?->deadline()] as $deadline) {
-            $limit = $deadline?->remainingSeconds();
+            $limit = $deadline?->remainingSeconds($now);
 
             if ($limit !== null) {
                 $this->remaining = min($this->remaining, $limit);
@@ -205,10 +207,19 @@ final class HappyEyeballsAttempt
 
             return;
         }
-        $this->overallDeadlineNs = RequestDeadline::afterSeconds($this->remaining, hrtime(true))->monotonicNanoseconds;
-        $this->timeoutTimer = $this->loop->delay(max(0, $this->remaining), function (): void {
-            $this->finish(null, new RuntimeException('Overall hostname connection deadline exceeded.'));
-        });
+        try {
+            $this->overallDeadlineNs = MonotonicTime::deadlineAfterSeconds($now, $this->remaining);
+            $this->timeoutTimer = $this->loop->delay(
+                max(0, ($this->overallDeadlineNs - MonotonicTime::nowNanoseconds()) / MonotonicTime::NANOSECONDS_PER_SECOND),
+                function (): void {
+                    $this->finish(null, new RuntimeException('Overall hostname connection deadline exceeded.'));
+                },
+            );
+        } catch (Throwable $error) {
+            $this->finish(null, $error);
+
+            return;
+        }
         $token = $this->options->cancellation;
 
         if ($token === null) {
