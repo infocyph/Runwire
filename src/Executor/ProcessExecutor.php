@@ -209,6 +209,7 @@ final class ProcessExecutor
      * @throws \LogicException
      * @throws \InvalidArgumentException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function submit(
         string $operation,
@@ -483,6 +484,9 @@ final class ProcessExecutor
         }
     }
 
+    /**
+     * @throws \Throwable
+     */
     private function schedulePump(): void
     {
         if ($this->closed || $this->pumpScheduled || $this->jobs === []) {

@@ -85,6 +85,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     /**
      * Queue a callback on the host reactor.
      * @throws \OverflowException
+     * @throws \Throwable
      */
     #[\Override]
     public function defer(callable $callback): int
@@ -432,6 +433,9 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         unset($this->registeredStreams[$resourceId]);
     }
 
+    /**
+     * @throws \Throwable
+     */
     private function scheduleIdleCheck(): void
     {
         if (!$this->running || $this->idleCheckScheduled) {

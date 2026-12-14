@@ -71,6 +71,9 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
         return $this->currentCoroutineId;
     }
 
+    /**
+     * @throws \RuntimeException
+     */
     #[\Override]
     public function defer(Closure $callback): void
     {
