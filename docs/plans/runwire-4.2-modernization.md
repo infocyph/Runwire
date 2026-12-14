@@ -169,12 +169,12 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | COR01 | P1 | Bounded concurrent map operations | Implemented scope map; correctness and final profile pending |
 | COR02 | P1 | Await-all and await-first primitives | Bounded borrowed-future operations implemented; exact-head QA pending |
 | COR03 | P1 | Structured race with loser cancellation | Implemented bounded first-settled callback race; QA pending |
-| COR04 | P1 | Deadline and cancellation composition | Partial: existing withDeadline/group composition and cancellation wait rollback reviewed; broader composition audit open |
+| COR04 | P1 | Deadline and cancellation composition | Partial: nested group cancellation joins before scope close (P05-09); broader deadline composition qualification open |
 | COR05 | P0 | Task-group failure aggregation audit | Failure-check defer rejection fallback implemented; remaining aggregation qualification open |
 | COR06 | P0 | Cancellation subscription lifecycle audit | Rejected and duplicate observation registration addressed; broader fault audit open |
 | COR07 | P2 | Channel selection across multiple channels | Pending |
 | COR08 | P1 | Task-local state inheritance optimization | Copy-on-write implemented and profiled; mixed-inheritance heap tradeoff remains |
-| COR09 | P0 | Bounded nested-task ownership | Root admission atomicity and prior child cancellation cleanup; broader audit open |
+| COR09 | P0 | Bounded nested-task ownership | Partial: root admission rollback and nested group caller cancellation cleanup; broader ownership fault audit open |
 | COR10 | P1 | Semaphore and mutex fairness qualification | Pending |
 | COR11 | P1 | Deadlock diagnostics improvement | Pending |
 | COR12 | P0 | Fiber lifecycle and stack-memory profiling | Pending |
@@ -616,6 +616,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P06-03 / NET05 / NET06 (CORE, FLOW, MEM): inspect bounded pool grant/release/dispatch. Grant callback failure previously called release(), which recursively dispatched remaining queued waiters, potentially creating a stack proportional to the bounded but large waiter limit and replacing the original consumer error with a later one. Guard dispatch reentrancy, iterate grants, retain the first error and continue independent queued admissions. Regression queues 128 failing callbacks and one successful callback; checks FIFO order, first error, zero waiting/timers, exact releases and final active lease recovery. This does not certify arbitrary recursive user callbacks or reactor timer-cancellation failure. Historical ledger reconciled; exact-head QA pending.
 
 - P01-09a / EXEC-02/03 / FLOW-02: reconcile current phase, task and OPT rows with committed implementation, distinguish partial and blocked work, record predecessor workflow outcomes and refresh source footprint. Fix missing blank lines between extracted CoroutineScope methods and replace Pest type expectation with PHPUnit assertIsInt (recognized by both analyzers) before unsubscribe. No production behavior or quality gate change. Current-head verification pending.
+
+- P05-09 / COR04 / COR09 / SEC13 (CORE, FLOW, MEM): group() awaited its owned task but unconditionally closed the group's scope when the caller's await was cancelled. With a shared outer scope, the caller's task token need not own the group source; premature close could detach live children and timers. Explicitly cancel and await the admitted group task for cleanup when its caller's wait fails before completion, then close the scope; preserve the original caller error. Regression cancels a caller using a shared scope while a nested child sleeps and checks child cleanup precedes group shutdown. This relies on a functioning scheduler and cleanup waiter capacity; repeated backend loss remains open. Public signatures unchanged. Exact-head QA pending.
 
 ## 9. Open decisions and risks
 

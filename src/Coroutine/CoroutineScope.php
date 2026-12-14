@@ -245,7 +245,7 @@ final class CoroutineScope
                 $source,
             );
 
-            return $task->await();
+            return self::awaitGroupTask($task);
         } finally {
             $group->close();
         }
@@ -497,6 +497,31 @@ final class CoroutineScope
     {
         $this->assertOpen();
         $this->scheduler->yieldNow();
+    }
+
+    /**
+     * @template TResult
+     * @param Task<TResult> $task
+     * @return TResult
+     * @throws \Throwable
+     */
+    private static function awaitGroupTask(Task $task): mixed
+    {
+        try {
+            return $task->await();
+        } catch (Throwable $error) {
+            if (!$task->isComplete()) {
+                $task->cancel($error instanceof CancelledException ? $error->reason : CancellationReason::SCOPE_FAILED);
+
+                try {
+                    $task->awaitForCleanup();
+                } catch (Throwable) {
+                    // Preserve the original failure while joining cancelled work.
+                }
+            }
+
+            throw $error;
+        }
     }
 
     /**

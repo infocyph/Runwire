@@ -383,3 +383,36 @@ it('starts cancellation observation once and closes all owned registrations', fu
         $source->dispose();
     }
 });
+
+it('cancels and joins a nested group before closing it when its caller is cancelled', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $events = [];
+
+    $runtime->run(static function (CoroutineScope $scope) use (&$events): void {
+        $ready = $scope->deferred();
+        $caller = $scope->spawn(static function () use ($scope, $ready, &$events): void {
+            $scope->group(static function (CoroutineScope $group) use ($ready, &$events): void {
+                $group->spawn(static function () use ($group, $ready, &$events): void {
+                    try {
+                        $ready->resolve(null);
+                        $group->sleep(10.0);
+                    } finally {
+                        $events[] = 'child-cleanup';
+                    }
+                });
+                $group->registerShutdown(static function () use (&$events): void {
+                    $events[] = 'group-close';
+                });
+            });
+        });
+
+        $ready->future()->await();
+        $caller->cancel(CancellationReason::HOST_CANCELLED);
+        expect(fn() => $caller->await())->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+        expect($events)->toBe(['child-cleanup', 'group-close']);
+    });
+
+    expect($runtime->activeTaskCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
