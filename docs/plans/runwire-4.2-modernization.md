@@ -1005,6 +1005,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-17 / STRUCT/PERF-01: consolidate resource capacity and pressure native reads into one bounded Linux-only owner; no duplicate warning handling or unrestricted file read, injected readers unchanged. Reviewed additive internal type. Hosted exact-head validation pending.
 
+- P12-18 / RUN04/OBS07/EXEC-02: injected kernel fixtures verify tightest ancestor, finite zero, exceeded limits, missing/invalid/overflowing counters, unlimited and unverified subtree mount. No actual OS pressure claim. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
