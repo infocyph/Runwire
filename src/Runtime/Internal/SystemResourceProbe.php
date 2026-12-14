@@ -137,9 +137,15 @@ final readonly class SystemResourceProbe
             return null;
         }
 
-        $value = file_get_contents($path);
+        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
 
-        return is_string($value) ? $value : null;
+        try {
+            $value = file_get_contents($path, false, null, 0, 1_048_577);
+        } finally {
+            restore_error_handler();
+        }
+
+        return is_string($value) && strlen($value) <= 1_048_576 ? $value : null;
     }
 
     private static function reasonableMemoryLimit(int $bytes): ?int

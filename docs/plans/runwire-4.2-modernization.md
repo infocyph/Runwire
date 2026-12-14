@@ -999,6 +999,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-14 / RUN04/STRUCT: retain conventional root fallback for existing CPU/memory capacity detection, but expose strict verified unified mount resolution for pressure sampling. Unsupported/malformed topology yields null rather than falsely reporting host-root usage as container headroom. Hosted exact-head validation pending.
 
+- P12-15 / RUN04/CONFIG/OPS: cap native proc/cgroup file reads at 1 MiB with one overflow byte and suppress only disappearing-file read warnings within restored handler scope. Oversize/unavailable files remain unknown rather than partial parsed telemetry; no per-request sampling added. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
