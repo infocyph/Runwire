@@ -594,3 +594,20 @@ it('settles all refused GOAWAY streams even when one completion throws', functio
     $session->close();
     expect(array_keys($completed))->toBe([3, 5, 1]);
 });
+
+it('rejects proxy credentials before serializing an HTTP2 origin request', function (): void {
+    $session = new Http2ClientMultiplexSession();
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $request = new ClientRequest('GET', 'https://example.test/', Headers::fromArray([
+        'proxy-authorization' => 'Basic never-to-origin',
+    ]));
+    expect(fn() => $session->request(
+        $request,
+        static function (): void {},
+        static function (): void {},
+        static function (): void {},
+    ))->toThrow(RuntimeException::class, 'forbidden connection-specific headers');
+    expect($session->activeCount())->toBe(0);
+    $session->close();
+});

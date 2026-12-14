@@ -230,7 +230,7 @@ final class Http2ClientHandshake
                 continue;
             }
             if (in_array($field->name, [
-                'connection', 'keep-alive', 'proxy-connection',
+                'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization',
                 'transfer-encoding', 'upgrade', 'te',
             ], true)) {
                 throw new RuntimeException('HTTP/2 request has forbidden connection-specific headers.');

@@ -335,7 +335,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | SEC04 | P0 | SNI and ALPN negotiation qualification | Pending |
 | SEC05 | P1 | Optional client-certificate/mTLS policy audit | Pending |
 | SEC06 | P0 | DNS rebinding and SSRF boundary qualification | Pending |
-| SEC07 | P0 | Proxy credential isolation | Pending |
+| SEC07 | P0 | Proxy credential isolation | Partial: direct H1 and H2 origin writers reject proxy credentials; proxy lifecycle and independent qualification open |
 | SEC08 | P0 | Pool tenant and TLS identity isolation | Pending |
 | SEC09 | P0 | Executable, environment and cwd policy audit | Pending |
 | SEC10 | P0 | Worker IPC authentication and replay boundaries | Partial: aggregate packet bound and reject lossy JSON input; full authentication/replay audit open |
@@ -644,6 +644,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P06-05 / NET14 / COR06 / CORE: Record the shortest monotonic caller deadline and refuse successful delivery after expiry even when the loop has not dispatched the timer; unrelated coalesced callers still receive the shared result. The PHP_INT_MAX sentinel is treated as unlimited, which is beyond practical monotonic runtime range. Regression uses delayed upstream completion. Negative-result and cache qualification remain open. Hosted CI pending; no public signature, dependency or gate changes.
 
 - P08-04 / HTC15 / MEM / TYPE: Preserve the one-byte over-limit probe and requested chunk bound while avoiding PHP_INT_MAX + 1 on the first body read. Existing binary streaming/trailer regression now runs at default and maximum integer limits. Broader backpressure profile remains pending. Hosted CI pending; no public signature, dependency or gate changes.
+
+- P08-05 / HTC13 / SEC07 / CORE: Align direct H2 origin serialization with existing H1 proxy credential isolation; proxy authentication belongs to the proxy handshake and must not be sent to the target origin. Regression verifies rejection before stream admission. Full proxy/TLS qualification remains open. Hosted CI pending; no public signature, dependency or gate changes.
 
 ## 9. Open decisions and risks
 
