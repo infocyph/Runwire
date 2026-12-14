@@ -155,7 +155,7 @@ final class Supervisor
      * The initial group count must lie within the policy's bounds. Sampling,
      * fork ownership and drain are all executed by the owning supervisor.
      *
-     * @param callable():array{cpuRatio:float,queued:int,successfulRps:float,p99Milliseconds:float} $sample
+     * @param callable():array{cpuRatio:float,queued:int,successfulRps:float,p99Milliseconds:float,memoryHeadroomBytes?:int|null,workerMemoryBytes?:int|null} $sample
      * @throws \InvalidArgumentException
      * @throws \LogicException
      */

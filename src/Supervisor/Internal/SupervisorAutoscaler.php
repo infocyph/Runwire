@@ -74,7 +74,7 @@ final class SupervisorAutoscaler
     }
 
     /**
-     * @param callable():array{cpuRatio:float,queued:int,successfulRps:float,p99Milliseconds:float} $sample
+     * @param callable():array{cpuRatio:float,queued:int,successfulRps:float,p99Milliseconds:float,memoryHeadroomBytes?:int|null,workerMemoryBytes?:int|null} $sample
      * @throws \InvalidArgumentException
      */
     public function configure(string $name, AutoscalePolicy $policy, callable $sample): void
@@ -113,6 +113,24 @@ final class SupervisorAutoscaler
     }
 
     /**
+     * @param array<mixed> $metrics
+     * @return int|null Maximum affordable workers, or null on invalid opted-in telemetry.
+     */
+    private static function memoryCapacity(array $metrics, int $current): ?int
+    {
+        if (!array_key_exists('memoryHeadroomBytes', $metrics) && !array_key_exists('workerMemoryBytes', $metrics)) {
+            return 1_024;
+        }
+        $headroom = $metrics['memoryHeadroomBytes'] ?? null;
+        $workerBytes = $metrics['workerMemoryBytes'] ?? null;
+        if (!is_int($headroom) || $headroom < 0 || !is_int($workerBytes) || $workerBytes < 1) {
+            return null;
+        }
+
+        return $current + min(1_024 - $current, intdiv($headroom, $workerBytes));
+    }
+
+    /**
      * @param array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure} $configuration
      */
     private function observe(array $configuration, int $current): ?int
@@ -129,7 +147,13 @@ final class SupervisorAutoscaler
                 return null;
             }
 
-            return $configuration['controller']->observe(
+            $capacity = self::memoryCapacity($metrics, $current);
+            if ($capacity === null) {
+                $configuration['controller']->invalidateSample();
+
+                return null;
+            }
+            $target = $configuration['controller']->observe(
                 currentWorkers: $current,
                 cpuRatio: $metrics['cpuRatio'],
                 queued: $metrics['queued'],
@@ -137,6 +161,9 @@ final class SupervisorAutoscaler
                 p99Milliseconds: $metrics['p99Milliseconds'],
                 observedAtSeconds: ($this->now)(),
             );
+
+            // Memory admission can restrict expansion, not force a scale-in.
+            return $target > $current ? min($target, $capacity) : $target;
         } catch (Throwable) {
             // Missing or invalid measurements must never grant fork/kill authority.
             $configuration['controller']->invalidateSample();

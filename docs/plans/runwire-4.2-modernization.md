@@ -1007,6 +1007,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-18 / RUN04/OBS07/EXEC-02: injected kernel fixtures verify tightest ancestor, finite zero, exceeded limits, missing/invalid/overflowing counters, unlimited and unverified subtree mount. No actual OS pressure claim. Hosted exact-head validation pending.
 
+- P12-19 / RUN06/07: existing explicit sample callback may supply memoryHeadroomBytes and positive workerMemoryBytes together; clamp scale-out to affordable slots using bounded integer arithmetic, never force memory-driven scale-in. Unknown/partial/invalid opted-in telemetry invalidates sample; legacy four-field callback unchanged. Policy fixed bounds still apply except memory gate restricts expansion. No automatic RSS assumption or signature changes. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
