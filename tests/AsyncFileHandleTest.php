@@ -1,0 +1,76 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Infocyph\Runwire\Tests;
+
+use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Executor\ProcessExecutor;
+use Infocyph\Runwire\Filesystem\AsyncFileHandle;
+use Infocyph\Runwire\Filesystem\AsyncFileHandleInterface;
+use Infocyph\Runwire\Filesystem\AsyncFileOperationsInterface;
+use Infocyph\Runwire\Filesystem\AsyncFileSystem;
+use Infocyph\Runwire\Filesystem\Enum\FileAccessMode;
+use Infocyph\Runwire\Loop\SelectLoop;
+use LogicException;
+use OverflowException;
+use PHPUnit\Framework\Assert;
+use Throwable;
+
+it('pins file operations to one worker despite ordinary work waiting for that worker', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-handle-');
+    Assert::assertIsString($path);
+    file_put_contents($path, '012345');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $files = new AsyncFileSystem($executor);
+    $order = [];
+
+    try {
+        expect($files)->toBeInstanceOf(AsyncFileOperationsInterface::class);
+        $files->open($path, FileAccessMode::READ_WRITE, static function (?AsyncFileHandleInterface $handle, ?Throwable $error) use ($files, $path, &$order): void {
+            expect($error)->toBeNull();
+            Assert::assertInstanceOf(AsyncFileHandle::class, $handle);
+            expect($handle->mode())->toBe(FileAccessMode::READ_WRITE);
+            expect(fn() => $files->open($path, FileAccessMode::READ, static function (): void {}))
+                ->toThrow(OverflowException::class, 'session capacity');
+            $files->read($path, 6, static function (string $bytes, ?Throwable $failure) use (&$order): void {
+                expect($failure)->toBeNull()->and($bytes)->toBe("01a\0b5");
+                $order[] = 'ordinary';
+            });
+            $handle->write("a\0b", static function (int $written, ?Throwable $failure) use ($handle, &$order): void {
+                expect($failure)->toBeNull()->and($written)->toBe(3);
+                $order[] = 'write';
+                $handle->read(6, static function (string $bytes, ?Throwable $failure) use ($handle, &$order): void {
+                    expect($failure)->toBeNull()->and($bytes)->toBe("01a\0b5");
+                    $order[] = 'read';
+                    $handle->stat(static function (array $metadata, ?Throwable $failure) use ($handle, &$order): void {
+                        expect($failure)->toBeNull()->and($metadata['size'])->toBe(6);
+                        $order[] = 'stat';
+                        $handle->flush(static function (bool $synced, ?Throwable $failure) use ($handle, &$order): void {
+                            expect($failure)->toBeNull()->and($synced)->toBeTrue();
+                            $order[] = 'sync';
+                            $handle->close();
+                            $handle->close();
+                        }, durable: true);
+                    });
+                });
+            }, offset: 2);
+            expect(fn() => $handle->read(1, static function (): void {}))
+                ->toThrow(LogicException::class, 'one pending operation');
+        });
+        $executor->onDrained(static function () use ($executor): void {
+            $executor->close();
+        });
+        $loop->run();
+
+        expect($order)->toBe(['write', 'read', 'stat', 'sync', 'ordinary'])
+            ->and(file_get_contents($path))->toBe("01a\0b5")
+            ->and($executor->diagnostics()['workers'])->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
