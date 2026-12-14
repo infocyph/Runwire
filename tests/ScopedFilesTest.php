@@ -62,6 +62,9 @@ it('consumes scoped binary file chunks in offset order without reading beyond th
 
     try {
         $runtime->run(static function (CoroutineScope $scope) use ($executor, $path): void {
+            $scope->registerShutdown(static function () use ($executor): void {
+                $executor->close();
+            });
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
             $chunks = [];
             $count = $files->readChunks($path, 5, static function (string $bytes, int $offset) use (&$chunks): void {
@@ -86,6 +89,9 @@ it('writes scoped binary chunks sequentially while preserving bytes outside the 
 
     try {
         new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $path): void {
+            $scope->registerShutdown(static function () use ($executor): void {
+                $executor->close();
+            });
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
             /** @return \Generator<int, string> */
             $chunks = static function (): \Generator {
@@ -107,6 +113,9 @@ it('rejects invalid scoped chunk ranges before admitting any filesystem job', fu
 
     try {
         new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor): void {
+            $scope->registerShutdown(static function () use ($executor): void {
+                $executor->close();
+            });
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
             $consume = static function (): void {};
             expect($files->readChunks('unused', 0, $consume))->toBe(0)
@@ -134,6 +143,9 @@ it('stops a scoped chunk read at EOF and does not prefetch after a consumer fail
 
     try {
         new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $path): void {
+            $scope->registerShutdown(static function () use ($executor): void {
+                $executor->close();
+            });
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
             $chunks = [];
             expect($files->readChunks($path, 10, static function (string $bytes) use (&$chunks): void {
@@ -163,6 +175,9 @@ it('leaves previously committed chunks intact and rejects the first over-budget 
 
     try {
         new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $path): void {
+            $scope->registerShutdown(static function () use ($executor): void {
+                $executor->close();
+            });
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
             expect(fn() => $files->writeChunks($path, ['ab', 'cd'], 3, offset: 1))
                 ->toThrow(\InvalidArgumentException::class, 'remaining byte budget');
@@ -183,6 +198,9 @@ it('rejects expired chunk reads and writes before submitting a worker job', func
 
     try {
         new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $deadline): void {
+            $scope->registerShutdown(static function () use ($executor): void {
+                $executor->close();
+            });
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
             expect(fn() => $files->readChunks('unused', 1, static function (): void {}, deadline: $deadline))
                 ->toThrow(\Infocyph\Runwire\Exception\CancelledException::class)
@@ -208,6 +226,9 @@ it('streams a bounded range between distinct stable file paths without collectin
 
     try {
         $copied = new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $source, $target): int {
+            $scope->registerShutdown(static function () use ($executor): void {
+                $executor->close();
+            });
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
 
             return $files->readChunks($source, 16_384, static function (string $bytes, int $offset) use ($files, $target): void {

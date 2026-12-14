@@ -863,6 +863,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-10 / PRC04/12 / OPS / FLOW-02: prevent stale onDrained callbacks closing an executor after a cancellation callback or subsequent caller admits more work. Regression exercises registration while idle followed by admission. Addresses likely AsyncFileHandleTest replacement-generation failure; CI log ended before assertion detail. Hosted exact-head validation pending.
 
+- P11-26 / FS05 / OPS / FLOW-02: seven standalone ScopedFiles fixtures register executor shutdown before driving the reactor, consistent with the original fixture. Persistent pipe watchers otherwise prevent Loop::run returning, explaining 900-second QA stall after ScopedFileTransferTest. Production borrowed-owner semantics unchanged. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
