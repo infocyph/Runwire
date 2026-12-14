@@ -755,3 +755,57 @@ it('clears pending reaping ownership on explicit shutdown without driving the lo
         $executor->close();
     }
 });
+
+it('closes executor asynchronously, rejects new work and publishes drain after native reap', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $retiring = new ReflectionProperty(ProcessExecutor::class, 'retiringProcesses');
+    $events = [];
+    try {
+        $complete = static function (mixed $value, ?Throwable $error) use (&$events): void {
+            expect($value)->toBeNull()->and($error)->toBeInstanceOf(CancelledException::class);
+            $events[] = 'cancelled';
+        };
+        $executor->submit('sleep', ['milliseconds' => 500], $complete);
+        $executor->submit('sleep', ['milliseconds' => 500], $complete);
+        $loop->defer(static function () use ($executor, $retiring): void {
+            $executor->closeAsync();
+            $executor->closeAsync();
+            expect($retiring->getValue($executor))->toHaveCount(1)
+                ->and(fn () => $executor->submit('sleep', ['milliseconds' => 1], static function (): void {}))
+                ->toThrow(LogicException::class);
+        });
+        $executor->onDrained(static function () use ($executor, $retiring, &$events): void {
+            expect($retiring->getValue($executor))->toBe([])
+                ->and($executor->diagnostics()['workers'])->toBe(0);
+            $events[] = 'drained';
+        });
+        $loop->run();
+        expect($events)->toBe(['cancelled', 'cancelled', 'drained'])
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});
+
+it('allows synchronous executor close to finish pending asynchronous shutdown after a stopped loop', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $retiring = new ReflectionProperty(ProcessExecutor::class, 'retiringProcesses');
+    try {
+        $executor->submit('sleep', ['milliseconds' => 500], static function (): void {});
+        $loop->defer(static function () use ($executor, $loop, $retiring): void {
+            $executor->closeAsync();
+            expect($retiring->getValue($executor))->toHaveCount(1);
+            $loop->stop();
+        });
+        $loop->run();
+        $executor->close();
+        expect($retiring->getValue($executor))->toBe([])
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});

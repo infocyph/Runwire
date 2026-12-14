@@ -362,7 +362,7 @@ trait ExecutorIpcTrait
             return;
         }
         proc_terminate($process, 9);
-        if ($this->closed) {
+        if ($this->closed && !$this->asynchronousClose) {
             proc_close($process);
 
             return;

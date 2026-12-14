@@ -4,7 +4,10 @@ Process execution and supervision
 Runwire 4.1 adds optional supervision to the existing synchronous
 ProcessRunner. Original command, consumer and policy defaults remain
 available. The separate asynchronous ProcessExecutor and worker Supervisor
-contracts are unchanged.
+contracts remain available. Runwire 4.2 adds ``ProcessExecutor::closeAsync()``
+to stop admissions, cancel work and reap retired workers on the owning loop.
+``onDrained()`` confirms no outstanding jobs or retirement ownership; the
+original ``close()`` remains a synchronous fallback when the loop is abandoned.
 
 .. code-block:: php
 

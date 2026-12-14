@@ -46,9 +46,13 @@ final class ProcessExecutor
 
     private readonly string $phpBinary;
 
+    private bool $asynchronousClose = false;
+
     private int $cancelled = 0;
 
     private bool $closed = false;
+
+    private bool $closing = false;
 
     private int $completed = 0;
 
@@ -145,28 +149,39 @@ final class ProcessExecutor
     public function close(): void
     {
         $this->assertProcessOwner();
-        if ($this->closed) {
+        if ($this->closing || ($this->closed && !$this->asynchronousClose)) {
             return;
         }
-        $this->closed = true;
-        $failure = null;
-        foreach (array_keys($this->workers) as $workerId) {
-            try {
-                $this->retire($workerId, new CancelledException(CancellationReason::WORKER_SHUTDOWN));
-            } catch (Throwable $error) {
-                $failure ??= $error;
-            }
-        }
-        foreach (array_keys($this->jobs) as $id) {
-            try {
-                $this->settle($id, null, new CancelledException(CancellationReason::WORKER_SHUTDOWN));
-            } catch (Throwable $error) {
-                $failure ??= $error;
-            }
-        }
+        $this->asynchronousClose = false;
+        $failure = $this->beginClose();
 
         try {
             $this->reapRetiredSynchronously();
+            $this->notifyDrained();
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
+
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /**
+     * Stop admissions and cancel work immediately; reap on the owning loop.
+     * Use onDrained() for confirmation or close() if the loop must be abandoned.
+     * @throws \Throwable
+     */
+    public function closeAsync(): void
+    {
+        $this->assertProcessOwner();
+        if ($this->closed) {
+            return;
+        }
+        $this->asynchronousClose = true;
+        $failure = $this->beginClose();
+
+        try {
             $this->notifyDrained();
         } catch (Throwable $error) {
             $failure ??= $error;
@@ -416,6 +431,38 @@ final class ProcessExecutor
      * worker is busy. Compact only at a bounded threshold, preserving
      * submission order of active jobs without an unbounded tombstone list.
      */
+    /** Stop topology admission once and settle every job despite callback failures. */
+    private function beginClose(): ?Throwable
+    {
+        if ($this->closed) {
+            return null;
+        }
+        $this->closed = true;
+        $this->closing = true;
+        $failure = null;
+
+        try {
+            foreach (array_keys($this->workers) as $workerId) {
+                try {
+                    $this->retire($workerId, new CancelledException(CancellationReason::WORKER_SHUTDOWN));
+                } catch (Throwable $error) {
+                    $failure ??= $error;
+                }
+            }
+            foreach (array_keys($this->jobs) as $id) {
+                try {
+                    $this->settle($id, null, new CancelledException(CancellationReason::WORKER_SHUTDOWN));
+                } catch (Throwable $error) {
+                    $failure ??= $error;
+                }
+            }
+        } finally {
+            $this->closing = false;
+        }
+
+        return $failure;
+    }
+
     private function compactPendingQueue(): void
     {
         $capacity = $this->maxWorkers + $this->maxQueue;
