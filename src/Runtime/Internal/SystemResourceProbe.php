@@ -51,19 +51,12 @@ final readonly class SystemResourceProbe
     {
         $directories = CgroupHierarchy::directories($this->read(...));
         $hostCpu = $this->hostCpuCount ?? $this->detectHostCpuCount();
-        $cpuCandidates = [$hostCpu];
-        $affinityCpu = $this->affinityCpuCount();
-        if ($affinityCpu !== null) {
-            $cpuCandidates[] = $affinityCpu;
-        }
-        $quotaCpu = $this->quotaCpuCount($directories);
-        if ($quotaCpu !== null) {
-            $cpuCandidates[] = $quotaCpu;
-        }
-        $cpusetCpu = $this->cpusetCpuCount($directories);
-        if ($cpusetCpu !== null) {
-            $cpuCandidates[] = $cpusetCpu;
-        }
+        $effectiveCpu = min(
+            $hostCpu,
+            $this->affinityCpuCount() ?? $hostCpu,
+            $this->quotaCpuCount($directories) ?? $hostCpu,
+            $this->cpusetCpuCount($directories) ?? $hostCpu,
+        );
 
         $hostMemory = $this->hostMemoryBytes ?? $this->detectHostMemoryBytes();
         $cgroupMemory = $this->cgroupMemoryBytes($directories);
@@ -74,7 +67,7 @@ final readonly class SystemResourceProbe
         };
 
         return new SystemResources(
-            effectiveCpuCount: max(1, min($cpuCandidates)),
+            effectiveCpuCount: max(1, $effectiveCpu),
             effectiveMemoryBytes: $effectiveMemory,
         );
     }
@@ -255,20 +248,19 @@ final readonly class SystemResourceProbe
     {
         $quota = $this->read('/sys/fs/cgroup/cpu/cpu.cfs_quota_us');
         $period = $this->read('/sys/fs/cgroup/cpu/cpu.cfs_period_us');
-        if ($quota !== null || $period !== null) {
-            if ($quota === null || $period === null) {
-                return 1;
-            }
-            $quotaValue = filter_var($quota, FILTER_VALIDATE_INT, ['options' => ['min_range' => -1]]);
-            $periodValue = filter_var($period, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            if ($quotaValue === false || $quotaValue === 0 || $periodValue === false) {
-                return 1;
-            }
-
-            return self::quotaToCpuCount($quotaValue, $periodValue);
+        if ($quota === null && $period === null) {
+            return null;
+        }
+        if ($quota === null || $period === null) {
+            return 1;
+        }
+        $quotaValue = filter_var($quota, FILTER_VALIDATE_INT, ['options' => ['min_range' => -1]]);
+        $periodValue = filter_var($period, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($quotaValue === false || $quotaValue === 0 || $periodValue === false) {
+            return 1;
         }
 
-        return null;
+        return self::quotaToCpuCount($quotaValue, $periodValue);
     }
 
     /** @param list<string> $directories */
