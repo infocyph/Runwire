@@ -30,20 +30,20 @@ final readonly class ProcessTreeMemoryProbe
 
     /**
      * Sample a root and visible leader-thread descendants. Null means unavailable or incomplete.
-     * RSS sums shared pages repeatedly; PSS is null when any process lacks a valid PSS reading.
+     * RSS sums shared pages repeatedly; PSS is null when disabled or any process lacks a valid PSS reading.
      * @return array{processCount:int,rssBytes:int,pssBytes:int|null}|null
      * @throws \InvalidArgumentException
      */
-    public function sample(int $rootPid): ?array
+    public function sample(int $rootPid, bool $includePss = true): ?array
     {
         if ($rootPid < 1) {
             throw new InvalidArgumentException('Process tree root PID must be positive.');
         }
         $pending = [$rootPid => null];
         $rss = 0;
-        $pss = 0;
+        $pss = $includePss ? 0 : null;
         $count = 0;
-        foreach ($this->walk($pending) as $memory) {
+        foreach ($this->walk($pending, $includePss) as $memory) {
             if ($memory === null || $memory['rss'] > PHP_INT_MAX - $rss) {
                 return null;
             }
@@ -102,7 +102,7 @@ final readonly class ProcessTreeMemoryProbe
     }
 
     /** @return array{identity:array{parent:int,start:string},rss:int,pss:int|null,children:list<int>}|null */
-    private function process(int $pid, ?int $parent): ?array
+    private function process(int $pid, ?int $parent, bool $includePss): ?array
     {
         $prefix = '/proc/' . $pid;
         $identity = ProcMemoryFields::identity(($this->reader)($prefix . '/stat'), $pid);
@@ -110,7 +110,7 @@ final readonly class ProcessTreeMemoryProbe
             return null;
         }
         $rss = ProcMemoryFields::kilobytes(($this->reader)($prefix . '/status'), 'VmRSS');
-        $pss = ProcMemoryFields::kilobytes(($this->reader)($prefix . '/smaps_rollup'), 'Pss');
+        $pss = $includePss ? ProcMemoryFields::kilobytes(($this->reader)($prefix . '/smaps_rollup'), 'Pss') : null;
         $children = $this->children($pid);
         if ($rss === null || $children === null
             || ProcMemoryFields::identity(($this->reader)($prefix . '/stat'), $pid) !== $identity) {
@@ -124,7 +124,7 @@ final readonly class ProcessTreeMemoryProbe
      * @param array<int, int|null> $pending
      * @return \Generator<int, array{rss:int,pss:int|null}|null>
      */
-    private function walk(array $pending): \Generator
+    private function walk(array $pending, bool $includePss): \Generator
     {
         $seen = [];
         while ($pending !== []) {
@@ -132,7 +132,7 @@ final readonly class ProcessTreeMemoryProbe
             $parent = $pending[$pid];
             unset($pending[$pid]);
             $seen[$pid] = true;
-            $memory = $this->process($pid, $parent);
+            $memory = $this->process($pid, $parent, $includePss);
             if ($memory === null || !$this->enqueue($pid, $memory['children'], $seen, $pending)) {
                 yield null;
 

@@ -1027,6 +1027,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-23 / RUN03/OBS07: additive opt-in ProcessTreeMemoryProbe walks bounded leader-thread descendants, checks parent/start identity around each read, rejects missing RSS, duplicates, capacity overflow and identity churn rather than undercounting. PSS unknown if any member unavailable. Non-atomic observation, not complete threaded-process discovery or enforcement. Hosted exact-head validation pending.
 
+- P12-24 / RUN03/OPT31/PERF-01: opt-in RSS-only sampling avoids kernel smaps_rollup traversal for each process; preserve explicit null PSS instead of pretending RSS is proportional memory. API is newly added in this PR. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
