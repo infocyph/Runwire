@@ -264,3 +264,44 @@ it('applies memory admission to fixed overrides without introducing forced scale
         ->and($gate->lastChangeAt())->toBe(20.0)
         ->and($gate->observeWithinCapacity(5, 0.1, 0, 0, 0, 30, 5))->toBe(4);
 });
+
+it('shares outstanding expansion costs across opted-in groups until authoritative settlement', function (): void {
+    $admission = new \Infocyph\Runwire\Supervisor\Internal\AutoscaleMemoryAdmission();
+    $settled = [];
+    $admission->bind(static function (string $group, int $slot) use (&$settled): bool {
+        return isset($settled[$group][$slot]);
+    });
+    $metrics = ['memoryHeadroomBytes' => 200, 'workerMemoryBytes' => 100];
+    expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 3, 'workerBytes' => 100]);
+    $admission->reserve('alpha', 1, 3, 100);
+    expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 1, 'workerBytes' => 100])
+        ->and($admission->capacity([], 1, false))->toBe(['limit' => 1_024, 'workerBytes' => 0]);
+    $admission->reconcile();
+    expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 1, 'workerBytes' => 100]);
+    $settled['alpha'][1] = true;
+    $admission->reconcile();
+    expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 2, 'workerBytes' => 100]);
+    $admission->reserve('beta', 1, 2, 100);
+    expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 1, 'workerBytes' => 100]);
+    $settled['alpha'][2] = true;
+    $settled['beta'][1] = true;
+    $admission->reconcile();
+    expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 3, 'workerBytes' => 100]);
+});
+
+it('retains memory reservations through startup replacement and drain until slot ownership settles', function (): void {
+    $group = new \Infocyph\Runwire\Supervisor\WorkerGroup('group', 2, static function (): void {});
+    $record = new \Infocyph\Runwire\Supervisor\Internal\ChildRecord($group, 1, 10, 1, 0, 0, null, 0, 0);
+    $other = new \Infocyph\Runwire\Supervisor\Internal\ChildRecord($group, 1, 11, 2, 0, 0, null, 0, 0);
+    $groups = ['group' => $group];
+    $settled = \Infocyph\Runwire\Supervisor\Internal\ChildSet::memoryReservationSettled(...);
+    expect($settled('group', 1, $groups, []))->toBeFalse()
+        ->and($settled('group', 1, $groups, [10 => $record]))->toBeFalse();
+    $record->state = \Infocyph\Runwire\Supervisor\Enum\WorkerState::READY;
+    expect($settled('group', 1, $groups, [10 => $record]))->toBeTrue()
+        ->and($settled('group', 1, $groups, [10 => $record, 11 => $other]))->toBeFalse();
+    $record->expectedStop = true;
+    $groups['group'] = $group->withCount(1);
+    expect($settled('group', 1, $groups, [10 => $record]))->toBeFalse()
+        ->and($settled('group', 1, $groups, []))->toBeTrue();
+});

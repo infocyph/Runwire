@@ -152,6 +152,12 @@ final class Supervisor
             },
             fn(): float => $this->now(),
         );
+        $this->autoscaler->bindMemoryReservations(fn(string $group, int $slot): bool => ChildSet::memoryReservationSettled(
+            $group,
+            $slot,
+            $this->groups,
+            $this->children,
+        ));
     }
 
     /**

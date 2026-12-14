@@ -24,6 +24,8 @@ final class SupervisorAutoscaler
     /** @var Closure():bool */
     private readonly Closure $isBlocked;
 
+    private readonly AutoscaleMemoryAdmission $memoryAdmission;
+
     /** @var Closure():float */
     private readonly Closure $now;
 
@@ -71,6 +73,16 @@ final class SupervisorAutoscaler
         $this->spawn = Closure::fromCallable($spawn);
         $this->retire = Closure::fromCallable($retire);
         $this->now = Closure::fromCallable($now);
+        $this->memoryAdmission = new AutoscaleMemoryAdmission();
+    }
+
+    /**
+     * Bind the owning supervisor's authoritative reservation settlement query.
+     * @param callable(string, int): bool $settled
+     */
+    public function bindMemoryReservations(callable $settled): void
+    {
+        $this->memoryAdmission->bind($settled);
     }
 
     /**
@@ -114,29 +126,12 @@ final class SupervisorAutoscaler
     }
 
     /**
-     * @param array<mixed> $metrics
-     * @return int|null Maximum affordable workers, or null on invalid opted-in telemetry.
-     */
-    private static function memoryCapacity(array $metrics, int $current, bool $memoryAware): ?int
-    {
-        if (!$memoryAware) {
-            return 1_024;
-        }
-        $headroom = $metrics['memoryHeadroomBytes'] ?? null;
-        $workerBytes = $metrics['workerMemoryBytes'] ?? null;
-        if (!is_int($headroom) || $headroom < 0 || !is_int($workerBytes) || $workerBytes < 1) {
-            return null;
-        }
-
-        return $current + min(1_024 - $current, intdiv($headroom, $workerBytes));
-    }
-
-    /**
      * @param array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure,memoryAware:bool} $configuration
      */
-    private function observe(array &$configuration, int $current): ?int
+    private function observe(string $name, array &$configuration, int $current): ?int
     {
         try {
+            $this->memoryAdmission->reconcile();
             $metrics = ($configuration['sample'])();
             if (is_array($metrics)) {
                 $configuration['memoryAware'] = $configuration['memoryAware']
@@ -153,22 +148,25 @@ final class SupervisorAutoscaler
                 return null;
             }
 
-            $capacity = self::memoryCapacity($metrics, $current, $configuration['memoryAware']);
+            $capacity = $this->memoryAdmission->capacity($metrics, $current, $configuration['memoryAware']);
             if ($capacity === null) {
                 $configuration['controller']->invalidateSample();
 
                 return null;
             }
 
-            return $configuration['controller']->observeWithinCapacity(
+            $target = $configuration['controller']->observeWithinCapacity(
                 currentWorkers: $current,
                 cpuRatio: $metrics['cpuRatio'],
                 queued: $metrics['queued'],
                 successfulRps: $metrics['successfulRps'],
                 p99Milliseconds: $metrics['p99Milliseconds'],
                 observedAtSeconds: ($this->now)(),
-                maxAffordableWorkers: $capacity,
+                maxAffordableWorkers: $capacity['limit'],
             );
+            $this->memoryAdmission->reserve($name, $current, $target, $capacity['workerBytes']);
+
+            return $target;
         } catch (Throwable) {
             // Missing or invalid measurements must never grant fork/kill authority.
             $configuration['controller']->invalidateSample();
@@ -215,7 +213,7 @@ final class SupervisorAutoscaler
             return;
         }
         $group = ($this->getGroup)($name);
-        $target = $this->observe($this->configurations[$name], $group->count);
+        $target = $this->observe($name, $this->configurations[$name], $group->count);
         if ($target === null || $target === $group->count) {
             return;
         }

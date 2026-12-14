@@ -251,6 +251,16 @@ vote or cooldown is committed. A denied expansion resets its pressure
 votes without consuming cooldown; an admitted partial expansion starts
 the normal cooldown. Memory headroom alone never requests scale-in.
 
+All memory-aware groups within one supervisor share estimated costs of
+newly admitted slots. Reservations remain through startup, replacement,
+and drain until the slot has one serving owner or is removed and reaped.
+Reconciliation precedes the next headroom observation. Supply fresh
+headroom for the same shared budget, without subtracting Runwire's
+reservations yourself. This is conservative admission for autoscale
+expansion, not an OS memory guarantee: legacy CPU-only groups, other
+supervisors, manual reloads and ordinary crash replacement are not
+covered by this estimate.
+
 The controller uses repeated high/low pressure windows and monotonic
 cooldown to prevent oscillation. Scale-out and scale-in must remain
 bounded by the configured min/max and maximum step. A fixed operator
