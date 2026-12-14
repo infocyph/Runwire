@@ -160,14 +160,13 @@ final class Decoder
         if ($length > strlen($block) - $offset) {
             throw new HpackException('Truncated HPACK string payload.');
         }
+        if (!$huffman && $length > $maxOutputBytes) {
+            throw new HpackException('HPACK string exceeds configured header-list limit.');
+        }
         $encoded = substr($block, $offset, $length);
         $offset += $length;
 
         if (!$huffman) {
-            if ($length > $maxOutputBytes) {
-                throw new HpackException('HPACK string exceeds configured header-list limit.');
-            }
-
             return $encoded;
         }
 

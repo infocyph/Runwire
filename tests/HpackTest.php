@@ -125,3 +125,9 @@ it('rejects negative HPACK integer offsets without consuming bytes', function ()
     })->toThrow(HpackException::class);
     expect($offset)->toBe(-1);
 });
+
+it('rejects a raw HPACK literal beyond the remaining decoded header budget', function (): void {
+    $block = (new Encoder())->encode([['x', str_repeat('a', 128)]], false);
+    expect(fn() => (new Decoder(4_096, 64))->decode($block))
+        ->toThrow(HpackException::class, 'HPACK string exceeds configured header-list limit.');
+});
