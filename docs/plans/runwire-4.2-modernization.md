@@ -975,6 +975,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-18 / HTC/CORE: negotiated TLS path shares connection-phase cancellation/deadline composition; plaintext delegated H1 remains unchanged and avoids duplicate linking. Hosted exact-head validation pending.
 
+- P06-17 / NET01/CORE/OPS: settle registration failure and release existing deadline timer and logical race capacity before DNS admission. Regression exhausts the documented 64-observer limit. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -175,3 +175,33 @@ it('settles an unrepresentable hostname deadline without leaking race capacity',
         $executor->close();
     }
 });
+
+it('releases logical race capacity when cancellation subscription admission fails', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $numeric = new Dialer($loop);
+    $racer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor), 1);
+    $source = new \Infocyph\Runwire\CancellationSource();
+    $errors = [];
+
+    try {
+        for ($i = 0; $i < 64; ++$i) {
+            $source->token()->onCancel(static function (): void {});
+        }
+        $racer->connect('tcp://localhost:80', static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+            expect($connection)->toBeNull();
+            $errors[] = $error;
+        }, new \Infocyph\Runwire\Network\DialOptions(cancellation: $source->token()));
+        expect($errors)->toHaveCount(1)
+            ->and($errors[0])->toBeInstanceOf(OverflowException::class)
+            ->and($racer->pendingCount())->toBe(0)
+            ->and($source->token()->subscriptionCount())->toBe(64)
+            ->and($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $racer->close();
+        $numeric->close();
+        $executor->close();
+        $source->dispose();
+    }
+});

@@ -226,9 +226,15 @@ final class HappyEyeballsAttempt
         if ($token === null) {
             return;
         }
-        $subscription = $token->onCancel(function () use ($token): void {
-            $this->finish(null, new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
-        });
+        try {
+            $subscription = $token->onCancel(function () use ($token): void {
+                $this->finish(null, new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
+            });
+        } catch (Throwable $error) {
+            $this->finish(null, $error);
+
+            return;
+        }
 
         if ($this->completed) {
             $subscription->unsubscribe();
