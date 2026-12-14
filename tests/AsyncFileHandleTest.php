@@ -8,7 +8,6 @@ use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Filesystem\AsyncFileHandle;
 use Infocyph\Runwire\Filesystem\AsyncFileHandleInterface;
-use Infocyph\Runwire\Filesystem\AsyncFileOperationsInterface;
 use Infocyph\Runwire\Filesystem\AsyncFileSystem;
 use Infocyph\Runwire\Filesystem\Enum\FileAccessMode;
 use Infocyph\Runwire\Loop\SelectLoop;
@@ -27,7 +26,7 @@ it('pins file operations to one worker despite ordinary work waiting for that wo
     $order = [];
 
     try {
-        expect($files)->toBeInstanceOf(AsyncFileOperationsInterface::class);
+        expect($executor->diagnostics()['workers'])->toBe(0);
         $files->open($path, FileAccessMode::READ_WRITE, static function (?AsyncFileHandleInterface $handle, ?Throwable $error) use ($files, $path, &$order): void {
             expect($error)->toBeNull();
             Assert::assertInstanceOf(AsyncFileHandle::class, $handle);

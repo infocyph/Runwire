@@ -851,6 +851,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-18 / EXEC-02 / EXEC-03: reconcile P10/P11/P18, FS01–10, PRC05/11, SEC12/13 and optimization evidence with sixteen batches; former manifest-policy blocker resolved by explicit maintainer approval and exact four fingerprint-only changes. Retain all exact-head CI, adverse path/worker failure, platform and resource/performance qualification obligations. No phase declared complete by inference.
 
+- P11-24 / FLOW-02 / EXEC-02: remove statically guaranteed interface assertion from AsyncFileHandleTest; assert lazy zero-worker state instead. All behavioral handle assertions retained; interface contract already declared and covered by API contract tests. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
