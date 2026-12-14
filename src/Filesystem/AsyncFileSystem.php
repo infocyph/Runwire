@@ -40,6 +40,7 @@ final readonly class AsyncFileSystem
     /**
      * Cancel one queued/active filesystem operation without duplicate callbacks.
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function cancel(int $id): bool
     {

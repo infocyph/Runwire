@@ -113,6 +113,7 @@ final class ProcessExecutor
     /**
      * Cancel queued or active work and complete the callback exactly once.
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function cancel(
         int $id,
@@ -368,6 +369,9 @@ final class ProcessExecutor
         }
     }
 
+    /**
+     * @throws \Throwable
+     */
     private function expire(int $id): void
     {
         if (!array_key_exists($id, $this->jobs)) {
@@ -408,7 +412,10 @@ final class ProcessExecutor
         }
     }
 
-    /** @throws \LogicException */
+    /**
+     * @throws \LogicException
+     * @throws \Throwable
+     */
     private function pump(): void
     {
         if ($this->closed) {

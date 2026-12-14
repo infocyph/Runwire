@@ -23,7 +23,10 @@ final class ConnectionScopeOwnership
 
     private ?CancellationSubscription $subscription = null;
 
-    private function __construct(private readonly LoopInterface $loop, private readonly CancellationToken $token) {}
+    private function __construct(
+        private readonly LoopInterface $loop,
+        private readonly CancellationToken $token,
+    ) {}
 
     /**
      * Attach exactly one token and the earliest inherited or explicit deadline.
@@ -69,6 +72,7 @@ final class ConnectionScopeOwnership
 
             return $binding;
         }
+
         try {
             $binding->deadlineTimer = $loop->delay($remaining, static function () use ($weak): void {
                 $active = $weak->get();

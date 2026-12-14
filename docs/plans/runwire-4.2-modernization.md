@@ -527,6 +527,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 | Process and executor | ProcessRunner/ProcessExecution/ProcessHandle and worker IPC ownership; no implicit blocking process runner in reactor | P01 process first pass done; shared async ownership P10 pending |
 | Metrics/error/cancellation classification | RequestFinalizer, runtime metrics and cancellation state; retain distinctions among failure types | Detailed classification review pending |
 
+- P01-05c (FLOW-02, TYPE, STRUCT): [49263555471](https://github.com/infocyph/Runwire/actions/runs/49263555471) all three analysis lanes failed; inspected log reports eight propagated Throwable diagnostics in executor read/write, cancel, expiry and pump. Document the actual propagation through these methods and direct filesystem/DNS cancel wrappers; preserve cleanup and caller-visible exceptions. Inspected QA passed Pest and all other tools except Pint on ConnectionScopeOwnership; normalize constructor layout and blank line before try. Eight other workflows passed including Source Audit. Exact-head verification pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

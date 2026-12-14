@@ -25,6 +25,7 @@ final readonly class AsyncDnsResolver implements DnsResolverInterface
     /**
      * Cancel one pending DNS operation, completing its callback exactly once.
      * @throws \LogicException
+     * @throws \Throwable
      */
     #[\Override]
     public function cancel(int $id): bool

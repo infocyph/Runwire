@@ -49,6 +49,9 @@ trait ExecutorIpcTrait
         }
     }
 
+    /**
+     * @throws \Throwable
+     */
     private function readWorker(int $id): void
     {
         if (!isset($this->workers[$id])) {
@@ -187,6 +190,9 @@ trait ExecutorIpcTrait
         }
     }
 
+    /**
+     * @throws \Throwable
+     */
     private function writeWorker(int $id): void
     {
         if (!isset($this->workers[$id])) {
