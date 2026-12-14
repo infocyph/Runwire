@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Process\Internal;
 
+use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
@@ -48,33 +49,42 @@ final class ProcessExecution
      */
     public function execute(array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr): ProcessResult
     {
-        $io = new ProcessIo(
-            $input,
-            $stdout,
-            $stderr,
-            $this->command->maxOutputBytes,
-            $this->control?->unlimitedStreaming === true ? PHP_INT_MAX : $this->control?->streamLimitBytes,
-            $this->control?->idleTimeoutNanoseconds === null ? null : $this->startedAt,
-        );
+        return $this->drive($pipes, $input, $stdout, $stderr, null);
+    }
 
-        while (true) {
-            $now = MonotonicTime::nowNanoseconds();
-            $status = $this->process->status();
-            $running = $status['running'];
-            $now = $this->observeControls($running, $now);
-            $treeActive = !$running && $this->process->hasLiveDescendants();
-            $this->termination->observe($this->process, $this->command, $running || $treeActive, $now);
-            $idleDeadline = $this->observeIdle($io->lastActivityAt, $running, $now);
-            $this->closeFinishedPipes($pipes, $io, $running, $treeActive, $now);
-            if ($this->finished($running || $treeActive, $pipes, $this->postExitDeadline, $now)) {
-                break;
-            }
+    /**
+     * Drive the same bounded execution state without blocking the coroutine loop.
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    public function executeCooperatively(array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr, CoroutineScope $scope): ProcessResult
+    {
+        return $this->drive($pipes, $input, $stdout, $stderr, $scope);
+    }
 
-            $overflowed = $io->pump($pipes, $this->waitMicros($now, $running, $treeActive, $idleDeadline));
-            $this->termination->observeOutputLimit($this->process, $this->command, $overflowed, $running);
+    /**
+     * Advance one bounded supervision and I/O turn.
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    private function advance(array &$pipes, ProcessIo $io, bool $blocking): ?ProcessResult
+    {
+        $now = MonotonicTime::nowNanoseconds();
+        $status = $this->process->status();
+        $running = $status['running'];
+        $now = $this->observeControls($running, $now);
+        $treeActive = !$running && $this->process->hasLiveDescendants();
+        $this->termination->observe($this->process, $this->command, $running || $treeActive, $now);
+        $idleDeadline = $this->observeIdle($io->lastActivityAt, $running, $now);
+        $this->closeFinishedPipes($pipes, $io, $running, $treeActive, $now);
+        if ($this->finished($running || $treeActive, $pipes, $this->postExitDeadline, $now)) {
+            return $this->result($status, $io);
         }
 
-        return $this->result($status, $io);
+        $overflowed = $io->pump($pipes, $blocking ? $this->waitMicros($now, $running, $treeActive, $idleDeadline) : 0);
+        $this->termination->observeOutputLimit($this->process, $this->command, $overflowed, $running);
+
+        return null;
     }
 
     /**
@@ -94,6 +104,28 @@ final class ProcessExecution
         if ($treeActive && $now >= $this->postExitDeadline) {
             ProcessIo::closePipes($pipes);
         }
+    }
+
+    /**
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    private function drive(array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr, ?CoroutineScope $scope): ProcessResult
+    {
+        $io = new ProcessIo(
+            $input,
+            $stdout,
+            $stderr,
+            $this->command->maxOutputBytes,
+            $this->control?->unlimitedStreaming === true ? PHP_INT_MAX : $this->control?->streamLimitBytes,
+            $this->control?->idleTimeoutNanoseconds === null ? null : $this->startedAt,
+        );
+
+        while (($result = $this->advance($pipes, $io, $scope === null)) === null) {
+            $scope?->sleep(0.001);
+        }
+
+        return $result;
     }
 
     /**

@@ -744,3 +744,45 @@ it('rejects process input beyond its remaining byte allowance before accounting'
     expect($source->pull(3))->toBe('abc');
     expect(fn() => $source->pull(2))->toThrow(\Infocyph\Runwire\Exception\ProcessException::class, 'byte limit');
 });
+
+it('cooperatively drains a native subprocess while sibling coroutine work advances', function (): void {
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime();
+    $runner = processRunner();
+    $result = $runtime->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($runner): array {
+        $progress = false;
+        $task = $scope->spawn(static function () use ($scope, &$progress): void {
+            $scope->sleep(0.01);
+            $progress = true;
+        });
+        $command = Command::executable(PHP_BINARY, ['-r', 'usleep(100000);echo stream_get_contents(STDIN);fwrite(STDERR,"err");'])
+            ->stdin('cooperative');
+        $result = $runner->runInScope($scope, $command);
+        $advancedBeforeExit = $progress;
+        $task->await();
+
+        return [$result, $advancedBeforeExit];
+    });
+    expect($result[0]->successful())->toBeTrue()
+        ->and($result[0]->stdout)->toBe('cooperative')
+        ->and($result[0]->stderr)->toBe('err')
+        ->and($result[1])->toBeTrue();
+});
+
+it('preserves existing process cancellation and rejects signal ownership before cooperative spawn', function (): void {
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime();
+    $runner = processRunner();
+    $runtime->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($runner): void {
+        $cancelled = false;
+        $scope->spawn(static function () use ($scope, &$cancelled): void {
+            $scope->sleep(0.02);
+            $cancelled = true;
+        });
+        $command = Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);'])->terminationGrace(0.05);
+        $result = $runner->runInScope($scope, $command, control: new ProcessControl(
+            cancelled: static function () use (&$cancelled): bool { return $cancelled; },
+        ));
+        expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+            ->and(fn () => $runner->runInScope($scope, $command, control: new ProcessControl(handleSignals: true)))
+            ->toThrow(ProcessStartException::class);
+    });
+});

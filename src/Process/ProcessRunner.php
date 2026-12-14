@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Process;
 
 use Closure;
+use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Process\Enum\IoMode;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
@@ -42,48 +43,23 @@ final readonly class ProcessRunner
      */
     public function run(Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null, ?ProcessControl $control = null): ProcessResult
     {
-        $this->ensureProcessFunctions();
-        $prepared = $this->validator->validate($command);
-        $this->validateControl($command, $stdoutConsumer, $stderrConsumer, $control);
+        return $this->runCommand($command, $stdoutConsumer, $stderrConsumer, $control, null);
+    }
 
-        if ($control?->isCancelled() === true) {
-            return new ProcessResult(
-                exitCode: null,
-                stdout: '',
-                stderr: '',
-                stdoutBytes: 0,
-                stderrBytes: 0,
-                stdoutTruncated: false,
-                stderrTruncated: false,
-                terminationReason: TerminationReason::CANCELLED,
-                terminationSignal: null,
-                durationSeconds: 0.0,
-            );
+    /**
+     * Execute within an active coroutine scope using bounded nonblocking pipe turns.
+     * POSIX only; process-wide signal ownership and interactive input are synchronous-only.
+     * @throws \Throwable
+     */
+    public function runInScope(CoroutineScope $scope, Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null, ?ProcessControl $control = null): ProcessResult
+    {
+        if (PHP_OS_FAMILY === 'Windows' || $control?->handleSignals === true || $command->inheritInput) {
+            throw new ProcessStartException('Cooperative process execution requires POSIX, noninteractive input and no process-wide signal handlers.');
         }
+        // Validate the current scheduler task before acquiring subprocess resources.
+        $scope->yieldNow();
 
-        $input = new InputSource($command->stdin, $this->policy->maxStdinBytes);
-        $handle = null;
-        $pipes = [];
-        $signals = null;
-        $failure = null;
-
-        try {
-            if ($control?->handleSignals === true) {
-                $signals = new ProcessSignals();
-                $signals->open();
-            }
-            $stdout = new OutputSink($command->stdoutMode, self::closure($stdoutConsumer));
-            $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
-            $this->start($prepared, $handle, $pipes);
-
-            return new ProcessExecution($this->policy, $command, $handle, $control, $signals)->execute($pipes, $input, $stdout, $stderr);
-        } catch (Throwable $exception) {
-            $failure = $exception;
-
-            throw $exception;
-        } finally {
-            $this->finishRun($input, $pipes, $handle, $signals, $failure);
-        }
+        return $this->runCommand($command, $stdoutConsumer, $stderrConsumer, $control, $scope);
     }
 
     private static function closure(?callable $consumer): ?Closure
@@ -178,6 +154,59 @@ final readonly class ProcessRunner
             IoMode::INHERIT => $this->inheritedStream($inherit),
             IoMode::NULL => ['file', self::nullDevice(), 'w'],
         };
+    }
+
+    /**
+     * @throws \Throwable
+     */
+    private function runCommand(Command $command, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control, ?CoroutineScope $scope): ProcessResult
+    {
+        $this->ensureProcessFunctions();
+        $prepared = $this->validator->validate($command);
+        $this->validateControl($command, $stdoutConsumer, $stderrConsumer, $control);
+
+        if ($control?->isCancelled() === true) {
+            return new ProcessResult(
+                exitCode: null,
+                stdout: '',
+                stderr: '',
+                stdoutBytes: 0,
+                stderrBytes: 0,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                terminationReason: TerminationReason::CANCELLED,
+                terminationSignal: null,
+                durationSeconds: 0.0,
+            );
+        }
+
+        $input = new InputSource($command->stdin, $this->policy->maxStdinBytes);
+        $handle = null;
+        $pipes = [];
+        $signals = null;
+        $failure = null;
+
+        try {
+            if ($control?->handleSignals === true) {
+                $signals = new ProcessSignals();
+                $signals->open();
+            }
+            $stdout = new OutputSink($command->stdoutMode, self::closure($stdoutConsumer));
+            $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
+            $this->start($prepared, $handle, $pipes);
+
+            $execution = new ProcessExecution($this->policy, $command, $handle, $control, $signals);
+
+            return $scope === null
+                ? $execution->execute($pipes, $input, $stdout, $stderr)
+                : $execution->executeCooperatively($pipes, $input, $stdout, $stderr, $scope);
+        } catch (Throwable $exception) {
+            $failure = $exception;
+
+            throw $exception;
+        } finally {
+            $this->finishRun($input, $pipes, $handle, $signals, $failure);
+        }
     }
 
     /**
