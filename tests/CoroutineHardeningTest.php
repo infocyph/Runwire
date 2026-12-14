@@ -416,3 +416,23 @@ it('cancels and joins a nested group before closing it when its caller is cancel
     expect($runtime->activeTaskCount())->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('releases a cancellation wait consumer when observation closes', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $source = new CancellationSource();
+    $observer = static function (): void {};
+    $reference = \WeakReference::create($observer);
+    $wait = new CancellationWait($loop, $source->token(), $observer);
+    unset($observer);
+
+    try {
+        $wait->start();
+        expect($reference->get())->not->toBeNull();
+        $wait->close();
+        expect($reference->get())->toBeNull()
+            ->and($source->token()->subscriptionCount())->toBe(0);
+    } finally {
+        $wait->close();
+        $source->dispose();
+    }
+});

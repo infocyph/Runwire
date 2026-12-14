@@ -19,8 +19,8 @@ use Throwable;
  */
 final class CancellationWait
 {
-    /** @var Closure(CancelledException): void */
-    private readonly Closure $onCancelled;
+    /** @var (Closure(CancelledException): void)|null */
+    private ?Closure $onCancelled;
 
     private bool $closed = false;
 
@@ -49,6 +49,7 @@ final class CancellationWait
         }
 
         $this->closed = true;
+        $this->onCancelled = null;
         $this->subscription?->unsubscribe();
         $this->subscription = null;
         if ($this->deadlineTimer !== null) {
@@ -79,8 +80,9 @@ final class CancellationWait
 
                 $reason = $token->reason() ?? CancellationReason::HOST_CANCELLED;
                 $error = new CancelledException($reason);
+                $callback = $this->onCancelled;
                 $this->close();
-                ($this->onCancelled)($error);
+                $callback?->__invoke($error);
             });
             if (!$this->isClosed() && !$this->token->isCancelled()) {
                 $this->scheduleDeadline();
