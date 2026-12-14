@@ -466,7 +466,12 @@ final class ProcessExecutor
         $callbacks = $this->drainCallbacks;
         $this->drainCallbacks = [];
         foreach ($callbacks as $callback) {
-            $this->loop->defer(static function () use ($callback): void {
+            $this->loop->defer(function () use ($callback): void {
+                if ($this->jobs !== []) {
+                    $this->drainCallbacks[] = $callback;
+
+                    return;
+                }
                 $callback();
             });
         }

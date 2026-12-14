@@ -668,3 +668,26 @@ it('rejects executor packet transmission after its deadline even before timer di
         $executor->close();
     }
 });
+
+it('does not deliver a stale drain notification after new work is admitted', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $events = [];
+
+    try {
+        $executor->onDrained(static function () use ($executor, &$events): void {
+            $events[] = 'drained';
+            $executor->close();
+        });
+        $executor->submit('sleep', ['milliseconds' => 1], static function (mixed $value, ?Throwable $error) use (&$events): void {
+            expect($error)->toBeNull()->and($value)->toBe(1);
+            $events[] = 'completed';
+        });
+        $loop->run();
+
+        expect($events)->toBe(['completed', 'drained'])
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});

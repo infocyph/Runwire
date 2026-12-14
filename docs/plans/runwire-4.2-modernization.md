@@ -861,6 +861,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-08a / FLOW-02 / TYPE: exact 4a6e695 PHPStan assign.propertyType finding; require an existing worker record, update it as a complete shape instead of implicitly creating a partial record. Hosted exact-head validation pending.
 
+- P10-10 / PRC04/12 / OPS / FLOW-02: prevent stale onDrained callbacks closing an executor after a cancellation callback or subsequent caller admits more work. Regression exercises registration while idle followed by admission. Addresses likely AsyncFileHandleTest replacement-generation failure; CI log ended before assertion detail. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
