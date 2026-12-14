@@ -11,6 +11,7 @@ use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Runtime\DevelopmentWatchPolicy;
 use Infocyph\Runwire\Runtime\Internal\DevelopmentWatcher;
+use Infocyph\Runwire\Runtime\ProcessTreeMemoryProbe;
 use Infocyph\Runwire\Supervisor\Enum\ChildExitAction;
 use Infocyph\Runwire\Supervisor\Enum\ShutdownReason;
 use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
@@ -354,6 +355,30 @@ final class Supervisor
         if ($this->failure !== null) {
             throw $this->failure;
         }
+    }
+
+    /**
+     * Explicit resource diagnostic; normal status/control calls perform no procfs I/O.
+     * Includes all currently owned children, including draining/replacement generations.
+     * @return array{total:array{processCount:int,rssBytes:int,pssBytes:int|null},workers:array<int,array{processCount:int,rssBytes:int,pssBytes:int|null}>}|null
+     * @throws \LogicException
+     * @throws \InvalidArgumentException
+     */
+    public function sampleProcessMemory(?ProcessTreeMemoryProbe $probe = null, bool $includePss = false): ?array
+    {
+        if (posix_getpid() !== $this->masterPid) {
+            throw new LogicException('Process memory must be sampled by the owning supervisor.');
+        }
+        $sample = ($probe ?? new ProcessTreeMemoryProbe())->sampleBreakdown($this->masterPid, $includePss);
+        if ($sample === null) {
+            return null;
+        }
+        $workers = array_intersect_key($sample['children'], $this->children);
+        if (count($workers) !== count($this->children)) {
+            return null;
+        }
+
+        return ['total' => $sample['total'], 'workers' => $workers];
     }
 
     /**

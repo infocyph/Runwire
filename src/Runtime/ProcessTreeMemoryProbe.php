@@ -36,23 +36,35 @@ final readonly class ProcessTreeMemoryProbe
      */
     public function sample(int $rootPid, bool $includePss = true): ?array
     {
-        if ($rootPid < 1) {
-            throw new InvalidArgumentException('Process tree root PID must be positive.');
-        }
-        $pending = [$rootPid => null];
-        $rss = 0;
-        $pss = $includePss ? 0 : null;
-        $count = 0;
-        foreach ($this->walk($pending, $includePss) as $memory) {
-            if ($memory === null || $memory['rss'] > PHP_INT_MAX - $rss) {
-                return null;
-            }
-            ++$count;
-            $rss += $memory['rss'];
-            $pss = self::addPss($pss, $memory['pss']);
+        return $this->collect($rootPid, $includePss, false)['total'] ?? null;
+    }
+
+    /**
+     * Observe the whole tree and each direct child subtree in one bounded traversal.
+     * @return array{total:array{processCount:int,rssBytes:int,pssBytes:int|null},children:array<int,array{processCount:int,rssBytes:int,pssBytes:int|null}>}|null
+     * @throws \InvalidArgumentException
+     */
+    public function sampleBreakdown(int $rootPid, bool $includePss = false): ?array
+    {
+        return $this->collect($rootPid, $includePss, true);
+    }
+
+    /**
+     * @param array{processCount:int,rssBytes:int,pssBytes:int|null} $total
+     * @param array{pid:int,parent:int|null,rss:int,pss:int|null} $memory
+     * @return array{processCount:int,rssBytes:int,pssBytes:int|null}|null
+     */
+    private static function accumulate(array $total, array $memory): ?array
+    {
+        if ($memory['rss'] > PHP_INT_MAX - $total['rssBytes']) {
+            return null;
         }
 
-        return ['processCount' => $count, 'rssBytes' => $rss, 'pssBytes' => $pss];
+        return [
+            'processCount' => $total['processCount'] + 1,
+            'rssBytes' => $total['rssBytes'] + $memory['rss'],
+            'pssBytes' => self::addPss($total['pssBytes'], $memory['pss']),
+        ];
     }
 
     private static function addPss(?int $total, ?int $value): ?int
@@ -81,6 +93,50 @@ final readonly class ProcessTreeMemoryProbe
         }
 
         return $children;
+    }
+
+    /**
+     * @return array{total:array{processCount:int,rssBytes:int,pssBytes:int|null},children:array<int,array{processCount:int,rssBytes:int,pssBytes:int|null}>}|null
+     * @throws \InvalidArgumentException
+     */
+    private function collect(int $rootPid, bool $includePss, bool $breakdown): ?array
+    {
+        if ($rootPid < 1) {
+            throw new InvalidArgumentException('Process tree root PID must be positive.');
+        }
+        $empty = ['processCount' => 0, 'rssBytes' => 0, 'pssBytes' => $includePss ? 0 : null];
+        $total = $empty;
+        $children = [];
+        $owners = [];
+        foreach ($this->walk([$rootPid => null], $includePss) as $memory) {
+            if ($memory === null) {
+                return null;
+            }
+            $next = self::accumulate($total, $memory);
+            if ($next === null) {
+                return null;
+            }
+            $total = $next;
+            if (!$breakdown || $memory['parent'] === null) {
+                continue;
+            }
+
+            // Breadth-first traversal visits a parent before its descendants.
+            $owner = $memory['parent'] === $rootPid
+                ? $memory['pid']
+                : ($owners[$memory['parent']] ?? null);
+            if ($owner === null) {
+                return null;
+            }
+            $owners[$memory['pid']] = $owner;
+            $subtotal = self::accumulate($children[$owner] ?? $empty, $memory);
+            if ($subtotal === null) {
+                return null;
+            }
+            $children[$owner] = $subtotal;
+        }
+
+        return ['total' => $total, 'children' => $children];
     }
 
     /**
@@ -122,7 +178,7 @@ final readonly class ProcessTreeMemoryProbe
 
     /**
      * @param array<int, int|null> $pending
-     * @return \Generator<int, array{rss:int,pss:int|null}|null>
+     * @return \Generator<int, array{pid:int,parent:int|null,rss:int,pss:int|null}|null>
      */
     private function walk(array $pending, bool $includePss): \Generator
     {
@@ -140,7 +196,7 @@ final readonly class ProcessTreeMemoryProbe
                 return;
             }
             $identities[$pid] = $memory['identity'];
-            yield ['rss' => $memory['rss'], 'pss' => $memory['pss']];
+            yield ['pid' => $pid, 'parent' => $parent, 'rss' => $memory['rss'], 'pss' => $memory['pss']];
         }
         foreach ($identities as $pid => $identity) {
             if (ProcMemoryFields::identity(($this->reader)('/proc/' . $pid . '/stat'), $pid) !== $identity) {

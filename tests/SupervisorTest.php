@@ -285,3 +285,51 @@ it('fails closed and drains remaining workers if one registered child was extern
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('exposes explicit supervisor and owned worker memory without changing ordinary status', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    if (PHP_OS_FAMILY !== 'Linux') {
+        expect($supervisor->sampleProcessMemory())->toBeNull();
+
+        return;
+    }
+    $supervisor->group(WorkerGroup::callbacks(
+        name: 'memory-observation',
+        count: 1,
+        factory: static function (WorkerContext $context): void {
+            while (!$context->stopping()) {
+                usleep(1_000);
+            }
+        },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $observed = false;
+    $safety = $loop->delay(3.0, static function () use ($supervisor): void {
+        $supervisor->stop(true);
+    });
+    $loop->repeat(0.01, static function (int $timer) use ($loop, $supervisor, $safety, &$observed): void {
+        $status = $supervisor->status();
+        if ($status->readyWorkerCount !== 1) {
+            return;
+        }
+        $sample = $supervisor->sampleProcessMemory();
+        if ($sample === null) {
+            return;
+        }
+        expect($sample['workers'])->toHaveCount(1)
+            ->and($sample['total']['processCount'])->toBeGreaterThanOrEqual(2)
+            ->and($sample['total']['pssBytes'])->toBeNull();
+        $worker = $status->workers[0];
+        $memory = $sample['workers'][$worker->pid] ?? null;
+        \PHPUnit\Framework\Assert::assertIsArray($memory);
+        expect($memory['rssBytes'])->toBeGreaterThan(0)
+            ->and($sample['total']['rssBytes'])->toBeGreaterThanOrEqual($memory['rssBytes']);
+        $observed = true;
+        $loop->cancel($timer);
+        $loop->cancel($safety);
+        $supervisor->stop();
+    });
+    $supervisor->run();
+    expect($observed)->toBeTrue();
+});

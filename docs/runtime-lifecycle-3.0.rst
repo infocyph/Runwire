@@ -221,3 +221,25 @@ can delay recycling. Set a threshold above baseline resident memory
 to avoid repeated intentional recycling. Unsupported non-Linux
 configuration is rejected. Host-owned adapters retain their existing
 allocator and host-native recycling contracts.
+
+Supervisor process-memory diagnostics
+-------------------------------------
+
+Call ``Supervisor::sampleProcessMemory()`` explicitly from the owning
+native supervisor, outside request hot paths. The result contains
+``total`` (the supervisor and visible descendants) and ``workers``
+(a map keyed by currently owned child PID, including replacement and
+draining generations). Both contain process count, RSS bytes and
+nullable PSS bytes. The same bounded traversal attributes descendants
+to their direct child subtree, so per-worker samples do not re-read
+the entire tree. RSS-only sampling is the default for this diagnostic;
+pass ``includePss: true`` to request proportional memory. A caller
+can provide a configured ``ProcessTreeMemoryProbe`` to select the
+process limit. Unavailable/incomplete observations or a missing owned
+child return null, not partial totals. Unowned children can contribute
+to the aggregate but are not mislabeled as workers.
+
+Ordinary ``status()`` and control-plane requests do not trigger kernel
+reads. The diagnostic does not reserve memory or automatically estimate
+worker cost, and inherits the non-atomic leader-thread discovery
+limitations of the process tree probe.

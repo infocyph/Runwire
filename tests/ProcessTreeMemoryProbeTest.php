@@ -111,3 +111,25 @@ it('rejects overflowing RSS totals but keeps valid RSS when only PSS overflows',
     $probe = new ProcessTreeMemoryProbe(static fn(string $path): ?string => $files[$path] ?? null);
     expect($probe->sample(10))->toBe(['processCount' => 4, 'rssBytes' => 1_024_000, 'pssBytes' => null]);
 });
+
+it('attributes descendant memory to its direct child subtree in a single observation', function (): void {
+    $files = memoryTreeFiles();
+    $probe = new ProcessTreeMemoryProbe(static fn(string $path): ?string => $files[$path] ?? null);
+    expect($probe->sampleBreakdown(10, includePss: true))->toBe([
+        'total' => ['processCount' => 4, 'rssBytes' => 1_024_000, 'pssBytes' => 522_240],
+        'children' => [
+            11 => ['processCount' => 2, 'rssBytes' => 614_400, 'pssBytes' => 307_200],
+            12 => ['processCount' => 1, 'rssBytes' => 307_200, 'pssBytes' => 153_600],
+        ],
+    ]);
+    unset($files['/proc/13/smaps_rollup']);
+    $incomplete = new ProcessTreeMemoryProbe(static fn(string $path): ?string => $files[$path] ?? null);
+    expect($incomplete->sampleBreakdown(10, includePss: true))->toBe([
+        'total' => ['processCount' => 4, 'rssBytes' => 1_024_000, 'pssBytes' => null],
+        'children' => [
+            11 => ['processCount' => 2, 'rssBytes' => 614_400, 'pssBytes' => null],
+            12 => ['processCount' => 1, 'rssBytes' => 307_200, 'pssBytes' => 153_600],
+        ],
+    ]);
+    expect((new ProcessTreeMemoryProbe(static fn(string $path): ?string => $files[$path] ?? null, 3))->sampleBreakdown(10))->toBeNull();
+});
