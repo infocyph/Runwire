@@ -85,7 +85,7 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P05 | Structured concurrency/synchronization/deadline ownership (COR) | In progress; scheduler admission and suspension rollback |
 | P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; DNS registration rollback and earlier connection ownership work |
 | P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | In progress; shared framing and HPACK state corrections |
-| P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | Pending |
+| P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; multiplex admission ownership |
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | Pending |
 | P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | Pending |
 | P11 | Async file handles and bounded worker-backed operations (FS) | Pending |
@@ -232,7 +232,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTC07 | P1 | Retry-After handling within total deadline | Pending |
 | HTC08 | P2 | Request/response streaming compression evaluation | Pending |
 | HTC09 | P1 | Connection, stream and total timeout separation | Pending |
-| HTC10 | P0 | Connection-level and per-stream cancellation | Pending |
+| HTC10 | P0 | Connection-level and per-stream cancellation | Pre-admission H2 watcher rollback implemented; independent peer qualification pending |
 | HTC11 | P0 | Idle connection and GOAWAY retirement | Pending |
 | HTC12 | P1 | Proxy integration lifecycle consolidation | Pending |
 | HTC13 | P0 | Redirect destination and credential isolation | Pending |
@@ -568,6 +568,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P04-01 / P05-01 / EVT10 / COR09 (CORE, FLOW, PERF, MEM): inspect CoroutinePolicy (ready capacity >= task capacity), FiberScheduler, ReadyQueue, Task, CoroutineRuntime, LoopWaitSuspension and FutureSuspension. Before creating an admitted task, register the deferred drain when outside an active drain; set drainScheduled only after successful asynchronous registration. During an active drain, existing bounded dispatch and end-of-batch rearm own scheduling. Rejected initial host defer therefore cannot strand a task or latch the scheduler. Test failed root admission and subsequent runtime reuse. Later externally triggered resume/rearm failure and task failure-observer fallback still require separate audit; no claim of comprehensive scheduler fault tolerance. Historical body change recorded; hosted CI pending.
 
 - P12-01 / P13-01 / RUN11 / HST10 / SEC13 (CORE, FLOW, REQUEST, MEM): inspect ApplicationLifecycle, RequestFinalizer, RequestContext, RequestResetterRegistry, AdmissionController, ApplicationShutdown and WorkerDiagnosticsSampler. Lifecycle observer setup was outside the handler failure/finalization boundary after admission. Move it into the protected request execution and extract a private observer setup method; failed registration runs existing reset, accounting and admission release, never executes the handler. Regression saturates cancellation observers before admission, asserts completed context and zero active metrics, then admits another request at limit one. Shared runtime/host lifecycle retained; broader finalizer callback failure and actual hosted matrix remain open. Historical source ledger reconciled; hosted verification pending.
+
+- P08-01 / HTC10 / SEC13 (CORE, FLOW, SEC, MEM): inspect HttpOutboundDispatcher, PooledHttp1Session, OutboundHttpHandle, Http2MultiplexConnection, Http2ClientMultiplexSession and Http2ClientHandshake. Register timer and cancellation observation before admitting an H2 stream or mutating HPACK; unwind failed admission without consuming a stream ID, and close transport if post-encode queue admission fails rather than skip a stateful compressed block. Extend two-stream socket-pair fixture with saturated observer rejection and timer/stream recovery. Existing same-origin verification and shared stream cancellation retained. Session encoding failure after compression, H1 pending-pool rollback and unified pooling/retry/streaming remain separate open work. Historical ledger synchronized; hosted CI and independent real TLS peer qualification pending.
 
 ## 9. Open decisions and risks
 

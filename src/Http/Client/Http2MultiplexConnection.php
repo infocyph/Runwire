@@ -149,32 +149,36 @@ final class Http2MultiplexConnection
         }
         VerifiedOutboundTlsPeers::assertOrigin($this->connection, $request->uriForSend());
         $seconds = self::requestDeadline($request);
-        $token = $request->cancellation;
+        $streamId = 0;
+        $watchers = $this->watchAdmission($request, $seconds, $streamId);
 
-        $streamId = null;
-        $result = $this->session->request(
-            $request,
-            $onHeaders,
-            $onBody,
-            function (?Throwable $error) use (&$streamId, $onComplete): void {
-                $this->releaseRequest((int) $streamId);
-                $onComplete($error);
-            },
-        );
+        try {
+            $result = $this->session->request(
+                $request,
+                $onHeaders,
+                $onBody,
+                function (?Throwable $error) use (&$streamId, $onComplete): void {
+                    $this->releaseRequest($streamId);
+                    $onComplete($error);
+                },
+            );
+        } catch (Throwable $error) {
+            $watchers['subscription']?->unsubscribe();
+            $this->loop->cancel($watchers['timer']);
+
+            throw $error;
+        }
+
         $streamId = $result['stream'];
-        $this->requestWatchers[$streamId] = ['timer' => null, 'subscription' => null];
-        $this->queue($result['wire']);
+        $this->requestWatchers[$streamId] = $watchers;
 
-        $this->requestWatchers[$streamId]['timer'] = $this->loop->delay($seconds, function () use ($streamId): void {
-            $this->cancelRequest($streamId, new RuntimeException('HTTP/2 request deadline expired.'));
-        });
-        $subscription = $token?->onCancel(function (CancellationToken $cancelled) use ($streamId): void {
-            $this->cancelRequest($streamId, new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
-        });
-        if (isset($this->requestWatchers[$streamId])) {
-            $this->requestWatchers[$streamId]['subscription'] = $subscription;
-        } else {
-            $subscription?->unsubscribe();
+        try {
+            $this->queue($result['wire']);
+        } catch (Throwable $error) {
+            // HPACK state has advanced; the transport cannot safely skip the block.
+            $this->close($error);
+
+            throw $error;
         }
         $this->pump();
 
@@ -376,5 +380,33 @@ final class Http2MultiplexConnection
         if ($watchers['timer'] !== null) {
             $this->loop->cancel($watchers['timer']);
         }
+    }
+
+    /**
+     * Register ownership before changing shared HPACK or stream state.
+     *
+     * @return array{timer:int,subscription:?CancellationSubscription}
+     * @throws \Throwable
+     */
+    private function watchAdmission(ClientRequest $request, float $seconds, int &$streamId): array
+    {
+        $timer = $this->loop->delay($seconds, function () use (&$streamId): void {
+            $this->cancelRequest($streamId, new RuntimeException('HTTP/2 request deadline expired.'));
+        });
+        $subscription = null;
+
+        try {
+            $subscription = $request->cancellation?->onCancel(function (CancellationToken $cancelled) use (&$streamId): void {
+                $this->cancelRequest($streamId, new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
+            });
+            $request->cancellation?->throwIfCancelled();
+        } catch (Throwable $error) {
+            $subscription?->unsubscribe();
+            $this->loop->cancel($timer);
+
+            throw $error;
+        }
+
+        return ['timer' => $timer, 'subscription' => $subscription];
     }
 }

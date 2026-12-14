@@ -88,6 +88,26 @@ it('routes two live H2 streams over one callback-owned established connection', 
             &$codes, &$bodies, &$finished, &$ready, $loop,
         ): void {
             ++$ready;
+            $source = new CancellationSource();
+            try {
+                for ($i = 0; $i < 64; ++$i) {
+                    $source->token()->onCancel(static function (): void {});
+                }
+                $before = $loop->diagnostics()->timersActive;
+                expect(fn() => $multiplex->request(
+                    new ClientRequest('GET', 'https://example.test/rejected', cancellation: $source->token()),
+                    static function (): void {},
+                    static function (): void {},
+                    static function (): void {
+                        throw new RuntimeException('Rejected admission must not complete.');
+                    },
+                ))->toThrow(\OverflowException::class);
+                expect($multiplex->activeCount())->toBe(0)
+                    ->and($loop->diagnostics()->timersActive)->toBe($before);
+            } finally {
+                $source->dispose();
+            }
+
             foreach (['one', 'two'] as $path) {
                 $multiplex->request(
                     new ClientRequest('GET', 'https://example.test/' . $path),
