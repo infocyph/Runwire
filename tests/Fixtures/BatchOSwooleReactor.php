@@ -15,6 +15,8 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
 
     public bool $rejectNextAfter = false;
 
+    public int $rejectAfterIn = 0;
+
     public bool $rejectNextDefer = false;
 
     private int $nextTimerId = 1;
@@ -51,7 +53,7 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     #[\Override]
     public function after(int $milliseconds, Closure $callback): int
     {
-        if ($this->rejectNextAfter) {
+        if ($this->rejectNextAfter || ($this->rejectAfterIn > 0 && --$this->rejectAfterIn === 0)) {
             $this->rejectNextAfter = false;
 
             throw new RuntimeException('Injected host timer rejection.');

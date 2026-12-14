@@ -232,7 +232,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTC07 | P1 | Retry-After handling within total deadline | Pending |
 | HTC08 | P2 | Request/response streaming compression evaluation | Pending |
 | HTC09 | P1 | Connection, stream and total timeout separation | Pending |
-| HTC10 | P0 | Connection-level and per-stream cancellation | Pre-admission H2 watcher rollback implemented; independent peer qualification pending |
+| HTC10 | P0 | Connection-level and per-stream cancellation | H2 pre-admission and H1 queued deadline rollback implemented; peer qualification pending |
 | HTC11 | P0 | Idle connection and GOAWAY retirement | Pending |
 | HTC12 | P1 | Proxy integration lifecycle consolidation | Pending |
 | HTC13 | P0 | Redirect destination and credential isolation | Pending |
@@ -594,6 +594,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P05-04 / COR02 (CORE, STRUCT, MEM, TYPE): add CoroutineScope::awaitAll() and awaitFirst() using existing Future/Deferred observation rather than spawning intermediary tasks. Input cap 1024; await-all preserves input order and throws observed failure in that order, not fail-fast across unrelated borrowed futures; await-first returns index/value or throws selected failure, with list-order tie resolution for already-settled futures. Neither takes ownership or cancels borrowed futures. All partial subscriptions are removed on failure/cancellation/return. Regressions cover completion order, reusable waiter capacity after rejected registration and already-completed input. Same-scheduler futures and existing waiter capacity are required for progress; cross-reactor bridging is not advertised. Exact-head CI pending, historical changed-type ledger already covers CoroutineScope.
 
 - P05-05 / COR05 / EVT10 (CORE, FLOW, MEM): reviewed task terminal notification, group failure observer and scheduler dispatch. Task::notifyChange deliberately isolates observer exceptions; if registering the scope's deferred fail-fast check threw, that exception was swallowed and sibling cancellation could be lost. Extract failure-check registration and synchronously record/cancel on backend rejection, preserving original child error rather than scheduler registration error. Normal successfully registered checks retain the observation grace window; failure fallback intentionally does not. Regression injects one rejected host defer and verifies original error, sibling finally and zero retained timers/tasks. Rename terminal deferred helpers now shared by race and future selection. General reactor loss/rearm failure, multi-failure aggregation and cleanup under repeated backend failure remain open. CI pending.
+
+- P08-02 / HTC10 / SEC13 (CORE, FLOW, MEM): review PooledHttp1Session, BoundedConnectionPool and OutboundHttpHandle. If caller-deadline registration fails after a queued pool acquisition, the original catch only cancelled/disposed its handle, leaving the pool timer and waiter until eventual dispatch. Complete the rejected handle and cancel the queued lease immediately; callback checks settled ownership before starting an exchange or reporting completion. Regression injects failure on the second host timer registration, with real loopback listener, and checks unchanged active lease, zero waiting count, restored timer/parent-observer counts and no rejected completion. Historical source ledger updated. Backend cancellation errors and session-wide close fanout remain open. Hosted CI pending.
 
 ## 9. Open decisions and risks
 

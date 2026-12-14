@@ -160,6 +160,7 @@ final class PooledHttp1Session
         $handle = new OutboundHttpHandle($source);
         $owned = $request->withCancellation($source->token());
         $admitted = false;
+        $pendingId = null;
 
         try {
             $pendingId = $this->pool->acquire(
@@ -176,6 +177,11 @@ final class PooledHttp1Session
                     $cancelWait = $this->admissionWaits[$lease] ?? null;
                     unset($this->admissionWaits[$lease]);
                     $cancelWait?->close();
+                    if ($handle->settled()) {
+                        $this->pool->release($lease, $connection);
+
+                        return;
+                    }
                     $this->startLease(
                         $lease,
                         $connection,
@@ -199,8 +205,13 @@ final class PooledHttp1Session
                 $cancelWait->start();
             }
         } catch (Throwable $error) {
-            $handle->cancel();
-            $handle->complete();
+            if (!$admitted && $pendingId !== null) {
+                $handle->complete();
+                $this->pool->cancel($pendingId);
+            } else {
+                $handle->cancel();
+                $handle->complete();
+            }
 
             throw $error;
         }
