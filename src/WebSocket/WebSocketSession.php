@@ -106,27 +106,33 @@ final class WebSocketSession
                 $this->handleEof();
             },
         );
-        $connection->onClose(function (): void {
-            $this->finishClosed();
-        });
-
-        $this->heartbeatTimer = $this->loop->repeat(
-            $this->options->heartbeatIntervalSeconds,
-            function (): void {
-                $this->heartbeat();
-            },
-        );
-
-        if ($initialBytes !== '') {
-            $this->parser->append($initialBytes);
-            $this->schedulePump();
-        } elseif ($connection->receivedBytes() > 0) {
-            $this->schedulePump();
-        }
-        if ($connection->peerReadClosed()) {
-            $this->loop->defer(function (): void {
-                $this->handleEof();
+        try {
+            $connection->onClose(function (): void {
+                $this->finishClosed();
             });
+
+            $this->heartbeatTimer = $this->loop->repeat(
+                $this->options->heartbeatIntervalSeconds,
+                function (): void {
+                    $this->heartbeat();
+                },
+            );
+
+            if ($initialBytes !== '') {
+                $this->parser->append($initialBytes);
+                $this->schedulePump();
+            } elseif ($connection->receivedBytes() > 0) {
+                $this->schedulePump();
+            }
+            if ($connection->peerReadClosed()) {
+                $this->loop->defer(function (): void {
+                    $this->handleEof();
+                });
+            }
+        } catch (Throwable $error) {
+            $connection->abort(CloseReason::LOCAL_ABORT);
+
+            throw $error;
         }
     }
 

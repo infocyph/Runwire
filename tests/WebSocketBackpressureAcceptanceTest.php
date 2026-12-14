@@ -106,3 +106,22 @@ it('terminates a WebSocket whose close frame exceeds the transport budget', func
         fclose($peer);
     }
 });
+
+it('releases transport ownership and heartbeat when initial WebSocket bytes exceed capacity', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $socket, new ConnectionLimits());
+    $options = new WebSocketOptions(maxFramePayloadBytes: 16, maxMessageBytes: 32, maxBufferedBytes: 32);
+    try {
+        expect(fn() => new WebSocketSession($loop, $connection, $options, initialBytes: str_repeat('x', 33)))
+            ->toThrow(\Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException::class);
+        expect($connection->closeReason())->not->toBeNull()
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});

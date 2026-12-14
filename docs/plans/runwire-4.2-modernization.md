@@ -681,6 +681,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P09-03 / CORE / MEM / FLOW: WS09/WS08: close previously marked sent and closing even on rejected write; no deadline was armed, so direct application close could strand the session. Abort on rejection; retain original WriteResult and no false successful retry. Regression uses a bounded send buffer smaller than close frame. Hosted CI pending.
 
+- P09-04 / CORE / MEM / FLOW: WS09/SEC13: after callback ownership transfers, initialization failure must abort the socket and release heartbeat/parser state, without touching a socket whose handoff was rejected. Regression checks oversized initial bytes and zero timers/read watchers. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
