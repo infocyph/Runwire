@@ -47,12 +47,13 @@ final class AutoscaleMemoryAdmission
     /** Release only lifecycle-settled reservations before reading fresh headroom. */
     public function reconcile(): void
     {
-        if ($this->settled === null) {
+        $settled = $this->settled;
+        if ($settled === null) {
             return;
         }
         foreach ($this->reservations as $group => $slots) {
             foreach (array_keys($slots) as $slot) {
-                if (($this->settled)($group, $slot)) {
+                if ($settled($group, $slot)) {
                     unset($this->reservations[$group][$slot]);
                 }
             }

@@ -267,9 +267,10 @@ it('applies memory admission to fixed overrides without introducing forced scale
 
 it('shares outstanding expansion costs across opted-in groups until authoritative settlement', function (): void {
     $admission = new \Infocyph\Runwire\Supervisor\Internal\AutoscaleMemoryAdmission();
+    /** @var array<string, true> $settled */
     $settled = [];
     $admission->bind(static function (string $group, int $slot) use (&$settled): bool {
-        return isset($settled[$group][$slot]);
+        return isset($settled[$group . ':' . $slot]);
     });
     $metrics = ['memoryHeadroomBytes' => 200, 'workerMemoryBytes' => 100];
     expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 3, 'workerBytes' => 100]);
@@ -278,13 +279,13 @@ it('shares outstanding expansion costs across opted-in groups until authoritativ
         ->and($admission->capacity([], 1, false))->toBe(['limit' => 1_024, 'workerBytes' => 0]);
     $admission->reconcile();
     expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 1, 'workerBytes' => 100]);
-    $settled['alpha'][1] = true;
+    $settled['alpha:1'] = true;
     $admission->reconcile();
     expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 2, 'workerBytes' => 100]);
     $admission->reserve('beta', 1, 2, 100);
     expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 1, 'workerBytes' => 100]);
-    $settled['alpha'][2] = true;
-    $settled['beta'][1] = true;
+    $settled['alpha:2'] = true;
+    $settled['beta:1'] = true;
     $admission->reconcile();
     expect($admission->capacity($metrics, 1, true))->toBe(['limit' => 3, 'workerBytes' => 100]);
 });
