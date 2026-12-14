@@ -137,6 +137,33 @@ jobs:
           sha256sum api-baseline/*.json | tee api-baseline/sha256sums.txt
           echo "4.1.1 declaration comparison captured; explicit compatibility dispositions and behavior remain required." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Reject unapproved changes to existing 4.1.1 declarations
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e '
+            .breakingCount == 0 and
+            ([.changed[] | select(.type != "source_changed")] | length == 0)
+          ' api-baseline/4.1.1-source-diff.json
+          jq -n --slurpfile old api-baseline/published-4.1.1.json --slurpfile new api-baseline/current.json '
+            [
+              $old[0].symbols | to_entries[] |
+              .key as $name | .value as $before |
+              $new[0].symbols[$name] as $after |
+              select($after != null) |
+              if $before.kind == "interface" then
+                (($after.methods | keys) - ($before.methods | keys))[] |
+                {symbol: $name, type: "added_interface_method", declaration: .}
+              elif $before.kind == "enum" then
+                ($after.enumCases - $before.enumCases)[] |
+                {symbol: $name, type: "added_enum_case", declaration: .}
+              else empty end
+            ]
+          ' > api-baseline/4.1.1-additive-contract-risks.json
+          cat api-baseline/4.1.1-additive-contract-risks.json
+          jq -e 'length == 0' api-baseline/4.1.1-additive-contract-risks.json
+          sha256sum api-baseline/*.json | tee api-baseline/sha256sums.txt
+
       - name: Reject removed protocol references in production
         if: always()
         shell: bash
