@@ -295,3 +295,38 @@ it('rejects expired scoped copy and replacement before worker admission', functi
         $executor->close();
     }
 });
+
+it('exposes recoverable publication through the scope without a separate worker or retry', function (): void {
+    $root = sys_get_temp_dir() . '/runwire-scoped-recovery-' . bin2hex(random_bytes(6));
+    expect(mkdir($root, 0700))->toBeTrue();
+    $path = $root . '/target';
+    $key = bin2hex(random_bytes(32));
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $root, $path, $key): void {
+            $scope->registerShutdown($executor->close(...));
+            $files = new ScopedFiles(new AsyncFileSystem($executor, $root), $scope);
+            $deadline = new \Infocyph\Runwire\RequestDeadline(0);
+            expect(fn() => $files->replaceRecoverable($path, 'x', $key, deadline: $deadline))
+                ->toThrow(\Infocyph\Runwire\Exception\CancelledException::class)
+                ->and(fn() => $files->recoverReplacement($path, $key, deadline: $deadline))
+                ->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+            expect($executor->diagnostics()['submitted'])->toBe(0);
+            expect($files->replaceRecoverable($path, 'published', $key))->toBeTrue()
+                ->and($files->recoverReplacement($path, $key))->toBeFalse();
+        });
+        expect(file_get_contents($path))->toBe('published')
+            ->and($executor->diagnostics()['submitted'])->toBe(2)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $executor->close();
+        if (is_file($path)) {
+            unlink($path);
+        }
+        foreach (glob($root . '/.runwire-replace-*') ?: [] as $file) {
+            unlink($file);
+        }
+        rmdir($root);
+    }
+});

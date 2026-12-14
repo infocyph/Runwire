@@ -130,6 +130,30 @@ final readonly class ScopedFiles
     }
 
     /**
+     * Recover a verified abandoned stage after the originating worker has drained.
+     * False means no verified stage was removed, not a publication outcome.
+     * @throws \Throwable
+     */
+    public function recoverReplacement(string $path, string $recoveryKey, ?RequestDeadline $deadline = null): bool
+    {
+        $this->checkChunkDeadline($deadline);
+        $result = $this->await(
+            fn(callable $complete): int => $this->files->recoverReplacement(
+                $path,
+                $recoveryKey,
+                $complete,
+                $this->scope->cancellation(),
+                $deadline,
+            ),
+        );
+        if (!is_bool($result)) {
+            throw new LogicException('Scoped replacement recovery returned an invalid result.');
+        }
+
+        return $result;
+    }
+
+    /**
      * Await a rename with explicit filesystem semantics and no atomicity claim.
      * @throws \LogicException
      * @throws \Throwable
@@ -176,6 +200,36 @@ final readonly class ScopedFiles
         );
         if (!is_bool($result)) {
             throw new LogicException('Scoped file replacement returned an invalid result.');
+        }
+
+        return $result;
+    }
+
+    /**
+     * Publish with an application-retained, single-use recovery key.
+     * @throws \Throwable
+     */
+    public function replaceRecoverable(
+        string $path,
+        string $bytes,
+        string $recoveryKey,
+        bool $syncFile = false,
+        ?RequestDeadline $deadline = null,
+    ): bool {
+        $this->checkChunkDeadline($deadline);
+        $result = $this->await(
+            fn(callable $complete): int => $this->files->replaceRecoverable(
+                $path,
+                $bytes,
+                $recoveryKey,
+                $complete,
+                $syncFile,
+                $this->scope->cancellation(),
+                $deadline,
+            ),
+        );
+        if (!is_bool($result)) {
+            throw new LogicException('Scoped recoverable replacement returned an invalid result.');
         }
 
         return $result;

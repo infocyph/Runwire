@@ -170,7 +170,9 @@ an unknown replacement outcome; reconcile before retrying.
 
 For an operator-controlled restricted root, ``replaceRecoverable()`` accepts
 an application-retained single-use key (``bin2hex(random_bytes(32))``).
-Persist the key and exact target path before submission. The worker creates
+Persist the key and exact target path before submission. Both operations
+are also exposed by ``ScopedFiles`` and inherit its cancellation and
+absolute deadline contract. The worker creates
 an exclusive owner-only journal, holds its exclusive lock, and fsyncs an
 HMAC-SHA3-256 receipt binding the target path to the stage device/inode
 before writing stage data. After the originating operation has settled and
