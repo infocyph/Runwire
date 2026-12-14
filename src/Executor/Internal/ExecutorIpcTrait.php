@@ -10,6 +10,11 @@ use Throwable;
 /** @internal Nonblocking subprocess pipe and worker lifecycle mechanics. */
 trait ExecutorIpcTrait
 {
+    private ?int $reapTimer = null;
+
+    /** @var list<resource> */
+    private array $retiringProcesses = [];
+
     /**
      * Transfer a queued job to its IPC worker and install the write watcher.
      * @throws \LogicException
@@ -59,7 +64,7 @@ trait ExecutorIpcTrait
         if ($available !== null) {
             return $available;
         }
-        if (count($this->workers) >= $this->maxWorkers) {
+        if (count($this->workers) + count($this->retiringProcesses) >= $this->maxWorkers) {
             return null;
         }
 
@@ -231,6 +236,35 @@ trait ExecutorIpcTrait
         $this->completeWorkerResponse($id, $jobId, $value, $error);
     }
 
+    private function reapRetired(): void
+    {
+        $remaining = [];
+        foreach ($this->retiringProcesses as $process) {
+            if (proc_get_status($process)['running']) {
+                $remaining[] = $process;
+
+                continue;
+            }
+            proc_close($process);
+        }
+        $this->retiringProcesses = $remaining;
+        $this->scheduleReap();
+        $this->notifyDrained();
+        $this->schedulePump();
+    }
+
+    private function reapRetiredSynchronously(): void
+    {
+        if ($this->reapTimer !== null) {
+            $this->loop->cancel($this->reapTimer);
+            $this->reapTimer = null;
+        }
+        foreach ($this->retiringProcesses as $process) {
+            proc_close($process);
+        }
+        $this->retiringProcesses = [];
+    }
+
     /**
      * @throws \Throwable
      */
@@ -247,7 +281,11 @@ trait ExecutorIpcTrait
         }
         fclose($worker['input']);
         fclose($worker['output']);
-        $this->retireProcess($worker['process']);
+        try {
+            $this->retireProcess($worker['process']);
+        } catch (Throwable $error) {
+            $reason = $error;
+        }
         if ($worker['job'] !== null) {
             $this->settle($worker['job'], null, $reason);
         } else {
@@ -262,10 +300,39 @@ trait ExecutorIpcTrait
     /** @param resource $process */
     private function retireProcess(mixed $process): void
     {
-        if (proc_get_status($process)['running']) {
-            proc_terminate($process, 9);
+        if (!proc_get_status($process)['running']) {
+            proc_close($process);
+
+            return;
         }
-        proc_close($process);
+        proc_terminate($process, 9);
+        if ($this->closed) {
+            proc_close($process);
+
+            return;
+        }
+        $this->retiringProcesses[] = $process;
+
+        try {
+            $this->scheduleReap();
+        } catch (Throwable $error) {
+            // A loop that rejects cleanup registration cannot own the reap.
+            // Preserve the synchronous rollback boundary and surface its error.
+            $this->reapRetiredSynchronously();
+
+            throw $error;
+        }
+    }
+
+    private function scheduleReap(): void
+    {
+        if ($this->reapTimer !== null || $this->retiringProcesses === []) {
+            return;
+        }
+        $this->reapTimer = $this->loop->delay(0.01, function (): void {
+            $this->reapTimer = null;
+            $this->reapRetired();
+        });
     }
 
     /**

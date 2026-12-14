@@ -925,6 +925,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-13 / PRC04 / STRUCT/FLOW-02: route both regular worker retirement and watcher-registration rollback through one process termination owner; no behavioral change yet. Hosted exact-head validation pending.
 
+- P10-14 / PRC04/06/12 / PERF-01/OPS: active retirement closes pipes, signals the owned subprocess and polls terminal status on a single 10ms timer; proc_close runs only after exit in normal active dispatch. Retiring processes count toward maxWorkers, drain notification waits for reaping. Explicit close and failed timer-registration rollback retain synchronous cleanup, not a full nonblocking shutdown guarantee. No extra dependencies or public declarations intended. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

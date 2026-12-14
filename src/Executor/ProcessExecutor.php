@@ -166,6 +166,7 @@ final class ProcessExecutor
         }
 
         try {
+            $this->reapRetiredSynchronously();
             $this->notifyDrained();
         } catch (Throwable $error) {
             $failure ??= $error;
@@ -460,14 +461,14 @@ final class ProcessExecutor
 
     private function notifyDrained(): void
     {
-        if ($this->jobs !== [] || $this->drainCallbacks === []) {
+        if ($this->jobs !== [] || $this->retiringProcesses !== [] || $this->drainCallbacks === []) {
             return;
         }
         $callbacks = $this->drainCallbacks;
         $this->drainCallbacks = [];
         foreach ($callbacks as $callback) {
             $this->loop->defer(function () use ($callback): void {
-                if ($this->jobs !== []) {
+                if ($this->jobs !== [] || $this->retiringProcesses !== []) {
                     $this->drainCallbacks[] = $callback;
 
                     return;
