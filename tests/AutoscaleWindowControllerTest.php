@@ -164,3 +164,49 @@ it('does not carry autoscale pressure votes across blocked transitions or timer 
         $autoscaler->stop();
     }
 })->with([false, true]);
+
+it('bounds memory-aware expansion and does not fall back to CPU-only scaling after opt-in', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $now = 10.0;
+    $group = new \Infocyph\Runwire\Supervisor\WorkerGroup('group', 2, static function (): void {});
+    $metrics = ['cpuRatio' => 0.9, 'queued' => 20, 'successfulRps' => 100.0, 'p99Milliseconds' => 300.0];
+    $memory = ['memoryHeadroomBytes' => 150, 'workerMemoryBytes' => 100];
+    $spawned = [];
+    $retired = [];
+    $autoscaler = new \Infocyph\Runwire\Supervisor\Internal\SupervisorAutoscaler(
+        $loop,
+        static fn(): bool => false,
+        static function () use (&$group): \Infocyph\Runwire\Supervisor\WorkerGroup { return $group; },
+        static function (\Infocyph\Runwire\Supervisor\WorkerGroup $next) use (&$group): void { $group = $next; },
+        static fn(): bool => false,
+        static function (\Infocyph\Runwire\Supervisor\WorkerGroup $next, int $slot) use (&$spawned): void {
+            $spawned[] = [$next->count, $slot];
+        },
+        static function (string $name, int $slot) use (&$retired): void { $retired[] = [$name, $slot]; },
+        static function () use (&$now): float { return $now; },
+    );
+    $autoscaler->configure('group', new AutoscalePolicy(
+        minWorkers: 1, maxWorkers: 8, sampleSeconds: 10, cooldownSeconds: 10, maxStepPerWindow: 3,
+    ), static function () use (&$metrics, &$memory): array { return $metrics + $memory; });
+    $sample = new \ReflectionMethod($autoscaler, 'sample');
+
+    $sample->invoke($autoscaler, 'group');
+    $now = 20.0;
+    $sample->invoke($autoscaler, 'group');
+    expect($group->count)->toBe(3)->and($spawned)->toBe([[3, 2]]);
+
+    $memory = [];
+    foreach ([30.0, 40.0, 50.0] as $now) {
+        $sample->invoke($autoscaler, 'group');
+    }
+    expect($group->count)->toBe(3)->and($spawned)->toHaveCount(1);
+
+    $memory = ['memoryHeadroomBytes' => null, 'workerMemoryBytes' => 100];
+    $now = 60.0;
+    $sample->invoke($autoscaler, 'group');
+    $memory = ['memoryHeadroomBytes' => 0, 'workerMemoryBytes' => 100];
+    foreach ([70.0, 80.0] as $now) {
+        $sample->invoke($autoscaler, 'group');
+    }
+    expect($group->count)->toBe(3)->and($spawned)->toHaveCount(1)->and($retired)->toBe([]);
+});

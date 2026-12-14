@@ -1011,6 +1011,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-20 / RUN06/07/SEC: once a group advertises either memory measurement key, later omission of both cannot silently restore unrestricted CPU-only scale-out. Persist opt-in per configured group across observation restart; invalid samples discard pressure. Reconfiguration before startup resets opt-in. Hosted exact-head validation pending.
 
+- P12-21 / RUN06/07/EXEC-02: deterministic supervisor callback regression covers one affordable slot versus three-step pressure, subsequent omitted/unknown memory telemetry and zero headroom, retaining current workers with no unauthorized spawn or memory-forced retire. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
