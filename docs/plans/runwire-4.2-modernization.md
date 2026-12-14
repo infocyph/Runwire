@@ -843,6 +843,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-22 / FS08/09 / SEC / DATA / OPS: opt-in <=1 MiB AsyncFileSystem::replace stages a randomly named exclusive owner-only file in the same guarded directory, restores worker umask, completes buffered write and optional file fsync, rechecks target regular-file/same-device and staged descriptor identity, then publishes via host rename without explicit copy/delete fallback. Ordinary failure removes only the matching stage; new file mode is owner-only and original metadata is not preserved. Explicit limitations: operator-controlled directory and native filesystem rename semantics required; killed worker can leave private stage or unknown publication outcome; no directory fsync/crash-durable guarantee. Refactor session creation to return typed descriptor record for copy endpoints. Exactly four authorized fingerprints 52a4ea0dc2fe52b9f721260f671edcc9b75944056e5134001cb489530c17846e -> daf0af7eafd003cc850cf66e22acf624ba77a7990cc71982213435accc45ee8e; no dependency/policy scope change. Tests and independent qualification pending.
 
+- P11-23 / FS08/09 / SEC / DATA / EXEC-02: real worker regressions for optional native file fsync before replacement, owner-only publication, old hard-link identity/content, no leftover stage on success, symlink rejection and preadmission oversized payload rejection. These tests do not prove concurrent hostile-directory resistance or cancellation/crash recovery; exact-head hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

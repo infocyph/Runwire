@@ -218,3 +218,80 @@ it('rejects ambiguous or malformed encoded paths and decoded wrapper or NUL inpu
         unlink($path);
     }
 });
+
+it('publishes an owner-only replacement while preserving the previous inode through its hard link', function (): void {
+    $root = sys_get_temp_dir() . '/runwire-replace-' . bin2hex(random_bytes(6));
+    expect(mkdir($root, 0700))->toBeTrue();
+    $path = $root . '/target';
+    $alias = $root . '/previous';
+    file_put_contents($path, 'previous');
+    expect(link($path, $alias))->toBeTrue();
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $files = new AsyncFileSystem($executor, $root);
+    $calls = 0;
+
+    try {
+        $files->replace($path, "new\0bytes", static function (bool $replaced, ?Throwable $error) use (&$calls): void {
+            ++$calls;
+            expect($error)->toBeNull()->and($replaced)->toBeTrue();
+        }, syncFile: true);
+        $executor->onDrained(static function () use ($executor): void {
+            $executor->close();
+        });
+        $loop->run();
+
+        clearstatcache(true, $path);
+        $permissions = fileperms($path);
+        \PHPUnit\Framework\Assert::assertIsInt($permissions);
+        expect($calls)->toBe(1)
+            ->and(file_get_contents($path))->toBe("new\0bytes")
+            ->and(file_get_contents($alias))->toBe('previous')
+            ->and($permissions & 0777)->toBe(0600)
+            ->and(glob($root . '/.runwire-replace-*'))->toBe([])
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($alias);
+        unlink($path);
+        rmdir($root);
+    }
+});
+
+it('rejects a replacement through a symbolic link without changing either name or leaving a stage', function (): void {
+    $root = sys_get_temp_dir() . '/runwire-replace-link-' . bin2hex(random_bytes(6));
+    expect(mkdir($root, 0700))->toBeTrue();
+    $path = $root . '/target';
+    $link = $root . '/link';
+    file_put_contents($path, 'previous');
+    expect(symlink($path, $link))->toBeTrue();
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $files = new AsyncFileSystem($executor);
+    $calls = 0;
+
+    try {
+        expect(fn() => $files->replace($path, str_repeat('x', AsyncFileSystem::MAX_OPERATION_BYTES + 1), static function (): void {}))
+            ->toThrow(InvalidArgumentException::class, 'byte budget');
+        $files->replace($link, 'changed', static function (bool $replaced, ?Throwable $error) use (&$calls): void {
+            ++$calls;
+            \PHPUnit\Framework\Assert::assertInstanceOf(RuntimeException::class, $error);
+            expect($replaced)->toBeFalse()->and($error->getMessage())->toContain('symbolic link');
+        });
+        $executor->onDrained(static function () use ($executor): void {
+            $executor->close();
+        });
+        $loop->run();
+
+        expect($calls)->toBe(1)
+            ->and(is_link($link))->toBeTrue()
+            ->and(file_get_contents($path))->toBe('previous')
+            ->and(glob($root . '/.runwire-replace-*'))->toBe([])
+            ->and($executor->diagnostics()['submitted'])->toBe(1);
+    } finally {
+        $executor->close();
+        unlink($link);
+        unlink($path);
+        rmdir($root);
+    }
+});
