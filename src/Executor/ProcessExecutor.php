@@ -466,16 +466,7 @@ final class ProcessExecutor
      */
     private function expire(int $id): void
     {
-        if (!array_key_exists($id, $this->jobs)) {
-            return;
-        }
-        $error = new CancelledException(CancellationReason::DEADLINE_EXCEEDED);
-        $worker = $this->jobs[$id]['worker'];
-        if ($worker !== null) {
-            $this->retire($worker, $error);
-        } else {
-            $this->settle($id, null, $error);
-        }
+        $this->cancel($id, CancellationReason::DEADLINE_EXCEEDED);
     }
 
     /**

@@ -12,10 +12,10 @@ use WeakMap;
 /** @internal Coalesces bounded retry of detached native ownership on each driven loop. */
 final class DetachedProcessReaper
 {
+    private static ?int $ownerPid = null;
+
     /** @var WeakMap<LoopInterface, int>|null */
     private static ?WeakMap $scheduled = null;
-
-    private static ?int $ownerPid = null;
 
     /**
      * Best-effort scheduling must never replace a primary invocation failure.
