@@ -215,8 +215,10 @@ trait ExecutorIpcTrait
             $this->fileSessions[$id] = true;
             $value = $id;
         }
-        $this->workers[$id]['outputBuffer'] = '';
-        $this->workers[$id]['job'] = null;
+        $worker = $this->workers[$id] ?? throw new \LogicException('Executor response lost its worker ownership.');
+        $worker['outputBuffer'] = '';
+        $worker['job'] = null;
+        $this->workers[$id] = $worker;
 
         try {
             $this->settle($jobId, $value, $error);
