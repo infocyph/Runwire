@@ -985,6 +985,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-22 / HTC06/EXEC-02: extend independent real TCP peer test to empty pre-head disconnect followed by successful second request; retain all terminal malformed and exposed response cases, exactly-once final callback and zero resource assertions. Hosted execution pending. Hosted exact-head validation pending.
 
+- P18-07 / COMPAT/OPS/HTC: document shared request/dial cancellation ownership and deadline scope for H1, H2 and negotiated TLS, preserved scoped address guard, and explicit transient-only replay semantics. Hosted documentation recheck pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

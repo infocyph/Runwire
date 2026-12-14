@@ -60,6 +60,20 @@ that arrives during cancellation is aborted instead of handed off.
        // The connection is closed when this scope exits unless transferred.
    };
 
+The outbound H1, H2 and negotiated TLS clients likewise compose the
+request token and dial-specific token during connection establishment.
+The earlier request/dial deadline (including token deadlines) bounds DNS,
+TCP and TLS admission. The linked dial observers are removed at connection
+handoff or failed admission; the original request token and deadline
+continue to govern the exchange. A dial-specific token is not a
+response-lifetime cancellation owner. The Fiber adapter also preserves the
+optional public-IP address policy when reconstructing dial options.
+
+Automatic H1 policy retries require an explicitly classified transient
+transport failure, a safe bodyless request and an unexhausted retry budget
+before a response has been exposed. Malformed response framing, TLS
+verification and destination-policy errors do not qualify for replay.
+
 A hostname is resolved off-loop, not through a synchronous DNS query
 in the event-loop thread. An unbounded or blocked worker queue is never
 a valid reason to ignore the caller's deadline.
