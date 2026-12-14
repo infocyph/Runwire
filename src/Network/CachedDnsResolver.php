@@ -333,7 +333,7 @@ final class CachedDnsResolver implements DnsResolverInterface
         $deadlineAt = $this->waiters[$id]['deadline'] ?? null;
         $callback = $this->detachWaiter($id);
         if ($callback !== null) {
-            if ($error === null && $deadlineAt !== null && hrtime(true) >= $deadlineAt) {
+            if (!$error instanceof CancelledException && $deadlineAt !== null && hrtime(true) >= $deadlineAt) {
                 $addresses = [];
                 $error = new CancelledException(CancellationReason::DEADLINE_EXCEEDED);
             }

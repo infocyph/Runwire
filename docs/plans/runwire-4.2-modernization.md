@@ -667,6 +667,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-06 / CORE / FLOW: NET14/SEC13: Restrict validation catch to validation itself; successful consumer RuntimeException must not produce a second completion. Direct response-handler regression isolates the boundary without external DNS. Hosted CI pending.
 
+- P06-07 / CORE / FLOW: NET14/COR06: Apply caller absolute deadline to ordinary late failures as well as successes; preserve already-classified cancellation reasons. Coalesced non-expired waiter still receives exact upstream result. Extend deadline regression. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
