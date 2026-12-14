@@ -929,6 +929,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-15 / PERF-01/OPS: re-pump only when a process slot is actually released; centralize timer-registration failure cleanup for initial and subsequent reap polls. Exceptional fallback remains synchronous and visible. Hosted exact-head validation pending.
 
+- P10-16 / PRC06/12 / EXEC-02: exercise active cancellation, one-slot retirement, deferred replacement admission, ordered drain and no surviving timers or pipe watchers. Hosted execution pending. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

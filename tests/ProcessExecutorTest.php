@@ -691,3 +691,43 @@ it('does not deliver a stale drain notification after new work is admitted', fun
         $executor->close();
     }
 });
+
+it('holds worker capacity through asynchronous retirement and drains after replacement work', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $events = [];
+    $retiring = new ReflectionProperty(ProcessExecutor::class, 'retiringProcesses');
+    $generation = new ReflectionProperty(ProcessExecutor::class, 'nextWorkerId');
+
+    try {
+        $id = $executor->submit('sleep', ['milliseconds' => 500], static function (mixed $value, ?Throwable $error) use (&$events): void {
+            expect($value)->toBeNull()->and($error)->toBeInstanceOf(CancelledException::class);
+            $events[] = 'cancelled';
+        });
+        $loop->defer(static function () use ($executor, $loop, $id, $retiring, $generation, &$events): void {
+            expect($executor->cancel($id))->toBeTrue();
+            expect($retiring->getValue($executor))->toHaveCount(1);
+            $executor->submit('sleep', ['milliseconds' => 1], static function (mixed $value, ?Throwable $error) use (&$events): void {
+                expect($value)->toBe(1)->and($error)->toBeNull();
+                $events[] = 'replacement';
+            });
+            $loop->defer(static function () use ($generation, $executor): void {
+                expect($generation->getValue($executor))->toBe(2);
+            });
+        });
+        $executor->onDrained(static function () use ($executor, $retiring, &$events): void {
+            expect($retiring->getValue($executor))->toBe([]);
+            $events[] = 'drained';
+            $executor->close();
+        });
+        $loop->run();
+
+        expect($events)->toBe(['cancelled', 'replacement', 'drained'])
+            ->and($executor->diagnostics()['workers'])->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});
