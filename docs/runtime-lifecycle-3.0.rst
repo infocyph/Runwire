@@ -201,9 +201,10 @@ or scale-out decision is derived from this optional probe.
 Native RSS-based worker recycling
 ---------------------------------
 
-Call ``withRssRecycle($maxRssBytes)`` on a native ``WorkerGroup``
-(including groups constructed by ``callbacks()``) to enable soft RSS
-recycling on Linux. This returns a new immutable group. Zero
+Call ``Supervisor::rssRecycle($group, $maxRssBytes)`` after registering
+the named native worker group and before startup to enable soft RSS
+recycling on Linux. The supervisor retains this policy across slot
+resizes and replacement generations. Zero
 disables it and registers no sampling callback. Once per second the
 worker's attached event loop observes its own ``/proc/self/status``
 VmRSS when ready and without an active tracked request. At or above the

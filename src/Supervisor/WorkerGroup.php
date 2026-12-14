@@ -24,8 +24,6 @@ final readonly class WorkerGroup
 
     public bool $reloadable;
 
-    private int $rssRecycleLimit;
-
     /**
      * Create a worker group definition.
      *
@@ -122,12 +120,6 @@ final readonly class WorkerGroup
         );
     }
 
-    /** Return the native process-local RSS recycle limit; zero disables sampling. */
-    public function maxRssBytes(): int
-    {
-        return $this->rssRecycleLimit ?? 0;
-    }
-
     /**
      * Return the same immutable worker group contract with a new live slot count.
      * @throws \InvalidArgumentException
@@ -135,30 +127,7 @@ final readonly class WorkerGroup
      */
     public function withCount(int $count): self
     {
-        return $this->copy($count, $this->maxRssBytes());
-    }
-
-    /**
-     * Return a native worker group with an explicit Linux RSS recycle threshold.
-     * @throws \InvalidArgumentException
-     * @throws \Infocyph\Runwire\Exception\SupervisorException
-     */
-    public function withRssRecycle(int $maxRssBytes): self
-    {
-        if ($maxRssBytes < 0 || ($maxRssBytes > 0 && PHP_OS_FAMILY !== 'Linux')) {
-            throw new InvalidArgumentException('Native RSS recycling requires a nonnegative limit and Linux when enabled.');
-        }
-
-        return $this->copy($this->count, $maxRssBytes);
-    }
-
-    /**
-     * @throws \InvalidArgumentException
-     * @throws \Infocyph\Runwire\Exception\SupervisorException
-     */
-    private function copy(int $count, int $maxRssBytes): self
-    {
-        $group = new self(
+        return new self(
             name: $this->name,
             count: $count,
             bootstrap: $this->bootstrap,
@@ -172,8 +141,5 @@ final readonly class WorkerGroup
             reloadable: $this->reloadable,
             role: $this->role,
         );
-        $group->rssRecycleLimit = $maxRssBytes;
-
-        return $group;
     }
 }

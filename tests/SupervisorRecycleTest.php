@@ -11,8 +11,12 @@ use Infocyph\Runwire\Supervisor\WorkerGroup;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
 
 it('replaces a self-recycling native worker without consuming the crash restart budget', function (bool $rss): void {
-    if ($rss && (PHP_OS_FAMILY !== 'Linux' || !is_readable('/proc/self/status'))) {
-        test()->markTestSkipped('Native Linux RSS observation is unavailable.');
+    if ($rss && PHP_OS_FAMILY !== 'Linux') {
+        $supervisor = new Supervisor(new SelectLoop());
+        $supervisor->group(WorkerGroup::callbacks('rss', 1, static function (): void {}));
+        expect(fn() => $supervisor->rssRecycle('rss', 1))->toThrow(InvalidArgumentException::class);
+
+        return;
     }
     $counter = tempnam(sys_get_temp_dir(), 'runwire-recycle-');
     if ($counter === false) {
@@ -65,7 +69,8 @@ it('replaces a self-recycling native worker without consuming the crash restart 
             restartPolicy: new RestartPolicy(maxRestarts: 0),
             recyclePolicy: new WorkerRecyclePolicy(maxRequests: $rss ? 0 : 1),
             shutdownTimeoutSeconds: 0.1,
-        )->withRssRecycle($rss ? 1 : 0));
+        ));
+        $supervisor->rssRecycle('self-recycle', $rss ? 1 : 0);
 
         $safety = $loop->delay($rss ? 5.0 : 0.5, static function () use ($supervisor): void {
             $supervisor->stop(true);

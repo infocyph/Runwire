@@ -87,6 +87,9 @@ final class Supervisor
     /** @var array<string, WorkerGroup> */
     private array $groups = [];
 
+    /** @var array<string, int> */
+    private array $rssRecycleLimits = [];
+
     private bool $running = false;
 
     private bool $started = false;
@@ -279,6 +282,31 @@ final class Supervisor
             $this->currentSlots,
             $this->children,
         );
+    }
+
+    /**
+     * Configure optional native Linux process-local RSS recycling before startup.
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function rssRecycle(string $group, int $maxRssBytes): self
+    {
+        if ($this->started) {
+            throw new LogicException('Cannot modify RSS recycle configuration after supervisor startup.');
+        }
+        if (!isset($this->groups[$group])) {
+            throw new InvalidArgumentException('RSS recycling requires an already registered worker group.');
+        }
+        if ($maxRssBytes < 0 || ($maxRssBytes > 0 && PHP_OS_FAMILY !== 'Linux')) {
+            throw new InvalidArgumentException('Native RSS recycling requires a nonnegative limit and Linux when enabled.');
+        }
+        if ($maxRssBytes === 0) {
+            unset($this->rssRecycleLimits[$group]);
+        } else {
+            $this->rssRecycleLimits[$group] = $maxRssBytes;
+        }
+
+        return $this;
     }
 
     /**
@@ -745,7 +773,7 @@ final class Supervisor
     private function runChild(WorkerGroup $group, int $slot, int $generation, mixed $childReady): never
     {
         $this->normalizeChildProcess();
-        WorkerChildRuntime::run($group, $slot, $generation, $childReady);
+        WorkerChildRuntime::runConfigured($group, $slot, $generation, $childReady, $this->rssRecycleLimits[$group->name] ?? 0);
     }
 
     /** @throws \Throwable */

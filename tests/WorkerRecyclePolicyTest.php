@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
+use Infocyph\Runwire\Supervisor\Supervisor;
 use Infocyph\Runwire\Supervisor\WorkerGroup;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
 
@@ -125,20 +126,18 @@ it('maintains consistent allocator peaks and saturates the completed request cou
         ->and($state->peakMemoryBytes())->toBe(100);
 });
 
-it('preserves native RSS configuration across worker group resizing and rejects invalid limits', function (): void {
-    $bootstrap = static function (): void {};
-    expect(WorkerGroup::callbacks('default', 1, $bootstrap)->maxRssBytes())->toBe(0)
-        ->and(fn() => WorkerGroup::callbacks('invalid', 1, $bootstrap)->withRssRecycle(-1))
-        ->toThrow(InvalidArgumentException::class);
+it('validates native RSS topology configuration and allows disabling it before startup', function (): void {
+    $supervisor = new Supervisor();
+    $supervisor->group(WorkerGroup::callbacks('rss', 1, static function (): void {}));
+    expect(fn() => $supervisor->rssRecycle('missing', 1))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => $supervisor->rssRecycle('rss', -1))->toThrow(InvalidArgumentException::class)
+        ->and($supervisor->rssRecycle('rss', 0))->toBe($supervisor);
 
     if (PHP_OS_FAMILY !== 'Linux') {
-        expect(fn() => WorkerGroup::callbacks('rss', 1, $bootstrap)->withRssRecycle(1))
-            ->toThrow(InvalidArgumentException::class);
+        expect(fn() => $supervisor->rssRecycle('rss', 1))->toThrow(InvalidArgumentException::class);
 
         return;
     }
-    $group = WorkerGroup::callbacks('rss', 1, $bootstrap)->withRssRecycle(1_048_576);
-    expect($group->withCount(2)->maxRssBytes())->toBe(1_048_576)
-        ->and($group->withRssRecycle(0)->maxRssBytes())->toBe(0)
-        ->and($group->maxRssBytes())->toBe(1_048_576);
+    expect($supervisor->rssRecycle('rss', 1_048_576))->toBe($supervisor)
+        ->and($supervisor->rssRecycle('rss', 0))->toBe($supervisor);
 });

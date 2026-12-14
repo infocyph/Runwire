@@ -28,6 +28,17 @@ final class WorkerChildRuntime
         int $generation,
         mixed $readyStream,
     ): never {
+        self::runConfigured($group, $slot, $generation, $readyStream, 0);
+    }
+
+    /** @param resource $readyStream */
+    public static function runConfigured(
+        WorkerGroup $group,
+        int $slot,
+        int $generation,
+        mixed $readyStream,
+        int $maxRssBytes,
+    ): never {
         $context = null;
 
         try {
@@ -42,7 +53,7 @@ final class WorkerChildRuntime
                 admissionPolicy: $group->admissionPolicy,
                 role: $group->role,
             );
-            $context->enableRssRecycle($group->maxRssBytes());
+            $context->enableRssRecycle($maxRssBytes);
             $backgroundLoop = self::prepareBackgroundLoop($group, $context);
             self::installSignalHandlers($context);
 
