@@ -105,7 +105,14 @@ final class ProcessHandle
             return false;
         }
 
-        return ProcessTerminator::force($this->resource, $this->pid, $this->processGroup, $this->trackedDescendants);
+        return ProcessTerminator::signalOwned(
+            $this->resource,
+            $this->pid,
+            $this->processGroup,
+            true,
+            $this->trackedDescendants,
+            fn(): bool => $this->status()['running'],
+        );
     }
 
     /**
@@ -140,8 +147,7 @@ final class ProcessHandle
 
         $resource = $this->resource;
         if (!$wait) {
-            $status = proc_get_status($resource);
-            if ($status['running'] || $this->hasLiveDescendants()) {
+            if (!$this->stopped()) {
                 self::$detached[] = [
                     'resource' => $resource,
                     'pid' => $this->pid,
@@ -227,7 +233,14 @@ final class ProcessHandle
             return false;
         }
 
-        return ProcessTerminator::graceful($this->resource, $this->pid, $this->processGroup, $this->trackedDescendants);
+        return ProcessTerminator::signalOwned(
+            $this->resource,
+            $this->pid,
+            $this->processGroup,
+            false,
+            $this->trackedDescendants,
+            fn(): bool => $this->status()['running'],
+        );
     }
 
     /** @throws \Infocyph\Runwire\Exception\ProcessException */

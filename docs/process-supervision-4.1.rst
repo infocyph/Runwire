@@ -114,7 +114,10 @@ Normal exit, timeout, idle timeout, cancellation, heartbeat loss, interruption
 and output-limit termination have distinct reasons. The first termination
 cause is retained during escalation. timedOut() includes idle timeout;
 terminationSignal records an observed child signal and interruptionSignal
-records parent interruption separately. Unavailable exit status is null.
+records parent interruption separately. Unavailable exit status is null. POSIX signal termination has no normal
+exit code; a numeric exit such as 143 is not inferred to be SIGTERM.
+The owning handle records the first terminal status even during its
+termination checks.
 Startup and I/O failures throw process exceptions; unexpected caller
 exceptions propagate after cleanup. Early child closure of its stdin is not
 itself a process failure.

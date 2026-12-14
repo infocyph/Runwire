@@ -887,3 +887,43 @@ it('reaps a coroutine-owned process after task cancellation and preserves the ca
         ->and($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0);
 });
+
+it('preserves distinct signal termination and numeric exit status across native process drivers', function (): void {
+    $runner = processRunner();
+    $normal = Command::executable(PHP_BINARY, ['-r', 'exit(143);']);
+    $signal = Command::executable(PHP_BINARY, ['-r', 'posix_kill(getmypid(), SIGTERM);']);
+    $sync = $runner->run($signal);
+    expect($sync->exitCode)->toBeNull()
+        ->and($sync->terminationSignal)->toBe(SIGTERM)
+        ->and($runner->run($normal)->exitCode)->toBe(143)
+        ->and($runner->run($normal)->terminationSignal)->toBeNull();
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $signalled = $runner->startAsync($loop, $signal);
+    $exited = $runner->startAsync($loop, $normal);
+    $loop->run();
+    expect($signalled->result()->exitCode)->toBeNull()
+        ->and($signalled->result()->terminationSignal)->toBe(SIGTERM)
+        ->and($exited->result()->exitCode)->toBe(143)
+        ->and($exited->result()->terminationSignal)->toBeNull();
+});
+
+it('retains first terminal status across repeated owned termination observations', function (): void {
+    $process = proc_open([PHP_BINARY, '-r', 'exit(37);'], [
+        0 => ['file', '/dev/null', 'r'],
+        1 => ['file', '/dev/null', 'w'],
+        2 => ['file', '/dev/null', 'w'],
+    ], $pipes);
+    \PHPUnit\Framework\Assert::assertIsResource($process);
+    $handle = new ProcessHandle($process);
+    try {
+        $handle->awaitStopped(1.0);
+        expect($handle->stopped())->toBeTrue();
+        $status = $handle->status();
+        expect($status['exitcode'])->toBe(37)
+            ->and($handle->terminateGracefully())->toBeTrue()
+            ->and($handle->abort())->toBeTrue()
+            ->and($handle->status())->toBe($status);
+    } finally {
+        $handle->close(wait: false);
+    }
+});

@@ -168,6 +168,9 @@ final class ProcessExecution
      */
     private function exitCode(array $status, ?int $closeCode): ?int
     {
+        if (PHP_OS_FAMILY !== 'Windows' && $status['signaled']) {
+            return null;
+        }
         $statusCode = $status['exitcode'];
         if ($statusCode >= 0 || (PHP_OS_FAMILY === 'Windows' && $statusCode !== -1)) {
             return $statusCode;

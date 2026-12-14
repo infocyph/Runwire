@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Process\Internal;
 
+use Closure;
+
 /**
  * Terminates owned child processes and their isolated POSIX process groups when available.
  *
@@ -48,6 +50,24 @@ final readonly class ProcessTerminator
         }
 
         return $tracked !== [];
+    }
+
+    /**
+     * Signal through the owning handle's status observer, retaining the first terminal status.
+     * @param resource $process
+     * @param array<int, string> $tracked
+     * @param Closure(): bool $running
+     */
+    public static function signalOwned(mixed $process, ?int $pid, bool $processGroup, bool $force, array &$tracked, Closure $running): bool
+    {
+        return self::terminate(
+            $process,
+            $pid,
+            $processGroup,
+            $force ? self::FORCE_SIGNAL : self::GRACEFUL_SIGNAL,
+            $tracked,
+            $running,
+        );
     }
 
     private static function childIdentity(int $child, int $parent): ?string
@@ -168,12 +188,12 @@ final readonly class ProcessTerminator
     }
 
     /**
-     * @param resource $process
+     * @param Closure(): bool $running
      */
-    private static function signalGroup(mixed $process, int $pid, int $signal): bool
+    private static function signalGroup(int $pid, int $signal, Closure $running): bool
     {
         return function_exists('posix_getpgid') && posix_getpgid($pid) === $pid
-            && self::running($process) && posix_kill(-$pid, $signal);
+            && $running() && posix_kill(-$pid, $signal);
     }
 
     /** @return array{parent: int, start: string, state: string}|null */
@@ -198,21 +218,23 @@ final readonly class ProcessTerminator
     /**
      * @param resource $process
      * @param array<int, string> $tracked
+     * @param (Closure(): bool)|null $observeRunning
      */
-    private static function terminate(mixed $process, ?int $pid, bool $processGroup, int $signal, array &$tracked): bool
+    private static function terminate(mixed $process, ?int $pid, bool $processGroup, int $signal, array &$tracked, ?Closure $observeRunning = null): bool
     {
-        $running = self::running($process);
+        $observeRunning ??= static fn(): bool => self::running($process);
+        $running = $observeRunning();
         $descendantsSignalled = true;
         if ($pid !== null && $pid > 1 && function_exists('posix_kill')) {
             self::hasLiveDescendants($tracked);
             self::discover($running ? $pid : null, $tracked);
             $descendantsSignalled = self::signalDescendants($tracked, $signal);
-            if ($processGroup && $running && self::signalGroup($process, $pid, $signal)) {
+            if ($processGroup && $running && self::signalGroup($pid, $signal, $observeRunning)) {
                 return $descendantsSignalled;
             }
         }
 
-        if (!$running || !self::running($process)) {
+        if (!$running || !$observeRunning()) {
             return $descendantsSignalled;
         }
 
