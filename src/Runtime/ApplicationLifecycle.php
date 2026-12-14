@@ -256,22 +256,8 @@ final class ApplicationLifecycle
             },
         );
 
-        $context->observeOwnedWorkSettled(static function () use ($finalizer): void {
-            $finalizer->ownedWorkSettled();
-        });
-        $finalizer->attachCancellation($context->cancellation->onCancel(static function () use ($finalizer): void {
-            $finalizer->cancelled();
-        }));
-        if ($request->body instanceof \Infocyph\Runwire\Http\Internal\StreamingRequestBody) {
-            $request->body->observeCancel(static function () use ($context): void {
-                $context->cancel(CancellationReason::TRANSPORT_CANCELLED);
-            });
-        }
-        $writer->onTerminal(static function () use ($finalizer): void {
-            $finalizer->terminal();
-        });
-
         try {
+            $this->observeRequest($request, $writer, $finalizer);
             ($this->handler)($request, $writer);
             if ($completeResponse && !$writer->isEnded()) {
                 $writer->end();
@@ -304,6 +290,32 @@ final class ApplicationLifecycle
 
             throw new ApplicationStartupException($phase, $error);
         }
+    }
+
+    /**
+     * @throws \OverflowException
+     * @throws \Throwable
+     */
+    private function observeRequest(
+        HttpRequest $request,
+        ResponseWriterInterface $writer,
+        RequestFinalizer $finalizer,
+    ): void {
+        $context = $request->context;
+        $context->observeOwnedWorkSettled(static function () use ($finalizer): void {
+            $finalizer->ownedWorkSettled();
+        });
+        $finalizer->attachCancellation($context->cancellation->onCancel(static function () use ($finalizer): void {
+            $finalizer->cancelled();
+        }));
+        if ($request->body instanceof \Infocyph\Runwire\Http\Internal\StreamingRequestBody) {
+            $request->body->observeCancel(static function () use ($context): void {
+                $context->cancel(CancellationReason::TRANSPORT_CANCELLED);
+            });
+        }
+        $writer->onTerminal(static function () use ($finalizer): void {
+            $finalizer->terminal();
+        });
     }
 
     /** @return list<Throwable> */

@@ -11,6 +11,7 @@ use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\RequestContext;
+use Infocyph\Runwire\Runtime\AdmissionPolicy;
 use Infocyph\Runwire\Runtime\ApplicationLifecycle;
 use Infocyph\Runwire\Runtime\ApplicationLifecycleHooks;
 use Infocyph\Runwire\Runtime\RequestResetterInterface;
@@ -544,4 +545,32 @@ it('latches asynchronous reset failure when a delayed response later terminates'
         ->and($request->context->completed())->toBeTrue()
         ->and($lifecycle->healthy())->toBeFalse()
         ->and($lifecycle->healthFailure())->toBe($failure);
+});
+
+it('releases admitted request state when lifecycle observer registration fails', function (): void {
+    $runtime = RuntimeContext::standalone();
+    $handled = 0;
+    $lifecycle = new ApplicationLifecycle(
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled): void {
+            ++$handled;
+            $writer->end();
+        },
+        $runtime,
+        admission: new AdmissionPolicy(maxActiveRequests: 1),
+    );
+    $request = lifecycleRequest();
+    for ($i = 0; $i < 64; ++$i) {
+        $request->context->cancellation->onCancel(static function (): void {});
+    }
+
+    expect(fn() => $lifecycle->handle($request, lifecycleWriter()))->toThrow(OverflowException::class);
+    expect($request->context->completed())->toBeTrue()
+        ->and($runtime->metrics->snapshot()->requestsActive)->toBe(0)
+        ->and($handled)->toBe(0);
+    $next = lifecycleRequest();
+    $lifecycle->handle($next, lifecycleWriter());
+    expect($next->context->completed())->toBeTrue()
+        ->and($handled)->toBe(1)
+        ->and($runtime->metrics->snapshot()->requestsActive)->toBe(0);
+    $lifecycle->shutdown();
 });

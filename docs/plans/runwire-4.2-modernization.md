@@ -89,8 +89,8 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | Pending |
 | P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | Pending |
 | P11 | Async file handles and bounded worker-backed operations (FS) | Pending |
-| P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | Pending |
-| P13 | Native/host interoperability and faithful capability contracts (HST) | Pending |
+| P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | In progress; lifecycle admission cleanup and resource probe work |
+| P13 | Native/host interoperability and faithful capability contracts (HST) | In progress; common lifecycle registration failure isolation |
 | P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | In progress; ownership and protocol hardening |
 | P15 | Bounded low-overhead diagnostics/metrics (OBS) | Pending |
 | P16 | Full codebase re-audit, source/dependency/contract reconciliation, unsupported modes and exact native/platform/host qualification | Pending |
@@ -303,7 +303,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | RUN08 | P1 | Admission and overload feedback optimization | Pending |
 | RUN09 | P0 | Graceful reload and generation ownership audit | Pending |
 | RUN10 | P0 | Worker crash-loop recovery qualification | Pending |
-| RUN11 | P0 | Request-reset and persistent-state isolation | Pending |
+| RUN11 | P0 | Request-reset and persistent-state isolation | Admitted observer failure cleanup implemented; host-specific qualification remains |
 | RUN12 | P0 | Shutdown dependency ordering | Pending |
 | RUN13 | P1 | Optional watchdog and reactor heartbeat | Pending |
 | RUN14 | P1 | Worker diagnostics sampling overhead | Pending |
@@ -566,6 +566,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P07-01 / HTS08 / SEC02 / SEC14 (CORE, DATA, SEC): HPACK encoder previously retained only the last peer table-size change; shrinking then increasing before a header block could leave peer compression history inconsistent. Emit smallest intervening size then final size, preserving dynamic eviction. Apply never-index policy before exact lookup (including empty sensitive static-table values). Regressions assert exact update bytes, peer dynamic reset/roundtrip and literal never-indexed prefix. No new public API or dependencies. Independent peer and matched workload qualification remain mandatory; no claim of full H2 certification.
 
 - P04-01 / P05-01 / EVT10 / COR09 (CORE, FLOW, PERF, MEM): inspect CoroutinePolicy (ready capacity >= task capacity), FiberScheduler, ReadyQueue, Task, CoroutineRuntime, LoopWaitSuspension and FutureSuspension. Before creating an admitted task, register the deferred drain when outside an active drain; set drainScheduled only after successful asynchronous registration. During an active drain, existing bounded dispatch and end-of-batch rearm own scheduling. Rejected initial host defer therefore cannot strand a task or latch the scheduler. Test failed root admission and subsequent runtime reuse. Later externally triggered resume/rearm failure and task failure-observer fallback still require separate audit; no claim of comprehensive scheduler fault tolerance. Historical body change recorded; hosted CI pending.
+
+- P12-01 / P13-01 / RUN11 / HST10 / SEC13 (CORE, FLOW, REQUEST, MEM): inspect ApplicationLifecycle, RequestFinalizer, RequestContext, RequestResetterRegistry, AdmissionController, ApplicationShutdown and WorkerDiagnosticsSampler. Lifecycle observer setup was outside the handler failure/finalization boundary after admission. Move it into the protected request execution and extract a private observer setup method; failed registration runs existing reset, accounting and admission release, never executes the handler. Regression saturates cancellation observers before admission, asserts completed context and zero active metrics, then admits another request at limit one. Shared runtime/host lifecycle retained; broader finalizer callback failure and actual hosted matrix remain open. Historical source ledger reconciled; hosted verification pending.
 
 ## 9. Open decisions and risks
 
