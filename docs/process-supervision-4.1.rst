@@ -143,7 +143,9 @@ Platform limits
 ---------------
 
 POSIX process groups are best-effort, and Linux additionally tracks
-identity-checked known descendants during termination. Unknown or escaped
+identity-checked known descendants during termination. New descendants
+are admitted only after the root is re-observed as running and the
+parent start identity matches before and after its child enumeration. Unknown or escaped
 descendants, reparenting before discovery, and PID identity races cannot be
 universally controlled by portable PHP. Do not treat this as sandboxing.
 Interactive input preserves terminal ownership rather than isolating a group.

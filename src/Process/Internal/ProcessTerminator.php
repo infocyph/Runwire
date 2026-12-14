@@ -99,20 +99,24 @@ final readonly class ProcessTerminator
         return $children;
     }
 
-    /** @param array<int, string> $tracked */
-    private static function discover(?int $root, array &$tracked): void
+    /**
+     * @param array<int, string> $tracked
+     * @param Closure(): bool $running
+     */
+    private static function discover(?int $root, array &$tracked, Closure $running): void
     {
         $queue = array_keys($tracked);
-        if ($root !== null) {
+        $rootIdentity = $root === null ? null : self::liveRootIdentity($root, $running);
+        if ($root !== null && $rootIdentity !== null) {
             $queue[] = $root;
         }
         $seen = array_fill_keys($queue, true);
         for ($offset = 0; isset($queue[$offset]) && count($tracked) < self::MAX_TRACKED_DESCENDANTS; ++$offset) {
             $parent = $queue[$offset];
-            if (isset($tracked[$parent]) && !self::matches($parent, $tracked[$parent])) {
-                continue;
+            $identity = $parent === $root ? $rootIdentity : ($tracked[$parent] ?? null);
+            if ($identity !== null) {
+                self::discoverChildren($parent, $identity, $queue, $seen, $tracked);
             }
-            self::discoverChildren($parent, $queue, $seen, $tracked);
         }
     }
 
@@ -121,8 +125,12 @@ final readonly class ProcessTerminator
      * @param array<int, true> $seen
      * @param array<int, string> $tracked
      */
-    private static function discoverChildren(int $parent, array &$queue, array &$seen, array &$tracked): void
+    private static function discoverChildren(int $parent, string $parentIdentity, array &$queue, array &$seen, array &$tracked): void
     {
+        if (!self::matches($parent, $parentIdentity)) {
+            return;
+        }
+        $discovered = [];
         foreach (self::directChildren($parent) as $child) {
             if (isset($seen[$child])) {
                 continue;
@@ -132,12 +140,28 @@ final readonly class ProcessTerminator
             if ($identity === null) {
                 continue;
             }
-            $tracked[$child] = $identity;
-            $queue[] = $child;
-            if (count($tracked) >= self::MAX_TRACKED_DESCENDANTS) {
-                return;
+            $discovered[$child] = $identity;
+            if (count($tracked) + count($discovered) >= self::MAX_TRACKED_DESCENDANTS) {
+                break;
             }
         }
+
+        // A recycled or exited parent must not authorize newly observed children.
+        if (self::matches($parent, $parentIdentity)) {
+            $tracked += $discovered;
+            array_push($queue, ...array_keys($discovered));
+        }
+    }
+
+    /** @param Closure(): bool $running */
+    private static function liveRootIdentity(int $root, Closure $running): ?string
+    {
+        $stat = self::stat($root);
+        if ($stat === null || in_array($stat['state'], ['Z', 'X'], true) || !$running()) {
+            return null;
+        }
+
+        return $stat['start'];
     }
 
     private static function matches(int $pid, string $identity): bool
@@ -227,7 +251,7 @@ final readonly class ProcessTerminator
         $descendantsSignalled = true;
         if ($pid !== null && $pid > 1 && function_exists('posix_kill')) {
             self::hasLiveDescendants($tracked);
-            self::discover($running ? $pid : null, $tracked);
+            self::discover($running ? $pid : null, $tracked, $observeRunning);
             $descendantsSignalled = self::signalDescendants($tracked, $signal);
             if ($processGroup && $running && self::signalGroup($pid, $signal, $observeRunning)) {
                 return $descendantsSignalled;
