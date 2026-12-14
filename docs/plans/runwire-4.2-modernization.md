@@ -84,14 +84,14 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | Pending |
 | P05 | Structured concurrency/synchronization/deadline ownership (COR) | Pending |
 | P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; DNS registration rollback and earlier connection ownership work |
-| P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | Pending |
+| P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | In progress; shared framing and HPACK state corrections |
 | P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | Pending |
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | Pending |
 | P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | Pending |
 | P11 | Async file handles and bounded worker-backed operations (FS) | Pending |
 | P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | Pending |
 | P13 | Native/host interoperability and faithful capability contracts (HST) | Pending |
-| P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | Pending |
+| P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | In progress; ownership and protocol hardening |
 | P15 | Bounded low-overhead diagnostics/metrics (OBS) | Pending |
 | P16 | Full codebase re-audit, source/dependency/contract reconciliation, unsupported modes and exact native/platform/host qualification | Pending |
 | P17 | Comparative and frozen sustained performance/resource certification with all required artifacts | Pending |
@@ -209,7 +209,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTS05 | P0 | Slow-client and slow-upload protection audit | Pending |
 | HTS06 | P0 | HTTP/1.1 pipelining fairness audit | Pending |
 | HTS07 | P0 | HTTP/2 stream scheduling fairness | Pending |
-| HTS08 | P1 | HPACK allocation and decoding optimization | Pending |
+| HTS08 | P1 | HPACK allocation and decoding optimization | Table-size synchronization and sensitive representation fixed; optimization pending |
 | HTS09 | P1 | HTTP/2 flow-control window tuning | Pending |
 | HTS10 | P0 | HTTP/2 control-frame abuse resistance | Pending |
 | HTS11 | P0 | GOAWAY and graceful drain qualification | Pending |
@@ -562,6 +562,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P01 remains incomplete: only the enumerated source paths/boundaries have been semantically inspected; full tracked lint inventory is not full semantic audit. P02 remains incomplete until canonical ownership and remaining duplication candidates are dispositioned with behavior evidence. P03 remains incomplete: other OPT entries are explicitly pending, and targeted profiles cannot certify all 35 targets. Qualification deferral does not authorize skipping implementation or semantic review.
 
 - P01-08a / P06-01 / NET14 / SEC13 (CORE, FLOW, MEM, SEC): inspect CachedDnsResolver admission, cached delivery, coalesced fanout and timer/token ownership. Extract common waiter detachment from completion, and rollback still-owned waiter when registration fails without invoking a rejected caller. Preserve synchronous completion, upstream ownership and coalesced cancellation. Regression: saturated observer with already scheduled deadline; rejected host defer on cache hit; capacity reusable, callbacks not invoked for rejected work. Source ledger updated. Existing published baseline and development gates unchanged; exact-head verification pending.
+
+- P07-01 / HTS08 / SEC02 / SEC14 (CORE, DATA, SEC): HPACK encoder previously retained only the last peer table-size change; shrinking then increasing before a header block could leave peer compression history inconsistent. Emit smallest intervening size then final size, preserving dynamic eviction. Apply never-index policy before exact lookup (including empty sensitive static-table values). Regressions assert exact update bytes, peer dynamic reset/roundtrip and literal never-indexed prefix. No new public API or dependencies. Independent peer and matched workload qualification remain mandatory; no claim of full H2 certification.
 
 ## 9. Open decisions and risks
 

@@ -6,6 +6,7 @@ use Infocyph\Runwire\Http\Http2\Hpack\Decoder;
 use Infocyph\Runwire\Http\Http2\Hpack\Encoder;
 use Infocyph\Runwire\Http\Http2\Hpack\HpackException;
 use Infocyph\Runwire\Http\Http2\Hpack\HuffmanCodec;
+use Infocyph\Runwire\Http\Http2\Hpack\IntegerCodec;
 
 /** @throws \InvalidArgumentException */
 function runwireHpackBytesFromHex(string $hex): string
@@ -88,4 +89,31 @@ it('enforces decoded header-list and Huffman output limits', function (): void {
 it('rejects dynamic table updates after a header representation', function (): void {
     expect(fn () => (new Decoder())->decode("\x82\x20"))
         ->toThrow(HpackException::class);
+});
+
+it('emits the smallest intervening HPACK size followed by the final size', function (): void {
+    $encoder = new Encoder(512);
+    $decoder = new Decoder(512);
+    $headers = [['x-history', 'retained']];
+    expect($decoder->decode($encoder->encode($headers, false)))->toBe($headers);
+    $encoder->setPeerMaxDynamicTableBytes(0);
+    $encoder->setPeerMaxDynamicTableBytes(256);
+    $decoder->setAllowedDynamicTableBytes(256);
+    $wire = $encoder->encode([], false);
+    expect($wire)->toBe(IntegerCodec::encode(0, 5, 0x20) . IntegerCodec::encode(256, 5, 0x20))
+        ->and($decoder->decode($wire))->toBe([])
+        ->and($decoder->dynamicTableCount())->toBe(0);
+    expect($decoder->decode($encoder->encode($headers, false)))->toBe($headers);
+});
+
+it('uses never-indexed representations even for empty sensitive static-table values', function (): void {
+    $encoder = new Encoder();
+    $decoder = new Decoder();
+    foreach (['authorization', 'cookie', 'set-cookie', 'proxy-authorization'] as $name) {
+        $headers = [[$name, '']];
+        $block = $encoder->encode($headers, false);
+        expect(ord($block[0]) & 0xF0)->toBe(0x10)
+            ->and($decoder->decode($block))->toBe($headers)
+            ->and($encoder->dynamicTableBytes())->toBe(0);
+    }
 });

@@ -23,6 +23,8 @@ final class Encoder
 
     private ?int $pendingTableSize = null;
 
+    private ?int $pendingMinimumTableSize = null;
+
     /**
      * Create an HPACK encoder with a dynamic-table capacity.
      * @throws \InvalidArgumentException
@@ -52,20 +54,24 @@ final class Encoder
     {
         $encoded = '';
         if ($this->pendingTableSize !== null) {
+            if ($this->pendingMinimumTableSize !== null && $this->pendingMinimumTableSize < $this->pendingTableSize) {
+                $encoded .= IntegerCodec::encode($this->pendingMinimumTableSize, 5, 0x20);
+            }
             $encoded .= IntegerCodec::encode($this->pendingTableSize, 5, 0x20);
             $this->pendingTableSize = null;
+            $this->pendingMinimumTableSize = null;
         }
 
         foreach ($headers as [$rawName, $value]) {
             $name = strtolower($rawName);
-            $exact = $this->exactIndex($name, $value);
+            $neverIndex = isset(self::NEVER_INDEX[$name]);
+            $exact = $neverIndex ? null : $this->exactIndex($name, $value);
             if ($exact !== null) {
                 $encoded .= IntegerCodec::encode($exact, 7, 0x80);
 
                 continue;
             }
 
-            $neverIndex = isset(self::NEVER_INDEX[$name]);
             $nameIndex = $this->nameIndex($name);
             $prefix = $neverIndex ? 0x10 : 0x40;
             $prefixBits = $neverIndex ? 4 : 6;
@@ -95,6 +101,7 @@ final class Encoder
             return;
         }
         $this->dynamic->setMaxBytes($bytes);
+        $this->pendingMinimumTableSize = min($this->pendingMinimumTableSize ?? $bytes, $bytes);
         $this->pendingTableSize = $bytes;
     }
 
