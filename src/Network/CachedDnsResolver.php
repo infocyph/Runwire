@@ -369,8 +369,8 @@ final class CachedDnsResolver implements DnsResolverInterface
             });
         }
         if ($token !== null) {
-            $subscription = $token->onCancel(function () use ($id): void {
-                $this->cancel($id);
+            $subscription = $token->onCancel(function (CancellationToken $cancelled) use ($id): void {
+                $this->settle($id, [], new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
             });
             if (isset($this->waiters[$id])) {
                 $this->waiters[$id]['subscription'] = $subscription;

@@ -315,3 +315,33 @@ it('rolls back a cache-hit waiter when the host rejects deferred delivery', func
         $source->dispose();
     }
 });
+
+it('preserves the cancellation owner reason for a coalesced DNS caller', function (CancellationReason $reason): void {
+    $loop = new SelectLoop();
+    $upstream = cachedDnsFake();
+    $resolver = new CachedDnsResolver($loop, $upstream);
+    $source = new CancellationSource();
+    $received = [];
+    try {
+        $resolver->resolve('example.org', static function (array $addresses, ?Throwable $error) use (&$received): void {
+            expect($addresses)->toBe([]);
+            $received[] = $error;
+        }, $source->token());
+        $resolver->resolve('example.org', static function (array $addresses, ?Throwable $error): void {
+            expect($addresses)->toBe(['8.8.8.8'])->and($error)->toBeNull();
+        });
+
+        $source->cancel($reason);
+        expect($received)->toHaveCount(1);
+        \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class, $received[0]);
+        expect($received[0]->reason)->toBe($reason)
+            ->and($upstream->cancelled)->toBe(0)
+            ->and($resolver->diagnostics()['waiters'])->toBe(1);
+        $upstream->complete(1, ['8.8.8.8']);
+        expect($resolver->diagnostics()['waiters'])->toBe(0)
+            ->and($source->token()->subscriptionCount())->toBe(0);
+    } finally {
+        $resolver->close();
+        $source->dispose();
+    }
+})->with(CancellationReason::cases());

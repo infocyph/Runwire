@@ -603,6 +603,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P05-07 / COR02 (CORE, FLOW, PERF): preselect the first already settled input before subscribing to pending futures. Previously an earlier pending future at its waiter limit could reject selection even though a later input was already settled. Preserve deterministic list-order selection, leave borrowed work untouched and avoid needless observer allocations. Regression saturates a pending future while selecting an already resolved future. Normalize extracted composition source formatting and remove unused internal scope argument for awaitAll; public signatures unchanged. Exact-head QA and analysis pending.
 
+- P06-02 / NET14 / COR06 (CORE, DATA, OBS): cached DNS cancellation observer previously called public cancel(id), which classifies every explicit caller cancellation as HOST_CANCELLED. Preserve actual token cancellation reason in the shared waiter settlement path; direct public cancellation retains HOST_CANCELLED. Add parameterized coalesced DNS regression for all five cancellation reasons, including deadline, transport, worker shutdown and scope failure; unrelated waiter and shared upstream remain intact. Historical ledger already includes CachedDnsResolver. TTL boundary and negative-cache classification remain separate audit targets. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
