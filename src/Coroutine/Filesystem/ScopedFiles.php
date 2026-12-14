@@ -194,6 +194,32 @@ final readonly class ScopedFiles
         return $result;
     }
 
+    /**
+     * Write nonempty binary chunks sequentially, without truncation.
+     * Invalid or oversized later chunks fail before their write; prior chunks remain written.
+     *
+     * @param iterable<mixed> $chunks
+     * @throws \Throwable
+     */
+    public function writeChunks(
+        string $path,
+        iterable $chunks,
+        int $maxBytes,
+        int $offset = 0,
+        ?RequestDeadline $deadline = null,
+    ): int {
+        self::validateRange($maxBytes, $offset);
+        $total = 0;
+        foreach ($chunks as $bytes) {
+            if (!is_string($bytes) || $bytes === '' || strlen($bytes) > min(AsyncFileSystem::MAX_OPERATION_BYTES, $maxBytes - $total)) {
+                throw new InvalidArgumentException('Scoped file chunk is empty, invalid or exceeds the remaining byte budget.');
+            }
+            $total += $this->write($path, $bytes, $offset + $total, $deadline);
+        }
+
+        return $total;
+    }
+
     /** @throws \InvalidArgumentException */
     private static function validateRange(int $maxBytes, int $offset): void
     {

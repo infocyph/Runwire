@@ -797,6 +797,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-03 / CORE / TYPE / MEM / EXEC-02: FS03: additive readChunks callback API with 64 MiB operation ceiling, 1 MiB maximum individual chunk, explicit offsets, single awaited worker job, unchanged absolute deadline; consumer may suspend. Path reopens per chunk; not a stable snapshot or persistent handle. Hosted CI pending.
 
+- P11-04 / CORE / TYPE / MEM / EXEC-02: FS03: additive iterable writeChunks with total range validation and nonempty binary chunks bounded by remaining budget and per-operation ceiling. One awaited write at a time; no truncation, durability or rollback promised. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

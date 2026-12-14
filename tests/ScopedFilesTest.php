@@ -76,3 +76,26 @@ it('consumes scoped binary file chunks in offset order without reading beyond th
     }
     expect($runtime->activeTaskCount())->toBe(0);
 });
+
+it('writes scoped binary chunks sequentially while preserving bytes outside the range', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-chunk-write-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, '01234567');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $path): void {
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            $chunks = static function (): \Generator {
+                yield "a\0";
+                yield 'bc';
+            };
+            expect($files->writeChunks($path, $chunks(), 4, offset: 2))->toBe(4);
+        });
+        expect(file_get_contents($path))->toBe("01a\0bc67");
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
