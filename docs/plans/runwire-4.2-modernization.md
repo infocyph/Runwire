@@ -955,6 +955,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-37 / FS05/PRC12: exercise maxQueue zero, occupied admission, close fallback retirement and ordinary work progressing on replacement generation without exceeding configured capacity. Hosted exact-head validation pending.
 
+- P18-06 / FS02/05/OPS: replace stale unconditional termination and synchronous reaping description with actual session revocation, acknowledgement, fallback and drain boundaries. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

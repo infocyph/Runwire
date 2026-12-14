@@ -112,16 +112,20 @@ offset reads, writes, descriptor stat and explicit close. Its concrete
 default flush only drains PHP buffering. Neither operation syncs the
 containing directory.
 
-Each handle consumes one configured worker slot until closed. Only one
-pending operation per handle is allowed; unrelated jobs wait if all
-workers are reserved. Close cancels outstanding operations and retires
-the worker generation using existing subprocess cleanup. A timed-out
-active job also invalidates its worker generation. Explicit close in an
-owned lifecycle is required; destructor cleanup is best-effort, and
-executor shutdown releases all remaining workers. Existing process reaping
-can synchronously wait for subprocess exit, so no nonblocking reaping
-guarantee is made. Drained notifications describe pending jobs, not live
-handle count. A handle cannot be transferred to a replacement worker.
+Each handle consumes one configured worker slot until its descriptor
+is released. Only one pending operation per handle is allowed; unrelated
+jobs wait if all workers are reserved. Closing an idle handle immediately
+revokes its unique session identifier and queues bounded descriptor cleanup.
+The worker becomes reusable only after acknowledging closure. Closing
+with outstanding work, failed cleanup admission or missing acknowledgement
+retires the worker instead. A timed-out active job also invalidates its
+session. A new handle always receives a new session identifier, even when
+it reuses the same healthy worker. Explicit close in an owned lifecycle
+is required; destructor cleanup is best-effort. Normal active retirement
+reaps asynchronously; explicit executor shutdown and exceptional cleanup
+registration failure may wait synchronously. Drained notifications wait
+for pending jobs (including descriptor cleanup) and retiring workers, not
+live idle handles. A handle cannot be transferred to a replacement worker.
 
 ``AsyncFileSystem::copy`` opens both file descriptors in one worker,
 compares device/inode identities before writing, and rejects aliases
