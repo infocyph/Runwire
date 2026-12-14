@@ -40,7 +40,8 @@ final class SignalBridge
     /**
      * Create a signal bridge attached to the supervisor event loop.
      */
-    public function __construct(private readonly LoopInterface $loop) {}
+    public function __construct(private readonly LoopInterface $loop)
+    {}
 
     /**
      * Restore prior signal handlers and release wake-channel resources.
@@ -129,9 +130,8 @@ final class SignalBridge
         if (!pcntl_sigprocmask(SIG_BLOCK, [SIGTERM, SIGINT, SIGHUP, SIGCHLD], $previousMask)) {
             throw new SupervisorException('Unable to block supervisor signals for dispatch.');
         }
-        if (!is_array($previousMask)) {
-            throw new SupervisorException('Unable to read supervisor signal mask.');
-        }
+        /** @var list<int> $previousMask */
+
         try {
             $signals = array_map(intval(...), array_keys($this->pending));
             $this->pending = [];

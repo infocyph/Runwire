@@ -454,6 +454,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P00-02g (PERF, COMPAT, EXEC-03): migrate active frozen comparator to published 4.1.1 (0576e233b99b67489e41258837f5ea01b1c6944d), align benchmark labels, topology metadata, 4.2 candidate Composer consumer fixtures, structural assertions and current performance handbook. Existing historical evidence retained in git/history and plan; no comparison results rewritten. All five paired 180s trials, bidirectional A/A, A/B, latency/RSS gates and 1800s soak remain. CI pending; opt-in frozen run still required.
 
+- P00-01d (FLOW-02, TYPE, STRUCT): [run 49255556157](https://github.com/infocyph/Runwire/actions/runs/49255556157) reported 4 PHPStan diagnostics on test native mask output and one Psalm redundant guard in SignalBridge; PHP 8.6 stable Pest passed but Pint still rejected SignalBridge. Explicitly document PCNTL successful out-parameter list<int> at call sites (not analyzer suppression), remove contradictory array check, normalize constructor brace position and blank line before try. Other lanes cancelled by newer commits; exact-head CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

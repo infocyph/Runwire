@@ -48,6 +48,7 @@ it('delivers signals arriving during a supervisor signal consumer and restores t
     $delivered = [];
     $before = [];
     expect(pcntl_sigprocmask(SIG_BLOCK, [SIGUSR1], $before))->toBeTrue();
+    /** @var list<int> $before */
 
     try {
         $bridge->open(static function (array $signals) use ($loop, &$delivered): void {
@@ -68,6 +69,7 @@ it('delivers signals arriving during a supervisor signal consumer and restores t
         }
         $after = [];
         expect(pcntl_sigprocmask(SIG_BLOCK, [SIGUSR1], $after))->toBeTrue();
+        /** @var list<int> $after */
         $expected = array_unique([...$before, SIGUSR1]);
         sort($expected);
         sort($after);
