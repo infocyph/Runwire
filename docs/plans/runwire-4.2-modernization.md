@@ -959,6 +959,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-38 / FS05/PRC12/EXEC-02: exercise a genuinely paused worker, the bounded close acknowledgement deadline, asynchronous reaping and ordinary work on a replacement generation. No reuse before close success. Hosted exact-head validation pending.
 
+- P11-39 / SEC12/FS05/STRUCT: isolate close response handling from normal/open response publication; require closing reservation and true response before releasing affinity. Invalid response retires immediately. Shared worker-job release preserves complete record shape. Clarify that request MAC authenticates commands, acknowledgement is correlated over the private pipe. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

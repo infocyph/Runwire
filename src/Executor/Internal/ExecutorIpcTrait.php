@@ -80,7 +80,7 @@ trait ExecutorIpcTrait
             return;
         }
         // Revoke the public session immediately but reserve the worker until
-        // authenticated close acknowledgement. Cleanup uses ordinary bounded admission.
+        // close acknowledgement on its private pipe. Cleanup uses bounded admission.
         $this->fileSessions[$worker] = 0;
 
         try {
@@ -92,6 +92,19 @@ trait ExecutorIpcTrait
         } catch (Throwable $error) {
             $this->retire($worker, $error);
         }
+    }
+
+    /** @throws \Throwable */
+    private function completeFileClose(int $id, int $jobId, mixed $value, ?Throwable $error): void
+    {
+        if ($error !== null || $value !== true || ($this->fileSessions[$id] ?? null) !== 0) {
+            $this->retire($id, $error ?? new RuntimeException('Invalid file close acknowledgement.'));
+
+            return;
+        }
+        unset($this->fileSessions[$id]);
+        $this->releaseWorkerJob($id);
+        $this->settle($jobId, true, null);
     }
 
     /**
@@ -106,8 +119,10 @@ trait ExecutorIpcTrait
             return;
         }
         $operation = $this->jobs[$jobId]['operation'];
-        if ($operation === 'file_close' && $error === null && $value === true) {
-            unset($this->fileSessions[$id]);
+        if ($operation === 'file_close') {
+            $this->completeFileClose($id, $jobId, $value, $error);
+
+            return;
         }
         $opened = $operation === 'file_open' && $error === null;
         if ($opened) {
@@ -119,10 +134,7 @@ trait ExecutorIpcTrait
             $this->fileSessions[$id] = $jobId;
             $value = $jobId;
         }
-        $worker = $this->workers[$id] ?? throw new \LogicException('Executor response lost its worker ownership.');
-        $worker['outputBuffer'] = '';
-        $worker['job'] = null;
-        $this->workers[$id] = $worker;
+        $this->releaseWorkerJob($id);
 
         try {
             $this->settle($jobId, $value, $error);
@@ -294,6 +306,15 @@ trait ExecutorIpcTrait
             proc_close($process);
         }
         $this->retiringProcesses = [];
+    }
+
+    /** @throws \LogicException */
+    private function releaseWorkerJob(int $id): void
+    {
+        $worker = $this->workers[$id] ?? throw new \LogicException('Executor response lost its worker ownership.');
+        $worker['outputBuffer'] = '';
+        $worker['job'] = null;
+        $this->workers[$id] = $worker;
     }
 
     /**
