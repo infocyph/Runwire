@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 require_once __DIR__ . '/Support/SocketFixture.php';
 
 
@@ -11,6 +13,10 @@ use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use InvalidArgumentException;
+use OverflowException;
+use RuntimeException;
+use Throwable;
 
 it('falls back from a failing IPv6 candidate to a real IPv4 listener without leaking sockets', function (): void {
     $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $message);
