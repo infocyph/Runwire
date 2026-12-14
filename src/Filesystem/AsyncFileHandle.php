@@ -49,6 +49,7 @@ final class AsyncFileHandle implements AsyncFileHandleInterface
         $this->executor->releaseFileSession($this->workerId);
     }
 
+    /** Return the mode authorized at descriptor creation. */
     #[\Override]
     public function mode(): FileAccessMode
     {

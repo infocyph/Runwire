@@ -865,6 +865,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-26 / FS05 / OPS / FLOW-02: seven standalone ScopedFiles fixtures register executor shutdown before driving the reactor, consistent with the original fixture. Persistent pipe watchers otherwise prevent Loop::run returning, explaining 900-second QA stall after ScopedFileTransferTest. Production borrowed-owner semantics unchanged. Hosted exact-head validation pending.
 
+- P18-04 / COMPAT / FLOW-02: add missing public method documentation on AsyncFileHandle::mode; retain source-wide PublicApiDocumentationTest unchanged. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
