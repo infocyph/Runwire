@@ -476,6 +476,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P01-03a / EVT10 / PRC11 / COR (CORE, FLOW, TYPE, MEM): inspect executor admission, cancellation source/token/subscription/state, deadline and callback ownership. Confirmed exhausted token observer slots could throw after job/packet admission and strand capacity; loop defer registration could leave pumpScheduled latched. Roll back still-owned admission, refund packet/count, release subscription/timer, compact pending tombstones; update peak only after successful registration and reset failed pump scheduling. Preserve synchronous terminal cancellation semantics and do not invoke completion for a rejected admission. Add saturated-observer regression with capacity recovery. Further injected delay/defer and worker retirement failure tests remain open. Hosted verification pending.
 
+- P01-03b / EVT10 / HST / SEC13 (CORE, FLOW, COMPAT, MEM): inspect native Swoole reactor, SwooleLoop defer/idle scheduling, SelectLoop/EventLoop registration and TimerQueue. Native false defer result now fails explicitly; SwooleLoop removes its callback on failed registration and clears the failed idle-check latch. Inject rejection in fake host reactor and verify zero retained callbacks and subsequent scheduling. Actual host behavior remains subject to independent hosted workflow. Also fix observer regression callback capture and probe formatting before CI. No new public API or dependency. Pending exact-head checks.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

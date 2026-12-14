@@ -58,3 +58,21 @@ it('accepts a stop request during suspended host coroutine execution', function 
     expect($events)->toBe(['stop'])
         ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
 });
+
+it('rolls back rejected host defer registration and can schedule again', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $reactor->rejectNextDefer = true;
+    $called = false;
+    $callback = static function () use (&$called): void {
+        $called = true;
+    };
+
+    expect(fn () => $loop->defer($callback))->toThrow(\RuntimeException::class, 'Injected host defer rejection.')
+        ->and($loop->diagnostics()->deferredBacklog)->toBe(0)
+        ->and($called)->toBeFalse();
+    $loop->defer($callback);
+    $loop->run();
+    expect($called)->toBeTrue()
+        ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+});

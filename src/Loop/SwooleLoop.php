@@ -91,20 +91,16 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     {
         $id = $this->allocateId();
         $this->deferred[$id] = Closure::fromCallable($callback);
-        $this->reactor->defer(function () use ($id): void {
-            $callback = $this->deferred[$id] ?? null;
-            if ($callback === null) {
-                return;
-            }
 
+        try {
+            $this->reactor->defer(function () use ($id): void {
+                $this->dispatchDeferred($id);
+            });
+        } catch (Throwable $error) {
             unset($this->deferred[$id]);
 
-            try {
-                $callback($id);
-            } finally {
-                $this->scheduleIdleCheck();
-            }
-        });
+            throw $error;
+        }
 
         return $id;
     }
@@ -380,6 +376,21 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         return null;
     }
 
+    private function dispatchDeferred(int $id): void
+    {
+        $callback = $this->deferred[$id] ?? null;
+        if ($callback === null) {
+            return;
+        }
+        unset($this->deferred[$id]);
+
+        try {
+            $callback($id);
+        } finally {
+            $this->scheduleIdleCheck();
+        }
+    }
+
     private function dispatchWatcher(int $resourceId, bool $readable): void
     {
         $id = $readable ? ($this->readIndex[$resourceId] ?? null) : ($this->writeIndex[$resourceId] ?? null);
@@ -428,18 +439,25 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         }
 
         $this->idleCheckScheduled = true;
-        $this->reactor->defer(function (): void {
+
+        try {
+            $this->reactor->defer(function (): void {
+                $this->idleCheckScheduled = false;
+                if (!$this->running || $this->waitingCoroutineId === null) {
+                    return;
+                }
+                if (!$this->stopRequested && $this->hasReferences()) {
+                    return;
+                }
+                if (!$this->reactor->resumeCoroutine($this->waitingCoroutineId)) {
+                    throw new RuntimeException('Swoole/OpenSwoole failed to resume the Runwire host coroutine.');
+                }
+            });
+        } catch (Throwable $error) {
             $this->idleCheckScheduled = false;
-            if (!$this->running || $this->waitingCoroutineId === null) {
-                return;
-            }
-            if (!$this->stopRequested && $this->hasReferences()) {
-                return;
-            }
-            if (!$this->reactor->resumeCoroutine($this->waitingCoroutineId)) {
-                throw new RuntimeException('Swoole/OpenSwoole failed to resume the Runwire host coroutine.');
-            }
-        });
+
+            throw $error;
+        }
     }
 
     /**

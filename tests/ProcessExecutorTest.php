@@ -584,9 +584,10 @@ it('rolls back executor admission when the cancellation observer limit is exhaus
         }
         $before = $executor->diagnostics();
         $called = false;
-        expect(fn () => $executor->submit('sleep', ['milliseconds' => 1], static function () use (&$called): void {
+        $completion = static function () use (&$called): void {
             $called = true;
-        }, token: $source->token()))->toThrow(OverflowException::class);
+        };
+        expect(fn () => $executor->submit('sleep', ['milliseconds' => 1], $completion, token: $source->token()))->toThrow(OverflowException::class);
         expect($executor->diagnostics())->toBe($before)
             ->and($source->token()->subscriptionCount())->toBe(64)
             ->and($called)->toBeFalse()

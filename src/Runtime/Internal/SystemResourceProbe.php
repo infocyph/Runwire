@@ -271,6 +271,7 @@ final readonly class SystemResourceProbe
                 $limit = $limit === null ? $count : min($limit, $count);
             }
         }
+
         return $limit ?? $this->legacyQuotaCpuCount();
     }
 

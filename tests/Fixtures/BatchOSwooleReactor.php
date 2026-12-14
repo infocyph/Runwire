@@ -13,6 +13,8 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     /** @var list<Closure> */
     private array $deferred = [];
 
+    public bool $rejectNextDefer = false;
+
     private int $nextTimerId = 1;
 
     private bool $resumed = false;
@@ -72,6 +74,11 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     #[\Override]
     public function defer(Closure $callback): void
     {
+        if ($this->rejectNextDefer) {
+            $this->rejectNextDefer = false;
+
+            throw new RuntimeException('Injected host defer rejection.');
+        }
         $this->deferred[] = $callback;
     }
 
