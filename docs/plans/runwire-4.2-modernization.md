@@ -749,6 +749,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-09a / CORE / TYPE / EXEC-02: RUN07: eliminate both Psalm invalid return/NoValue findings by using a valid group fixture; test still checks duplicate timer ownership. Hosted CI pending.
 
+- P13-02 / CORE / TYPE / EXEC-02: HST02/SEC01: align fromServer and fromGlobals positive bounds; cap the one-byte over-limit probe before addition, so PHP_INT_MAX cannot become float. Regression checks public normalization boundaries; live PHP input qualification remains. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

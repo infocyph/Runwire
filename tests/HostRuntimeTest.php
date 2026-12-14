@@ -415,3 +415,10 @@ it('does not swallow unconfirmed cancellation or reset failures', function (bool
         ->and($application->healthy())->toBe(!$resetFails);
     $application->shutdown();
 })->with([false, true]);
+
+it('validates positive host request limits including the maximum integer allowance', function (): void {
+    $factory = new HostRequestFactory();
+    expect(fn() => $factory->fromServer([], '', 0))->toThrow(InvalidArgumentException::class, 'positive')
+        ->and(fn() => $factory->fromServer([], 'ab', 1))->toThrow(InvalidArgumentException::class, 'exceeds')
+        ->and($factory->fromServer([], 'ab', PHP_INT_MAX)->body->read())->toBe('ab');
+});

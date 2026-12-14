@@ -35,6 +35,9 @@ final class HostRequestFactory
      */
     public function fromServer(array $server, string $body, int $maxBodyBytes): HttpRequest
     {
+        if ($maxBodyBytes < 1) {
+            throw new InvalidArgumentException('Maximum host request body size must be positive.');
+        }
         if (strlen($body) > $maxBodyBytes) {
             throw new InvalidArgumentException('Host request body exceeds the configured limit.');
         }
@@ -127,7 +130,7 @@ final class HostRequestFactory
         try {
             $body = '';
             while (!feof($stream)) {
-                $readBytes = max(1, min(8_192, $maxBodyBytes - strlen($body) + 1));
+                $readBytes = 1 + min(8_191, $maxBodyBytes - strlen($body));
                 $chunk = fread($stream, $readBytes);
                 if ($chunk === false) {
                     throw new RuntimeException('Unable to read the host request body stream.');

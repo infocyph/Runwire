@@ -153,6 +153,7 @@
     "Infocyph\\Runwire\\Runtime\\Driver\\SwooleDriver",
     "Infocyph\\Runwire\\Runtime\\Enum\\RuntimeCapability",
     "Infocyph\\Runwire\\Runtime\\Host\\HostProtocolVersion",
+    "Infocyph\\Runwire\\Runtime\\Host\\HostRequestFactory",
     "Infocyph\\Runwire\\Runtime\\Host\\NativePhpResponseWriterFactory",
     "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerResponseWriter",
     "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerSession",
