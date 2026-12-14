@@ -7,6 +7,7 @@ require_once __DIR__ . '/Support/SocketFixture.php';
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
 use Infocyph\Runwire\Supervisor\Internal\LifecycleEmitter;
+use Infocyph\Runwire\Supervisor\Internal\SignalBridge;
 use Infocyph\Runwire\Supervisor\RestartPolicy;
 use Infocyph\Runwire\Supervisor\Supervisor;
 use Infocyph\Runwire\Supervisor\SupervisorEvent;
@@ -39,6 +40,39 @@ it('initializes lifecycle event counters without temporary maps and isolates lis
     expect($emitter->failureCounts())->toBe($expected)
         ->and($emitter->listenerFailures())->toBe(1)
         ->and($delivered)->toBe(1);
+});
+
+it('delivers signals arriving during a supervisor signal consumer and restores the mask', function (): void {
+    $loop = new SelectLoop();
+    $bridge = new SignalBridge($loop);
+    $delivered = [];
+    $before = [];
+    expect(pcntl_sigprocmask(SIG_BLOCK, [], $before))->toBeTrue();
+
+    try {
+        $bridge->open(static function (array $signals) use ($loop, &$delivered): void {
+            $delivered[] = $signals;
+            if (count($delivered) === 1) {
+                posix_kill(posix_getpid(), SIGCHLD);
+
+                return;
+            }
+            $loop->stop();
+        });
+        $watchdog = $loop->delay(1.0, $loop->stop(...));
+        try {
+            expect(posix_kill(posix_getpid(), SIGHUP))->toBeTrue();
+            $loop->run();
+        } finally {
+            $loop->cancel($watchdog);
+        }
+    } finally {
+        $bridge->close();
+    }
+    $after = [];
+    expect(pcntl_sigprocmask(SIG_BLOCK, [], $after))->toBeTrue()
+        ->and($after)->toBe($before)
+        ->and($delivered)->toBe([[SIGHUP], [SIGCHLD]]);
 });
 
 it('recycles one worker after replacement readiness and restores normal restart ownership', function (): void {
