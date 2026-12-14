@@ -239,6 +239,9 @@ final class Http2ClientHandshake
             ], true)) {
                 throw new RuntimeException('HTTP/2 request has forbidden connection-specific headers.');
             }
+            if ($field->name === 'content-length' && trim($field->value) !== '0') {
+                throw new InvalidArgumentException('Nonzero Content-Length cannot be used without an upload body.');
+            }
             $fields[] = [$field->name, $field->value];
         }
 

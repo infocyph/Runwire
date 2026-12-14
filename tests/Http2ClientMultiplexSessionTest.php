@@ -644,3 +644,19 @@ it('retires outbound admission after an unsent oversized HPACK block', function 
         ->and($session->activeCount())->toBe(0);
     $session->close();
 });
+
+it('rejects nonzero content length before admitting bodyless HTTP2 requests', function (): void {
+    $session = new Http2ClientMultiplexSession();
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $callback = static function (): void {};
+    foreach (['1', '-1', 'invalid'] as $length) {
+        $request = new ClientRequest('GET', 'https://example.test/', Headers::fromArray(['content-length' => $length]));
+        expect(fn() => $session->request($request, $callback, $callback, $callback))
+            ->toThrow(InvalidArgumentException::class, 'without an upload body');
+    }
+    expect($session->activeCount())->toBe(0);
+    $valid = new ClientRequest('GET', 'https://example.test/', Headers::fromArray(['content-length' => '0']));
+    expect($session->request($valid, $callback, $callback, $callback)['stream'])->toBe(1);
+    $session->close();
+});

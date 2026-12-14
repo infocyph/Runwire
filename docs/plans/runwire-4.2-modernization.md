@@ -659,6 +659,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P04-03 / FLOW-02 / CORE / TYPE: If repeat rearm overflows the monotonic platform range, remove the timer instead of leaving a live record with no schedulable deadline. Regression directly exercises rearm overflow with a large interval. Hosted CI pending.
 
+- P08-07 / CORE / FLOW: HTC03/SEC01: H2 emits END_STREAM on bodyless request HEADERS; reject conflicting nonzero or malformed Content-Length before HPACK mutation, matching H1 contract. Valid zero remains accepted. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
