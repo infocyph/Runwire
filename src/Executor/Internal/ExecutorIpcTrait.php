@@ -11,6 +11,42 @@ use Throwable;
 trait ExecutorIpcTrait
 {
     /**
+     * Transfer a queued job to its IPC worker and install the write watcher.
+     * @throws \LogicException
+     * @throws \Throwable
+     */
+    private function assignWorker(int $workerId, int $jobId): bool
+    {
+        $job = $this->jobs[$jobId] ?? null;
+        $worker = $this->workers[$workerId] ?? null;
+        if ($job === null || $worker === null) {
+            throw new \LogicException('Executor admission lost its job or worker ownership.');
+        }
+        $this->jobs[$jobId]['worker'] = $workerId;
+        $worker['job'] = $jobId;
+        $worker['inputBuffer'] = $job['packet'];
+        $worker['inputOffset'] = 0;
+        $worker['outputBuffer'] = '';
+        $this->workers[$workerId] = $worker;
+
+        try {
+            $this->workers[$workerId]['writeWatcher'] = $this->loop->onWritable(
+                $worker['input'],
+                function () use ($workerId): void {
+                    $this->writeWorker($workerId);
+                },
+            );
+        } catch (Throwable $error) {
+            // The worker owns the job before registration; retirement settles both.
+            $this->retire($workerId, $error);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * @throws \RuntimeException
      * @throws \Throwable
      */
@@ -28,6 +64,70 @@ trait ExecutorIpcTrait
         }
 
         return $this->startWorker();
+    }
+
+    /**
+     * Publish decoded results and transfer file-session ownership before callbacks.
+     * @throws \Throwable
+     */
+    private function completeWorkerResponse(int $id, int $jobId, mixed $value, ?Throwable $error): void
+    {
+        if ($this->jobs[$jobId]['deadline']?->expired()) {
+            $this->expire($jobId);
+
+            return;
+        }
+        $opened = $this->jobs[$jobId]['operation'] === 'file_open' && $error === null;
+        if ($opened) {
+            if ($value !== true) {
+                $this->retire($id, new RuntimeException('Executor returned an invalid file session result.'));
+
+                return;
+            }
+            $this->fileSessions[$id] = true;
+            $value = $id;
+        }
+        $worker = $this->workers[$id] ?? throw new \LogicException('Executor response lost its worker ownership.');
+        $worker['outputBuffer'] = '';
+        $worker['job'] = null;
+        $this->workers[$id] = $worker;
+
+        try {
+            $this->settle($jobId, $value, $error);
+        } catch (Throwable $failure) {
+            if ($opened) {
+                $this->retire($id, $failure);
+            }
+
+            throw $failure;
+        }
+    }
+
+    /**
+     * @return array{mixed, ?Throwable}
+     * @throws \RuntimeException
+     */
+    private function decodeResponse(int $jobId, string $payload): array
+    {
+        $response = json_decode($payload, true, 16, JSON_THROW_ON_ERROR);
+        if (!is_array($response) || ($response['id'] ?? null) !== $jobId || !is_bool($response['ok'] ?? null)) {
+            throw new RuntimeException('Executor returned an invalid response.');
+        }
+        if (!$response['ok']) {
+            $message = $response['error'] ?? null;
+
+            return [null, new RuntimeException(is_string($message) ? $message : 'Executor operation failed.')];
+        }
+
+        $value = $response['value'] ?? null;
+        if (in_array($this->jobs[$jobId]['operation'], ['read', 'file_read'], true)) {
+            $value = is_string($value) ? base64_decode($value, true) : false;
+            if ($value === false) {
+                throw new RuntimeException('Executor returned invalid file data.');
+            }
+        }
+
+        return [$value, null];
     }
 
     /**
@@ -65,69 +165,6 @@ trait ExecutorIpcTrait
                 return;
             }
         }
-    }
-
-    /**
-     * Transfer a queued job to its IPC worker and install the write watcher.
-     * @throws \LogicException
-     * @throws \Throwable
-     */
-    private function assignWorker(int $workerId, int $jobId): bool
-    {
-        $job = $this->jobs[$jobId] ?? null;
-        $worker = $this->workers[$workerId] ?? null;
-        if ($job === null || $worker === null) {
-            throw new \LogicException('Executor admission lost its job or worker ownership.');
-        }
-        $this->jobs[$jobId]['worker'] = $workerId;
-        $worker['job'] = $jobId;
-        $worker['inputBuffer'] = $job['packet'];
-        $worker['inputOffset'] = 0;
-        $worker['outputBuffer'] = '';
-        $this->workers[$workerId] = $worker;
-
-        try {
-            $this->workers[$workerId]['writeWatcher'] = $this->loop->onWritable(
-                $worker['input'],
-                function () use ($workerId): void {
-                    $this->writeWorker($workerId);
-                },
-            );
-        } catch (Throwable $error) {
-            // The worker owns the job before registration; retirement settles both.
-            $this->retire($workerId, $error);
-
-            return false;
-        }
-
-        return true;
-    }
-
-    /**
-     * @return array{mixed, ?Throwable}
-     * @throws \RuntimeException
-     */
-    private function decodeResponse(int $jobId, string $payload): array
-    {
-        $response = json_decode($payload, true, 16, JSON_THROW_ON_ERROR);
-        if (!is_array($response) || ($response['id'] ?? null) !== $jobId || !is_bool($response['ok'] ?? null)) {
-            throw new RuntimeException('Executor returned an invalid response.');
-        }
-        if (!$response['ok']) {
-            $message = $response['error'] ?? null;
-
-            return [null, new RuntimeException(is_string($message) ? $message : 'Executor operation failed.')];
-        }
-
-        $value = $response['value'] ?? null;
-        if (in_array($this->jobs[$jobId]['operation'], ['read', 'file_read'], true)) {
-            $value = is_string($value) ? base64_decode($value, true) : false;
-            if ($value === false) {
-                throw new RuntimeException('Executor returned invalid file data.');
-            }
-        }
-
-        return [$value, null];
     }
 
     /** @param resource $pipe */
@@ -192,43 +229,6 @@ trait ExecutorIpcTrait
         }
 
         $this->completeWorkerResponse($id, $jobId, $value, $error);
-    }
-
-    /**
-     * Publish decoded results and transfer file-session ownership before callbacks.
-     * @throws \Throwable
-     */
-    private function completeWorkerResponse(int $id, int $jobId, mixed $value, ?Throwable $error): void
-    {
-        if ($this->jobs[$jobId]['deadline']?->expired()) {
-            $this->expire($jobId);
-
-            return;
-        }
-        $opened = $this->jobs[$jobId]['operation'] === 'file_open' && $error === null;
-        if ($opened) {
-            if ($value !== true) {
-                $this->retire($id, new RuntimeException('Executor returned an invalid file session result.'));
-
-                return;
-            }
-            $this->fileSessions[$id] = true;
-            $value = $id;
-        }
-        $worker = $this->workers[$id] ?? throw new \LogicException('Executor response lost its worker ownership.');
-        $worker['outputBuffer'] = '';
-        $worker['job'] = null;
-        $this->workers[$id] = $worker;
-
-        try {
-            $this->settle($jobId, $value, $error);
-        } catch (Throwable $failure) {
-            if ($opened) {
-                $this->retire($id, $failure);
-            }
-
-            throw $failure;
-        }
     }
 
     /**
