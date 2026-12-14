@@ -444,6 +444,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P00-02b (COMPAT, CONFIG-02, EXEC-03): published annotated 4.1.1 tag resolves to pinned main 0576e233b99b67489e41258837f5ea01b1c6944d. Source audit now checks out exact PR head, retains historical 3.1-to-4.0 ledger gate, captures 4.1.1 declaration diff, enforces require/require-dev/suggest equality against verified Composer blob, hashes artifacts. Full additive compatibility dispositions (including added interface methods and enum cases), behavioral evidence, and resolved tooling provenance remain pending. CI pending.
 
+- P00-02c (PERF, MEM, CONFIG): release candidate measures every PHP entry in the production archive, rejects missing tracked src/runtime PHP or duplicate entries and mismatched file sizes, records exact revision and size evidence, enforces 3,500,000-byte plan maximum (2,500,000 preferred). No source relocation to avoid measurement; package surface restrictions unchanged. Hosted validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -115,6 +115,54 @@ jobs:
             fi
           done
 
+      - name: Enforce production PHP source budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import subprocess
+          import zipfile
+
+          tracked = subprocess.check_output(
+              ["git", "ls-files", "-z", "--", "src", "runtime"]
+          ).decode().split("\0")
+          tracked_php = {name for name in tracked if name.endswith(".php")}
+          with zipfile.ZipFile("build/package/runwire-candidate.zip") as package:
+              entries = [item for item in package.infolist() if item.filename.endswith(".php")]
+              sizes = {item.filename: item.file_size for item in entries}
+              if len(sizes) != len(entries):
+                  raise SystemExit("Duplicate PHP archive entries")
+              missing = tracked_php - sizes.keys()
+              if missing:
+                  raise SystemExit(f"Tracked production PHP missing from archive: {sorted(missing)}")
+              if any(pathlib.Path(name).stat().st_size != sizes[name] for name in tracked_php):
+                  raise SystemExit("Tracked production PHP size differs from archive")
+              total = sum(sizes.values())
+          evidence = {
+              "source_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "tracked_src_runtime_files": len(tracked_php),
+              "packaged_php_files": len(sizes),
+              "production_php_bytes": total,
+              "preferred_ceiling_bytes": 2500000,
+              "maximum_bytes": 3500000,
+          }
+          pathlib.Path("build/production-source-budget.json").write_text(json.dumps(evidence, indent=2) + "\n")
+          print(json.dumps(evidence))
+          if total > evidence["maximum_bytes"]:
+              raise SystemExit("Production PHP exceeds the approved planning maximum")
+          PY
+
+      - name: Preserve production source budget evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runwire-source-budget-php-${{ matrix.php-version }}
+          path: build/production-source-budget.json
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Verify archive clean install and safe defaults
         shell: bash
         run: |
