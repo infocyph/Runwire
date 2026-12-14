@@ -457,3 +457,22 @@ it('allows periodic task registration retry after a host timer rejection', funct
         $registry->close();
     }
 });
+
+it('retries partial periodic loop attachment without duplicating an active timer', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $registry = new \Infocyph\Runwire\Supervisor\Internal\PeriodicTaskRegistry();
+    $registry->register('first', 1.0, static function (): void {});
+    $registry->register('second', 1.0, static function (): void {});
+    try {
+        $reactor->rejectAfterIn = 2;
+        expect(fn() => $registry->attach($loop))->toThrow(RuntimeException::class, 'Injected host timer rejection');
+        expect($loop->diagnostics()->timersActive)->toBe(1);
+        $registry->attach($loop);
+        $registry->attach($loop);
+        expect($loop->diagnostics()->timersActive)->toBe(2);
+    } finally {
+        $registry->close();
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0);
+});

@@ -31,17 +31,13 @@ final class PeriodicTaskRegistry
 
     /**
      * Attach the event loop used to schedule registered tasks.
-     * @throws \LogicException
+     * @throws \Throwable
      */
     public function attach(LoopInterface $loop): void
     {
         if ($this->loop !== null && $this->loop !== $loop && $this->tasks !== []) {
             throw new LogicException('Worker periodic tasks cannot switch event loops after registration.');
         }
-        if ($this->loop === $loop) {
-            return;
-        }
-
         $this->loop = $loop;
         foreach (array_keys($this->tasks) as $name) {
             $this->schedule($name);
