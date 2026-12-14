@@ -112,7 +112,7 @@ All applicable 13 PHPForge families CORE/FLOW/PERF/COMPAT/TYPE/STRUCT/REQUEST/ME
 | OPT07 | Reduce network syscalls | Pending |
 | OPT08 | Optimize TCP write batching | Pending |
 | OPT09 | Optimize HPACK encoding and decoding | Pending |
-| OPT10 | Reduce timer creation and cancellation cost | Pending |
+| OPT10 | Reduce timer creation and cancellation cost | Remove repeat interval conversion duplication; profile pending |
 | OPT11 | Optimize watcher registration | Pending |
 | OPT12 | Reduce Fiber scheduling hops | Pending |
 | OPT13 | Optimize ready-queue management | Pending |
@@ -543,6 +543,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P00-04a (FLOW-01, OPS, COMPAT): maintainer approved deferring selected expensive GitHub checks until release readiness. Keep PHPForge full 3-version analysis/6 QA lanes, Source Audit/API/dependency checks, package/source-budget guard, portable native and relevant docs on development PRs. Gate independent hyper-h2, real FPM/FrankenPHP/RoadRunner, Swoole-family and Windows/macOS matrices on non-draft PR or persistent release-qualification label; add labeled/ready_for_review triggers and manual dispatch while preserving existing main push lanes. Draft PR skip is explicitly not a pass. Before P16–P18 closure, require all four matrices actually successful for final exact revision, not skipped, plus security/QA and frozen certification. No repository branch protection changes or weakened test assertions; run targeted matrix early when necessary. Hosted workflow syntax and gate behavior pending.
 
 - P03-01a / OPT05–06 (PERF, MEM, DATA): ByteQueue discard now releases the shared budget once per discard instead of per consumed chunk, and full discard resets storage without iterating each chunk. Preserve partial head offsets, ordering and exact accounting, including another queue sharing the same budget; regression exercises zero, 128 chunks, partial discard, full drain and reuse. Full source review of ByteQueue and ByteBudget; existing single-chunk peek/read paths retained. Source ledger synchronized. Actual throughput/CPU comparison pending; no performance claim.
+
+- P03-01b / OPT10 (PERF, TYPE, DATA): inspect TimerQueue, monotonic deadline conversion and SelectLoop dispatch. Convert validated repeat interval to integer nanoseconds once and use it both as first delay and repeat interval; one-shot delay retains zero-allowed validation. Preserve ordering, overflow checks, cancellation and callback semantics. Add sub-resolution and zero repeat rejection/cleanup regression. Heap compaction and high-descriptor behavior remain EVT review targets. Source ledger updated; measured effect pending.
 
 ## 9. Open decisions and risks
 

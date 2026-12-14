@@ -371,3 +371,18 @@ it('prunes a writable watcher after its underlying resource is closed', function
     expect($called)->toBeFalse()
         ->and($loop->diagnostics()->writeWatchers)->toBe(0);
 });
+
+it('retains repeating timer validation and cancels the interval after its first delivery', function (): void {
+    $loop = new SelectLoop();
+    $count = 0;
+    expect(fn() => $loop->repeat(0.0, static function (): void {}))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => $loop->repeat(0.0000000001, static function (): void {}))->toThrow(InvalidArgumentException::class)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+    $loop->repeat(0.001, static function (int $id) use ($loop, &$count): void {
+        ++$count;
+        $loop->cancel($id);
+    });
+    $loop->run();
+    expect($count)->toBe(1)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});

@@ -31,7 +31,7 @@ final class TimerQueue
      */
     public function addDelay(int $id, float $seconds, Closure $callback): void
     {
-        $this->add($id, $seconds, 0, $callback);
+        $this->add($id, $this->secondsToNanoseconds($seconds, true), 0, $callback);
     }
 
     /**
@@ -42,7 +42,7 @@ final class TimerQueue
     public function addRepeat(int $id, float $seconds, Closure $callback): void
     {
         $interval = $this->secondsToNanoseconds($seconds, false);
-        $this->add($id, $seconds, $interval, $callback);
+        $this->add($id, $interval, $interval, $callback);
     }
 
     /**
@@ -161,9 +161,8 @@ final class TimerQueue
      * @throws \InvalidArgumentException
      * @throws \OverflowException
      */
-    private function add(int $id, float $seconds, int $interval, Closure $callback): void
+    private function add(int $id, int $delay, int $interval, Closure $callback): void
     {
-        $delay = $this->secondsToNanoseconds($seconds, true);
         $deadline = MonotonicTime::addNanoseconds(MonotonicTime::nowNanoseconds(), $delay);
         $this->timers[$id] = [
             'deadline' => $deadline,
