@@ -156,8 +156,11 @@ final readonly class ProcessTerminator
     {
         $signalled = true;
         foreach (array_reverse($tracked, true) as $child => $identity) {
-            if (self::matches($child, $identity) && !posix_kill($child, $signal) && self::matches($child, $identity)) {
-                $signalled = false;
+            if (self::matches($child, $identity) && !posix_kill($child, $signal)) {
+                $after = self::stat($child);
+                if ($after !== null && $after['start'] === $identity && !in_array($after['state'], ['Z', 'X'], true)) {
+                    $signalled = false;
+                }
             }
         }
 
