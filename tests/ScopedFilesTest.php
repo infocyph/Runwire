@@ -195,3 +195,35 @@ it('rejects expired chunk reads and writes before submitting a worker job', func
         $executor->close();
     }
 });
+
+it('streams a bounded range between distinct stable file paths without collecting the source', function (): void {
+    $source = tempnam(sys_get_temp_dir(), 'runwire-copy-source-');
+    \PHPUnit\Framework\Assert::assertIsString($source);
+    $target = tempnam(sys_get_temp_dir(), 'runwire-copy-target-');
+    \PHPUnit\Framework\Assert::assertIsString($target);
+    $payload = str_repeat("x\0y\xff", 4_096);
+    file_put_contents($source, $payload);
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+
+    try {
+        $copied = new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $source, $target): int {
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+
+            return $files->readChunks($source, 16_384, static function (string $bytes, int $offset) use ($files, $target): void {
+                $files->write($target, $bytes, $offset);
+            }, chunkBytes: 4_096);
+        });
+        expect($copied)->toBe(strlen($payload))
+            ->and(hash_file('sha256', $target))->toBe(hash('sha256', $payload))
+            ->and($executor->diagnostics()['submitted'])->toBe(8)
+            ->and($executor->diagnostics()['active'])->toBe(0)
+            ->and($executor->diagnostics()['queued'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($source);
+        unlink($target);
+    }
+    expect($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+});

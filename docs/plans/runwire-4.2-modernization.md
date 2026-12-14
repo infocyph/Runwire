@@ -811,6 +811,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P18-02 / CORE / TYPE / EXEC-02: P18/FS03/FS04: document new additive APIs, chunk and transfer ceilings, partial failure, no-op semantics, borrowed executor, cooperative deadline boundaries and distinct stable-file composition. Dedicated alias-safe copy remains open rather than asserting unsafe pathname identity. Hosted CI pending.
 
+- P11-10 / FS04 / CORE / EXEC-02: qualify composed streaming copy for two test-owned distinct stable files, exact hash and byte parity, four sequential reads/four writes and terminal job/watcher cleanup. No dedicated copy API or alias-safe worker handle claim. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
