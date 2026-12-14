@@ -194,6 +194,7 @@ it('rejects the earliest expired request or dial deadline before any HTTP transp
             },
             new DialOptions(deadline: $requestExpired ? RequestDeadline::unlimited() : new RequestDeadline(0)),
         );
+        $loop->run();
         expect($errors)->toHaveCount(1);
         $failure = $errors[0] ?? null;
         \PHPUnit\Framework\Assert::assertInstanceOf(CancelledException::class, $failure);

@@ -991,6 +991,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-25 / EXEC-02/03: reconcile eleven committed changes, predecessor full active analysis/QA success, sole source-audit delta, current candidate inventory and remaining filesystem recovery constraints. No release qualification inferred.
 
+- P08-23 / TYPE/EXEC-02: address three PHPStan findings in protocol callback test by observing reactor completion before checking callback capture, as in existing logical dial deadline regression; retain exact cancellation/no-admission assertions. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
