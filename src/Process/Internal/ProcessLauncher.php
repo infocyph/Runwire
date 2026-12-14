@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Process\Internal;
 
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Process\Enum\IoMode;
+use Throwable;
 
 /** @internal Owns validated subprocess launch and native descriptor configuration. */
 final class ProcessLauncher
@@ -31,7 +32,6 @@ final class ProcessLauncher
      */
     public static function start(PreparedCommand $prepared, ?ProcessHandle &$handle, array &$pipes): void
     {
-        ProcessHandle::prepareSpawn();
         $command = $prepared->command;
         $descriptors = [
             0 => $command->inheritInput ? self::inheritedStream('STDIN') : ($command->stdin === null ? ['file', self::nullDevice(), 'r'] : ['pipe', 'r']),
@@ -40,24 +40,29 @@ final class ProcessLauncher
         ];
         $pipes = [];
         $openedPipes = [];
-        $process = proc_open(
-            $prepared->argv,
-            $descriptors,
-            $openedPipes,
-            $prepared->cwd,
-            $prepared->environment,
-            ['bypass_shell' => true],
-        );
+        ProcessHandle::reserveSpawn();
 
-        if (!is_resource($process)) {
-            throw new ProcessStartException('Unable to start child process.');
-        }
+        try {
+            $process = proc_open(
+                $prepared->argv,
+                $descriptors,
+                $openedPipes,
+                $prepared->cwd,
+                $prepared->environment,
+                ['bypass_shell' => true],
+            );
 
-        $handle = new ProcessHandle($process, isolateGroup: !$command->inheritInput);
-        foreach ([0, 1, 2] as $index) {
-            if (isset($openedPipes[$index])) {
-                $pipes[$index] = $openedPipes[$index];
+            if (!is_resource($process)) {
+                throw new ProcessStartException('Unable to start child process.');
             }
+            foreach ([0, 1, 2] as $index) {
+                if (isset($openedPipes[$index])) {
+                    $pipes[$index] = $openedPipes[$index];
+                }
+            }
+            $handle = self::adopt($process, !$command->inheritInput);
+        } finally {
+            ProcessHandle::releaseSpawnReservation();
         }
 
         foreach ($pipes as $pipe) {
@@ -67,6 +72,26 @@ final class ProcessLauncher
             } elseif (!stream_set_blocking($pipe, false)) {
                 throw new ProcessStartException('Unable to configure a child-process pipe as non-blocking.');
             }
+        }
+    }
+
+    /**
+     * Transfer raw process ownership or retain it for bounded detached reaping.
+     * @param resource $process
+     * @throws \Throwable
+     */
+    private static function adopt(mixed $process, bool $isolateGroup): ProcessHandle
+    {
+        try {
+            return new ProcessHandle($process, isolateGroup: $isolateGroup);
+        } catch (Throwable $error) {
+            try {
+                ProcessHandle::retainFailedLaunch($process);
+            } catch (Throwable) {
+                // The original acquisition failure remains primary.
+            }
+
+            throw $error;
         }
     }
 

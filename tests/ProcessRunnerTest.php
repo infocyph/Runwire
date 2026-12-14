@@ -955,3 +955,32 @@ it('detaches a cancelled process waiter without cancelling independent ownership
     });
     expect($result->successful())->toBeTrue()->and($result->stdout)->toBe('still running');
 });
+
+it('counts pending launch reservations and live async handles against one native admission ceiling', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);']);
+    $reserved = 0;
+    $handle = null;
+    try {
+        for ($index = 0; $index < 63; ++$index) {
+            ProcessHandle::reserveSpawn();
+            ++$reserved;
+        }
+        $handle = $runner->startAsync($loop, $command);
+        expect(fn () => $runner->startAsync($loop, $command))->toThrow(ProcessStartException::class, 'ownership limit');
+        ProcessHandle::releaseSpawnReservation();
+        --$reserved;
+        $replacement = $runner->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'echo "admitted";']));
+        $handle->cancel();
+        $loop->run();
+        expect($handle->result()->terminationReason)->toBe(TerminationReason::CANCELLED)
+            ->and($replacement->result()->stdout)->toBe('admitted');
+    } finally {
+        $handle?->close();
+        while ($reserved > 0) {
+            ProcessHandle::releaseSpawnReservation();
+            --$reserved;
+        }
+    }
+});

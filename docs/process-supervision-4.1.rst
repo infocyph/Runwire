@@ -64,7 +64,8 @@ Independent loop-owned execution
 --------------------------------
 
 ``ProcessRunner::startAsync($loop, $command, ...)`` returns an
-``AsyncProcess`` handle immediately after validated launch. Drive the
+``AsyncProcess`` handle immediately after validated launch. The process-local 64-handle ownership ceiling includes in-flight launch
+reservations, live handles and unresolved detached children. Drive the
 owning loop to completion, use ``onComplete()`` for one pending terminal
 observer, and read ``result()`` only after completion. ``await($scope)``
 waits cooperatively on the same owning loop with one pending coroutine

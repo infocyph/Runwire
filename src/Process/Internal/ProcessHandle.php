@@ -22,6 +22,8 @@ final class ProcessHandle
 
     private static ?int $registryOwner = null;
 
+    private static int $reserved = 0;
+
     private readonly int $ownerPid;
 
     private readonly ?int $pid;
@@ -59,7 +61,7 @@ final class ProcessHandle
     public static function prepareSpawn(): void
     {
         self::reapDetached();
-        if (self::$active + count(self::$detached) >= self::MAX_OWNED_HANDLES) {
+        if (self::$active + self::$reserved + count(self::$detached) >= self::MAX_OWNED_HANDLES) {
             throw new ProcessStartException('Process handle ownership limit reached; outstanding children must exit before another launch.');
         }
     }
@@ -92,6 +94,48 @@ final class ProcessHandle
         }
 
         self::$detached = $remaining;
+    }
+
+    /**
+     * Release the reservation after launch ownership is transferred or rolled back.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public static function releaseSpawnReservation(): void
+    {
+        self::registryOwner();
+        if (self::$reserved < 1) {
+            throw new ProcessException('Process launch reservation underflow.');
+        }
+        --self::$reserved;
+    }
+
+    /**
+     * Reserve native process capacity before crossing the proc_open boundary.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    public static function reserveSpawn(): void
+    {
+        self::prepareSpawn();
+        ++self::$reserved;
+    }
+
+    /**
+     * Retain raw native ownership if construction fails after proc_open succeeds.
+     * Only the direct child is known at this boundary.
+     * @param resource $process
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public static function retainFailedLaunch(mixed $process): void
+    {
+        self::registryOwner();
+        self::$detached[] = [
+            'resource' => $process,
+            'pid' => null,
+            'process_group' => false,
+            'tracked' => [],
+        ];
+        proc_terminate($process, 9);
     }
 
     /**
@@ -254,6 +298,7 @@ final class ProcessHandle
             self::$registryOwner = $pid;
             self::$active = 0;
             self::$detached = [];
+            self::$reserved = 0;
         }
 
         return $pid;
