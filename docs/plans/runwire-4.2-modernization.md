@@ -759,6 +759,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P13-06 / CORE / TYPE / EXEC-02: HST07: preserve distinct raw host keys until HeaderField performs canonical case normalization; avoid silent overwrite of earlier values for case-variant names. Existing host request regression checks multiplicity and order. Hosted CI pending.
 
+- P13-07 / CORE / TYPE / EXEC-02: HST07: preserve explicit empty query delimiter in absolute request target normalization, distinguishing /rr? from /rr. Extend host normalization regression with absent and empty query cases. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -214,7 +214,7 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
         $path = $parts['path'] ?? '/';
         $target = $path !== '' ? $path : '/';
         $query = $parts['query'] ?? null;
-        if ($query !== null && $query !== '') {
+        if ($query !== null) {
             $target .= '?' . $query;
         }
 

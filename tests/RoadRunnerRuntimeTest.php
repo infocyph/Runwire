@@ -37,7 +37,7 @@ function roadRunnerRuntimeRequest(string $target): HttpRequest
     );
 }
 
-it('normalizes RoadRunner host requests into the common HTTP contract', function (): void {
+it('normalizes RoadRunner host requests into the common HTTP contract', function (string $uri, string $target): void {
     $hostRequest = new class {
         public string $body = '{"ok":true}';
 
@@ -54,13 +54,14 @@ it('normalizes RoadRunner host requests into the common HTTP contract', function
 
         public string $remoteAddr = '203.0.113.7:44321';
 
-        public string $uri = 'https://example.test/rr?q=1';
+        public string $uri;
 
         public function getRemoteAddr(): string
         {
             return $this->remoteAddr;
         }
     };
+    $hostRequest->uri = $uri;
     $httpWorker = new class($hostRequest) {
         private ?object $request;
 
@@ -90,13 +91,17 @@ it('normalizes RoadRunner host requests into the common HTTP contract', function
     \PHPUnit\Framework\Assert::assertNotNull($request);
 
     expect($request->method)->toBe('POST')
-        ->and($request->target)->toBe('/rr?q=1')
+        ->and($request->target)->toBe($target)
         ->and($request->version)->toBe(ProtocolVersion::HTTP_2)
         ->and($request->headers->all('x-trace-id'))->toBe(['one', 'two', 'three'])
         ->and($request->body->read())->toBe('{"ok":true}')
         ->and($request->peerAddress)->toBe('203.0.113.7:44321')
         ->and($request->encrypted)->toBeTrue();
-});
+})->with([
+    ['https://example.test/rr?q=1', '/rr?q=1'],
+    ['https://example.test/rr?', '/rr?'],
+    ['https://example.test', '/'],
+]);
 
 it('streams RoadRunner response frames and recycles after the generic request budget', function (): void {
     $session = new class implements RoadRunnerSessionInterface {
