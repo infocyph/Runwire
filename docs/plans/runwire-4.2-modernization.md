@@ -462,6 +462,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P00-01e (FLOW-02, STRUCT): [run 49256585578](https://github.com/infocyph/Runwire/actions/runs/49256585578) passed all three analyzer lanes; inspected QA logs passed Pest and reported only two Pint findings. Restore original known baseline constructor formatting and insert required blank line before try in ProcessExecutor. Seven other workflows passed on c39c25e; process-platform queued. Exact-head verification pending.
 
+- P01-01b / PRC11 / MEM (DATA, PERF, SEC): reviewed ProcessExecutor admission, settle/cancel/close/pump and ExecutorIpcTrait request lifecycle. Add constant-time 16 MiB aggregate retained request-packet admission, released exactly once on settlement, including cancel; count cap and 1.6 MB per-packet cap retained. New explicit safety ceiling may reject previously admitted large queues; document this policy. Does not bound transient serialization, callbacks, worker buffers or total RSS. Regression tests overflow, refund, re-admission and no subprocess for cancelled queue. CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -516,3 +516,36 @@ it('rejects invalid UTF-8 executor arguments before admitting a job', function (
         $executor->close();
     }
 });
+
+it('bounds aggregate retained executor packets and releases admission on cancellation', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 64);
+    $ids = [];
+    $cancelled = 0;
+    $arguments = ['milliseconds' => 1, 'padding' => str_repeat('x', 1_500_000)];
+    $completion = static function (mixed $value, ?Throwable $error) use (&$cancelled): void {
+        expect($value)->toBeNull()
+            ->and($error)->toBeInstanceOf(CancelledException::class);
+        ++$cancelled;
+    };
+
+    try {
+        for ($i = 0; $i < 11; ++$i) {
+            $ids[] = $executor->submit('sleep', $arguments, $completion);
+        }
+        expect(fn () => $executor->submit('sleep', $arguments, $completion))
+            ->toThrow(OverflowException::class, 'Executor retained packet capacity exhausted.');
+        expect($executor->diagnostics()['submitted'])->toBe(11);
+        expect($executor->cancel($ids[0]))->toBeTrue();
+        $ids[] = $executor->submit('sleep', $arguments, $completion);
+        foreach (array_slice($ids, 1) as $id) {
+            expect($executor->cancel($id))->toBeTrue();
+        }
+        $loop->run();
+        expect($cancelled)->toBe(12)
+            ->and($executor->diagnostics()['queued'])->toBe(0)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});

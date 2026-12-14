@@ -34,6 +34,8 @@ final class ProcessExecutor
 
     private const int MAX_PACKET_BYTES = 1_600_000;
 
+    private const int MAX_RETAINED_PACKET_BYTES = 16_777_216;
+
     /** Per-executor authorization key for its private subprocess pipes. */
     private readonly string $ipcKey;
 
@@ -65,6 +67,8 @@ final class ProcessExecutor
     private int $peakPending = 0;
 
     private bool $pumpScheduled = false;
+
+    private int $retainedPacketBytes = 0;
 
     private int $submitted = 0;
 
@@ -238,8 +242,12 @@ final class ProcessExecutor
             throw new InvalidArgumentException('Executor arguments cannot be encoded without data loss.', 0, $error);
         }
         $packet = hash_hmac('sha256', $payload, $this->ipcKey) . ':' . $payload . "\n";
-        if (strlen($packet) > self::MAX_PACKET_BYTES) {
+        $packetBytes = strlen($packet);
+        if ($packetBytes > self::MAX_PACKET_BYTES) {
             throw new InvalidArgumentException('Executor payload exceeds its bounded IPC limit.');
+        }
+        if ($packetBytes > self::MAX_RETAINED_PACKET_BYTES - $this->retainedPacketBytes) {
+            throw new OverflowException('Executor retained packet capacity exhausted.');
         }
 
         ++$this->nextJobId;
@@ -251,6 +259,7 @@ final class ProcessExecutor
             'timer' => null,
             'subscription' => null,
         ];
+        $this->retainedPacketBytes += $packetBytes;
         $this->pending->enqueue($id);
         ++$this->submitted;
         $this->peakPending = max($this->peakPending, $this->queuedCount());
@@ -471,6 +480,7 @@ final class ProcessExecutor
             return;
         }
         unset($this->jobs[$id]);
+        $this->retainedPacketBytes -= strlen($job['packet']);
         if ($job['worker'] === null) {
             $this->compactPendingQueue();
         }

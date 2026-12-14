@@ -10,7 +10,10 @@ operation to a reusable ``Executor\ProcessExecutor`` running blocking PHP
 filesystem calls inside separate worker processes. The event loop only
 reads and writes nonblocking IPC pipes, never calling ``file_get_contents``
 or ``fwrite`` directly in the reactor thread. Worker count and queue length
-are explicitly configured. Invalid operations, cancellations and deadlines
+are explicitly configured. Each executor also caps the total retained encoded
+request packets (queued and active) at 16 MiB; submissions that exceed either
+admission limit throw an overflow exception. This is not a total process RSS
+limit: transient serialization and worker I/O buffers are separate. Invalid operations, cancellations and deadlines
 complete callbacks exactly once.
 
 The current facade offers bounded ``read``, offset ``write``,
