@@ -101,6 +101,7 @@
     "Infocyph\\Runwire\\Http\\Client\\Http1ClientResponseHeadParser",
     "Infocyph\\Runwire\\Http\\Client\\Http1ClientResponseParser",
     "Infocyph\\Runwire\\Http\\Client\\Http1ConnectedExchange",
+    "Infocyph\\Runwire\\Http\\Client\\Http1OutboundClient",
     "Infocyph\\Runwire\\Http\\Client\\Http2ConnectedExchange",
     "Infocyph\\Runwire\\Http\\Client\\Http2MultiplexConnection",
     "Infocyph\\Runwire\\Http\\Client\\HttpNegotiatingOutboundClient",
@@ -394,6 +395,7 @@
   "addedTypes": [
     "Infocyph\\Runwire\\Coroutine\\Internal\\ScopeComposition",
     "Infocyph\\Runwire\\Filesystem\\AsyncFileHandle",
+    "Infocyph\\Runwire\\Http\\Client\\Internal\\OutboundDial",
     "Infocyph\\Runwire\\Network\\Internal\\TransientTransportException",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessExecution",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessIo",
