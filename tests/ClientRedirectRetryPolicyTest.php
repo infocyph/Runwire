@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\ClientDestinationPolicy;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
@@ -14,6 +16,8 @@ use Infocyph\Runwire\Interop\Psr\PsrMessageBridge;
 use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Nyholm\Psr7\Request;
+use RuntimeException;
+use InvalidArgumentException;
 
 it('strips all confidential and origin-specific headers on an explicitly allowed cross-origin redirect', function (): void {
     $policy = new ClientRedirectRetryPolicy(maxRedirects: 2, allowCrossOrigin: true);

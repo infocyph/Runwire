@@ -915,6 +915,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-20 / EXEC-02/03: reconcile eleven implementation and test batches with current phase/candidate dispositions, exact predecessor green analysis and sampled Pest results, current pending hosted checks and unchanged manifest. No completed phase inferred.
 
+- P08-14 / TYPE/STRUCT: resolve five Psalm InternalClass findings by placing retry policy tests within Infocyph Runwire Tests namespace; no visibility or suppression change. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
