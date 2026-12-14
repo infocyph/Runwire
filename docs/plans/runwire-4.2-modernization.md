@@ -1019,6 +1019,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-26 / EXEC-02/03: reconcile twelve committed remediation/resource/scaling/test/docs batches with predecessor CI evidence, additive source inventory, current pending qualification and precise memory-accounting limitations. No phase completion inferred.
 
+- P08-24 / TYPE/EXEC-02: exact 3a10f87 PHPStan findings persist after reactor boundary change. Use typed ArrayObject capture for dynamic callable completion, retaining exact count, cancellation reason and no-admission assertions. Predecessor all six QA lanes passed. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

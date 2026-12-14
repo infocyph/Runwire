@@ -179,7 +179,8 @@ it('rejects the earliest expired request or dial deadline before any HTTP transp
         'h2' => Http2OutboundClient::connect(...),
         default => HttpNegotiatingOutboundClient::connect(...),
     };
-    $errors = [];
+    /** @var \ArrayObject<int, Throwable|null> $errors */
+    $errors = new \ArrayObject();
 
     try {
         $connect(
@@ -188,7 +189,7 @@ it('rejects the earliest expired request or dial deadline before any HTTP transp
                 deadline: $requestExpired ? new RequestDeadline(0) : RequestDeadline::unlimited()),
             static function (): void {},
             static function (): void {},
-            static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+            static function (?Connection $connection, ?Throwable $error) use ($errors): void {
                 expect($connection)->toBeNull();
                 $errors[] = $error;
             },
