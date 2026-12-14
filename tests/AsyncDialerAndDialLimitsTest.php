@@ -16,6 +16,7 @@ use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\Network\OutboundAddressPolicy;
 use Infocyph\Runwire\Network\TlsClientOptions;
 use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
@@ -433,4 +434,27 @@ it('enforces a nested coroutine deadline through a stalled TLS client handshake'
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0)
         ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+});
+
+it('preserves the public-IP address guard in the scoped dial adapter', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $numeric = new Dialer($loop);
+    $racer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+
+    try {
+        expect(fn(): mixed => (new CoroutineRuntime($loop))->run(
+            static fn(CoroutineScope $scope) => (new AsyncDialer($racer, $scope))->connect(
+                'tcp://127.0.0.1:80',
+                new DialOptions(addressPolicy: new OutboundAddressPolicy()),
+            ),
+        ))->toThrow(RuntimeException::class, 'blocks non-public IP');
+        expect($numeric->pendingCount())->toBe(0)
+            ->and($racer->pendingCount())->toBe(0)
+            ->and($executor->diagnostics()['submitted'])->toBe(0);
+    } finally {
+        $racer->close();
+        $numeric->close();
+        $executor->close();
+    }
 });

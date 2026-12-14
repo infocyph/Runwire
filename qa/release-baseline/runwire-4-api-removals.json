@@ -87,6 +87,7 @@
     "Infocyph\\Runwire\\Coroutine\\Internal\\FutureSuspension",
     "Infocyph\\Runwire\\Coroutine\\Internal\\TaskLocalState",
     "Infocyph\\Runwire\\Coroutine\\Mutex",
+    "Infocyph\\Runwire\\Coroutine\\Network\\AsyncDialer",
     "Infocyph\\Runwire\\Coroutine\\Semaphore",
     "Infocyph\\Runwire\\Exception\\SupervisorException",
     "Infocyph\\Runwire\\Executor\\Internal\\ExecutorIpcTrait",

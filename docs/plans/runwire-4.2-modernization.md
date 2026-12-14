@@ -967,6 +967,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P01-24 / EXEC-02/03: exact 7c76cd9 Security & Standards passed; Source Audit reported only AsyncFileHandleInterface source change (close lifecycle documentation), no declaration, added or removed type deltas. Record that exact reviewed source-only change without weakening gate. Hosted recheck pending.
 
+- P06-16 / SEC/NET01: fix discovered AsyncDialer options reconstruction dropping public-IP address guard. Loopback rejection regression and reviewed source-only inventory update; no socket fallback or policy widening. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
