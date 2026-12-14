@@ -6,7 +6,7 @@ import platform
 import subprocess
 from pathlib import Path
 
-BASELINE = "97b3be57f5d1c3f502cee685bc5ee8a9cc9a49cf"
+BASELINE = "0576e233b99b67489e41258837f5ea01b1c6944d"
 
 
 def main():

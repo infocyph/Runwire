@@ -18,14 +18,14 @@ test "$(git -C "$baseline_dir" rev-parse HEAD)" = "$baseline_build"
 test "$(git -C "$candidate_dir" rev-parse HEAD)" = "$candidate_build"
 comparison_mode="${RUNWIRE_COMPARISON_MODE:-ab}"
 candidate_server_dir="$candidate_dir"
-baseline_label="4.0.1-baseline"
-candidate_label="4.1.x-candidate"
+baseline_label="4.1.1-baseline"
+candidate_label="4.2.x-candidate"
 case "$comparison_mode" in
   aa)
     candidate_server_dir="$baseline_dir"
     candidate_build="$baseline_build"
-    baseline_label="4.0.1-control-a"
-    candidate_label="4.0.1-control-b"
+    baseline_label="4.1.1-control-a"
+    candidate_label="4.1.1-control-b"
     ;;
   ab) ;;
   *) echo "Unknown comparison mode: $comparison_mode" >&2; exit 2 ;;

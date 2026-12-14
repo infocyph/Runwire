@@ -452,6 +452,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P00-02f (PERF-01, CONFIG, EXEC-03): matched certification now records exact lock hashes, resolved package versions/references, PHP/Composer identity, loaded extensions and PHPForge engineering-guide hashes for both checkouts; mismatched resolved package sets fail closed. No Composer declaration changes or lockfile committed. Frozen workflow not run; confirm installed PHPForge resources and comparator compatibility in hosted CI.
 
+- P00-02g (PERF, COMPAT, EXEC-03): migrate active frozen comparator to published 4.1.1 (0576e233b99b67489e41258837f5ea01b1c6944d), align benchmark labels, topology metadata, 4.2 candidate Composer consumer fixtures, structural assertions and current performance handbook. Existing historical evidence retained in git/history and plan; no comparison results rewritten. All five paired 180s trials, bidirectional A/A, A/B, latency/RSS gates and 1800s soak remain. CI pending; opt-in frozen run still required.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
