@@ -23,7 +23,8 @@ final class AsyncFileHandle implements AsyncFileHandleInterface
         private readonly ProcessExecutor $executor,
         private readonly int $workerId,
         private readonly FileAccessMode $accessMode,
-    ) {}
+    ) {
+    }
 
     /**
      * Best-effort cleanup if a caller discards an unclosed handle.

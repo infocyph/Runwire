@@ -879,6 +879,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P08-10 / HTC03/06 / SEC01 / COMPAT: H1 connected exchange recognizes only exact HEAD for body suppression; standard GET/HEAD unchanged. Independent socket regression now exercises GET, head and Head response content and exact wire method. No broad retry classification claim. Hosted exact-head validation pending.
 
+- P11-28a / FLOW-01: align empty multiline constructor braces with repository PER formatting; hosted Pint confirmation needed. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
