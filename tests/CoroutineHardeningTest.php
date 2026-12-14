@@ -529,3 +529,34 @@ it('rejects exhausted synchronization waiter identifiers without admitting a wai
     });
     expect($runtime->activeTaskCount())->toBe(0);
 });
+
+it('preserves semaphore FIFO handoff when a middle waiter is cancelled', function (): void {
+    $runtime = new CoroutineRuntime();
+    $order = $runtime->run(static function (CoroutineScope $scope): array {
+        $semaphore = $scope->semaphore(1);
+        $semaphore->acquire();
+        $order = [];
+        $tasks = [];
+        foreach ([1, 2, 3] as $id) {
+            $tasks[] = $scope->spawn(static function () use ($semaphore, $id, &$order): void {
+                $semaphore->acquire();
+                try {
+                    $order[] = $id;
+                } finally {
+                    $semaphore->release();
+                }
+            });
+        }
+        $scope->yieldNow();
+        $tasks[1]->cancel(CancellationReason::HOST_CANCELLED);
+        $semaphore->release();
+        $tasks[0]->await();
+        expect(fn(): mixed => $tasks[1]->await())->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+        $tasks[2]->await();
+        expect($semaphore->availablePermits())->toBe(1);
+
+        return $order;
+    });
+    expect($order)->toBe([1, 3])
+        ->and($runtime->activeTaskCount())->toBe(0);
+});

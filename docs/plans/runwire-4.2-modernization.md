@@ -775,6 +775,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P05-12 / CORE / TYPE / EXEC-02: COR10/TYPE: reject exhausted monotonic waiter IDs before increment for semaphore, mutex and channel; prevent typed integer overflow and stale waiter aliasing. Regression injects exhausted semaphore/channel IDs without admitting waiters. Hosted CI pending.
 
+- P05-13 / CORE / TYPE / EXEC-02: COR10: regression qualifies queued permit ownership, cancellation skipping and FIFO handoff with no leaked permit or task. Backend fairness/profile still open. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
