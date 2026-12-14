@@ -227,16 +227,21 @@ final class ProcessExecutor
             throw new OverflowException('Executor job identifiers exhausted.');
         }
 
-        $id = $this->nextJobId++;
-        $payload = json_encode(
-            ['id' => $id, 'op' => $operation, 'args' => $arguments],
-            JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES,
-        );
+        $id = $this->nextJobId;
+        try {
+            $payload = json_encode(
+                ['id' => $id, 'op' => $operation, 'args' => $arguments],
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES,
+            );
+        } catch (\JsonException $error) {
+            throw new InvalidArgumentException('Executor arguments cannot be encoded without data loss.', 0, $error);
+        }
         $packet = hash_hmac('sha256', $payload, $this->ipcKey) . ':' . $payload . "\n";
         if (strlen($packet) > self::MAX_PACKET_BYTES) {
             throw new InvalidArgumentException('Executor payload exceeds its bounded IPC limit.');
         }
 
+        ++$this->nextJobId;
         $this->jobs[$id] = [
             'packet' => $packet,
             'operation' => $operation,

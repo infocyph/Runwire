@@ -458,6 +458,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P00-02h (PERF, FLOW, EXEC-03): restore previously disabled topology and affinity gates in the opt-in matched certification job on the exact benchmark runner, instead of redundant unrelated package matrix runners. Pin topology candidate to checkout SHA, validate baseline and physical-core separation, enforce taskset availability, retain full topology artifact with matched evidence. Remove three dead package workflow steps only after moving their checks to the authoritative job. Full frozen certification pending.
 
+- P01-01a / FS09 / PRC11 / SEC12 (SEC, DATA, TYPE, EXEC): reviewed ProcessExecutor::submit, AsyncFileSystem request encoding, worker protocol contract and ProcessExecutor tests. Confirmed JSON_INVALID_UTF8_SUBSTITUTE on request arguments could alter a byte-sensitive path. Reject encoding errors before queue admission, avoid consuming job identifiers on invalid packets, preserve HMAC/packet-size bounds and Base64 binary payloads. Add regression for rejection, unchanged counters/timers and subsequent valid operation; document UTF-8-only path limitation pending a lossless arbitrary-byte protocol. No worker sanitizer or taint policy changes. Full byte-preserving support, queue-byte budgeting and full source audit remain pending. CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

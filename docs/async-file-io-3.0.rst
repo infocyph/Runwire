@@ -17,7 +17,10 @@ The current facade offers bounded ``read``, offset ``write``,
 ``stat``, ``rename``, ``unlink`` and ``cancel``. A single binary read
 or write is limited to 1 MiB. Larger transfers must be chunked by callers.
 The facade borrows the supplied executor; callers close the executor on
-scope/worker shutdown.
+scope/worker shutdown. Executor request strings must be valid UTF-8; invalid
+byte sequences are rejected before admission rather than silently replaced.
+Binary file contents are separately encoded and retain their original bytes.
+Non-UTF-8 filesystem names are not yet supported by the JSON worker protocol.
 
 .. code-block:: php
 

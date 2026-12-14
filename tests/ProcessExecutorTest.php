@@ -491,3 +491,28 @@ it('rejects removed native transport operations before allocating executor jobs'
         $executor->close();
     }
 });
+
+it('rejects invalid UTF-8 executor arguments before admitting a job', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    try {
+        $before = $executor->diagnostics();
+        expect(fn () => $executor->submit('stat', ['path' => "/tmp/runwire-\xFF"], static function (): void {}))
+            ->toThrow(\InvalidArgumentException::class, 'Executor arguments cannot be encoded without data loss.');
+        expect($executor->diagnostics())->toBe($before)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+        $completed = false;
+        $executor->submit('sleep', ['milliseconds' => 1], static function (mixed $value, ?Throwable $error) use (&$completed): void {
+            expect($value)->toBe(1)
+                ->and($error)->toBeNull();
+            $completed = true;
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($completed)->toBeTrue()
+            ->and($executor->diagnostics()['submitted'])->toBe(1)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});
