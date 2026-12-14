@@ -223,6 +223,9 @@ final class WebSocketSession
      */
     public function onDrain(callable $callback): self
     {
+        if ($this->closed) {
+            return $this;
+        }
         if (count($this->drainCallbacks) >= self::MAX_DRAIN_OBSERVERS) {
             throw new OverflowException('WebSocket drain observer limit exceeded.');
         }
@@ -239,7 +242,9 @@ final class WebSocketSession
      */
     public function onMessage(callable $callback): self
     {
-        $this->messageCallback = $callback(...);
+        if (!$this->closed) {
+            $this->messageCallback = $callback(...);
+        }
 
         return $this;
     }

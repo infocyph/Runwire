@@ -125,3 +125,23 @@ it('releases transport ownership and heartbeat when initial WebSocket bytes exce
         fclose($peer);
     }
 });
+
+it('does not retain new message and drain observers after WebSocket closure', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $socket, new ConnectionLimits());
+    try {
+        $session = new WebSocketSession($loop, $connection);
+        $connection->abort();
+        $observer = static function (): void {};
+        $reference = \WeakReference::create($observer);
+        $session->onMessage($observer)->onDrain($observer);
+        unset($observer);
+        expect($reference->get())->toBeNull();
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});
