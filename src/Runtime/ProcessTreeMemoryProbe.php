@@ -72,7 +72,7 @@ final readonly class ProcessTreeMemoryProbe
             return [];
         }
         $children = [];
-        foreach (preg_split('/\s+/', $raw) ?: [] as $value) {
+        foreach (preg_split('/\s+/', $raw, $this->maxProcesses + 1) ?: [] as $value) {
             $child = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
             if (!is_int($child) || count($children) >= $this->maxProcesses) {
                 return null;

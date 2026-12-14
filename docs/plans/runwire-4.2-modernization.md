@@ -1033,6 +1033,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-26 / RUN03/OBS07/EXEC-02: deterministic multilevel process tree, parenthesized comm, missing PSS, RSS-only read suppression, missing/malformed memory, cycles, mismatched parent/PID and strict process limit regression cases. Hosted exact-head validation pending.
 
+- P12-27 / RUN03/TYPE/PERF-01: verify root identity change during final revalidation and aggregate RSS/PSS overflow behavior; bound child tokenization to configured process count plus one instead of splitting entire kernel payload. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

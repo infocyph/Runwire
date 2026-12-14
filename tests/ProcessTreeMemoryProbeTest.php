@@ -85,3 +85,29 @@ it('enforces a total process observation budget including the root', function ()
         ->and(fn() => new ProcessTreeMemoryProbe($read, 0))->toThrow(InvalidArgumentException::class)
         ->and(fn() => (new ProcessTreeMemoryProbe($read))->sample(0))->toThrow(InvalidArgumentException::class);
 });
+
+it('rejects PID reuse at the end of a process-tree sample', function (): void {
+    $files = memoryTreeFiles();
+    $reads = 0;
+    $probe = new ProcessTreeMemoryProbe(static function (string $path) use ($files, &$reads): ?string {
+        if ($path === '/proc/10/stat' && ++$reads === 3) {
+            return memoryTreeStat(10, 1, '999');
+        }
+
+        return $files[$path] ?? null;
+    });
+    expect($probe->sample(10))->toBeNull();
+});
+
+it('rejects overflowing RSS totals but keeps valid RSS when only PSS overflows', function (): void {
+    $files = memoryTreeFiles();
+    $large = (string) intdiv(PHP_INT_MAX, 1_024) . ' kB';
+    $files['/proc/10/status'] = 'VmRSS: ' . $large;
+    $probe = new ProcessTreeMemoryProbe(static fn(string $path): ?string => $files[$path] ?? null);
+    expect($probe->sample(10))->toBeNull();
+
+    $files = memoryTreeFiles();
+    $files['/proc/10/smaps_rollup'] = 'Pss: ' . $large;
+    $probe = new ProcessTreeMemoryProbe(static fn(string $path): ?string => $files[$path] ?? null);
+    expect($probe->sample(10))->toBe(['processCount' => 4, 'rssBytes' => 1_024_000, 'pssBytes' => null]);
+});
