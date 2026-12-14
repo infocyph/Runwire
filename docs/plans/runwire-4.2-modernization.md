@@ -78,20 +78,20 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | Phase | Scope and exit contract | State |
 | --- | --- | --- |
 | P00 | Pin baseline, dependency/platform/protocol/public contracts, PHPForge checklist, real release artifacts, A/A and resource budgets, version decision | Development baseline complete; remaining release-only resource evidence tracked in P17 and exact-final checks in P16–P18 |
-| P01 | Full PHPForge audit of all production PHP files (386 baseline; 388 at c89d3e3) plus relevant tests/config/CI/docs; map real findings and overlaps | In progress; targeted remediation, full inventory and remaining semantic reviews tracked; 4a6e695 CI failures reconciled, candidate recheck pending |
+| P01 | Full PHPForge audit of all production PHP files (386 baseline; 388 at c89d3e3) plus relevant tests/config/CI/docs; map real findings and overlaps | In progress; targeted remediation, full inventory and remaining semantic reviews tracked; 4a6e695 CI failures reconciled, candidate recheck pending; d23fe1c all three analysis lanes passed and sampled Pest passed; only Pint empty-body issue reported, correction pending verification |
 | P02 | Architectural consolidation and code reduction, ownership and public contract audit; equivalent behavior or approved breaks | In progress; shared HTTP/WS framing and ScopeComposition extracted; remaining overlap dispositions open |
 | P03 | Resource and execution-path optimization OPT01–35; A/B and matched correctness, no hot-path regression | In progress; focused optimization batches, final measurements pending |
 | P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | In progress; timer/defer registration, heap compaction and repeat deadline overflow retirement; backend qualification pending |
 | P05 | Structured concurrency/synchronization/deadline ownership (COR) | In progress; structured composition, terminal cancellation release, bounded synchronization handles and semaphore/mutex/channel/barrier regressions; multi-channel select and full backend profile open |
-| P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; connection transfer rollback, DNS caller deadline and exact-once callback settlement, iterative pool grants; broader qualification open |
+| P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; connection transfer rollback, DNS caller deadline and exact-once callback settlement, iterative pool grants; broader qualification open; typed transport errors, fork guards and logical dial deadline/cancellation ownership (P06-08–13) |
 | P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | In progress; shared framing, HPACK bounds and control-credit arithmetic; independent peer qualification pending |
-| P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; H1/H2 ownership, replay, GOAWAY, upload accounting, proxy credentials, bodyless framing, extension frames and request target validation; pooling and streaming open; exact HEAD response framing and mixed-case wire regression (P08-10) |
+| P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; H1/H2 ownership, replay, GOAWAY, upload accounting, proxy credentials, bodyless framing, extension frames and request target validation; pooling and streaming open; exact HEAD response framing and mixed-case wire regression (P08-10); explicit transient-only retry classification and independent malformed/truncated response tests (P08-11–13a) |
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | In progress; shared framing, centralized close failure ownership, initialization rollback and observer cleanup; peer qualification open |
 | P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | In progress; IPC assignment/FIFO ownership, absolute deadline at allocation/transmission/response and process input bounds; native asynchronous process handles/reaping and platform qualification open; decoded response ownership and drain revalidation (P10-08a/10) |
-| P11 | Async file handles and bounded worker-backed operations (FS) | In progress; persistent worker-owned handles, bounded chunk read/write, descriptor copy, byte-preserving paths, native file sync and opt-in same-directory replacement implemented; exact-head/adversarial/performance qualification and crash-stage recovery open; standalone scope shutdown fixtures and formatting corrected (P11-26–30) |
+| P11 | Async file handles and bounded worker-backed operations (FS) | In progress; persistent worker-owned handles, bounded chunk read/write, descriptor copy, byte-preserving paths, native file sync and opt-in same-directory replacement implemented; exact-head/adversarial/performance qualification and crash-stage recovery open; standalone scope shutdown fixtures and formatting corrected (P11-26–30); positive file-session generation validation (P11-31) |
 | P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | In progress; periodic/auto-scale ownership, allocator accounting and control socket admission rollback; RSS/tree memory, runtime qualification open |
 | P13 | Native/host interoperability and faithful capability contracts (HST) | In progress; host normalization, response accounting and analyzer corrections; real host qualification open |
-| P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | In progress; ownership and protocol hardening |
+| P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | In progress; ownership and protocol hardening; terminal policy/protocol failures separated from transient transport retry eligibility |
 | P15 | Bounded low-overhead diagnostics/metrics (OBS) | In progress; finite snapshot durations, saturating supervisor and local network/error increments; remaining diagnostics evidence open |
 | P16 | Full codebase re-audit, source/dependency/contract reconciliation, unsupported modes and exact native/platform/host qualification | Pending |
 | P17 | Comparative and frozen sustained performance/resource certification with all required artifacts | Pending |
@@ -183,7 +183,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| NET01 | P0 | Connection ownership pipeline consolidation | Partial: attachment and transfer rollback (P01-05a/d); backend cleanup failure matrix open |
+| NET01 | P0 | Connection ownership pipeline consolidation | Partial: attachment and transfer rollback (P01-05a/d); backend cleanup failure matrix open; outbound dial fork ownership and late winner rejection |
 | NET02 | P1 | Read/write buffer allocation reduction | Partial: ByteQueue discard accounting profiled; fully drained multi-chunk reset P03-02; remaining read/write paths open |
 | NET03 | P1 | Adaptive but bounded I/O chunk sizing | Pending |
 | NET04 | P0 | Connection-level and worker-level budget coordination | Partial: shared ByteBudget regression and queued-byte aggregation; global coordination open |
@@ -196,7 +196,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | NET11 | P1 | Datagram overload and packet-loss diagnostics | Pending |
 | NET12 | P2 | Inherited listener/socket activation evaluation | Pending |
 | NET13 | P2 | Native nonblocking DNS backend evaluation | Pending |
-| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Partial: admission rollback, exact cancellation reason, finite absolute deadline for success/failure, async DNS callback exactly-once fix (P06-01/02/05/05a/06/07); TTL, negative classification and tenant qualification open |
+| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Partial: admission rollback, exact cancellation reason, finite absolute deadline for success/failure, async DNS callback exactly-once fix (P06-01/02/05/05a/06/07); TTL, negative classification and tenant qualification open; expired and overflowing logical deadline before DNS, original cancellation reason preserved |
 
 ### Inbound HTTP/1.1 and HTTP/2 (P07)
 
@@ -228,14 +228,14 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTC03 | P1 | Shared request/response body streaming contracts | Partial: H1 streaming accounting and bodyless H2 Content-Length validation; full shared streaming contract open; H1 exact HEAD framing regression P08-10 |
 | HTC04 | P1 | HTTP/2 request-body streaming completeness | Pending |
 | HTC05 | P1 | Unified protocol-aware redirect handling | Pending |
-| HTC06 | P0 | Safe retry classification and replayability | Partial: P08-02b case-sensitive replay regression implemented; broader acceptance and CI pending |
+| HTC06 | P0 | Safe retry classification and replayability | Partial: P08-02b case-sensitive replay regression implemented; broader acceptance and CI pending; P08-11–13a explicit transient classification and adversarial wire regressions implemented; successful retry wire qualification, distinct dial/request cancellation propagation and final CI remain open |
 | HTC07 | P1 | Retry-After handling within total deadline | Pending |
 | HTC08 | P2 | Request/response streaming compression evaluation | Pending |
 | HTC09 | P1 | Connection, stream and total timeout separation | Pending |
 | HTC10 | P0 | Connection-level and per-stream cancellation | H2 pre-admission and H1 queued deadline rollback implemented; peer qualification pending |
 | HTC11 | P0 | Idle connection and GOAWAY retirement | Partial: H1 monotonic idle expiry, GOAWAY refusal settlement and unsent HPACK retirement (P06-04/P08-03/03a/06); independent qualification open |
 | HTC12 | P1 | Proxy integration lifecycle consolidation | Pending |
-| HTC13 | P0 | Redirect destination and credential isolation | Partial: case-sensitive replay, proxy credential isolation and raw H1 target whitespace rejection; destination differential qualification open |
+| HTC13 | P0 | Redirect destination and credential isolation | Partial: case-sensitive replay, proxy credential isolation and raw H1 target whitespace rejection; destination differential qualification open; terminal malformed/ambiguous response does not initiate replay, hosted verification pending |
 | HTC14 | P1 | Optional PSR interoperability completeness audit | Pending |
 | HTC15 | P1 | Request upload backpressure | Partial: overflow-safe H1 read allowance and pre-accumulation upload validation (P08-04/09); full upload backpressure open |
 | HTC16 | P0 | Independent real-peer acceptance tests | Pending |
@@ -329,7 +329,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| SEC01 | P0 | HTTP parser ambiguity and malformed-input audit | Partial: canonical length parser, outbound target/framing and host input/response length bounds; independent differential fuzz open |
+| SEC01 | P0 | HTTP parser ambiguity and malformed-input audit | Partial: canonical length parser, outbound target/framing and host input/response length bounds; independent differential fuzz open; transient transport classification separated from unclassified parsing errors |
 | SEC02 | P0 | HTTP/2 resource-exhaustion qualification | Partial: HPACK synchronization, cursor/literal bounds, SETTINGS wire widths and control-credit overflow (P07-02–05); independent abuse matrix open |
 | SEC03 | P0 | TLS certificate and peer-identity verification audit | Pending |
 | SEC04 | P0 | SNI and ALPN negotiation qualification | Pending |
@@ -432,6 +432,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+Observed implementation candidate [7864790](https://github.com/infocyph/Runwire/commit/786479050ad3c4d48864a8f23990b29a52322d77), 212 PR commits before this reconciliation; 390 production PHP files / 1,727,866 bytes. Eleven new commits since [d23fe1c](https://github.com/infocyph/Runwire/commit/d23fe1c686e51fac627ddfa9e7898fcfa29bc5ff). Exact predecessor [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49309532521): three analysis lanes passed; six QA lanes failed overall; sampled PHP 8.6 prefer-lowest log confirms Pest and remaining QA checks passed except one Pint single_line_empty_body finding in AsyncFileHandle. Source Audit, Portable Native, Documentation and Release Candidate passed; four draft-deferred workflows skipped. P11-31 enforces a positive generation instead of an empty constructor. New internal transient network exception establishes a security-relevant classification boundary (known socket errors, empty pre-head EOF, peer/read/write closure); plain RuntimeException, TLS policy/verification, protocol and cancellation failures no longer qualify for automatic replay. This intentionally tightens public shouldRetry behavior without changing its signature. Numeric fork admission, logical cancellation reason, expired/overflow budget settlement, monotonic child deadline and late winner rejection implemented with targeted regressions (fork/late handoff and successful retry integration remain unverified). Composer is byte-for-byte unchanged from d23fe1c. Current exact candidate [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49312214532) in progress, Source Audit and Portable Native pending, Release Candidate and Documentation queued, four deferred workflows skipped. Do not infer green CI or complete P06/P08. Nonblocking subprocess reaping, healthy file-worker reuse, forced-kill staging recovery, full request/dial cancellation composition, source-wide audit and independent/performance qualification remain open.
 
 Observed candidate [4274297](https://github.com/infocyph/Runwire/commit/4274297bf0d29385bae6192014449ea9eb2b6ca1), 200 PR commits before this tracker-only reconciliation; 389 production PHP files / 1,725,016 bytes. All four previously interrupted batches P11-24/P10-08/P11-25/P10-09 are present. Twelve additional source/test/docs/style batches completed since [4a6e695](https://github.com/infocyph/Runwire/commit/4a6e6957a4bf2169f11c44d18d2f638c06a4c6f9). Exact [4a6e695 Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49304467153): three analysis lanes failed on one worker-record array-shape finding (previous complexity findings absent); six QA lanes failed with two observed Pest test failures, 900-second test timeout and six Pint issues. Clean install, Source Audit, Documentation, Portable Native and Release Candidate passed on that predecessor; four draft-deferred independent/platform/host workflows skipped. Fix candidates: complete worker record, revalidate deferred drain notifications, close borrowed executor on standalone test scope shutdown, document handle mode, apply targeted Pint order/spacing and exact HEAD semantics regression. The QA timeout prevented final Pest assertion diagnostics; identified causes are source-supported hypotheses until fresh CI. The exact candidate had no pull-request workflow records returned at inspection; no green claim. All require/require-dev/suggest declarations equal pinned main; exactly four existing worker fingerprints refreshed for whitespace-only worker change. Nonblocking reaping, normal descriptor close/reuse, safe retry classification, forced-kill staging recovery and independent/performance qualification remain open.
 
@@ -910,6 +912,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P06-13 / NET/CORE/SEC: verify the absolute race deadline immediately before handing a winning socket to user code; discard late winners even if event-loop dispatch precedes timer callback. Existing candidate close cleanup retained; deterministic delayed-handoff regression outstanding. Hosted exact-head validation pending.
 
 - P08-13a / TYPE / FLOW-02: use nullable expected single HTTP status instead of untyped array in independent peer regression; preserve no-status and one-status assertions. Hosted exact-head validation pending.
+
+- P01-20 / EXEC-02/03: reconcile eleven implementation and test batches with current phase/candidate dispositions, exact predecessor green analysis and sampled Pest results, current pending hosted checks and unchanged manifest. No completed phase inferred.
 
 ## 9. Open decisions and risks
 
