@@ -7,10 +7,11 @@ on:
     paths:
       - src/**
       - runtime/**
-      - docs/plans/runwire-4.2-modernization.md
-      - tools/public-api-manifest.php
-      - tools/public-api-diff.php
-      - tools/public-api-migration-audit.php
+      - docs/plans/**
+      - tools/**
+      - benchmarks/**
+      - .github/workflows/**
+      - qa/**
       - qa/release-baseline/**
       - tests/**
       - composer.json
@@ -31,10 +32,11 @@ on:
     paths:
       - src/**
       - runtime/**
-      - docs/plans/runwire-4.2-modernization.md
-      - tools/public-api-manifest.php
-      - tools/public-api-diff.php
-      - tools/public-api-migration-audit.php
+      - docs/plans/**
+      - tools/**
+      - benchmarks/**
+      - .github/workflows/**
+      - qa/**
       - qa/release-baseline/**
       - tests/**
       - composer.json
@@ -175,22 +177,57 @@ jobs:
           fi
           jq -e '((.require // {}) | has("ext-quic") | not) and ((.suggest // {}) | has("ext-quic") | not)' composer.json
 
-      - name: Preserve reproducible API baselines
+      - name: Record exact tracked audit scope and lint every production PHP file
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p api-baseline
+          python3 - <<'PY'
+          import collections
+          import hashlib
+          import json
+          import pathlib
+          import subprocess
+
+          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          entries = subprocess.check_output(["git", "ls-tree", "-r", "-z", "HEAD"]).split(b"\0")
+          files = []
+          counts = collections.Counter()
+          for entry in entries:
+              if not entry:
+                  continue
+              metadata, raw_path = entry.split(b"\t", 1)
+              mode, kind, blob = metadata.decode().split()
+              name = raw_path.decode()
+              path = pathlib.Path(name)
+              production = name.startswith(("src/", "runtime/")) and name.endswith(".php")
+              if production and (mode not in ("100644", "100755") or kind != "blob" or path.is_symlink()):
+                  raise SystemExit(f"Unexpected production PHP entry: {name}")
+              group = "production" if production else name.split("/", 1)[0]
+              counts[group] += 1
+              files.append({"path": name, "git_object": blob, "mode": mode, "scope": group})
+              if production:
+                  subprocess.run(["php", "-l", name], check=True, stdout=subprocess.DEVNULL)
+                  files[-1]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+                  files[-1]["bytes"] = path.stat().st_size
+                  files[-1]["lint"] = "passed"
+          if not counts["production"]:
+              raise SystemExit("No production files found")
+          report = {"source_revision": revision, "counts": dict(counts), "files": files,
+                    "semantic_review_complete": False,
+                    "scope": "tracked inventory and syntax evidence; not a semantic-review verdict"}
+          pathlib.Path("api-baseline/tracked-audit-inventory.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps({"source_revision": revision, "counts": dict(counts)}))
+          PY
+
+      - name: Preserve reproducible API baselines and source inventory
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: runwire-public-api-manifests
           path: api-baseline/
           retention-days: 90
-
-      - name: Syntax check source
-        shell: bash
-        run: |
-          set -euo pipefail
-          while IFS= read -r -d '' file; do
-            php -l "$file" >/dev/null
-          done < <(find src runtime -type f -name '*.php' -print0 | sort -z)
-          printf 'syntax-ok files=%s\n' "$(find src runtime -type f -name '*.php' | wc -l)"
 
       - name: Check public 4.0 feature contracts and unsupported claims
         shell: bash
