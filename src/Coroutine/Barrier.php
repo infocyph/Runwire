@@ -8,8 +8,8 @@ use Infocyph\Runwire\Coroutine\Exception\BarrierBrokenException;
 use Infocyph\Runwire\Coroutine\Exception\SynchronizationException;
 use Infocyph\Runwire\Coroutine\Internal\FiberScheduler;
 use Infocyph\Runwire\Coroutine\Internal\PrimitiveWaiter;
-use Infocyph\Runwire\Exception\CancelledException;
 use InvalidArgumentException;
+use Throwable;
 
 /** Coordinates a fixed number of coroutine parties at reusable synchronization generations. */
 final class Barrier
@@ -98,7 +98,7 @@ final class Barrier
             }
 
             return $completedGeneration;
-        } catch (CancelledException $error) {
+        } catch (Throwable $error) {
             if ($this->generation === $generation && array_key_exists($id, $this->waiters)) {
                 unset($this->waiters[$id]);
                 $this->breakGeneration($generation);

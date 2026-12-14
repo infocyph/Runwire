@@ -198,3 +198,31 @@ it('releases cancellation observation when a deadline timer cannot be registered
         $source->dispose();
     }
 });
+
+it('breaks a barrier generation on rejected wait registration rather than retaining a phantom party', function (): void {
+    $runtime = new CoroutineRuntime();
+
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $barrier = $scope->barrier(2);
+        $subscriptions = [];
+        $token = $scope->cancellation();
+
+        try {
+            while ($token->subscriptionCount() < 64) {
+                $subscriptions[] = $token->onCancel(static function (): void {});
+            }
+            expect(fn(): int => $barrier->wait())->toThrow(\OverflowException::class);
+            expect($barrier->generation())->toBe(1);
+        } finally {
+            foreach ($subscriptions as $subscription) {
+                $subscription->unsubscribe();
+            }
+        }
+
+        $child = $scope->spawn(static fn(): int => $barrier->wait());
+        expect($barrier->wait())->toBe(1)
+            ->and($child->await())->toBe(1)
+            ->and($barrier->generation())->toBe(2);
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});
