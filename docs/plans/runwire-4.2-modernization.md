@@ -1037,6 +1037,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-28 / RUN06/07/SEC: latch memory-aware opt-in even when initial sample has invalid base CPU/queue data, preventing omission of memory keys in later samples from bypassing admission. Separate pure capacity calculation from state transition. Hosted exact-head validation pending.
 
+- P12-29 / RUN06/EXEC-02: regression verifies incomplete initial CPU/queue telemetry carrying memory keys cannot authorize later CPU-only expansion. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
