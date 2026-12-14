@@ -799,6 +799,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-04 / CORE / TYPE / MEM / EXEC-02: FS03: additive iterable writeChunks with total range validation and nonempty binary chunks bounded by remaining budget and per-operation ceiling. One awaited write at a time; no truncation, durability or rollback promised. Hosted CI pending.
 
+- P11-05 / CORE / TYPE / MEM / EXEC-02: FS03/FS04: reuse scoped file transfer constants in the socket transfer facade, preserving existing public numeric values and stricter 16 KiB network chunk ceiling. Network pressure-aware reads remain distinct. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
