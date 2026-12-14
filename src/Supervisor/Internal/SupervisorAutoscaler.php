@@ -105,7 +105,8 @@ final class SupervisorAutoscaler
     /** Cancel all native autoscale observations during shutdown or restart. */
     public function stop(): void
     {
-        foreach ($this->timers as $timer) {
+        foreach ($this->timers as $name => $timer) {
+            $this->configurations[$name]['controller']->invalidateSample();
             $this->loop->cancel($timer);
         }
         $this->timers = [];

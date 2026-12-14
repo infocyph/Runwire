@@ -787,6 +787,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-12 / CORE / FLOW / EXEC-02: RUN15/SEC13: bind before retaining loop/supervisor, roll back the socket and references on accept-watcher registration failure; regression injects host watcher rejection and retries same server. Unix pathname trust and concurrent hostile directory mutation assumptions unchanged. Hosted CI pending.
 
+- P12-13 / CORE / FLOW / EXEC-02: RUN07/RUN09: stopping autoscale observations invalidates pressure votes while preserving cooldown; fresh consecutive evidence is required after timer restart. Extend existing blocked-generation regression to exercise a stop/start cycle. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -116,7 +116,7 @@ it('starts one autoscale observation timer per configured group across repeated 
     expect($loop->diagnostics()->timersActive)->toBe(0);
 });
 
-it('does not carry autoscale pressure votes across a blocked generation transition', function (): void {
+it('does not carry autoscale pressure votes across blocked transitions or timer restarts', function (bool $restart): void {
     $loop = new \Infocyph\Runwire\Loop\SelectLoop();
     $blocked = false;
     $now = 10.0;
@@ -142,15 +142,25 @@ it('does not carry autoscale pressure votes across a blocked generation transiti
         'p99Milliseconds' => 300.0,
     ]);
     $sample = new \ReflectionMethod($autoscaler, 'sample');
-    $sample->invoke($autoscaler, 'group');
-    $blocked = true;
-    $now = 15.0;
-    $sample->invoke($autoscaler, 'group');
-    $blocked = false;
-    $now = 20.0;
-    $sample->invoke($autoscaler, 'group');
-    expect($group->count)->toBe(2);
-    $now = 30.0;
-    $sample->invoke($autoscaler, 'group');
-    expect($group->count)->toBe(3);
-});
+    $autoscaler->start();
+    try {
+        $sample->invoke($autoscaler, 'group');
+        if ($restart) {
+            $autoscaler->stop();
+            $autoscaler->start();
+        } else {
+            $blocked = true;
+            $now = 15.0;
+            $sample->invoke($autoscaler, 'group');
+            $blocked = false;
+        }
+        $now = 20.0;
+        $sample->invoke($autoscaler, 'group');
+        expect($group->count)->toBe(2);
+        $now = 30.0;
+        $sample->invoke($autoscaler, 'group');
+        expect($group->count)->toBe(3);
+    } finally {
+        $autoscaler->stop();
+    }
+})->with([false, true]);
