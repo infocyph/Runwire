@@ -110,6 +110,9 @@ final class WebSocketSession
             $connection->onClose(function (): void {
                 $this->finishClosed();
             });
+            if ($this->isClosed()) {
+                return;
+            }
 
             $this->heartbeatTimer = $this->loop->repeat(
                 $this->options->heartbeatIntervalSeconds,

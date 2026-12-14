@@ -693,6 +693,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P05-10 / COR06 / OPT30 / MEM: release cancellation consumer closure at terminal close instead of retaining suspended-task captures for the lifetime of an externally held wait. Save consumer locally for actual cancellation delivery; existing once-only tests retained and add weak-reference regression. Hosted CI pending; no public contract changes.
 
+- P09-06 / WS09 / SEC13: Connection handoff can synchronously close the transport, and registering a close observer on an already closed connection executes it immediately. Do not start heartbeat or append initial data after that terminal notification. Add host-defer rejection regression for P09-04 initialization rollback. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

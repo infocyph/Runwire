@@ -145,3 +145,23 @@ it('does not retain new message and drain observers after WebSocket closure', fu
         fclose($peer);
     }
 });
+
+it('aborts upgraded WebSocket transport when the host rejects initial deferred delivery', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket, new ConnectionLimits());
+    try {
+        $reactor->rejectNextDefer = true;
+        expect(fn() => new WebSocketSession($loop, $connection, initialBytes: 'x'))
+            ->toThrow(\RuntimeException::class, 'Injected host defer rejection.');
+        expect($connection->closeReason())->not->toBeNull()
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});
