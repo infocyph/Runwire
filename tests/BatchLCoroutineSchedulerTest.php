@@ -828,3 +828,27 @@ it('keeps the first settled race value when two already running callbacks finish
     expect($result)->toBe('first')
         ->and($runtime->activeTaskCount())->toBe(0);
 });
+
+it('aggregates all unhandled child failures in spawn order rather than completion order', function (): void {
+    $runtime = new CoroutineRuntime();
+    $failure = null;
+    try {
+        $runtime->run(static function (CoroutineScope $scope): void {
+            $scope->group(static function (CoroutineScope $group): void {
+                $group->spawn(static function () use ($group): never {
+                    $group->yieldNow();
+                    throw new RuntimeException('first spawned');
+                });
+                $group->spawn(static function (): never {
+                    throw new RuntimeException('second spawned');
+                });
+            }, failureMode: \Infocyph\Runwire\Coroutine\Enum\TaskGroupFailureMode::COLLECT_ALL);
+        });
+    } catch (\Infocyph\Runwire\Coroutine\Exception\TaskGroupException $error) {
+        $failure = $error;
+    }
+    \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Coroutine\Exception\TaskGroupException::class, $failure);
+    expect(array_map(static fn(\Throwable $error): string => $error->getMessage(), $failure->failures()))
+        ->toBe(['first spawned', 'second spawned'])
+        ->and($runtime->activeTaskCount())->toBe(0);
+});

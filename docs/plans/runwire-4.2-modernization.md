@@ -739,6 +739,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-10 / CORE / FLOW / EXEC-02: RUN07/RUN09: a blocked supervisor sample must invalidate accumulated pressure rather than allowing an old vote to authorize a resize after reload or restart. Compute sample gap once and simplify missing-window checks. Regression isolates a blocked transition between otherwise contiguous observations. Hosted CI pending.
 
+- P05-11 / CORE / FLOW / EXEC-02: COR05/COR09: regression qualifies existing collect-all behavior under reverse completion, deterministic spawn-order failure reporting and joined terminal tasks. No change to group exception contracts; full aggregation/fault matrix remains open. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
