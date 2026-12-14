@@ -440,6 +440,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P00-01c (FLOW-02, TYPE, OPS): [run 49253867655](https://github.com/infocyph/Runwire/actions/runs/49253867655) confirmed Psalm passed but PHPStan rejected redundant sample guards and native mask output type; all QA variants failed the new empty SIG_BLOCK test and Pint reported SignalBridge style. Construct two explicit trials per mode, retain ABBA order, use two measured resource values, validate mask output, test with a real nonempty signal set and restore caller mask. Original live lifecycle regression passed in inspected 8.4 logs; causal attribution remains unproven. Exact-head validation pending.
 
+- P00-02a (FLOW-01/02, CONFIG, SEC10): source-audit triggers, lint and risk scan now include runtime worker files; master-plan updates also trigger evidence collection while the plan exists. Existing source scan and gates retained. Hosted validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
