@@ -65,15 +65,15 @@ final readonly class AsyncFileSystem
         ?RequestDeadline $deadline = null,
     ): int {
         self::validatePath($path);
-        if ($length < 0 || $length > self::MAX_OPERATION_BYTES || $offset < 0) {
+        if ($length < 0 || $length > self::MAX_OPERATION_BYTES || $offset < 0 || $offset > PHP_INT_MAX - $length) {
             throw new InvalidArgumentException('Invalid async file read range.');
         }
 
         return $this->executor->submit(
             'read',
             ['path' => $path, 'length' => $length, 'offset' => $offset, 'root' => $this->rootDirectory],
-            static function (mixed $value, ?Throwable $error) use ($completion): void {
-                if ($error !== null || !is_string($value)) {
+            static function (mixed $value, ?Throwable $error) use ($completion, $length): void {
+                if ($error !== null || !is_string($value) || strlen($value) > $length) {
                     $completion('', $error ?? new RuntimeException('File read worker returned invalid bytes.'));
 
                     return;
@@ -205,15 +205,16 @@ final readonly class AsyncFileSystem
         ?RequestDeadline $deadline = null,
     ): int {
         self::validatePath($path);
-        if (strlen($bytes) > self::MAX_OPERATION_BYTES || $offset < 0) {
+        $length = strlen($bytes);
+        if ($length > self::MAX_OPERATION_BYTES || $offset < 0 || $offset > PHP_INT_MAX - $length) {
             throw new InvalidArgumentException('Invalid async file write range.');
         }
 
         return $this->executor->submit(
             'write',
             ['path' => $path, 'data' => base64_encode($bytes), 'offset' => $offset, 'root' => $this->rootDirectory],
-            static function (mixed $value, ?Throwable $error) use ($completion): void {
-                if ($error !== null || !is_int($value)) {
+            static function (mixed $value, ?Throwable $error) use ($completion, $length): void {
+                if ($error !== null || !is_int($value) || $value !== $length) {
                     $completion(0, $error ?? new RuntimeException('File write worker returned invalid byte count.'));
 
                     return;

@@ -320,3 +320,20 @@ it('exposes host rename replacement and failed target path without pretending cr
         rmdir($directory);
     }
 });
+
+it('rejects overflowing file ranges before allocating any worker job', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $files = new AsyncFileSystem($executor);
+
+    try {
+        expect(fn() => $files->read('/tmp/runwire-range', 2, static function (): void {}, PHP_INT_MAX - 1))
+            ->toThrow(InvalidArgumentException::class)
+            ->and(fn() => $files->write('/tmp/runwire-range', 'ab', static function (): void {}, PHP_INT_MAX - 1))
+            ->toThrow(InvalidArgumentException::class)
+            ->and($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});

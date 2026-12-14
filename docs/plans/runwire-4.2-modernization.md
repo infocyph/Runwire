@@ -88,7 +88,7 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; multiplex admission ownership |
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | In progress; shared frame encoding and close deadline cleanup |
 | P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | Pending |
-| P11 | Async file handles and bounded worker-backed operations (FS) | Pending |
+| P11 | Async file handles and bounded worker-backed operations (FS) | In progress; checked file ranges and response bounds |
 | P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | In progress; lifecycle admission cleanup and resource probe work |
 | P13 | Native/host interoperability and faithful capability contracts (HST) | In progress; common lifecycle registration failure isolation |
 | P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | In progress; ownership and protocol hardening |
@@ -283,7 +283,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | FS03 | P1 | Chunked asynchronous reads and writes | Pending |
 | FS04 | P1 | Streaming file copy and transfer | Pending |
 | FS05 | P0 | Cancellation and handle cleanup | Pending |
-| FS06 | P0 | Per-handle and aggregate byte budgets | Pending |
+| FS06 | P0 | Per-handle and aggregate byte budgets | One-operation ranges/results and executor aggregate packets bounded; handle budgets pending |
 | FS07 | P2 | Explicit native flush/fsync semantics | Pending |
 | FS08 | P1 | Opt-in atomic replacement where natively supported | Pending |
 | FS09 | P0 | Filesystem TOCTOU and special-file audit | Pending |
@@ -574,6 +574,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P09-01 / WS09 / SEC13 (CORE, FLOW, MEM): close handshake must not persist without its required deadline. Abort transport if close timer registration fails after writing a close frame, then surface the error; set pump latch only after successful defer, initialize nullable heartbeat handle for early teardown and drop message callback on terminal closure. Add fake-host deadline rejection regression asserting no remaining timer and closed transport. Constructor callback handoff failure and late observer/queue churn still require review. Historical source ledger updated; hosted verification pending.
 
 - P05-02 / COR01 (CORE, STRUCT, TYPE, MEM): add additive CoroutineScope::map(array, callable, concurrency) for list inputs up to 100,000 values and 1–1024 cooperative workers, bounded further by existing scheduler admission. Fixed worker count, shared next index, input-order results; existing scope group owns failure/cancellation/join, no task per item or detached queue. Cooperative yield between items avoids monopolizing the reactor for synchronous callbacks. Tests exercise ordered results, concurrency two, empty input, invalid bounds and worker failure/cleanup. Explicit API and cap decisions are additive; no Composer changes. Historical declaration/source gate and exact-head QA pending. Streaming iterable results and map benchmark are not claimed.
+
+- P11-01 / FS06 / FS09 (CORE, DATA, TYPE, SEC): inspect AsyncFileSystem, AsyncFileOperationsInterface, AsyncFileHandleInterface, ScopedFiles, ScopedFileTransfer and authenticated worker read/write/stat/path operations. Reject read/write ranges whose exclusive end would overflow signed integer before admitting IPC; check returned byte length against requested read length and require complete write count consistent with the worker contract. Regression verifies neither job nor worker is allocated for overflowing ranges. Existing worker path/taint sanitizer and Composer manifest unchanged. Direct worker dispatch validation, byte-preserving filename support, handle affinity/generation/cleanup and atomic replacement still open; do not label the current path-based facade an implemented handle interface. Hosted QA pending.
 
 ## 9. Open decisions and risks
 
