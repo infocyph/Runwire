@@ -197,3 +197,25 @@ apportions shared pages. Neither is equivalent to charged cgroup memory,
 PHP allocator usage or a reservation. Keep sampling periodic and bounded;
 do not run the tree walk on the request hot path. No automatic recycle
 or scale-out decision is derived from this optional probe.
+
+Native RSS-based worker recycling
+---------------------------------
+
+Set ``maxRssBytes`` on a native ``WorkerGroup`` (including its
+``callbacks()`` factory) to enable soft RSS recycling on Linux. Zero
+disables it and registers no sampling callback. Once per second the
+worker's attached event loop observes its own ``/proc/self/status``
+VmRSS when ready and without an active tracked request. At or above the
+limit it requests the existing orderly memory-limit recycle, preserving
+the planned-recycle exit path. Missing/invalid readings do not trigger
+recycling. The internal periodic-task name ``runwire:rss-recycle`` is
+reserved when enabled, and draining cancels the periodic callback.
+
+This is an opt-in process-local soft threshold, not a hard memory cap,
+not the existing PHP allocator threshold and not tree RSS or cgroup
+memory. A custom worker must attach and drive its loop and track active
+requests for idle protection; uninterruptible or continuously busy work
+can delay recycling. Set a threshold above baseline resident memory
+to avoid repeated intentional recycling. Unsupported non-Linux
+configuration is rejected. Host-owned adapters retain their existing
+allocator and host-native recycling contracts.

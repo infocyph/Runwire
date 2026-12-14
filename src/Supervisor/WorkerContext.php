@@ -16,6 +16,8 @@ use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Runtime\AdmissionPolicy;
+use Infocyph\Runwire\Runtime\Internal\KernelResourceReader;
+use Infocyph\Runwire\Runtime\Internal\ProcMemoryFields;
 use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
 use Infocyph\Runwire\Supervisor\Enum\ShutdownReason;
 use Infocyph\Runwire\Supervisor\Enum\WorkerRole;
@@ -96,6 +98,7 @@ final class WorkerContext
         public readonly WorkerRecyclePolicy $recyclePolicy = new WorkerRecyclePolicy(),
         public readonly AdmissionPolicy $admissionPolicy = new AdmissionPolicy(),
         public readonly WorkerRole $role = WorkerRole::CUSTOM,
+        int $maxRssBytes = 0,
     ) {
         if ($this->readyStream !== null) {
             if (!is_resource($this->readyStream) || !stream_set_blocking($this->readyStream, false)) {
@@ -112,6 +115,7 @@ final class WorkerContext
             $this->recyclePolicy,
             seed: $pid ^ ($slot << 8) ^ ($generation << 16),
         );
+        $this->registerRssRecycle($maxRssBytes);
         $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         if (!is_array($pair) || count($pair) !== 2) {
             throw new RuntimeException('Unable to create worker stop wake channel.');
@@ -678,6 +682,26 @@ final class WorkerContext
         }
 
         return $observed;
+    }
+
+    /** @throws \Throwable */
+    private function registerRssRecycle(int $maxRssBytes): void
+    {
+        if ($maxRssBytes === 0) {
+            return;
+        }
+        if ($maxRssBytes < 0 || PHP_OS_FAMILY !== 'Linux') {
+            throw new \InvalidArgumentException('Native RSS recycling requires a positive limit and Linux.');
+        }
+        $this->periodicTasks->register('runwire:rss-recycle', 1.0, function () use ($maxRssBytes): void {
+            if (!$this->ready || $this->stopping || !$this->activitySignals->idle()) {
+                return;
+            }
+            $rss = ProcMemoryFields::kilobytes(KernelResourceReader::read('/proc/self/status'), 'VmRSS');
+            if ($rss !== null && $rss >= $maxRssBytes) {
+                $this->requestRecycle(ShutdownReason::RECYCLE_MEMORY_LIMIT);
+            }
+        });
     }
 
     /**

@@ -41,6 +41,7 @@ final class WorkerChildRuntime
                 recyclePolicy: $group->recyclePolicy,
                 admissionPolicy: $group->admissionPolicy,
                 role: $group->role,
+                maxRssBytes: $group->maxRssBytes,
             );
             $backgroundLoop = self::prepareBackgroundLoop($group, $context);
             self::installSignalHandlers($context);

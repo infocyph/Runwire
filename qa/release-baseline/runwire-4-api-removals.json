@@ -190,6 +190,7 @@
     "Infocyph\\Runwire\\Supervisor\\Internal\\RuntimeMetricsAggregator",
     "Infocyph\\Runwire\\Supervisor\\Internal\\SignalBridge",
     "Infocyph\\Runwire\\Supervisor\\Internal\\SupervisorAutoscaler",
+    "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerActivitySignals",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerChildRuntime",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerOwnedResourceCleanup",
     "Infocyph\\Runwire\\Supervisor\\PeriodicTaskHandle",
@@ -391,6 +392,24 @@
       "symbol": "Infocyph\\Runwire\\Supervisor\\RestartPolicy::__construct",
       "before": "public function __construct( public int $maxRestarts = 10, public float $windowSeconds = 60.0, public float $initialBackoffSeconds = 0.05, public float $maxBackoffSeconds = 5.0, )",
       "after": "public function __construct( public int $maxRestarts = 10, public float $windowSeconds = 60.0, public float $initialBackoffSeconds = 0.05, public float $maxBackoffSeconds = 5.0, public RestartBudgetMode $budgetMode = RestartBudgetMode::GROUP_ROLLING, public RestartBackoffMode $backoffMode = RestartBackoffMode::EXPONENTIAL, )"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Supervisor\\WorkerGroup::__construct",
+      "before": "public function __construct( public string $name, public int $count, callable $bootstrap, public RestartPolicy $restartPolicy = new RestartPolicy(), public WorkerRecyclePolicy $recyclePolicy = new WorkerRecyclePolicy(), public AdmissionPolicy $admissionPolicy = new AdmissionPolicy(), public PrivilegeDropPolicy $privilegeDropPolicy = new PrivilegeDropPolicy(), public bool $automaticReady = true, public float $readyTimeoutSeconds = 10.0, public float $shutdownTimeoutSeconds = 10.0, ?bool $reloadable = null, public WorkerRole $role = WorkerRole::CUSTOM, )",
+      "after": "public function __construct( public string $name, public int $count, callable $bootstrap, public RestartPolicy $restartPolicy = new RestartPolicy(), public WorkerRecyclePolicy $recyclePolicy = new WorkerRecyclePolicy(), public AdmissionPolicy $admissionPolicy = new AdmissionPolicy(), public PrivilegeDropPolicy $privilegeDropPolicy = new PrivilegeDropPolicy(), public bool $automaticReady = true, public float $readyTimeoutSeconds = 10.0, public float $shutdownTimeoutSeconds = 10.0, ?bool $reloadable = null, public WorkerRole $role = WorkerRole::CUSTOM, public int $maxRssBytes = 0, )"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Supervisor\\WorkerGroup::callbacks",
+      "before": "public static function callbacks( string $name, int $count, callable $factory, ?RestartPolicy $restartPolicy = null, ?WorkerRecyclePolicy $recyclePolicy = null, ?AdmissionPolicy $admissionPolicy = null, ?PrivilegeDropPolicy $privilegeDropPolicy = null, bool $automaticReady = true, float $readyTimeoutSeconds = 10.0, float $shutdownTimeoutSeconds = 10.0, ?bool $reloadable = null, WorkerRole $role = WorkerRole::CUSTOM, ): self",
+      "after": "public static function callbacks( string $name, int $count, callable $factory, ?RestartPolicy $restartPolicy = null, ?WorkerRecyclePolicy $recyclePolicy = null, ?AdmissionPolicy $admissionPolicy = null, ?PrivilegeDropPolicy $privilegeDropPolicy = null, bool $automaticReady = true, float $readyTimeoutSeconds = 10.0, float $shutdownTimeoutSeconds = 10.0, ?bool $reloadable = null, WorkerRole $role = WorkerRole::CUSTOM, int $maxRssBytes = 0, ): self"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\Supervisor\\WorkerContext::__construct",
+      "before": "public function __construct( public readonly string $group, public readonly int $slot, public readonly int $generation, public readonly int $pid, public readonly int $parentPid, private readonly mixed $readyStream = null, public readonly WorkerRecyclePolicy $recyclePolicy = new WorkerRecyclePolicy(), public readonly AdmissionPolicy $admissionPolicy = new AdmissionPolicy(), public readonly WorkerRole $role = WorkerRole::CUSTOM, )",
+      "after": "public function __construct( public readonly string $group, public readonly int $slot, public readonly int $generation, public readonly int $pid, public readonly int $parentPid, private readonly mixed $readyStream = null, public readonly WorkerRecyclePolicy $recyclePolicy = new WorkerRecyclePolicy(), public readonly AdmissionPolicy $admissionPolicy = new AdmissionPolicy(), public readonly WorkerRole $role = WorkerRole::CUSTOM, int $maxRssBytes = 0, )"
     }
   ],
   "addedTypes": [

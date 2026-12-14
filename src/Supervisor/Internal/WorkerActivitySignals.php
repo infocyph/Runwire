@@ -62,6 +62,12 @@ final class WorkerActivitySignals
         }
     }
 
+    /** Report actual request quiescence, independent of delayed idle notifications. */
+    public function idle(): bool
+    {
+        return $this->active === 0;
+    }
+
     /** Record a newly started request and report the first busy transition. */
     public function started(): void
     {

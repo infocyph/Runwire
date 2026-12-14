@@ -25,7 +25,7 @@ final readonly class WorkerGroup
     public bool $reloadable;
 
     /**
-     * Create a worker group definition.
+     * Create a worker group definition; positive maxRssBytes enables native Linux idle-worker recycling.
      *
      * @param callable(WorkerContext): void $bootstrap
      * @throws \InvalidArgumentException
@@ -44,6 +44,7 @@ final readonly class WorkerGroup
         public float $shutdownTimeoutSeconds = 10.0,
         ?bool $reloadable = null,
         public WorkerRole $role = WorkerRole::CUSTOM,
+        public int $maxRssBytes = 0,
     ) {
         if ($name === '' || strlen($name) > 128 || preg_match('/^[A-Za-z0-9._:-]+$/D', $name) !== 1) {
             throw new InvalidArgumentException('Worker group name must be 1-128 safe identifier characters.');
@@ -76,6 +77,9 @@ final readonly class WorkerGroup
             throw new InvalidArgumentException('Worker timing exceeds the representable monotonic deadline.', previous: $error);
         }
 
+        if ($maxRssBytes < 0 || ($maxRssBytes > 0 && PHP_OS_FAMILY !== 'Linux')) {
+            throw new InvalidArgumentException('Native RSS recycling requires a nonnegative limit and Linux when enabled.');
+        }
         $privilegeDropPolicy->assertSupported();
 
         $closure = Closure::fromCallable($bootstrap);
@@ -103,6 +107,7 @@ final readonly class WorkerGroup
         float $shutdownTimeoutSeconds = 10.0,
         ?bool $reloadable = null,
         WorkerRole $role = WorkerRole::CUSTOM,
+        int $maxRssBytes = 0,
     ): self {
         return new self(
             name: $name,
@@ -117,6 +122,7 @@ final readonly class WorkerGroup
             shutdownTimeoutSeconds: $shutdownTimeoutSeconds,
             reloadable: $reloadable,
             role: $role,
+            maxRssBytes: $maxRssBytes,
         );
     }
 
@@ -140,6 +146,7 @@ final readonly class WorkerGroup
             shutdownTimeoutSeconds: $this->shutdownTimeoutSeconds,
             reloadable: $this->reloadable,
             role: $this->role,
+            maxRssBytes: $this->maxRssBytes,
         );
     }
 }

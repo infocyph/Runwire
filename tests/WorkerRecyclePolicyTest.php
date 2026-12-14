@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
+use Infocyph\Runwire\Supervisor\WorkerGroup;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
 
 it('defaults worker recycle thresholds to disabled while keeping graceful drain bounded', function (): void {
@@ -122,4 +123,20 @@ it('maintains consistent allocator peaks and saturates the completed request cou
     expect($state->requestsTotal())->toBe(PHP_INT_MAX)
         ->and($state->currentMemoryBytes())->toBe(0)
         ->and($state->peakMemoryBytes())->toBe(100);
+});
+
+it('preserves native RSS configuration across worker group resizing and rejects invalid limits', function (): void {
+    $bootstrap = static function (): void {};
+    expect(WorkerGroup::callbacks('default', 1, $bootstrap)->maxRssBytes)->toBe(0)
+        ->and(fn() => WorkerGroup::callbacks('invalid', 1, $bootstrap, maxRssBytes: -1))
+        ->toThrow(InvalidArgumentException::class);
+
+    if (PHP_OS_FAMILY !== 'Linux') {
+        expect(fn() => WorkerGroup::callbacks('rss', 1, $bootstrap, maxRssBytes: 1))
+            ->toThrow(InvalidArgumentException::class);
+
+        return;
+    }
+    $group = WorkerGroup::callbacks('rss', 1, $bootstrap, maxRssBytes: 1_048_576);
+    expect($group->withCount(2)->maxRssBytes)->toBe(1_048_576);
 });
