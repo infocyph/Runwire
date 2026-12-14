@@ -252,3 +252,14 @@ it('saturates aggregated metric counters rather than overflowing integer storage
         ->and($snapshot->queuedBytesCurrent)->toBe(PHP_INT_MAX)
         ->and($snapshot->protocol[$metric])->toBe(PHP_INT_MAX);
 });
+
+it('saturates network and pressure counters instead of overflowing typed metrics', function (): void {
+    $metrics = new RuntimeMetrics();
+    $metrics->connectionClosed(ProtocolVersion::HTTP_1_1, PHP_INT_MAX, PHP_INT_MAX, 0, PHP_INT_MAX);
+    $metrics->connectionClosed(ProtocolVersion::HTTP_1_1, 1, 1, 0, 1);
+    $metrics->recordBackpressure(PHP_INT_MAX);
+    $snapshot = $metrics->snapshot();
+    expect($snapshot->bytesReadTotal)->toBe(PHP_INT_MAX)
+        ->and($snapshot->bytesWrittenTotal)->toBe(PHP_INT_MAX)
+        ->and($snapshot->backpressureEventsTotal)->toBe(PHP_INT_MAX);
+});

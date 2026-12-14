@@ -725,6 +725,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-05 / FLOW-02 / CORE / EXEC-02: RUN12/HST05: same-loop attachment retries partial admission; schedule skips live handles. Regression injects second timer rejection. Hosted CI pending.
 
+- P15-03 / CORE / TYPE / EXEC-02: OBS06/OBS10: saturate externally supplied network byte and pressure increments at PHP_INT_MAX rather than allowing typed integer overflow during request/connection teardown. Regression exercises cumulative overflow. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

@@ -102,9 +102,9 @@ final class RuntimeMetrics implements MetricsProviderInterface
         int $backpressureEvents = 0,
     ): void {
         $this->connectionsActive = max(0, $this->connectionsActive - 1);
-        $this->bytesReadTotal += max(0, $bytesRead);
-        $this->bytesWrittenTotal += max(0, $bytesWritten);
-        $this->backpressureEventsTotal += max(0, $backpressureEvents);
+        $this->bytesReadTotal += min(max(0, $bytesRead), PHP_INT_MAX - $this->bytesReadTotal);
+        $this->bytesWrittenTotal += min(max(0, $bytesWritten), PHP_INT_MAX - $this->bytesWrittenTotal);
+        $this->backpressureEventsTotal += min(max(0, $backpressureEvents), PHP_INT_MAX - $this->backpressureEventsTotal);
         $this->connectionLifetimeHighWaterNanoseconds = max(
             $this->connectionLifetimeHighWaterNanoseconds,
             max(0, $lifetimeNanoseconds),
@@ -204,7 +204,7 @@ final class RuntimeMetrics implements MetricsProviderInterface
      */
     public function recordBackpressure(int $events = 1): void
     {
-        $this->backpressureEventsTotal += max(0, $events);
+        $this->backpressureEventsTotal += min(max(0, $events), PHP_INT_MAX - $this->backpressureEventsTotal);
     }
 
     /**
