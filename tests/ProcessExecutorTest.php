@@ -731,3 +731,28 @@ it('holds worker capacity through asynchronous retirement and drains after repla
         $executor->close();
     }
 });
+
+it('clears pending reaping ownership on explicit shutdown without driving the loop again', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $retiring = new ReflectionProperty(ProcessExecutor::class, 'retiringProcesses');
+
+    try {
+        $id = $executor->submit('sleep', ['milliseconds' => 500], static function (mixed $value, ?Throwable $error): void {
+            expect($value)->toBeNull()->and($error)->toBeInstanceOf(CancelledException::class);
+        });
+        $loop->defer(static function () use ($executor, $loop, $id, $retiring): void {
+            expect($executor->cancel($id))->toBeTrue();
+            expect($retiring->getValue($executor))->toHaveCount(1);
+            $loop->stop();
+        });
+        $loop->run();
+        $executor->close();
+
+        expect($retiring->getValue($executor))->toBe([])
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});

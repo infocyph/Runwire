@@ -931,6 +931,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-16 / PRC06/12 / EXEC-02: exercise active cancellation, one-slot retirement, deferred replacement admission, ordered drain and no surviving timers or pipe watchers. Hosted execution pending. Hosted exact-head validation pending.
 
+- P10-17 / PRC06/OPS: verify explicit shutdown still closes owned retiring handles and cancels reap timer when loop has stopped, avoiding a hidden requirement to restart it. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
