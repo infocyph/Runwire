@@ -433,9 +433,7 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
-Observed candidate [1187240](https://github.com/infocyph/Runwire/commit/118724067907736feb94a8eedb2c2621a3df4eda), 143 PR commits: Source Audit, Portable Native and Documentation passed; Release Candidate pending at initial inspection; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49292807215): clean install and four QA lanes passed, two running at inspection. Three analysis lanes failed; inspected logs show PHPStan fread length range and Psalm three native/background attach exception annotations plus uninitialized RoadRunner fixture URI. Fresh candidate checks required.
-
-Completed 1187240 evidence: Source Audit, Portable Native, Release Candidate, Documentation, clean install and all six QA lanes passed; analysis failed on all three PHP versions (one PHPStan and four Psalm diagnostics). Implementation predecessor [092cca4](https://github.com/infocyph/Runwire/commit/092cca427c666078bdddf3859212f281d135c0af), 154 PR commits; 388 production PHP files / 1,692,326 bytes. Eleven remediation/implementation/qualification commits since 1187240. Exact predecessor checks: Process Platform Correctness: skipped; Swoole/OpenSwoole Coroutine: skipped; Portable Native: pending; Real Hosted Runtime Acceptance: skipped; Source Audit: in_progress; HTTP/2 Independent Reference: skipped; Documentation — Sphinx RST: in_progress; Security & Standards: in_progress; Release Candidate: success. Candidate fixes and new regressions are not yet verified. No claim of RSS enforcement, independent backend qualification or measured improvement. Source ledger entries are restricted to reviewed changes; no dependency freeze or analyzer changes.
+Observed candidate [44cb5ce](https://github.com/infocyph/Runwire/commit/44cb5cebc3497902e365b3acccf80cf202ef9d5e), 155 PR commits: Source Audit, Portable Native, Release Candidate, Documentation, clean install and six QA lanes passed; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49294821707) failed all analysis lanes; inspected PHP 8.4 log reports three PHPStan return.void diagnostics in synchronization tests and one Psalm missing Throwable annotation in ControlServer::open. Previous read length and worker attachment diagnostics absent in inspected log. Fresh candidate verification required.
 
 The main phase/candidate/OPT tables are the authoritative current dispositions; the chronological evidence below records historical findings as they existed at each revision, including pending states since superseded. Partial means work exists but the full acceptance contract is not closed. Blocked means a concrete dependency remains; pending means no verified implementation disposition yet. No completed phase inferred from an inventory or skipped checks.
 
@@ -792,6 +790,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P12-13 / CORE / FLOW / EXEC-02: RUN07/RUN09: stopping autoscale observations invalidates pressure votes while preserving cooldown; fresh consecutive evidence is required after timer restart. Extend existing blocked-generation regression to exercise a stop/start cycle. Hosted CI pending.
 
 - P01-16 / EXEC-02 / EXEC-03: reconcile current candidate/phase evidence for eleven remediation, implementation and regression batches. Keep multi-channel selection, persistent filesystem handles, RSS/tree resource telemetry and all independent/performance qualification obligations open. Fresh exact-head hosted CI required.
+
+- P05-13a / FLOW-02 / EXEC-02: COR10: void task awaits are expressed as statement-bodied callbacks rather than returning void as mixed; three PHPStan findings corrected, original exception checks preserved. Hosted CI pending.
 
 ## 9. Open decisions and risks
 

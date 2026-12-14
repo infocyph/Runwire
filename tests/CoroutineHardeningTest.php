@@ -551,7 +551,9 @@ it('preserves semaphore FIFO handoff when a middle waiter is cancelled', functio
         $tasks[1]->cancel(CancellationReason::HOST_CANCELLED);
         $semaphore->release();
         $tasks[0]->await();
-        expect(fn(): mixed => $tasks[1]->await())->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+        expect(function () use ($tasks): void {
+            $tasks[1]->await();
+        })->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
         $tasks[2]->await();
         expect($semaphore->availablePermits())->toBe(1);
 
@@ -582,7 +584,9 @@ it('preserves mutex FIFO ownership when a middle waiter is cancelled', function 
         $tasks[1]->cancel(CancellationReason::HOST_CANCELLED);
         $mutex->unlock();
         $tasks[0]->await();
-        expect(fn(): mixed => $tasks[1]->await())->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+        expect(function () use ($tasks): void {
+            $tasks[1]->await();
+        })->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
         $tasks[2]->await();
         expect($mutex->isLocked())->toBeFalse()
             ->and($mutex->ownerTaskId())->toBeNull();
@@ -627,7 +631,9 @@ it('drains buffered channel values in order after rejecting blocked sends on clo
             ->and($channel->receive())->toBeFalse()
             ->and($channel->size())->toBe(0)
             ->and(fn(): mixed => $channel->receive())->toThrow(\Infocyph\Runwire\Coroutine\Exception\ChannelClosedException::class)
-            ->and(fn(): mixed => $sender->await())->toThrow(\Infocyph\Runwire\Coroutine\Exception\ChannelClosedException::class);
+            ->and(function () use ($sender): void {
+                $sender->await();
+            })->toThrow(\Infocyph\Runwire\Coroutine\Exception\ChannelClosedException::class);
     });
     expect($runtime->activeTaskCount())->toBe(0);
 });
