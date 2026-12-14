@@ -216,9 +216,9 @@ final class RuntimeMetrics implements MetricsProviderInterface
             return;
         }
 
-        $this->errors[$error->value] += $amount;
+        $this->errors[$error->value] += min($amount, PHP_INT_MAX - $this->errors[$error->value]);
         if ($requestFailure) {
-            $this->requestsFailedTotal += $amount;
+            $this->requestsFailedTotal += min($amount, PHP_INT_MAX - $this->requestsFailedTotal);
         }
     }
 

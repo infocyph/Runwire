@@ -263,3 +263,14 @@ it('saturates network and pressure counters instead of overflowing typed metrics
         ->and($snapshot->bytesWrittenTotal)->toBe(PHP_INT_MAX)
         ->and($snapshot->backpressureEventsTotal)->toBe(PHP_INT_MAX);
 });
+
+it('saturates aggregate error increments independently of the request failure count', function (): void {
+    $metrics = new RuntimeMetrics();
+    $metrics->recordError(ApplicationErrorClass::HANDLER_EXCEPTION, PHP_INT_MAX, true);
+    $metrics->recordError(ApplicationErrorClass::HANDLER_EXCEPTION, 1, true);
+    $metrics->recordError(ApplicationErrorClass::PROTOCOL_ERROR, 2);
+    $snapshot = $metrics->snapshot();
+    expect($snapshot->requestsFailedTotal)->toBe(PHP_INT_MAX)
+        ->and($snapshot->errors[ApplicationErrorClass::HANDLER_EXCEPTION->value])->toBe(PHP_INT_MAX)
+        ->and($snapshot->errors[ApplicationErrorClass::PROTOCOL_ERROR->value])->toBe(2);
+});

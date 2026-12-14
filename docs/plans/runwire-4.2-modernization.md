@@ -727,6 +727,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P15-03 / CORE / TYPE / EXEC-02: OBS06/OBS10: saturate externally supplied network byte and pressure increments at PHP_INT_MAX rather than allowing typed integer overflow during request/connection teardown. Regression exercises cumulative overflow. Hosted CI pending.
 
+- P15-04 / CORE / TYPE / EXEC-02: OBS08/OBS10: externally supplied error increments now saturate independently of request-failure totals. Regression validates cardinality and integer accounting at platform limit. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
