@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Coroutine\Filesystem;
 
 use Infocyph\Runwire\Coroutine\CoroutineScope;
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Filesystem\AsyncFileSystem;
 use Infocyph\Runwire\RequestDeadline;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use LogicException;
 use Throwable;
@@ -83,6 +85,7 @@ final readonly class ScopedFiles
 
         $total = 0;
         while ($total < $maxBytes) {
+            $this->checkChunkDeadline($deadline);
             $bytes = $this->read($path, min($chunkBytes, $maxBytes - $total), $offset + $total, $deadline);
             if ($bytes === '') {
                 break;
@@ -214,6 +217,7 @@ final readonly class ScopedFiles
             if (!is_string($bytes) || $bytes === '' || strlen($bytes) > min(AsyncFileSystem::MAX_OPERATION_BYTES, $maxBytes - $total)) {
                 throw new InvalidArgumentException('Scoped file chunk is empty, invalid or exceeds the remaining byte budget.');
             }
+            $this->checkChunkDeadline($deadline);
             $total += $this->write($path, $bytes, $offset + $total, $deadline);
         }
 
@@ -225,6 +229,15 @@ final readonly class ScopedFiles
     {
         if ($maxBytes < 0 || $maxBytes > self::MAX_TRANSFER_BYTES || $offset < 0 || $offset > PHP_INT_MAX - $maxBytes) {
             throw new InvalidArgumentException('Scoped file transfer range is outside the byte budget.');
+        }
+    }
+
+    /** @throws \Infocyph\Runwire\Exception\CancelledException */
+    private function checkChunkDeadline(?RequestDeadline $deadline): void
+    {
+        $this->scope->cancellation()->throwIfCancelled();
+        if ($deadline?->expired()) {
+            throw new CancelledException(CancellationReason::DEADLINE_EXCEEDED);
         }
     }
 

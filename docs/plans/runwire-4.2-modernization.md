@@ -807,6 +807,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-08 / CORE / TYPE / EXEC-02: FS03/FS05/FS06: verify first chunk commits, oversized next chunk is never submitted and untouched bytes remain unchanged. This explicitly tests partial failure rather than asserting rollback. Hosted CI pending.
 
+- P11-09 / CORE / TYPE / EXEC-02: FS05/COR04: check scope cancellation and absolute caller deadline before each actual chunk dispatch; expired operations avoid even queue admission. User producer/consumer callback execution remains cooperative, not forcibly interrupted. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

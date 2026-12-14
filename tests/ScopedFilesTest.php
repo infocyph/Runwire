@@ -175,3 +175,23 @@ it('leaves previously committed chunks intact and rejects the first over-budget 
         unlink($path);
     }
 });
+
+it('rejects expired chunk reads and writes before submitting a worker job', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $deadline = new \Infocyph\Runwire\RequestDeadline(0);
+
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $deadline): void {
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            expect(fn() => $files->readChunks('unused', 1, static function (): void {}, deadline: $deadline))
+                ->toThrow(\Infocyph\Runwire\Exception\CancelledException::class)
+                ->and(fn() => $files->writeChunks('unused', ['a'], 1, deadline: $deadline))
+                ->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+        });
+        expect($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});
