@@ -201,6 +201,44 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
     }
 
     /**
+     * Opt-in same-directory replacement on a supporting filesystem.
+     * The new file is owner-only; existing metadata is not preserved.
+     * syncFile requests file fsync before publication, not directory fsync.
+     * Cancellation or process death may leave a private stage or an unknown commit outcome.
+     *
+     * @param callable(bool, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    public function replace(
+        string $path,
+        string $bytes,
+        callable $completion,
+        bool $syncFile = false,
+        ?CancellationToken $token = null,
+        ?RequestDeadline $deadline = null,
+    ): int {
+        self::validatePath($path);
+        if (strlen($bytes) > self::MAX_OPERATION_BYTES) {
+            throw new InvalidArgumentException('Replacement exceeds the one-operation byte budget.');
+        }
+
+        return $this->executor->submit(
+            'replace',
+            [
+                'path_b64' => base64_encode($path),
+                'root_b64' => $this->rootDirectory === null ? null : base64_encode($this->rootDirectory),
+                'data' => base64_encode($bytes),
+                'syncFile' => $syncFile,
+            ],
+            static function (mixed $value, ?Throwable $error) use ($completion): void {
+                $completion($error === null && $value === true, $error ?? ($value === true ? null : new RuntimeException('Replacement worker returned an invalid result.')));
+            },
+            $token,
+            $deadline,
+        );
+    }
+
+    /**
      * Retrieve file metadata with the same cancellation/deadline contract.
      *
      * @param callable(array<string,int>, ?Throwable):void $completion

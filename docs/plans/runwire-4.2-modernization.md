@@ -841,6 +841,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-07 / CORE / OPS / EXEC-02: PRC05/FS05: absolute deadline checked before worker response is delivered, including open completion. Retire worker on late result so unpublished file-session descriptors cannot survive a timed-out open. Already applied mutation may remain; no rollback promise. Hosted CI pending.
 
+- P11-22 / FS08/09 / SEC / DATA / OPS: opt-in <=1 MiB AsyncFileSystem::replace stages a randomly named exclusive owner-only file in the same guarded directory, restores worker umask, completes buffered write and optional file fsync, rechecks target regular-file/same-device and staged descriptor identity, then publishes via host rename without explicit copy/delete fallback. Ordinary failure removes only the matching stage; new file mode is owner-only and original metadata is not preserved. Explicit limitations: operator-controlled directory and native filesystem rename semantics required; killed worker can leave private stage or unknown publication outcome; no directory fsync/crash-durable guarantee. Refactor session creation to return typed descriptor record for copy endpoints. Exactly four authorized fingerprints 52a4ea0dc2fe52b9f721260f671edcc9b75944056e5134001cb489530c17846e -> daf0af7eafd003cc850cf66e22acf624ba77a7990cc71982213435accc45ee8e; no dependency/policy scope change. Tests and independent qualification pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

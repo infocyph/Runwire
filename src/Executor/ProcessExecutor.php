@@ -222,7 +222,7 @@ final class ProcessExecutor
         ?CancellationToken $token = null,
         ?RequestDeadline $deadline = null,
     ): int {
-        if (!in_array($operation, ['dns', 'read', 'write', 'stat', 'rename', 'unlink', 'copy', 'sleep'], true)) {
+        if (!in_array($operation, ['dns', 'read', 'write', 'stat', 'rename', 'unlink', 'copy', 'replace', 'sleep'], true)) {
             throw new InvalidArgumentException('Unsupported executor operation.');
         }
 

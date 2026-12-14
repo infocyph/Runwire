@@ -176,13 +176,13 @@ function guardFilePathPermissions(array $args, string $name, string $path, strin
  * The owning executor never receives the stream resource.
  *
  * @param array<mixed> $args
- * @param array{stream:resource,mode:string}|null $session
+ * @return array{stream:resource,mode:string}
  * @throws \Throwable
  */
-function openFileSession(array $args, ?array &$session): bool
+function createFileSession(array $args): array
 {
     $mode = $args['mode'] ?? null;
-    if ($session !== null || !is_string($mode) || !in_array($mode, ['read', 'write', 'read_write'], true)) {
+    if (!is_string($mode) || !in_array($mode, ['read', 'write', 'read_write'], true)) {
         throw new InvalidArgumentException('Invalid or occupied executor file session.');
     }
     $path = guardFilePath($args, 'path');
@@ -205,7 +205,21 @@ function openFileSession(array $args, ?array &$session): bool
 
         throw $error;
     }
-    $session = ['stream' => $stream, 'mode' => $mode];
+    return ['stream' => $stream, 'mode' => $mode];
+}
+
+/**
+ * @param array<mixed> $args
+ * @param array{stream:resource,mode:string}|null $session
+ * @param-out array{stream:resource,mode:string} $session
+ * @throws \Throwable
+ */
+function openFileSession(array $args, ?array &$session): bool
+{
+    if ($session !== null) {
+        throw new InvalidArgumentException('Executor file session is already occupied.');
+    }
+    $session = createFileSession($args);
 
     return true;
 }
@@ -332,14 +346,11 @@ function syncFileSession(?array $session, bool $durable): bool
  */
 function openCopyEndpoint(array $args, string $name, string $mode): mixed
 {
-    $endpoint = null;
-    openFileSession([
+    return createFileSession([
         'path' => decodeFilePath($args, $name),
         'root' => decodeFilePath($args, 'root'),
         'mode' => $mode,
-    ], $endpoint);
-
-    return fileSessionStream($endpoint, $mode);
+    ])['stream'];
 }
 
 /**
@@ -404,6 +415,109 @@ function copyFileRange(array $args): int
     }
 }
 
+/**
+ * Ensure the private stage is still the opened descriptor before publishing
+ * or removing it. This is not a race-free directory authorization primitive.
+ * @param resource $stream
+ */
+function matchesReplacementStage(mixed $stream, string $path): bool
+{
+    clearstatcache(true, $path);
+    $descriptor = fstat($stream);
+    $entry = lstat($path);
+
+    return $descriptor !== false && $entry !== false
+        && ($entry['mode'] & 0170000) === 0100000
+        && $descriptor['dev'] === $entry['dev'] && $descriptor['ino'] === $entry['ino'];
+}
+
+/**
+ * Publish only within the same directory/device and only onto a regular
+ * file or absent name. Caller controls a stable, non-hostile directory.
+ * @param resource $stream
+ * @throws \RuntimeException
+ */
+function assertReplacementTarget(mixed $stream, string $path): void
+{
+    clearstatcache(true, $path);
+    if (is_link($path)) {
+        throw new RuntimeException('Atomic replacement refuses a symbolic link target.');
+    }
+    if (!file_exists($path)) {
+        return;
+    }
+    $target = stat($path);
+    $stage = fstat($stream);
+    if ($target === false || $stage === false || ($target['mode'] & 0170000) !== 0100000
+        || $target['dev'] !== $stage['dev']) {
+        throw new RuntimeException('Atomic replacement requires a same-device regular file target.');
+    }
+}
+
+/**
+ * Stage an owner-only file in the target directory and publish with host
+ * rename semantics. A killed worker may leave a private stage for cleanup.
+ *
+ * @param array<mixed> $args
+ * @throws \Throwable
+ */
+function replaceFile(array $args): bool
+{
+    $encoded = $args['data'] ?? null;
+    $sync = $args['syncFile'] ?? false;
+    if (!is_string($encoded) || strlen($encoded) > 1_400_000 || !is_bool($sync)) {
+        throw new InvalidArgumentException('Invalid bounded replacement arguments.');
+    }
+    $bytes = base64_decode($encoded, true);
+    if ($bytes === false || strlen($bytes) > MAX_FILE_BYTES) {
+        throw new InvalidArgumentException('Replacement payload exceeds the one-operation limit.');
+    }
+    $path = guardFilePath($args, 'path');
+    clearstatcache(true, $path);
+    if (is_link($path)) {
+        throw new RuntimeException('Atomic replacement refuses a symbolic link target.');
+    }
+    $stage = guardFilePath([
+        'path' => rtrim(dirname($path), '/') . '/.runwire-replace-' . bin2hex(random_bytes(16)),
+        'root' => decodeFilePath($args, 'root'),
+        'mode' => 'write',
+    ], 'path');
+    $oldMask = umask(0077);
+
+    try {
+        $stream = fopen($stage, 'x+b');
+    } finally {
+        umask($oldMask);
+    }
+    if ($stream === false) {
+        throw new RuntimeException('Could not exclusively create the private replacement stage.');
+    }
+    $published = false;
+
+    try {
+        writeFileBytes($stream, $bytes, 0);
+        if ($sync && !fsync($stream)) {
+            throw new RuntimeException('Replacement file sync failed.');
+        }
+        $path = guardFilePath($args, 'path');
+        assertReplacementTarget($stream, $path);
+        if (!matchesReplacementStage($stream, $stage) || !rename($stage, $path)) {
+            throw new RuntimeException('Atomic replacement publication failed.');
+        }
+        $published = true;
+
+        return true;
+    } finally {
+        try {
+            if (!$published && matchesReplacementStage($stream, $stage) && !unlink($stage)) {
+                throw new RuntimeException('Replacement stage cleanup failed.');
+            }
+        } finally {
+            fclose($stream);
+        }
+    }
+}
+
 /** @var array{stream:resource,mode:string}|null $session */
 $session = null;
 
@@ -445,6 +559,7 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
             'file_flush' => syncFileSession($session, false),
             'file_sync' => syncFileSession($session, true),
             'copy' => copyFileRange($arguments),
+            'replace' => replaceFile($arguments),
             'dns' => (static function (array $args): array {
                 $host = $args['host'] ?? null;
                 if (!is_string($host) || strlen($host) > 253 || $host === '' || str_contains($host, "\0")) {
