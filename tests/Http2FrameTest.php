@@ -95,3 +95,11 @@ it('limits HTTP2 frame materialization per parser turn without losing buffered w
         ->and($parser->hasCompleteFrame())->toBeFalse()
         ->and($parser->bufferedBytes())->toBe(0);
 });
+
+it('rejects HTTP2 settings outside their unsigned wire ranges', function (): void {
+    foreach ([[-1 => 1], [65_536 => 1], [1 => -1], [1 => 4_294_967_296]] as $settings) {
+        expect(fn() => FrameWriter::settings($settings))->toThrow(InvalidArgumentException::class);
+    }
+    expect(FrameWriter::settings([65_535 => 4_294_967_295])->payload)
+        ->toBe(pack('nN', 65_535, 4_294_967_295));
+});

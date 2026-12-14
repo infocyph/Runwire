@@ -631,6 +631,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P07-03 / HTS08 / SEC02 / MEM: Reject oversized raw HPACK literals before substr allocation while retaining truncated-input precedence and Huffman output bounds. Regression covers an otherwise valid literal beyond decoded header budget. Allocation profile remains pending. Hosted CI pending; no public signature, dependency, or gate changes.
 
+- P07-04 / HTS08 / SEC02 / TYPE: Validate unsigned 16-bit identifiers and 32-bit values before pack silently truncates them; valid unknown settings remain permitted. Regression checks both invalid boundaries and maximal valid values. Hosted CI pending; no public signature, dependency, or gate changes.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
