@@ -236,8 +236,10 @@ trait ExecutorIpcTrait
         $this->completeWorkerResponse($id, $jobId, $value, $error);
     }
 
+    /** @throws \Throwable */
     private function reapRetired(): void
     {
+        $before = count($this->retiringProcesses);
         $remaining = [];
         foreach ($this->retiringProcesses as $process) {
             if (proc_get_status($process)['running']) {
@@ -249,8 +251,10 @@ trait ExecutorIpcTrait
         }
         $this->retiringProcesses = $remaining;
         $this->scheduleReap();
-        $this->notifyDrained();
-        $this->schedulePump();
+        if (count($remaining) < $before) {
+            $this->notifyDrained();
+            $this->schedulePump();
+        }
     }
 
     private function reapRetiredSynchronously(): void
@@ -281,6 +285,7 @@ trait ExecutorIpcTrait
         }
         fclose($worker['input']);
         fclose($worker['output']);
+
         try {
             $this->retireProcess($worker['process']);
         } catch (Throwable $error) {
@@ -297,7 +302,10 @@ trait ExecutorIpcTrait
         $this->schedulePump();
     }
 
-    /** @param resource $process */
+    /**
+     * @param resource $process
+     * @throws \Throwable
+     */
     private function retireProcess(mixed $process): void
     {
         if (!proc_get_status($process)['running']) {
@@ -312,9 +320,21 @@ trait ExecutorIpcTrait
             return;
         }
         $this->retiringProcesses[] = $process;
+        $this->scheduleReap();
+    }
+
+    /** @throws \Throwable */
+    private function scheduleReap(): void
+    {
+        if ($this->reapTimer !== null || $this->retiringProcesses === []) {
+            return;
+        }
 
         try {
-            $this->scheduleReap();
+            $this->reapTimer = $this->loop->delay(0.01, function (): void {
+                $this->reapTimer = null;
+                $this->reapRetired();
+            });
         } catch (Throwable $error) {
             // A loop that rejects cleanup registration cannot own the reap.
             // Preserve the synchronous rollback boundary and surface its error.
@@ -322,17 +342,6 @@ trait ExecutorIpcTrait
 
             throw $error;
         }
-    }
-
-    private function scheduleReap(): void
-    {
-        if ($this->reapTimer !== null || $this->retiringProcesses === []) {
-            return;
-        }
-        $this->reapTimer = $this->loop->delay(0.01, function (): void {
-            $this->reapTimer = null;
-            $this->reapRetired();
-        });
     }
 
     /**
