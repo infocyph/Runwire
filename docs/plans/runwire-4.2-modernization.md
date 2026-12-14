@@ -829,6 +829,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P11-16 / CORE / OPS / EXEC-02: FS02/09: open descriptor remains bound to original inode after independent worker renames and recreates the pathname. This qualifies stable identity after open, not race-free pre-open path resolution. Hosted CI pending.
 
+- P11-17 / CORE / OPS / EXEC-02: SEC/FS09: extend the existing two fingerprint-pinned security regression files with session open rejection for off-root paths, symlinks and FIFOs; preserve outside file and cleanup. No sanitizer rule or fingerprint changed by tests. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

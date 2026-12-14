@@ -104,3 +104,36 @@ it('rejects worker-side symlink traversal and off-root paths without blocking th
         rmdir($root);
     }
 });
+
+it('rejects a persistent handle opening a restricted symlink or outside path', function (bool $symlink): void {
+    $root = sys_get_temp_dir() . '/runwire-handle-root-' . bin2hex(random_bytes(5));
+    expect(mkdir($root, 0700))->toBeTrue();
+    $outside = tempnam(sys_get_temp_dir(), 'runwire-handle-outside-');
+    \PHPUnit\Framework\Assert::assertIsString($outside);
+    file_put_contents($outside, 'protected');
+    $link = $root . '/link';
+    expect(symlink($outside, $link))->toBeTrue();
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $filesystem = new AsyncFileSystem($executor, $root);
+    $calls = 0;
+
+    try {
+        $filesystem->open($symlink ? $link : $outside, \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ_WRITE, static function (?\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface $handle, ?Throwable $error) use (&$calls): void {
+            ++$calls;
+            expect($handle)->toBeNull()->and($error)->toBeInstanceOf(RuntimeException::class);
+        });
+        $executor->onDrained(static function () use ($executor): void {
+            $executor->close();
+        });
+        $loop->run();
+        expect($calls)->toBe(1)
+            ->and(file_get_contents($outside))->toBe('protected')
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($link);
+        unlink($outside);
+        rmdir($root);
+    }
+})->with([false, true]);

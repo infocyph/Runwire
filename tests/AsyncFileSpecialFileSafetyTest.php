@@ -58,3 +58,37 @@ it('refuses FIFO data operations in the actual off-loop executor before opening 
         rmdir($directory);
     }
 });
+
+it('rejects FIFO persistent file opens before a descriptor can block', function (): void {
+    $directory = sys_get_temp_dir() . '/runwire-handle-fifo-' . bin2hex(random_bytes(6));
+    expect(mkdir($directory, 0700))->toBeTrue();
+    $fifo = $directory . '/blocked';
+    expect(posix_mkfifo($fifo, 0600))->toBeTrue();
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $filesystem = new AsyncFileSystem($executor, $directory);
+    $calls = 0;
+
+    try {
+        $filesystem->open(
+            $fifo,
+            \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ,
+            static function (?\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface $handle, ?Throwable $error) use (&$calls): void {
+                ++$calls;
+                expect($handle)->toBeNull();
+                \PHPUnit\Framework\Assert::assertInstanceOf(RuntimeException::class, $error);
+                expect($error->getMessage())->toContain('regular file');
+            },
+            deadline: RequestDeadline::afterSeconds(1.5, hrtime(true)),
+        );
+        $executor->onDrained(static function () use ($executor): void {
+            $executor->close();
+        });
+        $loop->run();
+        expect($calls)->toBe(1)->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($fifo);
+        rmdir($directory);
+    }
+});
