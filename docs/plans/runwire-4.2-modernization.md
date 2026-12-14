@@ -83,7 +83,7 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P03 | Resource and execution-path optimization OPT01–35; A/B and matched correctness, no hot-path regression | In progress; focused optimization batches, final measurements pending |
 | P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | Pending |
 | P05 | Structured concurrency/synchronization/deadline ownership (COR) | Pending |
-| P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | Pending |
+| P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; DNS registration rollback and earlier connection ownership work |
 | P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | Pending |
 | P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | Pending |
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | Pending |
@@ -196,7 +196,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | NET11 | P1 | Datagram overload and packet-loss diagnostics | Pending |
 | NET12 | P2 | Inherited listener/socket activation evaluation | Pending |
 | NET13 | P2 | Native nonblocking DNS backend evaluation | Pending |
-| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Pending |
+| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Partial registration rollback implemented; TTL/tenant and fault matrix remain |
 
 ### Inbound HTTP/1.1 and HTTP/2 (P07)
 
@@ -560,6 +560,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P00-04b: immutable 4.1.1 source, published package/QA/platform records, API/dependency/source guards, engineering authority, version decision, A/A and numeric acceptance policies established. Per maintainer instruction, P00 closes **development baseline preparation**; missing broad measured budgets, real independent final-host/platform/reference results, final candidate A/A/A/B and full soak remain explicit mandatory P16–P18 release blockers, not passing evidence. Recheck final exact source and all four deferred matrices before removing the plan. Existing main-push gates unchanged. [Source Audit 49267246838](https://github.com/infocyph/Runwire/actions/runs/49267246838), package 49267246782, portable 49267246994 and docs 49267246831 passed at 5e99b15. Draft extended matrices verified skipped, not certified. Full QA/analysis remain active; current-head result pending.
 - P03-01f: [targeted profile 49267264659](https://github.com/infocyph/Runwire/actions/runs/49267264659) passed at immutable candidate 5e99b15ea669117379af0e3bace7f4dedf713f35 against 0576e233. [Artifact 16740192881](https://github.com/infocyph/Runwire/actions/runs/49267264659/artifacts/16740192881), SHA256 fdfaa0d0043d4b6488b6d4eba8945066d20197dadb491c44dd3cb5065ebe53cc. Five paired trials, 5000 iterations per workload. Discard medians 99374056/64884869 ns (-34.706%), repeat 359800611/269348149 (-25.140%), snapshot 12406035/8471686 (-31.713%), mixed 13483507/10608917 (-21.319%); maximum CV 1.806%; all checked outcomes passed. Peak incremental heap discard 1384/1384 B, repeat 49464/49464 B, snapshot 2032/376 B, mixed 2032/2672 B. Mixed task-local copy tradeoff is +640 B transient peak for 21.319% lower elapsed time; not a blanket memory improvement. Retain as measured candidate pending broader mutation-heavy/density evidence and explicit tradeoff acceptance. Re-run corrected fixture before final disposition; not full sustained RPM.
 - P01 remains incomplete: only the enumerated source paths/boundaries have been semantically inspected; full tracked lint inventory is not full semantic audit. P02 remains incomplete until canonical ownership and remaining duplication candidates are dispositioned with behavior evidence. P03 remains incomplete: other OPT entries are explicitly pending, and targeted profiles cannot certify all 35 targets. Qualification deferral does not authorize skipping implementation or semantic review.
+
+- P01-08a / P06-01 / NET14 / SEC13 (CORE, FLOW, MEM, SEC): inspect CachedDnsResolver admission, cached delivery, coalesced fanout and timer/token ownership. Extract common waiter detachment from completion, and rollback still-owned waiter when registration fails without invoking a rejected caller. Preserve synchronous completion, upstream ownership and coalesced cancellation. Regression: saturated observer with already scheduled deadline; rejected host defer on cache hit; capacity reusable, callbacks not invoked for rejected work. Source ledger updated. Existing published baseline and development gates unchanged; exact-head verification pending.
 
 ## 9. Open decisions and risks
 

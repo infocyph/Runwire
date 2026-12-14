@@ -6,10 +6,12 @@ namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\CancellationSource;
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\CachedDnsResolver;
 use Infocyph\Runwire\Network\DnsResolverInterface;
 use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 use InvalidArgumentException;
 use OverflowException;
 use RuntimeException;
@@ -255,4 +257,61 @@ it('surfaces synchronous DNS consumer failures without poisoning a new lookup', 
     $pending(['1.1.1.1'], null);
     expect($next)->toBe(['1.1.1.1'])->and($resolver->diagnostics()['waiters'])->toBe(0);
     $resolver->close();
+});
+
+it('rolls back DNS caller admission when cancellation observation is exhausted', function (): void {
+    $loop = new SelectLoop();
+    $upstream = cachedDnsFake();
+    $resolver = new CachedDnsResolver($loop, $upstream, maxWaiters: 1);
+    $source = new CancellationSource();
+    try {
+        for ($i = 0; $i < 64; ++$i) {
+            $source->token()->onCancel(static function (): void {});
+        }
+        $called = false;
+        $callback = static function () use (&$called): void {
+            $called = true;
+        };
+        expect(fn() => $resolver->resolve('example.org', $callback, $source->token(), RequestDeadline::afterSeconds(5, hrtime(true))))
+            ->toThrow(OverflowException::class);
+        expect($resolver->diagnostics()['waiters'])->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($upstream->requests)->toBe(0)
+            ->and($called)->toBeFalse();
+        $resolver->resolve('example.org', $callback);
+        $upstream->complete(1, ['8.8.8.8']);
+        expect($called)->toBeTrue();
+    } finally {
+        $resolver->close();
+        $source->dispose();
+    }
+});
+
+it('rolls back a cache-hit waiter when the host rejects deferred delivery', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $upstream = cachedDnsFake();
+    $resolver = new CachedDnsResolver($loop, $upstream, maxWaiters: 1);
+    $source = new CancellationSource();
+    try {
+        $resolver->resolve('example.org', static function (): void {});
+        $upstream->complete(1, ['8.8.8.8']);
+        $reactor->rejectNextDefer = true;
+        $called = false;
+        $callback = static function () use (&$called): void {
+            $called = true;
+        };
+        expect(fn() => $resolver->resolve('example.org', $callback, $source->token()))
+            ->toThrow(RuntimeException::class, 'Injected host defer rejection.');
+        expect($resolver->diagnostics()['waiters'])->toBe(0)
+            ->and($source->token()->subscriptionCount())->toBe(0)
+            ->and($called)->toBeFalse();
+        $resolver->resolve('example.org', $callback);
+        $loop->run();
+        expect($called)->toBeTrue()
+            ->and($upstream->requests)->toBe(1);
+    } finally {
+        $resolver->close();
+        $source->dispose();
+    }
 });

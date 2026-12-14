@@ -131,9 +131,15 @@ final class CachedDnsResolver implements DnsResolverInterface
         if ($this->rejectCancelledCaller($id, $token, $deadline)) {
             return $id;
         }
-        $this->watchCaller($id, $token, $deadline);
-        if (isset($this->waiters[$id])) {
-            $this->dispatch($host, $id, $entry);
+        try {
+            $this->watchCaller($id, $token, $deadline);
+            if (isset($this->waiters[$id])) {
+                $this->dispatch($host, $id, $entry);
+            }
+        } catch (Throwable $error) {
+            $this->detachWaiter($id);
+
+            throw $error;
         }
 
         return $id;
@@ -290,9 +296,18 @@ final class CachedDnsResolver implements DnsResolverInterface
     /** @param list<string> $addresses */
     private function settle(int $id, array $addresses, ?Throwable $error): void
     {
+        $callback = $this->detachWaiter($id);
+        if ($callback !== null) {
+            $callback($addresses, $error);
+        }
+    }
+
+    /** @return Closure(list<string>, ?Throwable): void|null */
+    private function detachWaiter(int $id): ?Closure
+    {
         $waiter = $this->waiters[$id] ?? null;
         if ($waiter === null) {
-            return;
+            return null;
         }
         unset($this->waiters[$id]);
         $waiter['subscription']?->unsubscribe();
@@ -312,7 +327,7 @@ final class CachedDnsResolver implements DnsResolverInterface
                 }
             }
         }
-        ($waiter['callback'])($addresses, $error);
+        return $waiter['callback'];
     }
 
     /**
