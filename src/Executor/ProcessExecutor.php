@@ -57,7 +57,7 @@ final class ProcessExecutor
 
     private int $failed = 0;
 
-    /** @var array<int, array{packet:string, operation:string, callback:Closure, worker:?int, timer:?int, subscription:?CancellationSubscription}> */
+    /** @var array<int, array{packet:string, operation:string, callback:Closure, worker:?int, timer:?int, subscription:?CancellationSubscription, deadline:?RequestDeadline}> */
     private array $jobs = [];
 
     private int $nextJobId = 1;
@@ -260,6 +260,7 @@ final class ProcessExecutor
             'worker' => null,
             'timer' => null,
             'subscription' => null,
+            'deadline' => null,
         ];
         $this->retainedPacketBytes += $packetBytes;
         $this->pending->enqueue($id);
@@ -320,6 +321,7 @@ final class ProcessExecutor
         if ($inheritedNs !== null && ($deadlineNs === null || $inheritedNs < $deadlineNs)) {
             $deadline = $inherited;
         }
+        $this->jobs[$id]['deadline'] = $deadline;
         $remaining = $deadline?->remainingSeconds();
         if ($remaining !== null) {
             $this->jobs[$id]['timer'] = $this->loop->delay($remaining, function () use ($id): void {
@@ -422,6 +424,11 @@ final class ProcessExecutor
             return;
         }
         while (($jobId = $this->nextQueuedJob()) !== null) {
+            if ($this->jobs[$jobId]['deadline']?->expired()) {
+                $this->expire($jobId);
+
+                continue;
+            }
             try {
                 $available = $this->availableWorker();
             } catch (Throwable $error) {

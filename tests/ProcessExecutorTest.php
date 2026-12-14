@@ -608,3 +608,23 @@ it('rolls back executor admission when the cancellation observer limit is exhaus
         $executor->close();
     }
 });
+
+it('does not start a worker for a job expired before dispatch', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $results = [];
+    try {
+        $executor->submit('sleep', ['milliseconds' => 1], static function (mixed $value, ?Throwable $error) use (&$results): void {
+            $results[] = [$value, $error];
+        }, deadline: new RequestDeadline(0));
+        $loop->run();
+        expect($results)->toHaveCount(1)
+            ->and($results[0][0])->toBeNull()
+            ->and($results[0][1])->toBeInstanceOf(CancelledException::class)
+            ->and($executor->diagnostics()['workers'])->toBe(0)
+            ->and($executor->diagnostics()['cancelled'])->toBe(1)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});

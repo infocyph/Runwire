@@ -685,6 +685,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P09-05 / CORE / MEM / FLOW: WS09/OPT30: closed sessions cannot deliver messages or drain notifications; ignore registrations after terminal teardown rather than retaining arbitrary user closures. Preserve fluent result and existing onClose immediate notification contract. Regression uses WeakReference to confirm no post-close callback retention. Hosted CI pending.
 
+- P10-02 / CORE / MEM / FLOW: PRC05/FS05: preserve the effective absolute deadline on every job; check it immediately after dequeue and before worker allocation, independent of timer delivery. Test verifies an already expired job never starts a worker. This does not undo already issued filesystem operations. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
