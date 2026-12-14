@@ -187,7 +187,7 @@ final class CallbackResponseWriter implements ResponseWriterInterface
         }
 
         $length = strlen($chunk);
-        if ($this->contentLength !== null && $this->bodyBytes + $length > $this->contentLength) {
+        if ($this->contentLength !== null && $length > $this->contentLength - $this->bodyBytes) {
             throw new LogicException('HTTP response body exceeds declared Content-Length.');
         }
         if ($length > $this->maxBodyBytes - $this->bodyBytes) {

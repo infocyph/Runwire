@@ -755,6 +755,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P13-04 / CORE / TYPE / EXEC-02: HST04/HTS04: short final RoadRunner chunk previously mutated body accounting before rejection, poisoning valid retry. Validate exact remaining length before updating; regression retries valid terminal body. Hosted CI pending.
 
+- P13-05 / CORE / TYPE / EXEC-02: HST02/HST04/TYPE: compare chunk against remaining declared length rather than potentially overflowing addition in both hosted response writers. Existing length and limit regressions retained. No change to error precedence. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
