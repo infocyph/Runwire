@@ -159,3 +159,20 @@ it('rejects H1 205 content before body callbacks and accepts an empty chunked re
     $parser->push("HTTP/1.1 205 Reset Content\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", $head, $data, $end);
     expect($body)->toBe('')->and($parser->done())->toBeTrue();
 });
+
+it('classifies only an empty pre-head EOF as retryable, not a truncated head', function (): void {
+    $ignore = static function (): void {};
+    $empty = new Http1ClientResponseParser();
+    expect(fn() => $empty->finish($ignore))
+        ->toThrow(\Infocyph\Runwire\Network\Internal\TransientTransportException::class);
+
+    $partial = new Http1ClientResponseParser();
+    $partial->push('HTTP/1.1 20', $ignore, $ignore, $ignore);
+    try {
+        $partial->finish($ignore);
+        throw new LogicException('Expected truncated response rejection.');
+    } catch (RuntimeException $failure) {
+        expect($failure)->not->toBeInstanceOf(\Infocyph\Runwire\Network\Internal\TransientTransportException::class)
+            ->and($failure->getMessage())->toContain('closed');
+    }
+});
