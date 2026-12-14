@@ -137,3 +137,84 @@ it('rejects a persistent handle opening a restricted symlink or outside path', f
         rmdir($root);
     }
 })->with([false, true]);
+
+it('preserves non-UTF-8 filename and restricted root bytes through filesystem IPC', function (): void {
+    $root = sys_get_temp_dir() . '/runwire-byte-root-' . bin2hex(random_bytes(5)) . "\xff";
+    expect(mkdir($root, 0700))->toBeTrue();
+    $path = $root . "/source-\xfe";
+    $target = $root . "/target-\xfd";
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $files = new AsyncFileSystem($executor, $root);
+    $observed = null;
+
+    try {
+        $files->write($path, "a\0b", static function (int $written, ?Throwable $error) use ($files, $path, $target, &$observed): void {
+            expect($error)->toBeNull()->and($written)->toBe(3);
+            $files->rename($path, $target, static function (bool $renamed, ?Throwable $failure) use ($files, $target, &$observed): void {
+                expect($failure)->toBeNull()->and($renamed)->toBeTrue();
+                $files->open($target, \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ, static function (?\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface $handle, ?Throwable $openError) use (&$observed): void {
+                    expect($openError)->toBeNull();
+                    \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface::class, $handle);
+                    $handle->read(3, static function (string $bytes, ?Throwable $readError) use ($handle, &$observed): void {
+                        expect($readError)->toBeNull();
+                        $observed = $bytes;
+                        $handle->close();
+                    });
+                });
+            });
+        });
+        $executor->onDrained(static function () use ($executor): void {
+            $executor->close();
+        });
+        $loop->run();
+
+        expect($observed)->toBe("a\0b")
+            ->and(file_exists($path))->toBeFalse()
+            ->and(file_get_contents($target))->toBe("a\0b");
+    } finally {
+        $executor->close();
+        foreach ([$path, $target] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+        rmdir($root);
+    }
+});
+
+it('rejects ambiguous or malformed encoded paths and decoded wrapper or NUL inputs', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-path-encoding-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'unchanged');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 8);
+    $errors = [];
+
+    try {
+        foreach ([
+            ['path' => $path, 'path_b64' => base64_encode($path)],
+            ['path_b64' => '!!!!'],
+            ['path_b64' => str_repeat('A', 5_468)],
+            ['path_b64' => base64_encode('php://memory')],
+            ['path_b64' => base64_encode($path . "\0suffix")],
+        ] as $arguments) {
+            $executor->submit('write', $arguments + ['offset' => 0, 'data' => base64_encode('changed')], static function (mixed $value, ?Throwable $error) use (&$errors): void {
+                expect($value)->toBeNull();
+                $errors[] = $error;
+            });
+        }
+        $executor->onDrained(static function () use ($executor): void {
+            $executor->close();
+        });
+        $loop->run();
+        expect($errors)->toHaveCount(5);
+        foreach ($errors as $error) {
+            expect($error)->toBeInstanceOf(RuntimeException::class);
+        }
+        expect(file_get_contents($path))->toBe('unchanged');
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
