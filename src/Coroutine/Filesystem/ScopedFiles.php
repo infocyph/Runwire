@@ -35,6 +35,38 @@ final readonly class ScopedFiles
     }
 
     /**
+     * Copy a bounded range using one worker and stable source/destination descriptors.
+     * @throws \Throwable
+     */
+    public function copy(
+        string $from,
+        string $to,
+        int $maxBytes,
+        int $fromOffset = 0,
+        int $toOffset = 0,
+        ?RequestDeadline $deadline = null,
+    ): int {
+        $this->checkChunkDeadline($deadline);
+        $result = $this->await(
+            fn(callable $complete): int => $this->files->copy(
+                $from,
+                $to,
+                $maxBytes,
+                $complete,
+                $fromOffset,
+                $toOffset,
+                $this->scope->cancellation(),
+                $deadline,
+            ),
+        );
+        if (!is_int($result)) {
+            throw new LogicException('Scoped file copy returned an invalid byte count.');
+        }
+
+        return $result;
+    }
+
+    /**
      * Await a bounded binary file read without blocking the owning reactor.
      * @throws \LogicException
      * @throws \Throwable
@@ -115,6 +147,35 @@ final readonly class ScopedFiles
         );
         if (!is_bool($result)) {
             throw new LogicException('Scoped file rename returned an invalid result.');
+        }
+
+        return $result;
+    }
+
+    /**
+     * Publish an owner-only replacement on a supporting filesystem.
+     * Cancellation after dispatch may leave an unknown publication outcome.
+     * @throws \Throwable
+     */
+    public function replace(
+        string $path,
+        string $bytes,
+        bool $syncFile = false,
+        ?RequestDeadline $deadline = null,
+    ): bool {
+        $this->checkChunkDeadline($deadline);
+        $result = $this->await(
+            fn(callable $complete): int => $this->files->replace(
+                $path,
+                $bytes,
+                $complete,
+                $syncFile,
+                $this->scope->cancellation(),
+                $deadline,
+            ),
+        );
+        if (!is_bool($result)) {
+            throw new LogicException('Scoped file replacement returned an invalid result.');
         }
 
         return $result;

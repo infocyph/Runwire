@@ -248,3 +248,50 @@ it('streams a bounded range between distinct stable file paths without collectin
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0);
 });
+
+it('copies a range and publishes a scoped replacement using one job per operation', function (): void {
+    $source = tempnam(sys_get_temp_dir(), 'runwire-scoped-source-');
+    \PHPUnit\Framework\Assert::assertIsString($source);
+    $target = tempnam(sys_get_temp_dir(), 'runwire-scoped-target-');
+    \PHPUnit\Framework\Assert::assertIsString($target);
+    file_put_contents($source, "abc\0def");
+    file_put_contents($target, '0123456789');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $source, $target): void {
+            $scope->registerShutdown($executor->close(...));
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            expect($files->copy($source, $target, 4, 2, 3))->toBe(4)
+                ->and($files->read($target, 10))->toBe("012c\0de789")
+                ->and($files->replace($target, "new\0bytes"))->toBeTrue();
+        });
+        expect(file_get_contents($target))->toBe("new\0bytes")
+            ->and($executor->diagnostics()['submitted'])->toBe(3)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($source);
+        unlink($target);
+    }
+});
+
+it('rejects expired scoped copy and replacement before worker admission', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $deadline = new \Infocyph\Runwire\RequestDeadline(0);
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($executor, $deadline): void {
+            $scope->registerShutdown($executor->close(...));
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            expect(fn() => $files->copy('unused', 'unused2', 1, deadline: $deadline))
+                ->toThrow(\Infocyph\Runwire\Exception\CancelledException::class)
+                ->and(fn() => $files->replace('unused', 'x', deadline: $deadline))
+                ->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+        });
+        expect($executor->diagnostics()['submitted'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});

@@ -126,7 +126,8 @@ no-ops. The same absolute deadline is used for every file job; producer
 and consumer application code remains cooperative and must not block the
 reactor. The facade does not close its borrowed executor.
 
-For direct file-to-file transfer, prefer ``AsyncFileSystem::copy``,
+For direct file-to-file transfer, prefer ``ScopedFiles::copy`` in a
+coroutine or ``AsyncFileSystem::copy`` with a completion callback,
 which opens both regular-file descriptors in one worker, checks device
 and inode identity before writing, and uses bounded native stream copying
 (up to 64 MiB). It refuses same-file aliases and preserves destination
@@ -134,6 +135,10 @@ bytes outside the copied range. Path-based scoped chunks still reopen
 their path each time; do not treat them as a stable snapshot. Use an
 explicit persistent handle when stable descriptor identity is required.
 The caller retains responsibility for closing each handle.
+``ScopedFiles::replace`` awaits the same one-operation staged replacement,
+with optional file sync and the scope's cancellation/deadline. Both scoped
+operations reject expired deadlines before job admission. Cancellation
+cannot roll back a dispatched copy or prove whether publication occurred.
 
 A practical pipeline is:
 
