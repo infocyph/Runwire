@@ -81,11 +81,11 @@ P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness fin
 | P01 | Full PHPForge audit of all production PHP files (386 baseline; 388 at c89d3e3) plus relevant tests/config/CI/docs; map real findings and overlaps | In progress; targeted remediation, full inventory and remaining semantic reviews tracked |
 | P02 | Architectural consolidation and code reduction, ownership and public contract audit; equivalent behavior or approved breaks | In progress; shared HTTP/WS framing and ScopeComposition extracted; remaining overlap dispositions open |
 | P03 | Resource and execution-path optimization OPT01–35; A/B and matched correctness, no hot-path regression | In progress; focused optimization batches, final measurements pending |
-| P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | In progress; timer/defer registration and executing-timer heap compaction fixed; backend qualification pending |
+| P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | In progress; timer/defer registration, heap compaction and repeat deadline overflow retirement; backend qualification pending |
 | P05 | Structured concurrency/synchronization/deadline ownership (COR) | In progress; map/race/await-all/await-first implemented; aggregation, channel select and profiling open |
-| P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; connection transfer rollback, DNS cancellation fidelity and iterative pool grants; broader qualification open |
+| P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | In progress; connection transfer rollback, DNS caller deadline and exact-once callback settlement, iterative pool grants; broader qualification open |
 | P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | In progress; shared framing, HPACK bounds and control-credit arithmetic; independent peer qualification pending |
-| P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; H1/H2 admission rollback, replay policy, GOAWAY isolation, upload arithmetic, proxy credential and HPACK retirement fixes; pooling and streaming open |
+| P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | In progress; H1/H2 ownership, replay, GOAWAY, upload accounting, proxy credentials, bodyless framing, extension frames and request target validation; pooling and streaming open |
 | P09 | WebSocket consolidation, bounded features and interoperability (WS) | In progress; shared frame encoding and close deadline cleanup |
 | P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | In progress; executor IPC buffer and prior admission fixes |
 | P11 | Async file handles and bounded worker-backed operations (FS) | In progress; checked file ranges and response bounds |
@@ -107,12 +107,12 @@ All applicable 13 PHPForge families CORE/FLOW/PERF/COMPAT/TYPE/STRUCT/REQUEST/ME
 | OPT02 | Reduce per-request allocations | Pending |
 | OPT03 | Minimize intermediate HTTP parsing arrays | Pending |
 | OPT04 | Minimize string copying and concatenation | Partial: executor offset-based packet writes implemented (P10-01); remaining string paths and profile open |
-| OPT05 | Optimize network byte queues | Targeted prior A/B elapsed -34.706%, heap unchanged; drained multi-chunk storage reset P03-02; rerun final workload evidence P17 |
-| OPT06 | Optimize bounded read/write buffers | Partial/full discard, shared-budget and multi-chunk reset regressions; earlier targeted A/B passed; final workload evidence P17 |
+| OPT05 | Optimize network byte queues | Prior targeted A/B elapsed -34.706%, heap unchanged; drained multi-chunk storage reset and compact owner simplification P03-02/02a; final measurement P17 |
+| OPT06 | Optimize bounded read/write buffers | Partial: shared-budget multi-chunk reset and overflow-safe upload allowance/accounting; earlier targeted A/B passed, final qualification P17 |
 | OPT07 | Reduce network syscalls | Pending |
 | OPT08 | Optimize TCP write batching | Pending |
 | OPT09 | Optimize HPACK encoding and decoding | Partial: HPACK table synchronization, never-index and early raw literal bound (P07-02/03); allocation optimization/profile open |
-| OPT10 | Reduce timer creation and cancellation cost | Prior repeating-timer churn A/B elapsed -25.140%, heap unchanged; executing-timer compaction corrected P04-02; reprofile and qualify backends |
+| OPT10 | Reduce timer creation and cancellation cost | Prior repeating-timer churn A/B elapsed -25.140%, heap unchanged; heap compaction and overflow retirement P04-02/03; reprofile and backend qualification pending |
 | OPT11 | Optimize watcher registration | Partial: registration rollback across reactor, DNS, connections, scheduler and executor; overhead profile open |
 | OPT12 | Reduce Fiber scheduling hops | Pending |
 | OPT13 | Optimize ready-queue management | Reviewed bounded FIFO ReadyQueue; existing owner retained; scheduler registration failure/fairness P04/P05 |
@@ -156,7 +156,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | EVT05 | P0 | Fairness across timers, sockets and deferred callbacks | Pending |
 | EVT06 | P1 | Configurable per-tick work budgets | Pending |
 | EVT07 | P1 | Event-loop starvation detection | Pending |
-| EVT08 | P0 | Monotonic timer precision and overflow audit | Partial: monotonic timer conversion reviewed; full overflow/backend precision qualification open |
+| EVT08 | P0 | Monotonic timer precision and overflow audit | Partial: monotonic conversion and repeat-rearm overflow retirement (P04-03); backend precision and fault qualification open |
 | EVT09 | P1 | Idle reactor CPU optimization | Pending |
 | EVT10 | P0 | Watcher lifecycle and retained-reference audit | Defer, timer and task admission rollback work; remaining backend faults open |
 | EVT11 | P1 | Efficient cancellation of inactive watchers | Pending |
@@ -196,7 +196,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | NET11 | P1 | Datagram overload and packet-loss diagnostics | Pending |
 | NET12 | P2 | Inherited listener/socket activation evaluation | Pending |
 | NET13 | P2 | Native nonblocking DNS backend evaluation | Pending |
-| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Partial: caller cancellation reasons, admission rollback and success-delivery deadline enforced (P06-01/02/05); TTL/tenant qualification open |
+| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Partial: admission rollback, exact cancellation reason, finite absolute deadline for success/failure, async DNS callback exactly-once fix (P06-01/02/05/05a/06/07); TTL, negative classification and tenant qualification open |
 
 ### Inbound HTTP/1.1 and HTTP/2 (P07)
 
@@ -225,7 +225,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | --- | --- | --- | --- |
 | HTC01 | P1 | Unified automatic H1/H2 session manager | Pending |
 | HTC02 | P1 | Automatic bounded HTTP/2 connection pooling | Pending |
-| HTC03 | P1 | Shared request/response body streaming contracts | Pending |
+| HTC03 | P1 | Shared request/response body streaming contracts | Partial: H1 streaming accounting and bodyless H2 Content-Length validation; full shared streaming contract open |
 | HTC04 | P1 | HTTP/2 request-body streaming completeness | Pending |
 | HTC05 | P1 | Unified protocol-aware redirect handling | Pending |
 | HTC06 | P0 | Safe retry classification and replayability | Partial: P08-02b case-sensitive replay regression implemented; broader acceptance and CI pending |
@@ -233,11 +233,11 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTC08 | P2 | Request/response streaming compression evaluation | Pending |
 | HTC09 | P1 | Connection, stream and total timeout separation | Pending |
 | HTC10 | P0 | Connection-level and per-stream cancellation | H2 pre-admission and H1 queued deadline rollback implemented; peer qualification pending |
-| HTC11 | P0 | Idle connection and GOAWAY retirement | Partial: H1 monotonic idle expiry, H2 GOAWAY refusal settlement and unsent HPACK admission retirement (P06-04/P08-03/06); independent peer qualification open |
+| HTC11 | P0 | Idle connection and GOAWAY retirement | Partial: H1 monotonic idle expiry, GOAWAY refusal settlement and unsent HPACK retirement (P06-04/P08-03/03a/06); independent qualification open |
 | HTC12 | P1 | Proxy integration lifecycle consolidation | Pending |
-| HTC13 | P0 | Redirect destination and credential isolation | Pending |
+| HTC13 | P0 | Redirect destination and credential isolation | Partial: case-sensitive replay, proxy credential isolation and raw H1 target whitespace rejection; destination differential qualification open |
 | HTC14 | P1 | Optional PSR interoperability completeness audit | Pending |
-| HTC15 | P1 | Request upload backpressure | Partial: overflow-safe H1 streaming read allowance (P08-04); full upload backpressure qualification open |
+| HTC15 | P1 | Request upload backpressure | Partial: overflow-safe H1 read allowance and pre-accumulation upload validation (P08-04/09); full upload backpressure open |
 | HTC16 | P0 | Independent real-peer acceptance tests | Pending |
 
 ### WebSocket (P09)
@@ -329,7 +329,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| SEC01 | P0 | HTTP parser ambiguity and malformed-input audit | Partial: canonical Content-Length parser with protocol-specific rules retained; differential fuzz open |
+| SEC01 | P0 | HTTP parser ambiguity and malformed-input audit | Partial: canonical Content-Length parser, bodyless H2 framing and raw H1 target whitespace rejection; differential fuzz open |
 | SEC02 | P0 | HTTP/2 resource-exhaustion qualification | Partial: HPACK synchronization, cursor/literal bounds, SETTINGS wire widths and control-credit overflow (P07-02–05); independent abuse matrix open |
 | SEC03 | P0 | TLS certificate and peer-identity verification audit | Pending |
 | SEC04 | P0 | SNI and ALPN negotiation qualification | Pending |
@@ -341,7 +341,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | SEC10 | P0 | Worker IPC authentication and replay boundaries | Partial: aggregate packet bound and reject lossy JSON input; full authentication/replay audit open |
 | SEC11 | P0 | Privilege-reduction and descriptor inheritance audit | Pending |
 | SEC12 | P0 | Filesystem authorization boundaries | Partial: file range and response validation; worker authorization and byte-path review blocked |
-| SEC13 | P0 | Cancellation and cleanup failure isolation | Partial: registration rollback and GOAWAY refusal callback isolation; full backend fault matrix open |
+| SEC13 | P0 | Cancellation and cleanup failure isolation | Partial: registration rollback, GOAWAY failure isolation, repeat deadline retirement and async DNS exactly-once settlement; backend fault matrix open |
 | SEC14 | P0 | Secret and diagnostic redaction | Partial: sensitive HPACK never-index representation fixed; broader redaction audit open |
 
 ### Observability (P15)
@@ -434,6 +434,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 ### Current status snapshot (supersedes historical batch notes)
 
 Verified green predecessor [026f5a4](https://github.com/infocyph/Runwire/commit/026f5a4dbf14e1417f16c7312c96b004706865bc): all five mandatory workflows passed. Observed candidate [544772b](https://github.com/infocyph/Runwire/commit/544772b31ad0630017709908f50e2d5e4956c8ec), 84 PR commits: package, portable native and documentation passed; all six QA lanes and clean install passed. [Source Audit](https://github.com/infocyph/Runwire/actions/runs/49283257401) failed on five source-only ledger entries (no unexpected declarations); [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49283257894) failed three analysis lanes. PHP 8.5 log identifies ByteQueue::read 14/12, Http2ClientMultiplexSession::control 13/12, CachedDnsResolver nullsafe property access, and Psalm missing Throwable documentation. Four extended matrices skipped. Subsequent remediation requires fresh exact-head verification.
+
+Implementation predecessor [bc24a53](https://github.com/infocyph/Runwire/commit/bc24a53f2de067629107de85c51e3f108ea46a34), 95 PR commits, 388 production PHP files / 1,689,414 bytes. Eleven remediation commits since 544772b; the exact candidate [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49285076192) was queued, source audit pending, portable and docs running, package queued, extended matrices skipped at inspection. The four analyzer diagnostics and five reviewed source-only ledger omissions are addressed in code/configuration but not yet verified on the new head. No additional suppressions, public signatures, or dependency changes.
 
 The main phase/candidate/OPT tables are the authoritative current dispositions; the chronological evidence below records historical findings as they existed at each revision, including pending states since superseded. Partial means work exists but the full acceptance contract is not closed. Blocked means a concrete dependency remains; pending means no verified implementation disposition yet. No completed phase inferred from an inventory or skipped checks.
 
@@ -670,6 +672,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P06-07 / CORE / FLOW: NET14/COR06: Apply caller absolute deadline to ordinary late failures as well as successes; preserve already-classified cancellation reasons. Coalesced non-expired waiter still receives exact upstream result. Extend deadline regression. Hosted CI pending.
 
 - P08-10 / CORE / FLOW: HTC13/SEC01: Reject raw whitespace/control bytes in the emitted origin-form target, aligning with H2 request-line validation while retaining percent-encoded spaces. Regression checks path and query. Hosted CI pending.
+
+- P01-11 / EXEC-02 / EXEC-03: reconcile current candidate, phase and OPT rows with eleven new remediation commits and exact predecessor workflow evidence. Retain independent qualification and performance obligations. Historical DNS sentinel limitation superseded by P06-05a; no phase closed by inference. Final candidate checks remain mandatory.
 
 ## 9. Open decisions and risks
 
