@@ -552,6 +552,7 @@ it('releases admitted request state when lifecycle observer registration fails',
     $handled = 0;
     $lifecycle = new ApplicationLifecycle(
         static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled): void {
+            unset($request);
             ++$handled;
             $writer->end();
         },

@@ -21,9 +21,9 @@ final class Encoder
 
     private readonly HuffmanCodec $huffman;
 
-    private ?int $pendingTableSize = null;
-
     private ?int $pendingMinimumTableSize = null;
+
+    private ?int $pendingTableSize = null;
 
     /**
      * Create an HPACK encoder with a dynamic-table capacity.
@@ -52,15 +52,7 @@ final class Encoder
      */
     public function encode(array $headers, bool $useHuffman = true): string
     {
-        $encoded = '';
-        if ($this->pendingTableSize !== null) {
-            if ($this->pendingMinimumTableSize !== null && $this->pendingMinimumTableSize < $this->pendingTableSize) {
-                $encoded .= IntegerCodec::encode($this->pendingMinimumTableSize, 5, 0x20);
-            }
-            $encoded .= IntegerCodec::encode($this->pendingTableSize, 5, 0x20);
-            $this->pendingTableSize = null;
-            $this->pendingMinimumTableSize = null;
-        }
+        $encoded = $this->encodePendingTableSize();
 
         foreach ($headers as [$rawName, $value]) {
             $name = strtolower($rawName);
@@ -103,6 +95,24 @@ final class Encoder
         $this->dynamic->setMaxBytes($bytes);
         $this->pendingMinimumTableSize = min($this->pendingMinimumTableSize ?? $bytes, $bytes);
         $this->pendingTableSize = $bytes;
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     */
+    private function encodePendingTableSize(): string
+    {
+        $encoded = '';
+        if ($this->pendingTableSize !== null) {
+            if ($this->pendingMinimumTableSize !== null && $this->pendingMinimumTableSize < $this->pendingTableSize) {
+                $encoded .= IntegerCodec::encode($this->pendingMinimumTableSize, 5, 0x20);
+            }
+            $encoded .= IntegerCodec::encode($this->pendingTableSize, 5, 0x20);
+            $this->pendingTableSize = null;
+            $this->pendingMinimumTableSize = null;
+        }
+
+        return $encoded;
     }
 
     /**

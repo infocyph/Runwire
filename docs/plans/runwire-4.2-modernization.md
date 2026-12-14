@@ -585,6 +585,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - Release scheduling: retain development QA/analysis/source/package/portable/docs; independent HTTP/2, Windows/macOS, hosted runtime and Swoole matrices remain gated by release-qualification or ready-for-review. Full frozen resource/performance qualification remains separately gated. P16–P18 cannot close until all implementation and qualification requirements are met; never count skipped or cancelled jobs as passes. P01–P15 are now in progress, not complete.
 
+- Integration remediation / P05 / P07 / P09 / P12 (FLOW-02, STRUCT, TYPE): [49271482560](https://github.com/infocyph/Runwire/actions/runs/49271482560) failed all three analysis and six QA lanes; inspected PHPStan reported map() cognitive complexity 16 and HPACK encode() 17 (limit 12). Extract structured worker orchestration and pending table-size emission into cohesive private methods; retain original concurrency and wire behavior. Fix Pint ordering/spacing in encoder and DNS resolver, explicitly consume test request parameter, and initialize WebSocket heartbeat handle in constructor before callback registration rather than as redundant property default. Inspected Pest passed; previous exact-head source audit, portable native, package and documentation passed. No threshold, dependency or suppression changes. New exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

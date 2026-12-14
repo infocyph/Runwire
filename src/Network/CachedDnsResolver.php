@@ -131,6 +131,7 @@ final class CachedDnsResolver implements DnsResolverInterface
         if ($this->rejectCancelledCaller($id, $token, $deadline)) {
             return $id;
         }
+
         try {
             $this->watchCaller($id, $token, $deadline);
             if (isset($this->waiters[$id])) {
@@ -225,6 +226,35 @@ final class CachedDnsResolver implements DnsResolverInterface
         );
     }
 
+    /** @return null|Closure(list<string>, ?Throwable): void */
+    private function detachWaiter(int $id): ?Closure
+    {
+        $waiter = $this->waiters[$id] ?? null;
+        if ($waiter === null) {
+            return null;
+        }
+        unset($this->waiters[$id]);
+        $waiter['subscription']?->unsubscribe();
+        foreach ([$waiter['timer'], $waiter['deferred']] as $handle) {
+            if ($handle !== null) {
+                $this->loop->cancel($handle);
+            }
+        }
+        $host = $waiter['host'];
+        if (isset($this->pending[$host]['waiters'][$id])) {
+            unset($this->pending[$host]['waiters'][$id]);
+            if ($this->pending[$host]['waiters'] === []) {
+                $job = $this->pending[$host]['job'];
+                unset($this->pending[$host]);
+                if ($job !== 0) {
+                    $this->upstream->cancel($job);
+                }
+            }
+        }
+
+        return $waiter['callback'];
+    }
+
     /**
      * @param array{addresses:list<string>,expires:float,negative:bool}|null $entry
      * @throws \Throwable
@@ -300,34 +330,6 @@ final class CachedDnsResolver implements DnsResolverInterface
         if ($callback !== null) {
             $callback($addresses, $error);
         }
-    }
-
-    /** @return null|Closure(list<string>, ?Throwable): void */
-    private function detachWaiter(int $id): ?Closure
-    {
-        $waiter = $this->waiters[$id] ?? null;
-        if ($waiter === null) {
-            return null;
-        }
-        unset($this->waiters[$id]);
-        $waiter['subscription']?->unsubscribe();
-        foreach ([$waiter['timer'], $waiter['deferred']] as $handle) {
-            if ($handle !== null) {
-                $this->loop->cancel($handle);
-            }
-        }
-        $host = $waiter['host'];
-        if (isset($this->pending[$host]['waiters'][$id])) {
-            unset($this->pending[$host]['waiters'][$id]);
-            if ($this->pending[$host]['waiters'] === []) {
-                $job = $this->pending[$host]['job'];
-                unset($this->pending[$host]);
-                if ($job !== 0) {
-                    $this->upstream->cancel($job);
-                }
-            }
-        }
-        return $waiter['callback'];
     }
 
     /**

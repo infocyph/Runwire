@@ -298,30 +298,7 @@ final class CoroutineScope
 
         $operation = Closure::fromCallable($callback);
 
-        return $this->group(static function (self $scope) use ($values, $operation, $concurrency): array {
-            $count = count($values);
-            $next = 0;
-            $results = [];
-            $workers = [];
-
-            for ($worker = 0; $worker < min($concurrency, $count); ++$worker) {
-                $workers[] = $scope->spawn(static function () use ($scope, $values, $operation, $count, &$next, &$results): void {
-                    while ($next < $count) {
-                        $index = $next++;
-                        $results[$index] = $operation($values[$index]);
-                        if ($next < $count) {
-                            $scope->yieldNow();
-                        }
-                    }
-                });
-            }
-            foreach ($workers as $task) {
-                $task->await();
-            }
-            ksort($results);
-
-            return array_values($results);
-        });
+        return $this->group(static fn(self $scope): array => $scope->mapWorkers($values, $operation, $concurrency));
     }
 
     /**
@@ -613,6 +590,39 @@ final class CoroutineScope
         }
 
         unset($this->children[$task->id()]);
+    }
+
+    /**
+     * @template TValue
+     * @template TResult
+     * @param list<TValue> $values
+     * @param Closure(TValue): TResult $operation
+     * @return list<TResult>
+     * @throws \Throwable
+     */
+    private function mapWorkers(array $values, Closure $operation, int $concurrency): array
+    {
+        $count = count($values);
+        $next = 0;
+        $results = [];
+        $workers = [];
+        for ($worker = 0; $worker < min($concurrency, $count); ++$worker) {
+            $workers[] = $this->spawn(function () use ($values, $operation, $count, &$next, &$results): void {
+                while ($next < $count) {
+                    $index = $next++;
+                    $results[$index] = $operation($values[$index]);
+                    if ($next < $count) {
+                        $this->yieldNow();
+                    }
+                }
+            });
+        }
+        foreach ($workers as $task) {
+            $task->await();
+        }
+        ksort($results);
+
+        return array_values($results);
     }
 
     private function onTaskChange(Task $task): void

@@ -60,7 +60,7 @@ final class WebSocketSession
 
     private ?int $fragmentOpcode = null;
 
-    private ?int $heartbeatTimer = null;
+    private ?int $heartbeatTimer;
 
     private float $lastActivityAt;
 
@@ -92,6 +92,7 @@ final class WebSocketSession
         $this->options = self::retainOptions($options);
         $this->parser = new WebSocketFrameParser($this->options, $this->budget, expectMasked: !$this->clientMode);
         $this->lastActivityAt = $this->loop->now();
+        $this->heartbeatTimer = null;
 
         $connection->handoffCallbacks(
             $this,
