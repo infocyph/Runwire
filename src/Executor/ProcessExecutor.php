@@ -208,6 +208,37 @@ final class ProcessExecutor
     }
 
     /**
+     * Reserve one worker for a single persistent file session.
+     * @internal
+     * @param array<string,mixed> $arguments
+     * @param callable(mixed, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    public function openFileSession(array $arguments, callable $completion, ?CancellationToken $token = null, ?RequestDeadline $deadline = null): int
+    {
+        $this->assertProcessOwner();
+        $opening = count(array_filter($this->jobs, static fn(array $job): bool => $job['operation'] === 'file_open'));
+        if (count($this->fileSessions) + $opening >= $this->maxWorkers) {
+            throw new OverflowException('Executor file session capacity exhausted.');
+        }
+
+        return $this->admit('file_open', $arguments, $completion, $token, $deadline, null);
+    }
+
+    /**
+     * Release the reserved worker and any outstanding session operation.
+     * @internal
+     * @throws \Throwable
+     */
+    public function releaseFileSession(int $workerId): void
+    {
+        $this->assertProcessOwner();
+        if (isset($this->fileSessions[$workerId])) {
+            $this->retire($workerId, new CancelledException(CancellationReason::HOST_CANCELLED));
+        }
+    }
+
+    /**
      * @param array<string,mixed> $arguments
      * @param callable(mixed, ?Throwable):void $completion
      * @throws \LogicException
@@ -227,24 +258,6 @@ final class ProcessExecutor
         }
 
         return $this->admit($operation, $arguments, $completion, $token, $deadline, null);
-    }
-
-    /**
-     * Reserve one worker for a single persistent file session.
-     * @internal
-     * @param array<string,mixed> $arguments
-     * @param callable(mixed, ?Throwable):void $completion
-     * @throws \Throwable
-     */
-    public function openFileSession(array $arguments, callable $completion, ?CancellationToken $token = null, ?RequestDeadline $deadline = null): int
-    {
-        $this->assertProcessOwner();
-        $opening = count(array_filter($this->jobs, static fn(array $job): bool => $job['operation'] === 'file_open'));
-        if (count($this->fileSessions) + $opening >= $this->maxWorkers) {
-            throw new OverflowException('Executor file session capacity exhausted.');
-        }
-
-        return $this->admit('file_open', $arguments, $completion, $token, $deadline, null);
     }
 
     /**
@@ -268,19 +281,6 @@ final class ProcessExecutor
         }
 
         return $this->admit($operation, $arguments, $completion, $token, $deadline, $workerId);
-    }
-
-    /**
-     * Release the reserved worker and any outstanding session operation.
-     * @internal
-     * @throws \Throwable
-     */
-    public function releaseFileSession(int $workerId): void
-    {
-        $this->assertProcessOwner();
-        if (isset($this->fileSessions[$workerId])) {
-            $this->retire($workerId, new CancelledException(CancellationReason::HOST_CANCELLED));
-        }
     }
 
     /**
