@@ -228,6 +228,7 @@ final class ProcessExecutor
         }
 
         $id = $this->nextJobId;
+
         try {
             $payload = json_encode(
                 ['id' => $id, 'op' => $operation, 'args' => $arguments],

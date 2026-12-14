@@ -40,8 +40,7 @@ final class SignalBridge
     /**
      * Create a signal bridge attached to the supervisor event loop.
      */
-    public function __construct(private readonly LoopInterface $loop)
-    {}
+    public function __construct(private readonly LoopInterface $loop) {}
 
     /**
      * Restore prior signal handlers and release wake-channel resources.

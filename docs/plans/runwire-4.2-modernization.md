@@ -460,6 +460,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 - P01-01a / FS09 / PRC11 / SEC12 (SEC, DATA, TYPE, EXEC): reviewed ProcessExecutor::submit, AsyncFileSystem request encoding, worker protocol contract and ProcessExecutor tests. Confirmed JSON_INVALID_UTF8_SUBSTITUTE on request arguments could alter a byte-sensitive path. Reject encoding errors before queue admission, avoid consuming job identifiers on invalid packets, preserve HMAC/packet-size bounds and Base64 binary payloads. Add regression for rejection, unchanged counters/timers and subsequent valid operation; document UTF-8-only path limitation pending a lossless arbitrary-byte protocol. No worker sanitizer or taint policy changes. Full byte-preserving support, queue-byte budgeting and full source audit remain pending. CI pending.
 
+- P00-01e (FLOW-02, STRUCT): [run 49256585578](https://github.com/infocyph/Runwire/actions/runs/49256585578) passed all three analyzer lanes; inspected QA logs passed Pest and reported only two Pint findings. Restore original known baseline constructor formatting and insert required blank line before try in ProcessExecutor. Seven other workflows passed on c39c25e; process-platform queued. Exact-head verification pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
