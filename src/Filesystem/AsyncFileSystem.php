@@ -64,7 +64,7 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
         self::validatePath($path);
 
         return $this->executor->openFileSession(
-            ['path' => $path, 'mode' => $mode->value, 'root' => $this->rootDirectory],
+            ['path_b64' => base64_encode($path), 'mode' => $mode->value, 'root_b64' => $this->rootDirectory === null ? null : base64_encode($this->rootDirectory)],
             function (mixed $value, ?Throwable $error) use ($completion, $mode): void {
                 if ($error !== null || !is_int($value)) {
                     $completion(null, $error ?? new RuntimeException('File worker returned invalid session identity.'));
@@ -103,7 +103,7 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
 
         return $this->executor->submit(
             'read',
-            ['path' => $path, 'length' => $length, 'offset' => $offset, 'root' => $this->rootDirectory],
+            ['path_b64' => base64_encode($path), 'length' => $length, 'offset' => $offset, 'root_b64' => $this->rootDirectory === null ? null : base64_encode($this->rootDirectory)],
             static function (mixed $value, ?Throwable $error) use ($completion, $length): void {
                 if ($error !== null || !is_string($value) || strlen($value) > $length) {
                     $completion('', $error ?? new RuntimeException('File read worker returned invalid bytes.'));
@@ -140,7 +140,7 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
 
         return $this->executor->submit(
             'rename',
-            ['from' => $from, 'to' => $to, 'root' => $this->rootDirectory],
+            ['from_b64' => base64_encode($from), 'to_b64' => base64_encode($to), 'root_b64' => $this->rootDirectory === null ? null : base64_encode($this->rootDirectory)],
             static function (mixed $value, ?Throwable $error) use ($completion): void {
                 $completion(
                     $error === null && $value === true,
@@ -172,7 +172,7 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
 
         return $this->executor->submit(
             'stat',
-            ['path' => $path, 'root' => $this->rootDirectory],
+            ['path_b64' => base64_encode($path), 'root_b64' => $this->rootDirectory === null ? null : base64_encode($this->rootDirectory)],
             static function (mixed $value, ?Throwable $error) use ($completion): void {
                 if ($error !== null || !is_array($value)
                     || !is_int($value['size'] ?? null)
@@ -210,7 +210,7 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
 
         return $this->executor->submit(
             'unlink',
-            ['path' => $path, 'root' => $this->rootDirectory],
+            ['path_b64' => base64_encode($path), 'root_b64' => $this->rootDirectory === null ? null : base64_encode($this->rootDirectory)],
             static function (mixed $value, ?Throwable $error) use ($completion): void {
                 $completion(
                     $error === null && $value === true,
@@ -248,7 +248,7 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
 
         return $this->executor->submit(
             'write',
-            ['path' => $path, 'data' => base64_encode($bytes), 'offset' => $offset, 'root' => $this->rootDirectory],
+            ['path_b64' => base64_encode($path), 'data' => base64_encode($bytes), 'offset' => $offset, 'root_b64' => $this->rootDirectory === null ? null : base64_encode($this->rootDirectory)],
             static function (mixed $value, ?Throwable $error) use ($completion, $length): void {
                 if ($error !== null || !is_int($value) || $value !== $length) {
                     $completion(0, $error ?? new RuntimeException('File write worker returned invalid byte count.'));

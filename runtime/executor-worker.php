@@ -40,13 +40,13 @@ putenv('RUNWIRE_EXECUTOR_IPC_KEY');
  */
 function guardFilePath(array $args, string $name): string
 {
-    $path = $args[$name] ?? null;
+    $path = decodeFilePath($args, $name);
     if (!is_string($path) || $path === '' || strlen($path) > 4096
         || str_contains($path, "\0") || str_contains($path, '://')) {
         throw new InvalidArgumentException('Invalid executor filesystem path or stream wrapper.');
     }
     guardFileDataKind($args, $name, $path);
-    $root = $args['root'] ?? null;
+    $root = decodeFilePath($args, 'root');
     if ($root === null) {
         return $path;
     }
@@ -74,6 +74,42 @@ function guardFilePath(array $args, string $name): string
 }
 
 /**
+ * Decode a bounded canonical byte representation before the single path guard.
+ * Legacy direct executor callers may supply plain JSON paths, but not both.
+ *
+ * @param array<mixed> $args
+ * @throws \InvalidArgumentException
+ */
+function decodeFilePath(array $args, string $name): ?string
+{
+    $encodedKey = $name . '_b64';
+    if (!array_key_exists($encodedKey, $args)) {
+        $path = $args[$name] ?? null;
+        if ($path !== null && !is_string($path)) {
+            throw new InvalidArgumentException('Invalid executor filesystem path type.');
+        }
+
+        return $path;
+    }
+    if (array_key_exists($name, $args)) {
+        throw new InvalidArgumentException('Ambiguous executor filesystem path encoding.');
+    }
+    $encoded = $args[$encodedKey];
+    if ($encoded === null) {
+        return null;
+    }
+    if (!is_string($encoded) || strlen($encoded) > 5_464) {
+        throw new InvalidArgumentException('Invalid executor filesystem path encoding.');
+    }
+    $decoded = base64_decode($encoded, true);
+    if ($decoded === false || strlen($decoded) > 4096 || base64_encode($decoded) !== $encoded) {
+        throw new InvalidArgumentException('Invalid executor filesystem path encoding.');
+    }
+
+    return $decoded;
+}
+
+/**
  * Refuse special-file I/O before opening potentially blocking FIFOs or devices.
  * Metadata and unlink operations retain existing file-kind semantics.
  *
@@ -86,6 +122,7 @@ function guardFileDataKind(array $args, string $name, string $path): void
         return;
     }
 
+    clearstatcache(true, $path);
     if (file_exists($path) && !is_file($path)) {
         throw new RuntimeException('Executor bounded file operations require a regular file.');
     }
@@ -144,11 +181,15 @@ function guardFilePathPermissions(array $args, string $name, string $path, strin
 function openFileSession(array $args, ?array &$session): bool
 {
     $mode = $args['mode'] ?? null;
-    if ($session !== null || !in_array($mode, ['read', 'write', 'read_write'], true)) {
+    if ($session !== null || !is_string($mode) || !in_array($mode, ['read', 'write', 'read_write'], true)) {
         throw new InvalidArgumentException('Invalid or occupied executor file session.');
     }
     $path = guardFilePath($args, 'path');
-    $stream = fopen($path, $mode === 'read' ? 'rb' : 'c+b');
+    $stream = fopen($path, match ($mode) {
+        'read' => 'rb',
+        'write' => 'cb',
+        default => 'c+b',
+    });
     if ($stream === false) {
         throw new RuntimeException('File session could not open its destination.');
     }
