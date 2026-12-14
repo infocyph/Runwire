@@ -49,6 +49,27 @@ final class AsyncFileHandle implements AsyncFileHandleInterface
         $this->executor->releaseFileSession($this->workerId);
     }
 
+    /**
+     * Flush PHP buffers; durable=true additionally requests native fsync().
+     * This does not sync the containing directory or promise crash-atomic replacement.
+     * @param callable(bool, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    public function flush(
+        callable $completion,
+        bool $durable = false,
+        ?CancellationToken $token = null,
+        ?RequestDeadline $deadline = null,
+    ): int {
+        if (!$this->accessMode->canWrite()) {
+            throw new LogicException('File session mode forbids flushing.');
+        }
+
+        return $this->submit($durable ? 'file_sync' : 'file_flush', [], static function (mixed $value, ?Throwable $error) use ($completion): void {
+            $completion($error === null && $value === true, $error ?? ($value === true ? null : new RuntimeException('File session flush failed.')));
+        }, $token, $deadline);
+    }
+
     /** Return the mode authorized at descriptor creation. */
     #[\Override]
     public function mode(): FileAccessMode
@@ -129,27 +150,6 @@ final class AsyncFileHandle implements AsyncFileHandleInterface
                 return;
             }
             $completion($length, null);
-        }, $token, $deadline);
-    }
-
-    /**
-     * Flush PHP buffers; durable=true additionally requests native fsync().
-     * This does not sync the containing directory or promise crash-atomic replacement.
-     * @param callable(bool, ?Throwable):void $completion
-     * @throws \Throwable
-     */
-    public function flush(
-        callable $completion,
-        bool $durable = false,
-        ?CancellationToken $token = null,
-        ?RequestDeadline $deadline = null,
-    ): int {
-        if (!$this->accessMode->canWrite()) {
-            throw new LogicException('File session mode forbids flushing.');
-        }
-
-        return $this->submit($durable ? 'file_sync' : 'file_flush', [], static function (mixed $value, ?Throwable $error) use ($completion): void {
-            $completion($error === null && $value === true, $error ?? ($value === true ? null : new RuntimeException('File session flush failed.')));
         }, $token, $deadline);
     }
 
