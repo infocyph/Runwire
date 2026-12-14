@@ -687,6 +687,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-02 / CORE / MEM / FLOW: PRC05/FS05: preserve the effective absolute deadline on every job; check it immediately after dequeue and before worker allocation, independent of timer delivery. Test verifies an already expired job never starts a worker. This does not undo already issued filesystem operations. Hosted CI pending.
 
+- P11-02 / CORE / MEM / FLOW: FS05/FS06: exercise actual filesystem facade over executor expiry-before-dispatch; zero deadline write must settle once, leave original file bytes unchanged and spawn no worker. Persistent handle protocol and sanitizer remain untouched. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

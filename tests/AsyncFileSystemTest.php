@@ -365,3 +365,27 @@ it('reuses one executor worker after a large packet has been transmitted', funct
         unlink($path);
     }
 });
+
+it('does not mutate a file when a queued write expires before dispatch', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-expired-write-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'original');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $files = new AsyncFileSystem($executor);
+    $results = [];
+    try {
+        $files->write($path, 'changed', static function (int $value, ?Throwable $error) use (&$results): void {
+            $results[] = [$value, $error];
+        }, deadline: new \Infocyph\Runwire\RequestDeadline(0));
+        $loop->run();
+        expect($results)->toHaveCount(1)
+            ->and($results[0][0])->toBe(0)
+            ->and($results[0][1])->toBeInstanceOf(CancelledException::class)
+            ->and(file_get_contents($path))->toBe('original')
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
