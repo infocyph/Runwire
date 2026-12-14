@@ -701,6 +701,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P09-05a / FLOW-02 / CORE / MEM: WS09: weak-reference regression uses uniquely captured state, not possibly cached stateless closure; no production behavior changes. Hosted CI pending.
 
+- P08-03c / FLOW-02 / CORE / MEM: Pint blank_line_before_statement applies before try following completed guard, not immediately inside guard opening brace. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

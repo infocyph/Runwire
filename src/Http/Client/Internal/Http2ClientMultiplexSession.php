@@ -271,9 +271,9 @@ final class Http2ClientMultiplexSession
         $callbackError = null;
         foreach (array_keys($this->streams) as $streamId) {
             if ($streamId <= $lastAccepted) {
-
                 continue;
             }
+
             try {
                 $this->finish($streamId, new RuntimeException('HTTP/2 peer GOAWAY refused this client stream.'));
             } catch (Throwable $failure) {
