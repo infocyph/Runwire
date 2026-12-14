@@ -568,3 +568,29 @@ it('decodes late canceled H2 headers to preserve sibling HPACK state without pub
         ->and($siblingDone)->toBeTrue()
         ->and($session->activeCount())->toBe(0);
 })->with([false, true]);
+
+it('settles all refused GOAWAY streams even when one completion throws', function (): void {
+    $session = new Http2ClientMultiplexSession(3);
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $completed = [];
+    foreach ([1, 3, 5] as $id) {
+        $session->request(
+            new ClientRequest('GET', 'https://example.test/' . $id),
+            static function (): void {},
+            static function (): void {},
+            static function (?Throwable $error) use ($id, &$completed): void {
+                $completed[$id] = $error;
+                if ($id === 3) {
+                    throw new RuntimeException('consumer failed');
+                }
+            },
+        );
+    }
+    expect(fn() => $session->receive(FrameWriter::goAway(1, ErrorCode::NO_ERROR)))
+        ->toThrow(RuntimeException::class, 'consumer failed');
+    expect(array_keys($completed))->toBe([3, 5])
+        ->and($session->activeCount())->toBe(1);
+    $session->close();
+    expect(array_keys($completed))->toBe([3, 5, 1]);
+});

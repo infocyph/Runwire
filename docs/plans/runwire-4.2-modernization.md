@@ -212,7 +212,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTS08 | P1 | HPACK allocation and decoding optimization | Table-size synchronization and sensitive representation fixed; optimization pending |
 | HTS09 | P1 | HTTP/2 flow-control window tuning | Pending |
 | HTS10 | P0 | HTTP/2 control-frame abuse resistance | Partial: P07-05 regression implemented; broader acceptance and CI pending |
-| HTS11 | P0 | GOAWAY and graceful drain qualification | Pending |
+| HTS11 | P0 | GOAWAY and graceful drain qualification | Partial: P08-03 regression implemented; broader acceptance and CI pending |
 | HTS12 | P1 | Informational response fidelity | Pending |
 | HTS13 | P1 | Request/response trailer fidelity audit | Pending |
 | HTS14 | P0 | Streaming response backpressure optimization | Pending |
@@ -638,6 +638,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P08-02 / HTC06 / HTC13 / CORE: H1 serializes the exact method token; safe replay must compare case-sensitive GET and HEAD instead of treating unknown extension methods as safe after uppercasing. Regression covers retry and redirect. Full replay classification remains open. Hosted CI pending; no public signature, dependency or gate changes.
 
 - P07-05 / HTS10 / SEC02 / TYPE: Use equivalent ceiling division without overflowing when a positive byte count approaches PHP_INT_MAX; preserve independent control ceiling. Regression confirms saturation and bounded consumption. Hosted CI pending; no public signature, dependency or gate changes.
+
+- P08-03 / HTC11 / HTS11 / SEC13: Settle every refused stream before surfacing the first consumer callback exception. Accepted streams remain owned until normal completion or transport shutdown. Regression covers one failing callback and two refused streams; independent peer certification remains open. Hosted CI pending; no public signature, dependency or gate changes.
 
 ## 9. Open decisions and risks
 

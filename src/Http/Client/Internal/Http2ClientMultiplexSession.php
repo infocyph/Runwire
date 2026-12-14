@@ -257,17 +257,25 @@ final class Http2ClientMultiplexSession
 
     /**
      * Enforce connection SETTINGS and reject GOAWAY streams above peer last ID.
-     * @throws \RuntimeException
+     * @throws \Throwable
      */
     private function control(Frame $frame): string
     {
         $wire = $this->handshake->receive($frame);
         if ($frame->knownType() === FrameType::GOAWAY) {
             $lastAccepted = $this->handshake->peerGoAwayLastStreamId();
+            $callbackError = null;
             foreach (array_keys($this->streams) as $streamId) {
                 if ($lastAccepted !== null && $streamId > $lastAccepted) {
-                    $this->finish($streamId, new RuntimeException('HTTP/2 peer GOAWAY refused this client stream.'));
+                    try {
+                        $this->finish($streamId, new RuntimeException('HTTP/2 peer GOAWAY refused this client stream.'));
+                    } catch (Throwable $failure) {
+                        $callbackError ??= $failure;
+                    }
                 }
+            }
+            if ($callbackError !== null) {
+                throw $callbackError;
             }
         }
 
