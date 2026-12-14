@@ -117,9 +117,8 @@ final class SupervisorAutoscaler
      * @param array<mixed> $metrics
      * @return int|null Maximum affordable workers, or null on invalid opted-in telemetry.
      */
-    private static function memoryCapacity(array $metrics, int $current, bool &$memoryAware): ?int
+    private static function memoryCapacity(array $metrics, int $current, bool $memoryAware): ?int
     {
-        $memoryAware = $memoryAware || array_key_exists('memoryHeadroomBytes', $metrics) || array_key_exists('workerMemoryBytes', $metrics);
         if (!$memoryAware) {
             return 1_024;
         }
@@ -139,6 +138,11 @@ final class SupervisorAutoscaler
     {
         try {
             $metrics = ($configuration['sample'])();
+            if (is_array($metrics)) {
+                $configuration['memoryAware'] = $configuration['memoryAware']
+                    || array_key_exists('memoryHeadroomBytes', $metrics)
+                    || array_key_exists('workerMemoryBytes', $metrics);
+            }
             if (!is_array($metrics)
                 || !is_float($metrics['cpuRatio'] ?? null)
                 || !is_int($metrics['queued'] ?? null)
