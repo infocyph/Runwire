@@ -995,6 +995,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-18 / TYPE: fix Psalm internal observer-count method violation via owned namespace with explicit global imports, preserve saturation assertion. Hosted exact-head validation pending.
 
+- P06-19 / FLOW-01: exact Pint blank_line_before_statement remediation; no behavior or gate changes. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
