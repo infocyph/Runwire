@@ -715,6 +715,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-05 / CORE / TYPE / FLOW: PRC06/07: reuse the same PID start-identity and non-zombie check after a failed signal, preserving the second observation and avoiding duplicated process identity rules. Existing descendant termination tests retained; Linux race qualification remains open. Hosted CI pending.
 
+- P10-06 / CORE / TYPE / FLOW: PRC05/FS05: check absolute job deadline at actual pipe write, including when allocation or previous partial writes consumed the allowance before timer dispatch. Retire worker on expiry; do not claim rollback of fully transmitted operations. Regression invokes write boundary after expiry with pending job. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

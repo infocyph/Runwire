@@ -644,3 +644,27 @@ it('releases the last canceled queued executor identifier without waiting for co
         $executor->close();
     }
 });
+
+it('rejects executor packet transmission after its deadline even before timer dispatch', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $results = [];
+    try {
+        $executor->submit('sleep', ['milliseconds' => 1], static function (mixed $value, ?Throwable $error) use (&$results): void {
+            $results[] = [$value, $error];
+        }, deadline: RequestDeadline::afterSeconds(0.1, hrtime(true)));
+        $loop->defer(static function () use ($executor): void {
+            usleep(150_000);
+            $method = new \ReflectionMethod(ProcessExecutor::class, 'writeWorker');
+            $method->invoke($executor, 1);
+        });
+        $loop->run();
+        expect($results)->toHaveCount(1)
+            ->and($results[0][0])->toBeNull()
+            ->and($results[0][1])->toBeInstanceOf(CancelledException::class)
+            ->and($executor->diagnostics()['workers'])->toBe(0)
+            ->and($executor->diagnostics()['cancelled'])->toBe(1);
+    } finally {
+        $executor->close();
+    }
+});

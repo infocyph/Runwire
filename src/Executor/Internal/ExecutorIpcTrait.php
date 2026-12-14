@@ -236,6 +236,12 @@ trait ExecutorIpcTrait
             return;
         }
         $worker = $this->workers[$id];
+        $jobId = $worker['job'];
+        if ($jobId !== null && $this->jobs[$jobId]['deadline']?->expired()) {
+            $this->expire($jobId);
+
+            return;
+        }
         $sent = $this->writePipe($worker['input'], substr($worker['inputBuffer'], $worker['inputOffset'], self::IO_CHUNK_BYTES));
         if ($sent === false || ($sent === 0 && feof($worker['input']))) {
             $this->retire($id, new RuntimeException('Executor subprocess input closed.'));
