@@ -933,6 +933,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-17 / PRC06/OPS: verify explicit shutdown still closes owned retiring handles and cancels reap timer when loop has stopped, avoiding a hidden requirement to restart it. Hosted exact-head validation pending.
 
+- P10-16a / EXEC-02/TYPE: check dispatch within same reactor callback before the reaper timer can execute, avoiding a timing-sensitive generation assertion on loaded hosted runners. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.

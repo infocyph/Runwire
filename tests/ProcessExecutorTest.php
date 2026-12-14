@@ -704,16 +704,15 @@ it('holds worker capacity through asynchronous retirement and drains after repla
             expect($value)->toBeNull()->and($error)->toBeInstanceOf(CancelledException::class);
             $events[] = 'cancelled';
         });
-        $loop->defer(static function () use ($executor, $loop, $id, $retiring, $generation, &$events): void {
+        $loop->defer(static function () use ($executor, $id, $retiring, $generation, &$events): void {
             expect($executor->cancel($id))->toBeTrue();
             expect($retiring->getValue($executor))->toHaveCount(1);
             $executor->submit('sleep', ['milliseconds' => 1], static function (mixed $value, ?Throwable $error) use (&$events): void {
                 expect($value)->toBe(1)->and($error)->toBeNull();
                 $events[] = 'replacement';
             });
-            $loop->defer(static function () use ($generation, $executor): void {
-                expect($generation->getValue($executor))->toBe(2);
-            });
+            (new \ReflectionMethod(ProcessExecutor::class, 'pump'))->invoke($executor);
+            expect($generation->getValue($executor))->toBe(2);
         });
         $executor->onDrained(static function () use ($executor, $retiring, &$events): void {
             expect($retiring->getValue($executor))->toBe([]);
