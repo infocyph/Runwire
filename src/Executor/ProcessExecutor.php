@@ -153,18 +153,7 @@ final class ProcessExecutor
             return;
         }
         $this->asynchronousClose = false;
-        $failure = $this->beginClose();
-
-        try {
-            $this->reapRetiredSynchronously();
-            $this->notifyDrained();
-        } catch (Throwable $error) {
-            $failure ??= $error;
-        }
-
-        if ($failure !== null) {
-            throw $failure;
-        }
+        $this->finishClose($this->beginClose());
     }
 
     /**
@@ -179,17 +168,7 @@ final class ProcessExecutor
             return;
         }
         $this->asynchronousClose = true;
-        $failure = $this->beginClose();
-
-        try {
-            $this->notifyDrained();
-        } catch (Throwable $error) {
-            $failure ??= $error;
-        }
-
-        if ($failure !== null) {
-            throw $failure;
-        }
+        $this->finishClose($this->beginClose());
     }
 
     /** @return array{submitted:int, completed:int, failed:int, cancelled:int, active:int, queued:int, workers:int, peakQueued:int} */
@@ -496,6 +475,26 @@ final class ProcessExecutor
             $this->retire($worker, $error);
         } else {
             $this->settle($id, null, $error);
+        }
+    }
+
+    /**
+     * Complete the shared shutdown transaction while preserving its first failure.
+     * @throws \Throwable
+     */
+    private function finishClose(?Throwable $failure): void
+    {
+        try {
+            if (!$this->asynchronousClose) {
+                $this->reapRetiredSynchronously();
+            }
+            $this->notifyDrained();
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
+
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 

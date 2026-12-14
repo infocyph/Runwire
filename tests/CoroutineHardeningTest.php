@@ -668,11 +668,17 @@ it('rolls back composite readiness registration when a later stream already has 
     \PHPUnit\Framework\Assert::assertIsArray($pair);
     $existing = $loop->onReadable($pair[1], static function (): void {});
     try {
-        expect(fn () => $runtime->run(static function (CoroutineScope $scope) use ($pair): void {
-            $scope->waitStreams([$pair[0], $pair[1]], [], 1.0);
-        }))->toThrow(\InvalidArgumentException::class);
-        expect($loop->diagnostics()->readWatchers)->toBe(1)
-            ->and($loop->diagnostics()->timersActive)->toBe(0);
+        $runtime->run(static function (CoroutineScope $scope) use ($pair, $loop, $existing): void {
+            try {
+                expect(fn () => $scope->waitStreams([$pair[0], $pair[1]], [], 1.0))
+                    ->toThrow(\InvalidArgumentException::class);
+                expect($loop->diagnostics()->readWatchers)->toBe(1)
+                    ->and($loop->diagnostics()->timersActive)->toBe(0);
+            } finally {
+                $loop->cancel($existing);
+            }
+        });
+        expect($loop->diagnostics()->readWatchers)->toBe(0);
     } finally {
         $loop->cancel($existing);
         fclose($pair[0]);

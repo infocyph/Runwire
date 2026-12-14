@@ -37,7 +37,10 @@ final class AsyncProcess
 
     private int $wakeGeneration = 0;
 
-    /** @internal @throws \LogicException */
+    /**
+     * @internal
+     * @throws \LogicException
+     */
     public function __construct(
         private readonly LoopInterface $loop,
         private ?ProcessInvocation $invocation,
@@ -76,7 +79,10 @@ final class AsyncProcess
         }
     }
 
-    /** Request graceful cancellation on the owning loop. @throws \LogicException */
+    /**
+     * Request graceful cancellation on the owning loop.
+     * @throws \LogicException
+     */
     public function cancel(): void
     {
         $this->assertOwner();
@@ -99,7 +105,10 @@ final class AsyncProcess
         }
     }
 
-    /** Determine whether a result or failure has been published. @throws \LogicException */
+    /**
+     * Determine whether a result or failure has been published.
+     * @throws \LogicException
+     */
     public function isComplete(): bool
     {
         $this->assertOwner();
@@ -126,7 +135,10 @@ final class AsyncProcess
         $this->completed = Closure::fromCallable($callback);
     }
 
-    /** Return the terminal result or throw its stored failure. @throws \Throwable */
+    /**
+     * Return the terminal result or throw its stored failure.
+     * @throws \Throwable
+     */
     public function result(): ProcessResult
     {
         $this->assertOwner();
@@ -137,7 +149,10 @@ final class AsyncProcess
         return $this->result ?? throw new LogicException('Asynchronous process has not completed.');
     }
 
-    /** @internal @throws \Throwable */
+    /**
+     * @internal
+     * @throws \Throwable
+     */
     public function start(): void
     {
         $this->assertOwner();
