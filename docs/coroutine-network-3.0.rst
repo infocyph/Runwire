@@ -96,7 +96,13 @@ The event loop does not create unbounded work when an executor or
 connection queue is full. ``CoroutinePolicy`` independently limits task
 count, runnable backlog, future waiters, and waiters per primitive.
 ``ProcessExecutor`` has bounded worker and queue capacity for
-DNS/filesystem jobs. ``HappyEyeballsDialer`` applies a separate maximum
+DNS/filesystem jobs. Cancelled active workers retain their process slot
+until the reactor's shared reap timer observes exit. Cancellation callbacks
+do not wait for normal process reaping; drain notifications wait for both
+accepted jobs and retiring processes. Explicit executor close and failed
+timer-registration rollback still perform synchronous cleanup, including
+when the loop has stopped. This is not a bounded asynchronous shutdown
+guarantee for an uninterruptible OS process. ``HappyEyeballsDialer`` applies a separate maximum
 to outstanding logical hostname races. At saturation, new work fails
 with an overload error without displacing previously admitted work.
 

@@ -935,6 +935,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-16a / EXEC-02/TYPE: check dispatch within same reactor callback before the reaper timer can execute, avoiding a timing-sensitive generation assertion on loaded hosted runners. Hosted exact-head validation pending.
 
+- P18-05 / PRC04/06 / OPS/COMPAT: document exact retirement capacity, callback/drain ordering, synchronous explicit close and exceptional rollback. No guarantee for uninterruptible OS processes. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
