@@ -1025,6 +1025,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P12-22 / RUN03/OBS07/TYPE: bounded proc stat identity parser validates PID, parent and start identity, rejects terminal process state and handles comm containing parentheses; RSS/PSS kB parser rejects missing, malformed or overflowing counters. No extension dependency. Hosted exact-head validation pending.
 
+- P12-23 / RUN03/OBS07: additive opt-in ProcessTreeMemoryProbe walks bounded leader-thread descendants, checks parent/start identity around each read, rejects missing RSS, duplicates, capacity overflow and identity churn rather than undercounting. PSS unknown if any member unavailable. Non-atomic observation, not complete threaded-process discovery or enforcement. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
