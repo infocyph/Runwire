@@ -271,6 +271,7 @@ final class Http2ClientMultiplexSession
         $callbackError = null;
         foreach (array_keys($this->streams) as $streamId) {
             if ($streamId <= $lastAccepted) {
+
                 continue;
             }
             try {

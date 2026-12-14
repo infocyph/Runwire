@@ -433,9 +433,7 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
-Verified green predecessor [026f5a4](https://github.com/infocyph/Runwire/commit/026f5a4dbf14e1417f16c7312c96b004706865bc): all five mandatory workflows passed. Observed candidate [544772b](https://github.com/infocyph/Runwire/commit/544772b31ad0630017709908f50e2d5e4956c8ec), 84 PR commits: package, portable native and documentation passed; all six QA lanes and clean install passed. [Source Audit](https://github.com/infocyph/Runwire/actions/runs/49283257401) failed on five source-only ledger entries (no unexpected declarations); [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49283257894) failed three analysis lanes. PHP 8.5 log identifies ByteQueue::read 14/12, Http2ClientMultiplexSession::control 13/12, CachedDnsResolver nullsafe property access, and Psalm missing Throwable documentation. Four extended matrices skipped. Subsequent remediation requires fresh exact-head verification.
-
-Implementation predecessor [bc24a53](https://github.com/infocyph/Runwire/commit/bc24a53f2de067629107de85c51e3f108ea46a34), 95 PR commits, 388 production PHP files / 1,689,414 bytes. Eleven remediation commits since 544772b; the exact candidate [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49285076192) was queued, source audit pending, portable and docs running, package queued, extended matrices skipped at inspection. The four analyzer diagnostics and five reviewed source-only ledger omissions are addressed in code/configuration but not yet verified on the new head. No additional suppressions, public signatures, or dependency changes.
+Observed candidate [6037a66](https://github.com/infocyph/Runwire/commit/6037a6697e549cdf31d303ed0bfef0bb4905b712), 96 PR commits: Source Audit, package, portable native and documentation passed; extended matrices skipped. [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49285209008) failed QA/analysis. PHP 8.6 analysis PHPStan and composer audit passed; Psalm missing mixed return annotation on ReflectionMethod test. Inspected QA PHP 8.5 stable log: Pint blank line before continue in H2 session and PHPCS unused maxBytes in upload test; PHP 8.4 lowest also reported Rector failure, requiring exact-head recheck. Prior source-ledger remediation verified. New remediation requires fresh hosted verification.
 
 The main phase/candidate/OPT tables are the authoritative current dispositions; the chronological evidence below records historical findings as they existed at each revision, including pending states since superseded. Partial means work exists but the full acceptance contract is not closed. Blocked means a concrete dependency remains; pending means no verified implementation disposition yet. No completed phase inferred from an inventory or skipped checks.
 
@@ -674,6 +672,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 - P08-10 / CORE / FLOW: HTC13/SEC01: Reject raw whitespace/control bytes in the emitted origin-form target, aligning with H2 request-line validation while retaining percent-encoded spaces. Regression checks path and query. Hosted CI pending.
 
 - P01-11 / EXEC-02 / EXEC-03: reconcile current candidate, phase and OPT rows with eleven new remediation commits and exact predecessor workflow evidence. Retain independent qualification and performance obligations. Historical DNS sentinel limitation superseded by P06-05a; no phase closed by inference. Final candidate checks remain mandatory.
+
+- P08-03b / FLOW-02 / EXEC-02: Pint requires blank line before continue in the GOAWAY guard; no behavior change. Hosted CI pending.
 
 ## 9. Open decisions and risks
 
