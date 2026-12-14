@@ -1,0 +1,442 @@
+# Runwire 4.2 — master modernization, native correctness and resource-efficiency plan
+
+Status: **PLANNED — implementation not started.** Target: 4.2 additive release. Reassess at P00/P01 and before any incompatible public contract change; if a deliberate breaking redesign is necessary, obtain explicit 5.0 decision. No version bump, merge, tag or publication authorized by the planning batch. The implementation PR remains draft until qualified.
+
+Repository: infocyph/Runwire exclusively. Branch: `feature/runwire-4.2` from `main` at `0576e233b99b67489e41258837f5ea01b1c6944d`. Latest observed published release: 4.1.1 (2026-12-08).
+Engineering authority: [PHPForge Engineering Principles](https://github.com/infocyph/PHPForge/blob/main/resources/engineering-principles.md), reviewed blob `c1f68be02b22a4d3377b7be91f563b12e7f68955`. Recheck current authoritative revision, repository instructions, installed tooling and applicable rulings before implementation and after context recovery.
+
+## 1. Objective and immutable project constraints
+
+Develop Runwire into a comprehensive, exceptionally resource-efficient framework-agnostic PHP process and network runtime: native execution where qualified, hosted execution where the host owns the wire/processes. Feature-rich without bloat; fastest, most secure and most feature-rich are competitive goals, not claims of established superiority. Prove scoped claims through reproducible matched successful workloads, resource evidence, native interoperability and adversarial qualification.
+
+- Correctness, security, integrity, explicit contracts, ownership and operational stability precede throughput (CORE-01). Maximize sustained successful RPM within hard latency/resource/availability budgets; performance first, then safe scalability. At equivalent throughput favor lower CPU, heap/RSS/PSS, native memory, allocations, syscalls, wakeups, connection/descriptor occupancy and maintenance cost. Never trade protocol safety for speed or remove meaningful capability for cosmetic source size.
+- **Dependency freeze:** preserve exactly the existing Composer package and platform declarations and constraints in require, require-dev and suggest. Baseline composer.json blob `285e7113c98ed0c94161f7a07b9505fa4a014e25`. Hard requirements php ^8.4, php-64bit ^8.4, ext-filter *. Zero mandatory third-party packages. Preserve existing dev ext-pcntl, ext-phar, ext-posix, ext-tokenizer, PHPForge dev-main@dev, nyholm/psr7 ^1.8.2, psr/http-factory ^1.1, psr/http-message ^2.0, psr/http-server-handler ^1.0, psr/http-server-middleware ^1.0, and all suggestions verbatim. No added/removed/substituted package or constraint changes, no new required or suggested extension, FFI/native shim, vendored third-party library, hidden mandatory executable or external runtime dependency. Prefer entire composer.json unchanged; any policy-only change separately justified/authorized, no weakening. Check declarations in CI; record resolved versions. Comparative packages belong to isolated external benchmark fixtures, not Runwire's Composer graph.
+- PHP 8.4 minimum, 64-bit; qualify PHP 8.4/8.5/8.6 and existing platform/host/optional extension matrix. Use supported modern runtime versions and actual capability probes. Explicit unavailable/unsupported results; no pretend portable equivalence, implicit plaintext downgrade, fallback to blocking reactor operations, or unsafe platform workaround. Preserve unaffected 4.x contracts and consumer ranges; no incompatible public removals/default changes/enum additions without checking exhaustive callers and obtaining major-release decision where required.
+- **Scope exclusions:** no native HTTP/3/QUIC or WebTransport, no Workerman integration (previously removed), no custom TLS implementation, new mandatory libuv/libev/FFI, transparent global blocking I/O hooks, application router, full HTTP-client framework, reverse proxy/load balancer, ACME, queue/job framework, filesystem storage abstraction, database/cache clients, distributed orchestration, generalized untrusted closure executor, or duplicate promise/concurrency runtime. HTTP/3 at the dedicated edge with H1/H2 upstream is the supported direction. Ordinary UDP is not QUIC. Do not emulate unsupported nested TLS or Windows writable-pipe/tree ownership.
+- Keep native portable (single-process), native prefork and host-owned (FPM, FrankenPHP, RoadRunner, Swoole/OpenSwoole) contracts distinct. No competing reactor, listener, fork or lifecycle owner in hosted mode. Native features do not imply host features; verify host-specific capability. Existing Select fallback stays conservative; optimize existing Event backend rather than require new extensions. Respect OS/container hard limits; PHP heap recycle is not RSS enforcement.
+- Source budget: preferred 2–2.5 MB or smaller, proposed maximum 3,500,000 bytes of tracked production PHP (decimal MB), including src/ and runtime/ worker code and any production moved elsewhere. Measure package/archive/install and loaded classes, bytecode, OPcache, process tree separately. No source relocation to evade cap, no artificial class splitting, no removing security or tests to shrink. Explicit approval for exceeding cap. Budget is an objective, not a required growth target.
+- Consolidate before expanding. One owner and canonical implementation per semantic operation where truly equivalent, preserve distinct native/protocol/host semantics. No new subsystem for aliases, speculative abstraction, hidden full buffering, eager initialization, unbounded queues, unbounded diagnostics or per-request system probing. Use PHP-native facilities, compact state and direct paths; measure algorithm/I/O changes before micro-optimization. Unused capabilities must have no material overhead. Avoid copying, allocations, autoloading and instrumentation on critical paths without weakening boundaries.
+- Security continuous: reject ambiguous framing, validate origin/authority and TLS identity, strict outbound destination/credential/tenant policy, bounded protocols/buffers/decompression/IPC, explicit privilege/descriptor and filesystem ownership, request-scope cleanup, redact secrets. Use xxh128/xxh3 only for non-security identity where collision contract permits; SHA3-256 when suitable for cryptographic digests. Preserve existing secure keyed MACs, constant-time verification, entropy and protocol-mandated algorithms (including RFC 6455 handshake SHA-1, not a security hash choice). No weakening taint rules or security checks. Follow SECURITY.md for privately reporting suspected vulnerabilities; do not publish exploit details in public tracker.
+- Runwire only. Foundation, Webrick, Omnibus, DBLayer, ArrayKit, CacheLayer, Pathwise, InterMix and other consumers are read-only contract/representative workload references, not implementation targets. No consumer dependency bumps or other repo changes. Preserve existing 4.x compatibility for their current constraints. Record external blockers rather than expanding scope.
+- Hosted GitHub Actions only for execution/qualification; ubuntu-latest where supported, real Windows/native/host matrix retained, concurrency cancellation and no duplicate trigger/workload runs. Required security/analysis/QA, native protocol and platform checks remain enabled. Extended smoke/performance may be explicitly deferred for early non-hot-path batches, not removed from final qualification; representative measurements required for hot-path changes. No weakening thresholds, adding suppressions to hide issues, inventing green status, or dropping required evidence. Retain existing narrow justified policies and audit them with PHPForge.
+- Rolling batches: one coherent batch = one commit including tracker; broad review 50–100 files where meaningful, not artificial padding. Track exact reviewed paths; resolve root cause and continue independent work where feasible, avoid redoing completed audits. No auto-merge, no unapproved release.
+
+## 2. Pinned baseline and inherited work
+
+| Measure | Baseline |
+| --- | --- |
+| Main | 0576e233b99b67489e41258837f5ea01b1c6944d |
+| Latest observed release | 4.1.1 |
+| src/ production PHP | 1,650,090 bytes, 385 files |
+| runtime/executor-worker.php | 12,952 bytes, 1 file |
+| Total production implementation | 1,663,042 bytes, 386 files |
+| Total tracked file contents | 4,571,461 bytes |
+| HTTP | 436,328 bytes |
+| Network | 268,866 bytes |
+| Supervisor | 198,849 bytes |
+| Runtime/ directory | 182,894 bytes |
+| Coroutine | 127,246 bytes |
+| Process | 92,067 bytes |
+| Loop | 64,912 bytes |
+| WebSocket | 62,411 bytes |
+| Metrics | 30,397 bytes |
+| Executor | 22,208 bytes |
+| Other src/ components | 163,912 bytes |
+| Composer blob | 285e7113c98ed0c94161f7a07b9505fa4a014e25 |
+| PHPForge reviewed blob | c1f68be02b22a4d3377b7be91f563b12e7f68955 |
+
+Comparison source snapshots (not installed size, parity or performance): Revolt EventLoop 93999a4ffca70aaa3890c553001e9f8313a1895c (140,813 bytes); ReactPHP EventLoop bcc0ed9ac093273fa45caa0a8fed8689748c901f (68,951 bytes); Symfony Process ee12df17da905f9996e35a8df06bab2f74178f9b (118,020 bytes); AMPHP core 73c38b323ff8d790abf0f76c56fcc892bda4111a (52,915 bytes). Scope differs: AMPHP splits sync, networking, HTTP, files and parallel into separate packages. Native host runtimes include compiled/Go code; raw source size is not comparable runtime footprint. References: [Revolt](https://github.com/revoltphp/event-loop), [ReactPHP](https://reactphp.org/), [AMPHP](https://amphp.org/), [Symfony Process](https://github.com/symfony/process), [RoadRunner](https://roadrunner.dev/), [FrankenPHP](https://frankenphp.dev/), [OpenSwoole](https://openswoole.com/), native PHP streams/Fibers/proc_open/Event. Use functional and measurement references only; no unreviewed copying or new dependencies.
+
+### Inherited functionality — do not duplicate
+
+- Native H1/H2 TCP/TLS, ALPN, bounded HPACK and flow control, WebSocket over H1, framed TCP/Unix and UDP; native prefork and portable runtime, Event/Select/Swoole loops; host adapters for FPM, FrankenPHP, RoadRunner and Swoole-family. Existing FIXED scheduling default, LATENCY/THROUGHPUT/AUTO opt-in, never lift hard limits with adaptive policy.
+- Fiber-based structured tasks/groups/futures/deferred, channel, semaphore, mutex, barrier, task locals, cancellation/deadline ownership, request/worker scope, explicit stream waiting. Existing bound and cleanup contracts must remain intact.
+- Happy Eyeballs, worker-backed DNS, bounded coalescing/cache, outbound address/destination/TLS policy, idle and bounded pools, H1 keepalive session, H2 explicit multiplexer, H1/H2 negotiation/dispatcher, experimental ws/wss and HTTP CONNECT/SOCKS5. Reuse these components, not another client/protocol engine.
+- ProcessRunner 4.1 (PR #21): cancellation, heartbeat, idle deadline, capture+stream, inherited terminal descriptors, parent-signal opt-in, trusted executable lookup and explicit environment inheritance, bounded output, termination/reaping and known Linux descendant tracking. Preserve Windows and POSIX limitations. Inherited terminal mode is not PTY. No assumption of sandboxing.
+- 4.1.1 (PR #22/#23): opt-in per-slot consecutive restart budget and bounded linear backoff, clean recycle resets only slot streak, typed restart exhaustion, bounded shutdown/reaping, cancellation of superseded restarts and validated timing. Preserve default group-wide rolling budget/exponential backoff and cumulative telemetry.
+- 4.0.2: observed hosted transport cancellation, Swoole H1 Cookie/status fidelity, RoadRunner StreamStop handshake; cooperative and host-observation dependent, not guaranteed asynchronous disconnect detection. Preserve request ownership and sibling isolation. Do not claim full raw H2 Cookie availability when host consumed fields.
+- Existing worker readiness, boot/warmup/ready/handle/reset/drain/shutdown, privilege reduction, lifecycle hooks, autoscaling, control socket, diagnostics and optional GC/recycle. Existing async file and executor bounds, HMAC-authenticated worker IPC, file root policies. Preserve confirmed fixes and exact semantics.
+
+### Source findings / limitations to qualify first
+
+- EVT04/12: LoopFactory has SELECT_CONNECTION_LIMIT=256; this is a conservative connection policy, not a guarantee against high descriptor numbers. Select loop scans sets and has finite deferred/timer budgets. Qualify high-FD handling, fairness, idle wakeups and optional Event at actual concurrency; do not merely increase cap.
+- HTC01/02: HttpOutboundDispatcher accepts caller-owned H1/H2 sessions; PooledHttp1Session handles H1, Http2MultiplexConnection is an experimental caller-owned H2 transport, not a general automatic H1/H2 pool. Build one explicit bounded owner over existing verified components. No hidden reuse across origins/tenants, no automatic downgrades, no retry without replayability.
+- FS01/02: AsyncFileOperationsInterface defines open() but AsyncFileSystem currently offers short-lived worker-backed read/write/stat/rename/unlink only. Implement worker-owned bounded handles if safe; no native stream resource escapes to reactor, no claims of kernel-native async, general sandbox, durable rename or cross-filesystem atomicity.
+- RUN02–06: WorkerRecycleState samples PHP allocator memory, not all process/native/kernel/child resources. SystemResourceProbe detects host/cgroup limits. Reuse it for optional sampled RSS/tree/cgroup data, with explicit availability, measurement semantics and no per-request /proc scanning.
+- PRC01–03: ProcessRunner run() is synchronous; existing executor is bounded DNS/filesystem IPC, not general supervised event-loop process API. Reuse command validation/ownership/termination; no second independent process engine or unsafe arbitrary task deserialization.
+- Windows 8.4 inherited/null descriptors only; 8.5+ read-only subprocess output readiness, writable piped stdin unavailable; termination direct child only. No Job Object guarantee or shell/taskkill workaround. Linux descendant tracking/POSIX group signaling best effort, not isolation.
+- Existing HTTPS-proxy nested TLS (TLS over TLS) unsupported in PHP stream layering; cleartext CONNECT + verified target TLS is distinct. No bypass or plaintext fallback; do not claim support from codec tests.
+- Hosted cancellation remains cooperative and transport-observation dependent. Existing experimental outbound protocols require independent peer and exact-head performance qualification before changing labels.
+- Existing performance handbook requires frozen exact source, same-runner A/A, five paired 180s runs, 2% sustained successful RPM budget and full 1800s soak. 4.0.2 release notes explicitly did not establish frozen certification success. Latest release-certification history was unavailable during initial review; P00 must obtain actual artifacts, not infer passing from a tag or old docs.
+
+Source references: src/Loop/LoopFactory.php, src/Loop/SelectLoop.php, src/Coroutine/CoroutinePolicy.php, src/Network/BoundedConnectionPool.php, src/Network/CachedDnsResolver.php, src/Http/Client/HttpOutboundDispatcher.php, src/Http/Client/Http2MultiplexConnection.php, src/Runtime/Internal/WorkerRecycleState.php, src/Runtime/Internal/SystemResourceProbe.php, src/Process/ProcessRunner.php, src/Filesystem/AsyncFileSystem.php, src/Filesystem/AsyncFileOperationsInterface.php, runtime/executor-worker.php; docs/architecture.rst, host-compatibility-3.0.rst, upgrade-4.0.rst, process-supervision-4.1.rst, connection-policies-3.0.rst, outbound-handbook-3.0.rst, protocols-3.0.rst, async-file-io-3.0.rst, security-handbook-3.0.rst and performance-qa-handbook-3.0.rst.
+
+## 3. Phase tracker
+
+P00–P18 are phases, not priority P0/P1/P2. P0 confirmed safety/correctness findings block affected work regardless of phase. Establish baseline, audit, consolidation and optimization before substantial expansion; security and resource review continuous. Do not repeat existing capabilities. Every phase pending until exact evidence supports closure.
+
+| Phase | Scope and exit contract | State |
+| --- | --- | --- |
+| P00 | Pin baseline, dependency/platform/protocol/public contracts, PHPForge checklist, real release artifacts, A/A and resource budgets, version decision | Pending; source snapshot recorded |
+| P01 | Full PHPForge audit of all 386 production PHP files plus relevant tests/config/CI/docs; map real findings and overlaps | Pending |
+| P02 | Architectural consolidation and code reduction, ownership and public contract audit; equivalent behavior or approved breaks | Pending |
+| P03 | Resource and execution-path optimization OPT01–35; A/B and matched correctness, no hot-path regression | Pending |
+| P04 | Event loops/timers/ready queues/fairness and existing backend capacity (EVT) | Pending |
+| P05 | Structured concurrency/synchronization/deadline ownership (COR) | Pending |
+| P06 | Networking, I/O budgets, DNS/pool/connection ownership (NET) | Pending |
+| P07 | Inbound H1/H2 correctness, performance, independent protocol qualification (HTS) | Pending |
+| P08 | Outbound H1/H2 session management and streaming/retry/redirect correctness (HTC) | Pending |
+| P09 | WebSocket consolidation, bounded features and interoperability (WS) | Pending |
+| P10 | Process supervision/async process handle/executor ownership and platform verification (PRC) | Pending |
+| P11 | Async file handles and bounded worker-backed operations (FS) | Pending |
+| P12 | Runtime lifecycle, resource supervision, autoscaling and admission (RUN) | Pending |
+| P13 | Native/host interoperability and faithful capability contracts (HST) | Pending |
+| P14 | Security and independent protocol/adversarial qualification (SEC; continuous) | Pending |
+| P15 | Bounded low-overhead diagnostics/metrics (OBS) | Pending |
+| P16 | Full codebase re-audit, source/dependency/contract reconciliation, unsupported modes and exact native/platform/host qualification | Pending |
+| P17 | Comparative and frozen sustained performance/resource certification with all required artifacts | Pending |
+| P18 | Docs, upgrade guide, examples, release-readiness evidence and human merge/tag approval | Pending |
+
+## 4. PHPForge and resource optimization tracker
+
+All applicable 13 PHPForge families CORE/FLOW/PERF/COMPAT/TYPE/STRUCT/REQUEST/MEM/SEC/DATA/OBS/CONFIG/OPS and EXEC-01–03 are mandatory. Record rule ID + ruling, affected boundary, required evidence and status (verified/failed/blocked/pending); justify not applicable. Review actual guide before use, especially CORE-01/02, FLOW-02/04, PERF-01–07, TYPE-01, STRUCT-04/05/08/09/10/11/13, REQUEST-01/02, MEM-01/07/09, DATA, OBS, CONFIG and OPS lifecycle rules. Review thresholds trigger investigation, not mechanical type splitting. Use installed PHPForge and current repository tooling first, no weakened checks or parallel redundant audit engines.
+
+| ID | Audit target | State |
+| --- | --- | --- |
+| OPT01 | Reduce unnecessary objects on connection paths | Pending |
+| OPT02 | Reduce per-request allocations | Pending |
+| OPT03 | Minimize intermediate HTTP parsing arrays | Pending |
+| OPT04 | Minimize string copying and concatenation | Pending |
+| OPT05 | Optimize network byte queues | Pending |
+| OPT06 | Optimize bounded read/write buffers | Pending |
+| OPT07 | Reduce network syscalls | Pending |
+| OPT08 | Optimize TCP write batching | Pending |
+| OPT09 | Optimize HPACK encoding and decoding | Pending |
+| OPT10 | Reduce timer creation and cancellation cost | Pending |
+| OPT11 | Optimize watcher registration | Pending |
+| OPT12 | Reduce Fiber scheduling hops | Pending |
+| OPT13 | Optimize ready-queue management | Pending |
+| OPT14 | Minimize task-local state copying | Pending |
+| OPT15 | Reduce cancellation callback allocations | Pending |
+| OPT16 | Optimize synchronization waiter retention | Pending |
+| OPT17 | Eliminate redundant validation | Pending |
+| OPT18 | Reduce unnecessary protocol-state transformations | Pending |
+| OPT19 | Optimize connection pool metadata | Pending |
+| OPT20 | Minimize DNS worker IPC overhead | Pending |
+| OPT21 | Optimize executor serialization | Pending |
+| OPT22 | Reduce unnecessary process polling | Pending |
+| OPT23 | Optimize filesystem worker transfers | Pending |
+| OPT24 | Reduce supervisor state duplication | Pending |
+| OPT25 | Optimize worker startup and warmup | Pending |
+| OPT26 | Reduce autoloaded class count | Pending |
+| OPT27 | Reduce OPcache production footprint | Pending |
+| OPT28 | Minimize tracing and diagnostics overhead | Pending |
+| OPT29 | Optimize GC policy using measured workloads | Pending |
+| OPT30 | Audit long-lived references and static state | Pending |
+| OPT31 | Profile PHP heap, RSS and native memory | Pending |
+| OPT32 | Measure total process-tree resource consumption | Pending |
+| OPT33 | Optimize idle CPU and wakeup frequency | Pending |
+| OPT34 | Measure sustained worker density | Pending |
+| OPT35 | Establish workload-specific regression budgets | Pending |
+
+Prioritize HTTP/network/connection/protocol, supervisor/runtime and coroutine/loop subsystems. Profile on exact baseline before choosing optimizations; check allocation/data movement, native syscall/buffer cost, callback/queue churn, object retention, kernel/backend pressure and total process tree. Keep disjoint reviewed-path batches. Only merge classes/paths when cohesive and semantically equivalent. Do not add another abstraction for an existing owner.
+
+## 5. Complete candidate inventory
+
+The previous discussion labeled the feature/audit inventory 150, but the enumerated IDs total **154**; every candidate below is retained, plus 35 optimization targets (total 189). These are hypotheses or audit targets, not 154 verified missing features. P0 = safety/correctness; P1 = important practical capability; P2 = selective advanced/feasibility candidate. Audit exact source and current native availability before implementing. Every ID gets a final disposition: implemented, already covered with evidence, consolidated under a canonical ID, satisfied by documented existing/native path, or explicitly approved exclusion/unsupported limitation with rationale. No silent deletion, new dependencies or speculative duplicate engines to satisfy an ID.
+
+### Event loop and scheduler (P04)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| EVT01 | P0 | Event/Select/Swoole reactor architecture consolidation | Pending |
+| EVT02 | P1 | Timer-queue allocation and cancellation optimization | Pending |
+| EVT03 | P0 | Ready-queue churn and compaction audit | Pending |
+| EVT04 | P0 | Descriptor exhaustion and high-FD handling | Pending |
+| EVT05 | P0 | Fairness across timers, sockets and deferred callbacks | Pending |
+| EVT06 | P1 | Configurable per-tick work budgets | Pending |
+| EVT07 | P1 | Event-loop starvation detection | Pending |
+| EVT08 | P0 | Monotonic timer precision and overflow audit | Pending |
+| EVT09 | P1 | Idle reactor CPU optimization | Pending |
+| EVT10 | P0 | Watcher lifecycle and retained-reference audit | Pending |
+| EVT11 | P1 | Efficient cancellation of inactive watchers | Pending |
+| EVT12 | P1 | Existing Event backend capacity qualification | Pending |
+
+### Structured concurrency (P05)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| COR01 | P1 | Bounded concurrent map operations | Pending |
+| COR02 | P1 | Await-all and await-first primitives | Pending |
+| COR03 | P1 | Structured race with loser cancellation | Pending |
+| COR04 | P1 | Deadline and cancellation composition | Pending |
+| COR05 | P0 | Task-group failure aggregation audit | Pending |
+| COR06 | P0 | Cancellation subscription lifecycle audit | Pending |
+| COR07 | P2 | Channel selection across multiple channels | Pending |
+| COR08 | P1 | Task-local state inheritance optimization | Pending |
+| COR09 | P0 | Bounded nested-task ownership | Pending |
+| COR10 | P1 | Semaphore and mutex fairness qualification | Pending |
+| COR11 | P1 | Deadlock diagnostics improvement | Pending |
+| COR12 | P0 | Fiber lifecycle and stack-memory profiling | Pending |
+
+### Networking and connection management (P06)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| NET01 | P0 | Connection ownership pipeline consolidation | Pending |
+| NET02 | P1 | Read/write buffer allocation reduction | Pending |
+| NET03 | P1 | Adaptive but bounded I/O chunk sizing | Pending |
+| NET04 | P0 | Connection-level and worker-level budget coordination | Pending |
+| NET05 | P1 | Pool fairness across isolation keys | Pending |
+| NET06 | P0 | Pool exhaustion and stale-socket qualification | Pending |
+| NET07 | P0 | Native half-close semantics audit | Pending |
+| NET08 | P1 | TLS shutdown and close-notify qualification | Pending |
+| NET09 | P1 | TCP keepalive configuration audit | Pending |
+| NET10 | P1 | Socket tuning and native capability detection | Pending |
+| NET11 | P1 | Datagram overload and packet-loss diagnostics | Pending |
+| NET12 | P2 | Inherited listener/socket activation evaluation | Pending |
+| NET13 | P2 | Native nonblocking DNS backend evaluation | Pending |
+| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Pending |
+
+### Inbound HTTP/1.1 and HTTP/2 (P07)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| HTS01 | P0 | Shared HTTP validation and response-path consolidation | Pending |
+| HTS02 | P1 | Parser allocation and substring-copy optimization | Pending |
+| HTS03 | P1 | Streaming body buffer efficiency | Pending |
+| HTS04 | P0 | Request-smuggling differential qualification | Pending |
+| HTS05 | P0 | Slow-client and slow-upload protection audit | Pending |
+| HTS06 | P0 | HTTP/1.1 pipelining fairness audit | Pending |
+| HTS07 | P0 | HTTP/2 stream scheduling fairness | Pending |
+| HTS08 | P1 | HPACK allocation and decoding optimization | Pending |
+| HTS09 | P1 | HTTP/2 flow-control window tuning | Pending |
+| HTS10 | P0 | HTTP/2 control-frame abuse resistance | Pending |
+| HTS11 | P0 | GOAWAY and graceful drain qualification | Pending |
+| HTS12 | P1 | Informational response fidelity | Pending |
+| HTS13 | P1 | Request/response trailer fidelity audit | Pending |
+| HTS14 | P0 | Streaming response backpressure optimization | Pending |
+| HTS15 | P1 | TLS and protocol negotiation overhead reduction | Pending |
+| HTS16 | P0 | Independent protocol interoperability and fuzz qualification | Pending |
+
+### Outbound HTTP client completeness (P08)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| HTC01 | P1 | Unified automatic H1/H2 session manager | Pending |
+| HTC02 | P1 | Automatic bounded HTTP/2 connection pooling | Pending |
+| HTC03 | P1 | Shared request/response body streaming contracts | Pending |
+| HTC04 | P1 | HTTP/2 request-body streaming completeness | Pending |
+| HTC05 | P1 | Unified protocol-aware redirect handling | Pending |
+| HTC06 | P0 | Safe retry classification and replayability | Pending |
+| HTC07 | P1 | Retry-After handling within total deadline | Pending |
+| HTC08 | P2 | Request/response streaming compression evaluation | Pending |
+| HTC09 | P1 | Connection, stream and total timeout separation | Pending |
+| HTC10 | P0 | Connection-level and per-stream cancellation | Pending |
+| HTC11 | P0 | Idle connection and GOAWAY retirement | Pending |
+| HTC12 | P1 | Proxy integration lifecycle consolidation | Pending |
+| HTC13 | P0 | Redirect destination and credential isolation | Pending |
+| HTC14 | P1 | Optional PSR interoperability completeness audit | Pending |
+| HTC15 | P1 | Request upload backpressure | Pending |
+| HTC16 | P0 | Independent real-peer acceptance tests | Pending |
+
+### WebSocket (P09)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| WS01 | P1 | Consolidate client/server frame-processing primitives | Pending |
+| WS02 | P1 | Graduate supported outbound paths from experimental status | Pending |
+| WS03 | P2 | Bounded permessage-deflate evaluation | Pending |
+| WS04 | P2 | HTTP/2 extended CONNECT evaluation | Pending |
+| WS05 | P1 | Streaming large-message handling | Pending |
+| WS06 | P0 | Fragmentation and UTF-8 boundary audit | Pending |
+| WS07 | P1 | Ping/pong timeout and heartbeat efficiency | Pending |
+| WS08 | P0 | Backpressure and slow-consumer isolation | Pending |
+| WS09 | P0 | Close-handshake and cancellation audit | Pending |
+| WS10 | P0 | Independent interoperability and churn qualification | Pending |
+
+### Process execution and executor (P10)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| PRC01 | P1 | Event-loop-managed asynchronous process handle | Pending |
+| PRC02 | P1 | Coroutine-aware process waiting | Pending |
+| PRC03 | P1 | Nonblocking bounded input/output streaming | Pending |
+| PRC04 | P0 | Shared process and executor lifecycle consolidation | Pending |
+| PRC05 | P1 | Bounded concurrent process admission | Pending |
+| PRC06 | P0 | Process termination and reaping audit | Pending |
+| PRC07 | P0 | Linux descendant ownership qualification | Pending |
+| PRC08 | P0 | Process exit-status and signal fidelity | Pending |
+| PRC09 | P1 | Heartbeat and idle-timeout overhead audit | Pending |
+| PRC10 | P1 | Executor worker reuse optimization | Pending |
+| PRC11 | P1 | IPC serialization and copying optimization | Pending |
+| PRC12 | P0 | Bounded executor crash recovery | Pending |
+| PRC13 | P2 | Native PTY support feasibility | Pending |
+| PRC14 | P1 | Portable process resource accounting | Pending |
+
+### Filesystem (P11)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| FS01 | P1 | Complete existing asynchronous file-handle interface | Pending |
+| FS02 | P1 | Worker-owned persistent file handles | Pending |
+| FS03 | P1 | Chunked asynchronous reads and writes | Pending |
+| FS04 | P1 | Streaming file copy and transfer | Pending |
+| FS05 | P0 | Cancellation and handle cleanup | Pending |
+| FS06 | P0 | Per-handle and aggregate byte budgets | Pending |
+| FS07 | P2 | Explicit native flush/fsync semantics | Pending |
+| FS08 | P1 | Opt-in atomic replacement where natively supported | Pending |
+| FS09 | P0 | Filesystem TOCTOU and special-file audit | Pending |
+| FS10 | P1 | Worker assignment and IPC round-trip optimization | Pending |
+
+### Runtime and worker supervision (P12)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| RUN01 | P0 | Runtime/host lifecycle architecture consolidation | Pending |
+| RUN02 | P1 | Optional process RSS-based recycle policy | Pending |
+| RUN03 | P1 | Aggregate process-tree memory accounting | Pending |
+| RUN04 | P1 | Cgroup-aware capacity and resource pressure | Pending |
+| RUN05 | P0 | Descriptor and socket resource budgets | Pending |
+| RUN06 | P1 | Memory-aware worker autoscaling | Pending |
+| RUN07 | P0 | Autoscaling hysteresis and stability audit | Pending |
+| RUN08 | P1 | Admission and overload feedback optimization | Pending |
+| RUN09 | P0 | Graceful reload and generation ownership audit | Pending |
+| RUN10 | P0 | Worker crash-loop recovery qualification | Pending |
+| RUN11 | P0 | Request-reset and persistent-state isolation | Pending |
+| RUN12 | P0 | Shutdown dependency ordering | Pending |
+| RUN13 | P1 | Optional watchdog and reactor heartbeat | Pending |
+| RUN14 | P1 | Worker diagnostics sampling overhead | Pending |
+| RUN15 | P0 | Control-socket authorization and lifecycle audit | Pending |
+| RUN16 | P1 | Startup and warmup resource optimization | Pending |
+
+### Host-runtime interoperability (P13)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| HST01 | P1 | Unified host capability descriptors | Pending |
+| HST02 | P0 | FPM lifecycle and response fidelity | Pending |
+| HST03 | P0 | FrankenPHP worker isolation and cancellation | Pending |
+| HST04 | P0 | RoadRunner streaming/backpressure qualification | Pending |
+| HST05 | P0 | Swoole/OpenSwoole reactor ownership audit | Pending |
+| HST06 | P1 | Hosted disconnect observation improvement | Pending |
+| HST07 | P0 | Cross-host header/cookie/trailer fidelity | Pending |
+| HST08 | P1 | Host-native capabilities reuse | Pending |
+| HST09 | P0 | Cross-host persistent-worker resource tests | Pending |
+| HST10 | P0 | Framework-independent application reset contracts | Pending |
+
+### Security and integrity (P14 (continuous))
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| SEC01 | P0 | HTTP parser ambiguity and malformed-input audit | Pending |
+| SEC02 | P0 | HTTP/2 resource-exhaustion qualification | Pending |
+| SEC03 | P0 | TLS certificate and peer-identity verification audit | Pending |
+| SEC04 | P0 | SNI and ALPN negotiation qualification | Pending |
+| SEC05 | P1 | Optional client-certificate/mTLS policy audit | Pending |
+| SEC06 | P0 | DNS rebinding and SSRF boundary qualification | Pending |
+| SEC07 | P0 | Proxy credential isolation | Pending |
+| SEC08 | P0 | Pool tenant and TLS identity isolation | Pending |
+| SEC09 | P0 | Executable, environment and cwd policy audit | Pending |
+| SEC10 | P0 | Worker IPC authentication and replay boundaries | Pending |
+| SEC11 | P0 | Privilege-reduction and descriptor inheritance audit | Pending |
+| SEC12 | P0 | Filesystem authorization boundaries | Pending |
+| SEC13 | P0 | Cancellation and cleanup failure isolation | Pending |
+| SEC14 | P0 | Secret and diagnostic redaction | Pending |
+
+### Observability (P15)
+
+| ID | Priority | Candidate / acceptance scope | State |
+| --- | --- | --- | --- |
+| OBS01 | P1 | Near-zero disabled instrumentation overhead | Pending |
+| OBS02 | P1 | Bounded runtime latency distributions | Pending |
+| OBS03 | P1 | Event-loop lag metrics | Pending |
+| OBS04 | P1 | Coroutine scheduling pressure metrics | Pending |
+| OBS05 | P1 | Pool wait and connection reuse metrics | Pending |
+| OBS06 | P1 | Protocol-specific backpressure diagnostics | Pending |
+| OBS07 | P1 | Process and worker resource metrics | Pending |
+| OBS08 | P0 | Error and cancellation classification consolidation | Pending |
+| OBS09 | P2 | OpenTelemetry semantic alignment | Pending |
+| OBS10 | P0 | Bounded diagnostic cardinality and export cost | Pending |
+
+## 6. Domain-specific acceptance contracts
+
+### Reactor and structured concurrency
+
+- Preserve one owner per loop/watcher/timer, cancel exactly once, retire closed/stale registrations and callbacks, ensure no delivery to recycled descriptor owners. Monotonic deadline and timer overflow checks at boundary; no unbounded deferred/timer/ready work or tombstones; fairness across I/O, timers and tasks, no busy polling idle reactor. Native Event/Select/Swoole shared behavior only where supported; qualify actual descriptor limits and high-FD failure. Optional budgets never disable hard limits; no global reactor takeover on hosted runtime.
+- Fiber scheduler remains single coherent concurrency architecture. Bounded tasks, nested ownership, waiter queues, cancellation subscriptions, task locals, ready backlog and resumes per tick. New map/all/first/race/selection primitives must compose existing scope/future primitives with bounded admission, explicit result/failure ordering and loser cancellation/cleanup; scope cannot report completion while owned work is live. Distinguish cooperative cancellation from preemption; arbitrary blocking PHP APIs remain blocking. No unbounded failure aggregation or retention of completed fibers. Test cancellation before/during/after registration, reentrancy, deadlines, cross-scope ownership, deadlock diagnostics, fairness and resource cleanup. No implicit detached jobs.
+
+### Networking and native protocols
+
+- Preserve physical socket ownership, isolation key, actual peer verification, DNS/TLS and connection lifecycle; bounded per-connection and aggregate memory/queue/active/pending limits, deadline-aware permits, truthful write result/partial progress, slow consumers, half-close and graceful drain only for qualified transport. Pool lease and socket reuse require fully drained, quiescent, verified connection, no callback/foreign-state retention. No cross-tenant, certificate, proxy or protocol pooling. DNS cache/coalescing bounded by TTL/capacity and individual caller deadlines; revalidate address policies on every actual destination, not trust DNS alone. No hand-written general DNS protocol merely to avoid executor, no new native backend dependency. Inherited sockets/socket activation only where verified ownership, identity, permission and lifecycle possible with existing PHP/host capabilities.
+- One authoritative validation for common H1/H2 request/response semantics; preserve protocol-specific states and strict framing, header authority, lengths, trailers, connection semantics, informational/final statuses and terminal transitions. Validate with independent protocol peers and negative/differential/fuzz tests in authorized CI fixtures. Maintain bounded request header/body/frame/stream/HPACK state, control-frame budgets, queue and stream/connection flow control, fair scheduling, reset/GOAWAY/drain and cancellation cleanup. Never accept ambiguous framing or trade strict parsing for throughput. HTTP/1.1 and HTTP/2 only; no HTTP/3/QUIC revival. Preserve existing FIXED default; any adaptive profile must pass steady-state/transition/fairness/tail-latency evidence without raising hard limits. Informational/trailer feature capability must distinguish native/host limitations.
+- Shared buffer/byte-queue and writer optimization must preserve partial writes, ordering, backpressure and byte accounting. Test slow peers, timeouts, disconnect, connection reuse, cancellation, stalled siblings, large body/stream windows, malformed inputs and mixed protocol churn. Do not claim zero-copy or kernel-native async unless actually demonstrated. Native OpenSSL chain/peer-name/SNI/ALPN validation and optional mTLS; never downgrade on failure. TLS close-notify and encrypted half-close qualified independently, not inferred from cleartext relay.
+
+### Outbound client and WebSocket
+
+- HTC01/02 are one bounded session owner over existing verified H1 pool, H2 multiplexer, dialer, dispatcher, DNS and protocol negotiation. Explicit isolation-key dimensions, per-origin/per-tenant/global capacity, fair waiters, connection/stream budgets, TLS peer identity, idle expiry, drain/GOAWAY and session retirement. H2 admission honors peer SETTINGS and native stream limits. No unverified cross-origin H2 coalescing, hidden cookie jar, or automatic protocol downgrade. Explicit caller-owned sessions retained for compatible 4.x.
+- Shared body streaming and response contracts avoid materializing large data; cancellation/timeout budgets compose with request ownership, short-circuit/close on invalid framing. Retries only for positively safe replayable operations, with bounded attempts/delay and total deadline; unknown/partially accepted writes and visible responses never blindly replayed. Retry-After must respect configured limits. Redirect destination authorized and identity rechecked, cross-origin credentials and private headers isolated, proxy authentication never forwarded to origin. No nested TLS emulation: qualify only supported proxy topology. Request upload and response backpressure and H2 stream isolation under concurrency tested on independent peers. Preserve optional PSR bridging without mandatory PSR runtime package.
+- Reuse existing RFC 6455 frame/session machinery, role-specific masking, validated upgrade, origin policy, UTF-8/fragmentation/control/close semantics. Qualify supported outbound experimental modes before stable status. Streaming large messages explicit bounded buffers with whole-message validity and failure semantics; no implicit unlimited accumulation. permessage-deflate and H2 extended CONNECT are P2 feasibility, not default requirements: only with proven native existing capabilities, strict negotiation, bounded decompression/work/state and independent interoperability. No WebTransport. Do not bypass required browser origin/auth boundary. Test cancellation, ping/pong, slow consumer, fragmented input, close and churn; retain protocol-mandated handshake semantics.
+
+### Process execution, executor and filesystem
+
+- Preserve validated argv shell bypass, explicit executable/env/cwd grants, input/output/deadline/heartbeat/idle bounds, first terminal cause, exit-status and signal fidelity, deterministic pipe cleanup and reaping. Proposed async process handle uses existing validated setup and lifecycle engine; no blocking proc_close/reap or busy polling on reactor path. Prove platform support, bounded concurrency and separate capture/stream limits, exactly-once completion under cancel/timeouts/exceptions and graceful termination/drain. Linux descendant/POSIX group handling best effort; no sandbox or Windows process-tree guarantee. PTY feasibility only if safe existing native mechanism available, inherited I/O remains explicit non-PTY. Windows writable pipes/8.4 capture unsupported as documented; no shell/taskkill/FFI workaround. If async handle cannot be safe on a platform, reject that capability.
+- Executor remains bounded allowlisted operational worker IPC with authenticated messages, correct request/job IDs, payload length/work limits, finite pending queue, ownership, crash recovery and cancellation. Do not add arbitrary serialized closure execution or queue framework. General trusted parallel-task feasibility only for explicit allowlisted operations under existing executor constraints; no new generic task engine. Never replay uncertain side effects after worker loss. Verify worker reuse, crash, malformed IPC, timeout, cancellation and parent/child retirement; protect secrets and preserve existing security policy.
+- AsyncFileOperationsInterface completion must use worker-owned opaque handles bound to process, worker generation, scope and access mode. No native stream crossing process boundary; bounded handle count, queued operations, read/write chunks, total bytes, cursor semantics and close on scope/worker loss. Explicit partial-write/error/EOF results, backpressure and cancellation; no hidden synchronous reactor file calls. File copy uses bounded streaming and source/destination ownership. Preserve root/symlink/special-file validation; acknowledge concurrent hostile filesystem mutation TOCTOU limitations; no sandbox claim. Flush vs fsync vs atomic name replacement vs crash durability distinct; same-filesystem authorized replacement only if native semantics and failure cleanup verified, no copy/delete fallback pretending atomic, no unproven durable promise. No Pathwise storage layer.
+
+### Native runtime, worker resources and hosted contracts
+
+- One application lifecycle owner, boot/warmup/readiness only after process/privilege identity and concrete runtime capability established. Post-fork ownership of sockets, IPC, metrics and application state; request reset even on failure/cancel/deadline. Preserve FPM request-scoped model; host-owned reactors/listeners/pools not controlled twice. Worker shutdown order explicit, bounded drain/forced stop and primary failure preserved; no orphaned request tasks, handles or callbacks. Keep 4.1.1 per-slot restart behavior, clean recycle reset, typed exhaustion and superseded-restart cancellation.
+- Optional RSS/tree/cgroup resource telemetry sampled on bounded cadence, portable unsupported/unknown states distinct from zero, distinguish PHP allocator memory vs RSS/PSS vs cgroup total; account child processes/shared memory without naive RSS summation claims, no per-request procfs I/O. OS/container limits hard enforcement, Runwire recycle policy best-effort. Memory/FD/socket/admission budgets based on measured peak and workload pressure, reserve headroom, validate units/overflow. Autoscaling hysteresis, dwell, warmup/ready and bounded scale-in, never increase hard admission limits dynamically; qualify under surge, slow start, crash loops, resource saturation, reload and shutdown. Control socket private authorization, bounded payload and command ownership. No external orchestration or root-by-default policy.
+- Cross-host capability descriptors and actual native tests: FPM, FrankenPHP classic/worker modes as supported, RoadRunner worker/streaming handshake, Swoole/OpenSwoole reactor/coroutines, native portable and prefork. Verify header/status/raw cookie/trailer fidelity only where host exposes it; never reconstruct consumed raw wire metadata as proof. Observed transport close cancels bound request only, siblings unaffected; no guarantee during unrelated blocking work. Preserve host-owned shutdown and request reset, fail explicitly on incompatible options. Test actual hosts rather than only dynamic mocks.
+
+### Security, observability and cross-domain qualification
+
+- Keep centralized trust-boundary validation and cancellation/ownership semantics, retain necessary defensive checks at real boundaries. Use authorized independent peers, fuzzers and bounded adversarial fixtures to verify protocol limits, destination authorization, SSRF/rebinding protection, TLS/mTLS policy, credential/tenant isolation, IPC authentication, filesystem and executable policy, privilege/descriptor handling and cleanup. Never publish exploit details or private advisory material in plan/PR; route confirmed vulnerabilities via SECURITY.md. No speculative claim of complete security or universal sandbox.
+- Observability optional/bounded, preserve current public defaults in additive release. Avoid clocks/formatting/allocations on disabled path where contract allows. Bounded labels, latency buckets, counters, process resources and export volume, no secrets or request bodies by default. Correct classification of cancellation/deadlines/transport/protocol/app errors, unknown vs zero, success only for complete valid operations. No new telemetry package or monitoring server. Reuse existing diagnostics, tracing and metrics.
+
+## 7. Performance, resource and release gates
+
+Use existing release-certification, release-candidate, PHPBench, comparative/independent-peer, syscall, mixed native lifecycle, scheduler pressure, adaptive and host evidence tooling rather than create another framework. Match correct behavior, PHP/native extension versions, transport/TLS, host runtime versions, CPU/RAM/affinity, network, topology, workers/concurrency, keepalive, payload, workload, warmup, OPcache/JIT, security limits and dependency resolution. Compare current pinned main and published 4.1.1; record exact historical comparator separately and do not silently move regression baseline. Raw native primitives and other runtimes are reference workloads, not mandatory dependencies. Install comparator packages in isolated CI projects only.
+
+| Workload | Required evidence / reference |
+| --- | --- |
+| Cold bootstrap and first use | Wall/CPU, heap/RSS/PSS, loaded files/classes, OPcache shared footprint; host adapter with/without Runwire |
+| Reactor idle and busy | Event/Select/Swoole, native Event/Revolt/ReactPHP reference; wakeups, idle CPU, timer/watcher churn, lag/fairness, high descriptors |
+| Coroutine and synchronization | Native Fibers/AMPHP/AMPHP Sync; tasks/sec, memory/stack, ready/waiter counts, cancellation and fairness |
+| H1 and H2 small and mixed responses | Matched native/AMPHP/ReactPHP/OpenSwoole/FrankenPHP workloads, successful RPM, tail latency, resource cost, protocol fidelity |
+| TLS and streaming | Handshake cost, bytes/syscalls, throughput, backpressure, memory, slow peers, flow-control fairness, cancellation/cleanup |
+| Outbound DNS/dial/TLS/pool/H1/H2 | Native and AMPHP HTTP Client; fresh dial vs true pool hit, multiplex, stream churn, failures and isolation, reuse/retirement and resource cost |
+| WebSocket | Independent peers and AMPHP/OpenSwoole matched workloads; message rate/size, fragmentation, slow consumer, heartbeat, churn and close |
+| Process/executor | Native proc_open/Symfony Process/AMPHP Parallel where semantics match; startup, CPU, pipes/IPC, throughput, cancellation, reaping and tree ownership |
+| Async filesystem | Native blocking reference/AMPHP File, worker-backed cost, reactor responsiveness, bounded handles/bytes, failures and cleanup |
+| Native workers/supervisor | Startup/warmup, crash/recycle/reload, readiness, stable scale-in/out, resource pressure, total worker/child tree, no stale processes |
+| Real hosted runtime | FPM, FrankenPHP, RoadRunner, Swoole/OpenSwoole actual supported versions; fidelity, lifecycle, reset, cancellation, host overhead |
+| Mixed sustained and failure soak | Exact-source valid responses, p50/p95/p99, CPU/success, heap/RSS/PSS, total tree/cgroup, descriptors, queue/backpressure, errors, fairness and resource return after drain |
+
+- PHPForge PERF-01–07 authoritative. Existing frozen release methodology: same-runner A/A both directions before A/B; five paired 180-second trials for applicable certification workloads; maximum 2% median sustained successful-throughput regression on stable critical workloads, target variance <=2.5% where feasible, full 1,800-second resource soak (not replaced by smoke). Preserve any stricter existing workflow conditions. Control CPU affinity, load generation saturation, warmup and shared-runner interference. Inconclusive/noisy measurement is pending; rerun/control, never relax threshold to pass. Record exact frozen SHA, samples, artifacts, commands, environment, success/error/latency and resource distributions. No comparing unmatched protocol/feature/safety behavior; count only complete verified responses. A/A and A/B should exercise mixed/native/host workloads where applicable, not only a trivial hello-world microbenchmark.
+- Set measured CPU, memory, PSS/RSS, native memory, connection/FD/queue, syscall, network bytes, backpressure, idle wakeup, latency and success budgets at P00; preserve or improve baseline wherever feasible. No unbounded retention, leaks or busy loops, no memory-limit increases to hide failures, no offloading work to hidden executor children without counting their cost. Measure total tree and cgroup separately; shared RSS double counting explicitly handled. Resource capacity/density measured under fixed limits and representative workloads. Tradeoffs require explicit bounded rationale and approval.
+- Required CI includes security-standards, source-audit, documentation, portable-native, process-platform, HTTP/2 independent-reference, real-host-acceptance, swoole-coroutine, release-candidate and release-certification as applicable. Use existing PHP 8.4/8.5/8.6 coverage and actual supported platform/extension combinations; qualify Windows limitations and portable single-process mode explicitly. No weakening or bypassing existing independent-reference or safety gates. No claim a test on one host/version certifies all. Track missing real-host/extension binary evidence as blocker, do not invent parity. Qualification includes TLS/H1/H2/WS independent peer, cancellation/fault, malformed-input and resource stress, worker supervision, IPC/filesystem, host reset and native acceptance. Preserve existing public API/migration ledgers and revise deliberately where authorized.
+- Source/dependency freeze and all required exact-final-head tests, static/taint/security, resource and performance qualification plus docs and explicit unsupported matrix required before release readiness. Prior tags, green old workflows or short smokes cannot certify a changed candidate. Document bounded limitations and fair competitor comparisons. No universal fastest/most secure claim without evidence.
+
+## 8. Execution tracker and evidence register
+
+One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-01: identify actual source paths, scope, contracts, callers, rule rulings and evidence before implementation. EXEC-02: revise checklist with findings, preserve open items during context recovery; review automated edits and detector changes. EXEC-03: check final diff, affected callers, exact revision, commands/results and blocking/failed/pending status; do not claim completion with required tests outstanding. Continue independent batches where feasible; no repeated reviews without new reason. Record canonical ownership for overlapping IDs (connection/cancellation, native process lifecycle, protocol validation, worker resource accounting, metrics/error classification); verify each affected contract.
+
+| Batch | Scope / reviewed paths | Rule / boundary | Required evidence | State | Commit / CI |
+| --- | --- | --- | --- | --- | --- |
+| PLAN-01 | Pinned main, master plan, full candidate inventory | EXEC-01/03, CORE, CONFIG | Branch ancestry, read-back, only plan added, Composer unchanged | Plan recorded; verify after write; no runtime claim | Planning commit |
+| P00-01 | Baseline, public contract/version, exact release evidence and resource budgets | PERF-01–07, MEM, OPS, COMPAT, CONFIG | Baseline CI/artifacts, A/A, current dependency/native matrix, explicit budgets | Pending | — |
+| P01-01 onward | Cohesive full-source audit batches | All applicable 13 families | Reviewed path inventory, per-ID findings and evidence, exact-head checks | Pending | — |
+
+Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
+
+## 9. Open decisions and risks
+
+- 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
+- Source and resource targets are planning budgets, not predictions. Do not fill source cap for its own sake. Performance/security/feature superiority remains unproven.
+- 4.0.2 frozen certification not established by supplied release evidence; latest workflow history unavailable in initial review. P00 must retrieve actual artifacts and qualify pinned baseline, P17/P18 exact candidate.
+- Experimental H2 multiplexer/outbound WS and proxy paths need independent evidence; no automatic promotion to stable. Native DNS, socket activation, compression, H2 WS, PTY, fsync and atomic replacement are capability/value gated. Unsupported safely documented path is valid disposition with approval; no new extensions or packages.
+- Preserve Windows read-only pipe/direct-child limitations, nested TLS limitation, filesystem trust/TOCTOU, host cooperative cancellation and PHP allocator-vs-RSS distinction. External platform capability is not fixed by unsafe PHP emulation. Report unavailable tests honestly.
+- No HTTP/3, QUIC, WebTransport or Workerman. No scope expansion into other Infocyph projects.
+- PLAN-01 adds documentation only; no code/dependency/release changes. Implementation and runtime qualification remain pending.
