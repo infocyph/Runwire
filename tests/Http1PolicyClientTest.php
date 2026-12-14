@@ -172,7 +172,7 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
 
-it('does not replay terminal framing errors or lose a published GET response prefix', function (string $response, array $expectedStatuses, string $expectedBody): void {
+it('does not replay terminal framing errors or lose a published GET response prefix', function (string $response, ?int $expectedStatus, string $expectedBody): void {
     $listener = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);
     \PHPUnit\Framework\Assert::assertIsResource($listener);
     stream_set_blocking($listener, false);
@@ -233,7 +233,7 @@ it('does not replay terminal framing errors or lose a published GET response pre
         $loop->run();
         expect($attempts)->toBe(1)
             ->and($completed)->toBe(1)
-            ->and($statuses)->toBe($expectedStatuses)
+            ->and($statuses)->toBe($expectedStatus === null ? [] : [$expectedStatus])
             ->and($body)->toBe($expectedBody)
             ->and($failure)->toBeInstanceOf(RuntimeException::class)
             ->and($dialer->pendingCount())->toBe(0)
@@ -256,7 +256,7 @@ it('does not replay terminal framing errors or lose a published GET response pre
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 })->with([
-    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\npart", [200], 'part'],
-    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\n", [], ''],
-    ["HTTP/1.1 20", [], ''],
+    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\npart", 200, 'part'],
+    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\n", null, ''],
+    ["HTTP/1.1 20", null, ''],
 ]);

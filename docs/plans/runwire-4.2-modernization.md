@@ -909,6 +909,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P06-13 / NET/CORE/SEC: verify the absolute race deadline immediately before handing a winning socket to user code; discard late winners even if event-loop dispatch precedes timer callback. Existing candidate close cleanup retained; deterministic delayed-handoff regression outstanding. Hosted exact-head validation pending.
 
+- P08-13a / TYPE / FLOW-02: use nullable expected single HTTP status instead of untyped array in independent peer regression; preserve no-status and one-status assertions. Hosted exact-head validation pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
