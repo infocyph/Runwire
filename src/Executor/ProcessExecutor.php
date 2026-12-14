@@ -444,31 +444,7 @@ final class ProcessExecutor
                 return;
             }
 
-            $job = $this->jobs[$jobId] ?? null;
-            $worker = $this->workers[$available] ?? null;
-            if ($job === null || $worker === null) {
-                throw new LogicException('Executor admission lost its job or worker ownership.');
-            }
-            $job['worker'] = $available;
-            $this->jobs[$jobId] = $job;
-            $worker['job'] = $jobId;
-            $worker['inputBuffer'] = $job['packet'];
-            $worker['inputOffset'] = 0;
-            $worker['outputBuffer'] = '';
-            $this->workers[$available] = $worker;
-
-            try {
-                $worker['writeWatcher'] = $this->loop->onWritable(
-                    $worker['input'],
-                    function () use ($available): void {
-                        $this->writeWorker($available);
-                    },
-                );
-                $this->workers[$available] = $worker;
-            } catch (Throwable $error) {
-                // The worker owns the job before registration; retirement settles both.
-                $this->retire($available, $error);
-
+            if (!$this->assignWorker($available, $jobId)) {
                 return;
             }
         }

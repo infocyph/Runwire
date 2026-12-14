@@ -11,6 +11,42 @@ use Throwable;
 trait ExecutorIpcTrait
 {
     /**
+     * Transfer a queued job to its IPC worker and install the write watcher.
+     * @throws \LogicException
+     * @throws \Throwable
+     */
+    private function assignWorker(int $workerId, int $jobId): bool
+    {
+        $job = $this->jobs[$jobId] ?? null;
+        $worker = $this->workers[$workerId] ?? null;
+        if ($job === null || $worker === null) {
+            throw new \LogicException('Executor admission lost its job or worker ownership.');
+        }
+        $this->jobs[$jobId]['worker'] = $workerId;
+        $worker['job'] = $jobId;
+        $worker['inputBuffer'] = $job['packet'];
+        $worker['inputOffset'] = 0;
+        $worker['outputBuffer'] = '';
+        $this->workers[$workerId] = $worker;
+
+        try {
+            $this->workers[$workerId]['writeWatcher'] = $this->loop->onWritable(
+                $worker['input'],
+                function () use ($workerId): void {
+                    $this->writeWorker($workerId);
+                },
+            );
+        } catch (Throwable $error) {
+            // The worker owns the job before registration; retirement settles both.
+            $this->retire($workerId, $error);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * @return array{mixed, ?Throwable}
      * @throws \RuntimeException
      */

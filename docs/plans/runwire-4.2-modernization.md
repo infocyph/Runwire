@@ -707,6 +707,8 @@ Do not silently turn the last three diagnostic/measurement policies into claimed
 
 - P10-03a / FLOW-02 / CORE / MEM: PRC11: one FIFO filter handles idle and threshold compaction; removes duplicate drain loop and addresses executor class complexity plus try formatting. Hosted CI pending.
 
+- P10-02a / FLOW-02 / CORE / MEM: PRC04/PRC05: transfer IPC assignment and watcher rollback to existing IPC owner, leaving pump responsible for admission and FIFO dispatch. Resolves nested complexity without new trait or gate changes. Hosted CI pending.
+
 ## 9. Open decisions and risks
 
 - 4.2 is proposed additive target; any incompatible public ownership/host/protocol/coroutine/process contract, default or removal requires explicit 5.0 decision. No unrequested consumer dependency changes.
