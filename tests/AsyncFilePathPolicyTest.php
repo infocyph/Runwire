@@ -563,3 +563,46 @@ it('clears an authenticated journal after the stage name disappears without infe
         rmdir($root);
     }
 })->with([false, true]);
+
+it('reports unverified pre-receipt orphans without deleting the stage or destination', function (bool $journalExists): void {
+    $root = sys_get_temp_dir() . '/runwire-recovery-unverified-' . bin2hex(random_bytes(6));
+    expect(mkdir($root, 0700))->toBeTrue();
+    $path = $root . '/target';
+    $key = bin2hex(random_bytes(32));
+    $prefix = $root . '/.runwire-replace-' . hash('sha3-256', $key);
+    $stage = $prefix . '.stage';
+    $journal = $prefix . '.journal';
+    file_put_contents($path, 'original');
+    file_put_contents($stage, 'unverified');
+    chmod($stage, 0600);
+    if ($journalExists) {
+        file_put_contents($journal, '');
+        chmod($journal, 0600);
+    }
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $files = new AsyncFileSystem($executor, $root);
+    $results = [];
+
+    try {
+        $files->recoverReplacement($path, $key, static function (bool $removed, ?Throwable $error) use (&$results): void {
+            $results[] = [$removed, $error?->getMessage()];
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($results)->toBe([[false, $journalExists
+            ? 'Replacement recovery receipt is missing or invalid.'
+            : 'Replacement recovery stage exists without a journal.']])
+            ->and(file_get_contents($stage))->toBe('unverified')
+            ->and(file_get_contents($path))->toBe('original')
+            ->and(file_exists($journal))->toBe($journalExists);
+    } finally {
+        $executor->close();
+        foreach ([$stage, $journal, $path] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+        rmdir($root);
+    }
+})->with([false, true]);

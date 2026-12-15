@@ -703,6 +703,11 @@ function recoverReplacement(array $args): bool
     [$stage, $journalPath] = replacementRecoveryPaths($args, $path, $key);
     clearstatcache(true, $journalPath);
     if (!file_exists($journalPath)) {
+        clearstatcache(true, $stage);
+        if (file_exists($stage)) {
+            throw new RuntimeException('Replacement recovery stage exists without a journal.');
+        }
+
         return false;
     }
     $entry = lstat($journalPath);

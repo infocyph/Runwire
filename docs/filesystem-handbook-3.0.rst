@@ -199,7 +199,8 @@ worker retirement is confirmed (or the originating process is independently
 confirmed stopped), ``recoverReplacement()`` can remove only a verified
 stage and its journal. A valid receipt with an absent stage permits
 journal-only cleanup and returns false. A busy journal or invalid proof
-returns an error; an absent journal returns false. Neither result is a
+returns an error; both names absent returns false. A stage without a
+journal is an explicit unverified-orphan error. Neither result is a
 publication verdict.
 The destination is never modified by recovery. Do not retry publication
 blindly or reuse a key. A kill between stage creation and durable receipt

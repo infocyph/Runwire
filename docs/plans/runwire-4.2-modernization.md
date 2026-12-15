@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+FS08: distinguish both recovery names absent (false, unknown publication) from an existing unverified stage with no journal (explicit error); invalid/empty journal already rejects. Test both pre-receipt crash artifacts and ensure original target/stage/journal are untouched. No automatic cleanup without authenticated inode evidence: portable named-file creation and durable receipt are separate native operations, so the pre-receipt window cannot be safely eliminated by the existing APIs. Four existing worker fingerprints refreshed; no dependency or taint changes. Exact-head verification pending.
+
 FS04/05: persistent transfer checks task ownership, closed state and access mode before network input consumption or backpressure wait; wrong-mode/closed handles cannot discard already-buffered socket bytes. Real socket regression proves bytes remain available and destination unchanged. A later worker failure is not a transactional transfer rollback. Exact-head verification pending.
 
 FS05: reject scoped filesystem work before admission when called outside the owning active scheduler task or when that task is already cancelled. Shared scope preflight reuses existing task cancellation and scope lifecycle owner, no extra scheduler yield. Real reactor callback regression proves zero submitted mutations, then successful in-task read. No new externally required feature; additive internal helper only. Exact-head CI pending.
