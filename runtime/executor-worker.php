@@ -491,7 +491,7 @@ function replacementRecoveryPaths(array $args, string $path, string $key): array
     $prefix = rtrim(dirname($path), '/') . '/.runwire-replace-' . hash('sha3-256', $key);
     $stage = guardFilePath(['path' => $prefix . '.stage', 'root' => $root, 'mode' => 'write'], 'path');
     $journal = guardFilePath(['path' => $prefix . '.journal', 'root' => $root, 'mode' => 'write'], 'path');
-    if ($path === $stage || $path === $journal) {
+    if (hash_equals($stage, $path) || hash_equals($journal, $path)) {
         throw new InvalidArgumentException('Replacement target conflicts with its recovery names.');
     }
 

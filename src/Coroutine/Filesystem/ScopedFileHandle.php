@@ -61,6 +61,7 @@ final class ScopedFileHandle
         return $result;
     }
 
+    /** Return the access mode of the owned descriptor. */
     public function mode(): FileAccessMode
     {
         return $this->handle->mode();

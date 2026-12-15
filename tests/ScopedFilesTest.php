@@ -324,7 +324,8 @@ it('exposes recoverable publication through the scope without a separate worker 
         if (is_file($path)) {
             unlink($path);
         }
-        foreach (glob($root . '/.runwire-replace-*') ?: [] as $file) {
+        $remaining = glob($root . '/.runwire-replace-*');
+        foreach ($remaining === false ? [] : $remaining as $file) {
             unlink($file);
         }
         rmdir($root);
@@ -396,16 +397,15 @@ it('revokes a successful file open when task cancellation wins before the result
             $files = new AsyncFileSystem($executor);
             $awaiter = new \Infocyph\Runwire\Coroutine\Filesystem\Internal\ScopedFileAwait($files, $scope);
             $released = false;
-            $task = null;
-            $task = $scope->spawn(static function () use ($awaiter, $files, $path, &$task, &$released): void {
+            $task = $scope->spawn(static function () use ($awaiter, $files, $path, $scope, &$released): void {
                 $awaiter->wait(
-                    static function (callable $complete) use ($files, $path, &$task): int {
+                    static function (callable $complete) use ($files, $path, $scope): int {
                         return $files->open(
                             $path,
                             \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ,
-                            static function (?\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface $handle, ?\Throwable $error) use ($complete, &$task): void {
+                            static function (?\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface $handle, ?\Throwable $error) use ($complete, $scope): void {
                                 $complete($handle, $error);
-                                $task?->cancel();
+                                $scope->cancelChildren(\Infocyph\Runwire\Runtime\Enum\CancellationReason::HOST_CANCELLED);
                             },
                         );
                     },

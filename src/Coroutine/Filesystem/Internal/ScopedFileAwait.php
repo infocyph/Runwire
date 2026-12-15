@@ -14,6 +14,7 @@ use Throwable;
 /** @internal Shared cancellation and completion owner for scoped filesystem jobs. */
 final readonly class ScopedFileAwait
 {
+    /** Borrow the filesystem executor and its active scope. */
     public function __construct(private AsyncFileSystem $files, private CoroutineScope $scope) {}
 
     /** @throws \Infocyph\Runwire\Exception\CancelledException */

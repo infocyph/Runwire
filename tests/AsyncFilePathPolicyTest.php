@@ -371,7 +371,8 @@ it('publishes a recoverable replacement and refuses invalid recovery authority',
         if (is_file($path)) {
             unlink($path);
         }
-        foreach (glob($root . '/.runwire-replace-*') ?: [] as $file) {
+        $remaining = glob($root . '/.runwire-replace-*');
+        foreach ($remaining === false ? [] : $remaining as $file) {
             unlink($file);
         }
         rmdir($root);
@@ -489,8 +490,9 @@ PHP;
             ->and(file_get_contents($stage))->toBe('partial')
             ->and(proc_terminate($process, 9))->toBeTrue();
         fclose($pipes[1]);
-        unset($pipes[1]);
+        $pipes[1] = null;
         proc_close($process);
+        $process = null;
 
         $result = null;
         $files = new AsyncFileSystem($executor, $root);
@@ -505,9 +507,9 @@ PHP;
             ->and(file_exists($journal))->toBeFalse();
     } finally {
         $executor->close();
-        if (is_resource($process)) {
+        if ($process !== null) {
             proc_terminate($process, 9);
-            if (isset($pipes[1])) {
+            if ($pipes[1] !== null) {
                 fclose($pipes[1]);
             }
             proc_close($process);

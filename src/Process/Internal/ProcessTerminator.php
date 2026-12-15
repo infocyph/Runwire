@@ -147,7 +147,8 @@ final readonly class ProcessTerminator
         }
 
         // A recycled or exited parent must not authorize newly observed children.
-        if (self::matches($parent, $parentIdentity)) {
+        $after = self::stat($parent);
+        if ($after !== null && $after['start'] === $parentIdentity && !in_array($after['state'], ['Z', 'X'], true)) {
             $tracked += $discovered;
             array_push($queue, ...array_keys($discovered));
         }
