@@ -76,6 +76,13 @@ final class Http2MultiplexConnection
         return $this->session->activeCount();
     }
 
+    /** Return the number of currently admissible streams without allocating a stream. */
+    public function availableStreamSlots(): int
+    {
+        return !$this->started || $this->settled || strlen($this->outgoing) > 240_000
+            ? 0 : $this->session->availableStreamSlots();
+    }
+
     /**
      * Cancel only the selected response, retaining unrelated stream owners.
      * @throws \InvalidArgumentException
@@ -88,6 +95,7 @@ final class Http2MultiplexConnection
             return;
         }
         $this->queue($this->session->cancel($streamId));
+        $this->retireDrained();
         $this->pump();
     }
 
@@ -143,8 +151,7 @@ final class Http2MultiplexConnection
         callable $onBody,
         callable $onComplete,
     ): int {
-        if (!$this->started || $this->settled || !$this->session->ready()
-            || strlen($this->outgoing) > 240_000) {
+        if ($this->availableStreamSlots() === 0) {
             throw new RuntimeException('H2 multiplex connection is not available for request admission.');
         }
         VerifiedOutboundTlsPeers::assertOrigin($this->connection, $request->uriForSend());
@@ -165,6 +172,7 @@ final class Http2MultiplexConnection
         } catch (Throwable $error) {
             $watchers['subscription']?->unsubscribe();
             $this->loop->cancel($watchers['timer']);
+            $this->retireDrained();
 
             throw $error;
         }
@@ -260,6 +268,7 @@ final class Http2MultiplexConnection
 
         try {
             $this->queue($this->session->cancel($streamId, $error));
+            $this->retireDrained();
             $this->pump();
         } catch (Throwable $failure) {
             $this->close($failure);
@@ -316,6 +325,7 @@ final class Http2MultiplexConnection
                 $this->readyNotified = true;
                 ($this->readyCallback)($this);
             }
+            $this->retireDrained();
             if ($this->isSettled()) {
                 return;
             }
@@ -377,6 +387,14 @@ final class Http2MultiplexConnection
         $watchers['subscription']?->unsubscribe();
         if ($watchers['timer'] !== null) {
             $this->loop->cancel($watchers['timer']);
+        }
+    }
+
+    /** Retire a GOAWAY/draining connection after its last accepted response settles. */
+    private function retireDrained(): void
+    {
+        if (!$this->settled && $this->session->retiring() && $this->session->activeCount() === 0) {
+            $this->close();
         }
     }
 

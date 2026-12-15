@@ -299,3 +299,78 @@ it('sends GOAWAY for invalid peer SETTINGS without admitting a multiplex request
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('drains accepted H2 responses after GOAWAY and retires the transport without admitting another stream', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $socket, negotiatedProtocol: 'h2', encrypted: true);
+    VerifiedOutboundTlsPeers::register($connection, 'example.test');
+    $errors = [];
+    $body = '';
+    $slots = [];
+    $owner = new Http2MultiplexConnection($loop, $connection, static function (Http2MultiplexConnection $mux) use (&$errors, &$body, &$slots): void {
+        $slots[] = $mux->availableStreamSlots();
+        foreach ([1, 3] as $stream) {
+            $mux->request(
+                new ClientRequest('GET', 'https://example.test/' . $stream),
+                static function (): void {},
+                static function (string $chunk) use (&$body): void { $body .= $chunk; },
+                static function (?Throwable $error) use (&$errors, $stream, &$slots, $mux): void {
+                    $errors[$stream] = $error;
+                    $slots[] = $mux->availableStreamSlots();
+                },
+            );
+        }
+    }, maxConcurrentStreams: 2);
+    $wire = '';
+    $preface = false;
+    $requests = 0;
+    stream_set_blocking($peer, false);
+    $parser = new FrameParser();
+    $watcher = $loop->onReadable($peer, static function () use ($peer, $parser, &$wire, &$preface, &$requests): void {
+        $chunk = fread($peer, 8_192);
+        if (is_string($chunk)) {
+            $wire .= $chunk;
+        }
+        if (!$preface) {
+            if (strlen($wire) < strlen(Http2Connection::CLIENT_PREFACE)) {
+                return;
+            }
+            $preface = true;
+            $wire = substr($wire, strlen(Http2Connection::CLIENT_PREFACE));
+            fwrite($peer, FrameWriter::encode(FrameWriter::settings()));
+        }
+        foreach ($parser->push($wire) as $frame) {
+            if ($frame->knownType() === FrameType::HEADERS && ++$requests === 2) {
+                $head = (new Encoder())->encode([[':status', '200']]);
+                fwrite($peer, FrameWriter::encode(FrameWriter::goAway(1, ErrorCode::NO_ERROR))
+                    . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $head))
+                    . FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, 1, 'accepted')));
+            }
+        }
+        $wire = '';
+    });
+    $watchdog = $loop->delay(2.0, static fn() => $loop->stop());
+    try {
+        $owner->start();
+        $connection->onClose(static function () use ($loop): void { $loop->stop(); });
+        $loop->run();
+        expect($requests)->toBe(2)
+            ->and($body)->toBe('accepted')
+            ->and($errors)->toHaveCount(2)
+            ->and($errors[1])->toBeNull()
+            ->and($errors[3])->toBeInstanceOf(RuntimeException::class)
+            ->and($slots)->toBe([2, 0, 0])
+            ->and($owner->availableStreamSlots())->toBe(0)
+            ->and($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED);
+    } finally {
+        $owner->close();
+        $loop->cancel($watchdog);
+        $loop->cancel($watcher);
+        fclose($peer);
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0);
+});

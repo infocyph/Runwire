@@ -466,3 +466,9 @@ socket with known mismatched TLS provenance, even when encryption and ALPN
 agree. Scope, proxy and trust-file revision identities still belong to the
 caller; externally adopted transports retain the caller's verification
 contract. No passphrase is retained in the provenance fingerprint.
+
+The multiplexed H2 connection exposes its available stream slots before
+admission. GOAWAY permanently stops admission, settles refused streams,
+and retains accepted responses until the final live stream settles. The
+transport then retires rather than remaining an unborrowable socket.
+Automatic pooled H2 idle expiry remains a separate integration obligation.

@@ -70,6 +70,16 @@ final class Http2ClientMultiplexSession
         return count($this->streams);
     }
 
+    /** Return currently admissible stream slots without mutating HPACK or stream state. */
+    public function availableStreamSlots(): int
+    {
+        if (!$this->ready() || $this->lastStreamId > 0x7FFF_FFFD) {
+            return 0;
+        }
+
+        return max(0, min($this->maxStreams, $this->handshake->peerMaxConcurrentStreams() ?? $this->maxStreams) - count($this->streams));
+    }
+
     /**
      * Retire one stream without aborting a live sibling; transport must send returned RST.
      * @throws \InvalidArgumentException
@@ -170,10 +180,7 @@ final class Http2ClientMultiplexSession
         callable $onBody,
         callable $onComplete,
     ): array {
-        if (!$this->started || $this->closed || !$this->handshake->ready()
-            || count($this->streams) >= $this->maxStreams
-            || count($this->streams) >= ($this->handshake->peerMaxConcurrentStreams() ?? $this->maxStreams)
-            || $this->lastStreamId > 0x7FFF_FFFD) {
+        if ($this->availableStreamSlots() === 0) {
             throw new RuntimeException('HTTP/2 multiplex request admission unavailable.');
         }
         $parts = parse_url($request->uriForSend());
@@ -219,6 +226,13 @@ final class Http2ClientMultiplexSession
         ];
 
         return ['stream' => $streamId, 'wire' => $wire];
+    }
+
+    /** True once admission is permanently retired, including GOAWAY or unsent HPACK state. */
+    public function retiring(): bool
+    {
+        return $this->closed || ($this->started && $this->handshake->peerGoAwayLastStreamId() !== null)
+            || ($this->lastStreamId > 0x7FFF_FFFD) || ($this->started && !$this->handshake->ready() && $this->lastStreamId >= 1);
     }
 
     /**
