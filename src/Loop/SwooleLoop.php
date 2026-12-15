@@ -229,9 +229,11 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             try {
                 $this->invoke($closure, $id);
             } catch (Throwable $error) {
-                $this->cancelTimer($id);
-
-                throw $error;
+                try {
+                    $this->cancelTimer($id);
+                } finally {
+                    throw $error;
+                }
             }
         });
         $this->timers[$id] = $nativeId;
@@ -385,9 +387,9 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         return true;
     }
 
-    private function dispatchAndReturn(int $resourceId, bool $readable): null
+    private function dispatchAndReturn(int $id, bool $readable): null
     {
-        $this->dispatchWatcher($resourceId, $readable);
+        $this->dispatchWatcher($id, $readable);
 
         return null;
     }
@@ -407,13 +409,8 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         }
     }
 
-    private function dispatchWatcher(int $resourceId, bool $readable): void
+    private function dispatchWatcher(int $id, bool $readable): void
     {
-        $id = $readable ? ($this->readIndex[$resourceId] ?? null) : ($this->writeIndex[$resourceId] ?? null);
-        if ($id === null) {
-            return;
-        }
-
         $watcher = $readable ? ($this->readWatchers[$id] ?? null) : ($this->writeWatchers[$id] ?? null);
         if ($watcher === null || !is_resource($watcher['stream'])) {
             return;
@@ -509,18 +506,18 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      */
     private function syncWatcher(mixed $stream, int $resourceId): void
     {
-        $readable = isset($this->readIndex[$resourceId]);
-        $writable = isset($this->writeIndex[$resourceId]);
-        if (!$readable && !$writable) {
+        $readId = $this->readIndex[$resourceId] ?? null;
+        $writeId = $this->writeIndex[$resourceId] ?? null;
+        if ($readId === null && $writeId === null) {
             $this->removeRegisteredWatcher($stream, $resourceId);
 
             return;
         }
 
-        $flags = ($readable ? $this->reactor->readFlag() : 0)
-            | ($writable ? $this->reactor->writeFlag() : 0);
-        $read = $readable ? fn(): null => $this->dispatchAndReturn($resourceId, true) : null;
-        $write = $writable ? fn(): null => $this->dispatchAndReturn($resourceId, false) : null;
+        $flags = ($readId !== null ? $this->reactor->readFlag() : 0)
+            | ($writeId !== null ? $this->reactor->writeFlag() : 0);
+        $read = $readId === null ? null : fn(): null => $this->dispatchAndReturn($readId, true);
+        $write = $writeId === null ? null : fn(): null => $this->dispatchAndReturn($writeId, false);
 
         if (isset($this->registeredStreams[$resourceId])) {
             if (!$this->reactor->set($stream, $read, $write, $flags)) {

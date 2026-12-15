@@ -159,10 +159,7 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     /** Dispatch a still-native readable registration after a rejected deletion. */
     public function fireReadable(mixed $stream): bool
     {
-        if (!is_resource($stream)) {
-            return false;
-        }
-        $callback = $this->watchers[get_resource_id($stream)]['read'] ?? null;
+        $callback = $this->readableCallback($stream);
         if ($callback === null) {
             return false;
         }
@@ -170,6 +167,12 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
         $callback();
 
         return true;
+    }
+
+    /** Retain a native delivery callback for stale-readiness regression tests. */
+    public function readableCallback(mixed $stream): ?Closure
+    {
+        return is_resource($stream) ? ($this->watchers[get_resource_id($stream)]['read'] ?? null) : null;
     }
 
     #[\Override]

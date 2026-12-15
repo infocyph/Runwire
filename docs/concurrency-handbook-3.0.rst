@@ -417,3 +417,8 @@ execution stops its own drive if all tasks settle with unresolved handles;
 attached execution never stops the host reactor. The original registration
 or cancellation failure remains primary. A permanently rejecting backend
 still requires recovery; this is not a guarantee of native deregistration.
+
+Host readiness callbacks carry the exact monotonic logical handle, not only
+a resource identifier. A queued callback for a removed handle cannot target
+its replacement. Native ext-event deletion failure retains the registration
+and its indexes for explicit retry instead of reporting successful cleanup.

@@ -89,34 +89,6 @@ final readonly class FutureSuspension implements Suspension
         }
     }
 
-    /**
-     * Register cancellation and retire partial observation on admission failure.
-     * @throws \Throwable
-     */
-    private function startCancellation(FiberScheduler $scheduler, Task $task, SuspensionState $state): void
-    {
-    $cancellation = new CancellationWait(
-        $scheduler->loop(),
-        $task->cancellation(),
-        function (Throwable $error) use ($state, $scheduler, $task): void {
-            if (!$this->settle($state)) {
-                return;
-            }
-            $scheduler->retireSuspension($state);
-            $scheduler->resumeException($task, $error);
-        },
-    );
-    $state->setCancellation($cancellation);
-    try {
-        $cancellation->start();
-    } catch (Throwable $error) {
-        $this->settle($state);
-        $scheduler->retireSuspension($state);
-
-        throw $error;
-    }
-    }
-
     private function settle(SuspensionState $state): bool
     {
         if (!$state->beginSettlement()) {
@@ -128,5 +100,33 @@ final readonly class FutureSuspension implements Suspension
         }
 
         return true;
+    }
+
+    /**
+     * Register cancellation and retire partial observation on admission failure.
+     * @throws \Throwable
+     */
+    private function startCancellation(FiberScheduler $scheduler, Task $task, SuspensionState $state): void
+    {
+        $cancellation = new CancellationWait(
+            $scheduler->loop(),
+            $task->cancellation(),
+            function (Throwable $error) use ($state, $scheduler, $task): void {
+                if (!$this->settle($state)) {
+                    return;
+                }
+                $scheduler->retireSuspension($state);
+                $scheduler->resumeException($task, $error);
+            },
+        );
+        $state->setCancellation($cancellation);
+        try {
+            $cancellation->start();
+        } catch (Throwable $error) {
+            $this->settle($state);
+            $scheduler->retireSuspension($state);
+
+            throw $error;
+        }
     }
 }

@@ -75,6 +75,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
 
     /**
      * Cancel a watcher, timer, or deferred callback handle.
+     * @throws \RuntimeException
      */
     #[\Override]
     public function cancel(int $id): bool
@@ -84,7 +85,9 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
             return false;
         }
 
-        $event->del();
+        if (!$event->del()) {
+            throw new RuntimeException('Unable to cancel an active event-loop registration.');
+        }
         unset($this->events[$id]);
 
         // A timer has no watcher index; stream watcher removal is O(1).
@@ -226,6 +229,19 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
         $this->running = false;
     }
 
+    /**
+     * Keep the initiating callback or rearm failure primary on native retirement rejection.
+     * @throws \Throwable
+     */
+    private function cancelAfterFailure(int $id, Throwable $error): never
+    {
+        try {
+            $this->cancel($id);
+        } finally {
+            throw $error;
+        }
+    }
+
     /** A registered stream may be closed before its native callback fires. */
     private static function isLiveStream(mixed $stream): bool
     {
@@ -256,9 +272,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
 
             return $next;
         } catch (Throwable $error) {
-            $this->cancel($id);
-
-            throw $error;
+            $this->cancelAfterFailure($id, $error);
         }
     }
 
@@ -318,9 +332,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
                 try {
                     $this->invoke($closure, $id);
                 } catch (Throwable $error) {
-                    $this->cancel($id);
-
-                    throw $error;
+                    $this->cancelAfterFailure($id, $error);
                 }
 
                 $deadline = $this->finishTimer($id, $repeat, $seconds, $interval, $deadline);

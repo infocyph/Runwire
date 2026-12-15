@@ -229,3 +229,55 @@ it('rejects logical handle overflow and invalid native thresholds before reuse',
         ->and(fn() => LoopTiming::overrunThreshold(INF))->toThrow(InvalidArgumentException::class)
         ->and(fn() => LoopTiming::overrunThreshold(60.1))->toThrow(InvalidArgumentException::class);
 });
+
+it('does not route a previously queued host readiness callback to a replacement watcher', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$stream, $peer] = $pair;
+    $seen = new \ArrayObject(['old' => 0, 'replacement' => 0]);
+
+    try {
+        $old = $loop->onReadable($stream, static function () use ($seen): void {
+            ++$seen['old'];
+        });
+        $queued = $reactor->readableCallback($stream);
+        \PHPUnit\Framework\Assert::assertInstanceOf(\Closure::class, $queued);
+        expect($loop->cancel($old))->toBeTrue();
+
+        $replacement = $loop->onReadable($stream, static function () use ($seen): void {
+            ++$seen['replacement'];
+        });
+        $queued();
+        expect($seen['old'])->toBe(0)
+            ->and($seen['replacement'])->toBe(0);
+        expect($reactor->fireReadable($stream))->toBeTrue()
+            ->and($seen['replacement'])->toBe(1)
+            ->and($loop->cancel($replacement))->toBeTrue()
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        fclose($stream);
+        fclose($peer);
+    }
+});
+
+it('retains one-shot cancellation semantics during delivery on supported native backends', function (): void {
+    $loops = [new SelectLoop(), new SwooleLoop(new BatchOSwooleReactor())];
+    if (EventLoop::supported()) {
+        $loops[] = new EventLoop();
+    } else {
+        expect(fn() => new EventLoop())->toThrow(RuntimeException::class, 'ext-event');
+    }
+    foreach ($loops as $loop) {
+        $calls = 0;
+        $id = $loop->delay(0.001, static function (int $handle) use ($loop, &$calls): void {
+            ++$calls;
+            $loop->cancel($handle);
+        });
+        $loop->run();
+        expect($calls)->toBe(1)
+            ->and($loop->cancel($id))->toBeFalse()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    }
+});

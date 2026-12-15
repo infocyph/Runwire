@@ -41,7 +41,6 @@ final class FiberScheduler
 
     private bool $driving = false;
 
-
     private int $failedTotal = 0;
 
     private int $nextTaskId = 1;
