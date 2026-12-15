@@ -364,3 +364,14 @@ it('does not commit connection receive credit when stream credit is rejected', f
         ->and($frames[0]->streamId)->toBe(0)
         ->and($frames[0]->payload)->toBe(pack('N', 1));
 });
+
+it('rejects excess declared H2 request bytes without waiting for END_STREAM', function (): void {
+    $block = (new Encoder())->encode([
+        [':method', 'POST'], [':scheme', 'https'], [':authority', 'example.test'], [':path', '/length'],
+        ['content-length', '2'],
+    ]);
+    $wire = runwireH2ClientPrelude()
+        . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $block))
+        . FrameWriter::encode(new Frame(FrameType::DATA->value, 0, 1, 'abc'));
+    expect(runwireH2ResetError($wire, 1, static function (): void {}))->toBe(ErrorCode::PROTOCOL_ERROR->value);
+});

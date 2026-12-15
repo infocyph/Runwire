@@ -333,6 +333,11 @@ final class RequestStreamProcessor
 
             throw new StreamError($stream->id, ErrorCode::CANCEL, 'HTTP/2 request body exceeds configured limit.');
         }
+        if ($stream->declaredContentLength !== null && $dataBytes > $stream->declaredContentLength - $stream->receivedBodyBytes) {
+            $this->creditReceive(null, $flowBytes);
+
+            throw new StreamError($stream->id, ErrorCode::PROTOCOL_ERROR, 'HTTP/2 request body length does not match Content-Length.');
+        }
         $stream->receivedBodyBytes += $dataBytes;
         if ($data !== '') {
             $this->touch($stream);
