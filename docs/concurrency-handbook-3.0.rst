@@ -344,3 +344,10 @@ idle or is explicitly stopped; ongoing work does not enqueue redundant
 idle checks. The existing Event base owns its native blocking wait.
 Wakeup-count regressions cover the bridge; matched CPU and wakeup profiles
 remain final qualification requirements.
+
+Inactive registration cancellation is a constant-time logical map miss on
+all existing adapters. It returns false without native delete/clear calls,
+retaining user callbacks, or changing the current watcher on the same
+stream. A live native cancellation failure is a separate retryable ownership
+boundary, not an inactive handle. Backend conformance exercises repeated
+inactive cancellation and replacement isolation.

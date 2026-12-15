@@ -128,3 +128,55 @@ it('preserves positive sub-native-resolution repeating timers without immediate 
         expect($calls)->toBe(1)->and($loop->diagnostics()->timersActive)->toBe(0);
     }
 });
+
+it('does not touch native registrations for inactive handles or affect a replacement watcher', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loops = [new SelectLoop(), new SwooleLoop($reactor)];
+    if (EventLoop::supported()) {
+        $loops[] = new EventLoop();
+    } else {
+        expect(LoopFactory::native(new DiagnosticsPolicy()))->toBeInstanceOf(SelectLoop::class);
+    }
+
+    foreach ($loops as $loop) {
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        \PHPUnit\Framework\Assert::assertIsArray($pair);
+        [$stream, $peer] = $pair;
+        $owner = new \ArrayObject();
+        $reference = \WeakReference::create($owner);
+        $old = $loop->onReadable($stream, static function () use ($owner): void {
+            $owner['called'] = true;
+        });
+        unset($owner);
+
+        try {
+            expect($loop->cancel($old))->toBeTrue();
+            gc_collect_cycles();
+            expect($reference->get())->toBeNull();
+            $replacement = $loop->onReadable($stream, static function (): void {});
+            $timer = $loop->delay(60.0, static function (): void {});
+            $retiredTimer = $loop->delay(60.0, static function (): void {});
+            expect($loop->cancel($retiredTimer))->toBeTrue();
+            $reactor->rejectDeleteIn = 1;
+            $reactor->rejectClearIn = 1;
+            for ($index = 0; $index < 1_024; ++$index) {
+                expect($loop->cancel($old))->toBeFalse()
+                    ->and($loop->cancel($retiredTimer))->toBeFalse()
+                    ->and($loop->cancel(PHP_INT_MAX))->toBeFalse();
+            }
+            expect($loop->diagnostics()->readWatchers)->toBe(1)
+                ->and($loop->diagnostics()->timersActive)->toBe(1)
+                ->and($reactor->rejectDeleteIn)->toBe(1)
+                ->and($reactor->rejectClearIn)->toBe(1);
+            $reactor->rejectDeleteIn = $reactor->rejectClearIn = 0;
+            expect($loop->cancel($replacement))->toBeTrue()
+                ->and($loop->cancel($timer))->toBeTrue()
+                ->and($loop->diagnostics()->readWatchers)->toBe(0)
+                ->and($loop->diagnostics()->timersActive)->toBe(0);
+        } finally {
+            $reactor->rejectDeleteIn = $reactor->rejectClearIn = 0;
+            fclose($stream);
+            fclose($peer);
+        }
+    }
+});
