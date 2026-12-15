@@ -159,6 +159,9 @@ it('applies the entire verified TLS policy through the supported native bulk con
         $options = $policy->context();
         stream_context_set_options($stream, ['ssl' => $options]);
         $configured = stream_context_get_options($stream)['ssl'] ?? null;
+        \PHPUnit\Framework\Assert::assertIsArray($configured);
+        ksort($configured);
+        ksort($options);
         expect($configured)->toBe($options);
     } finally {
         fclose($stream);
