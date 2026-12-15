@@ -171,6 +171,7 @@ final class ScopeComposition
         }
 
         $registrations = [];
+
         try {
             foreach ($cases as $index => $case) {
                 $cancellation->throwIfCancelled();
@@ -255,6 +256,25 @@ final class ScopeComposition
     }
 
     /**
+     * Validate one case's shape and owner before registration.
+     * @return array{channel:Channel,sending:bool,value:mixed}
+     * @throws \InvalidArgumentException
+     */
+    private static function validateChannelCase(FiberScheduler $scheduler, mixed $case): array
+    {
+        if (!is_array($case) || !($case['channel'] ?? null) instanceof Channel) {
+            throw new InvalidArgumentException('A selection case requires a channel.');
+        }
+        $channel = $case['channel'];
+        $sending = array_key_exists('send', $case);
+        if (count($case) !== ($sending ? 2 : 1) || !$channel->usesScheduler($scheduler)) {
+            throw new InvalidArgumentException('Invalid selection case or foreign channel scheduler.');
+        }
+
+        return ['channel' => $channel, 'sending' => $sending, 'value' => $case['send'] ?? null];
+    }
+
+    /**
      * Validate all case shapes and scheduler identities before touching a channel.
      * @param array<array-key, mixed> $cases
      * @return list<array{channel:Channel,sending:bool,value:mixed}>
@@ -268,20 +288,13 @@ final class ScopeComposition
         $validated = [];
         $seen = [];
         foreach ($cases as $case) {
-            if (!is_array($case) || !($case['channel'] ?? null) instanceof Channel) {
-                throw new InvalidArgumentException('A selection case requires a channel.');
-            }
-            $channel = $case['channel'];
-            $sending = array_key_exists('send', $case);
-            if (count($case) !== ($sending ? 2 : 1) || !$channel->usesScheduler($scheduler)) {
-                throw new InvalidArgumentException('Invalid selection case or foreign channel scheduler.');
-            }
-            $id = spl_object_id($channel);
+            $case = self::validateChannelCase($scheduler, $case);
+            $id = spl_object_id($case['channel']);
             if (isset($seen[$id])) {
                 throw new InvalidArgumentException('A channel may appear only once in a selection.');
             }
             $seen[$id] = true;
-            $validated[] = ['channel' => $channel, 'sending' => $sending, 'value' => $case['send'] ?? null];
+            $validated[] = $case;
         }
 
         return $validated;

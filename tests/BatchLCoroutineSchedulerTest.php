@@ -173,7 +173,7 @@ it('captures pre-cancellation deadlock diagnostics and retires suspended tasks f
     try {
         $runtime->run(function (CoroutineScope $scope): mixed {
             $future = $scope->deferred()->future();
-            $child = $scope->spawn(static fn() => $future->await());
+            $child = $scope->spawn(static fn(): mixed => $future->await());
 
             return $child->await();
         });

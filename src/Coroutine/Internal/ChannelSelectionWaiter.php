@@ -10,6 +10,7 @@ use Infocyph\Runwire\Coroutine\Deferred;
 /** @internal A single channel case sharing the selection's committed result. */
 final readonly class ChannelSelectionWaiter
 {
+    /** Create one case sharing its selector's committed result and cancellation token. */
     public function __construct(
         public Deferred $deferred,
         public CancellationToken $cancellation,
