@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Network;
 use Closure;
 use Infocyph\Runwire\Exception\ListenerException;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\ListenerSocketRetirement;
 use LogicException;
 use Throwable;
@@ -21,6 +22,8 @@ final class UnixListener
     private bool $acceptPaused = false;
 
     private ?int $acceptWatcher = null;
+
+    private ?ByteBudget $bufferBudget = null;
 
     private bool $closed = false;
 
@@ -247,6 +250,19 @@ final class UnixListener
     }
 
     /**
+     * Attach the worker-owned queued-byte budget before accepting connections.
+     * @throws \LogicException
+     */
+    public function setBufferBudget(ByteBudget $budget): void
+    {
+        if ($this->loop !== null || $this->closed) {
+            throw new LogicException('Listener buffer budget must be configured before start.');
+        }
+
+        $this->bufferBudget = $budget;
+    }
+
+    /**
      * @param callable(Connection): void $onConnection
      * @throws \LogicException
      */
@@ -447,6 +463,7 @@ final class UnixListener
             $this->connectionLimits,
             is_string($peer) && $peer !== '' ? $peer : null,
             $this->path,
+            bufferBudget: $this->bufferBudget,
         );
         $id = spl_object_id($connection);
         $this->connections[$id] = $connection;

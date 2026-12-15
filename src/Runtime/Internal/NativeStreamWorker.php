@@ -47,6 +47,7 @@ final class NativeStreamWorker
         };
 
         try {
+            $bound->listener->setBufferBudget($context->bufferBudget);
             $bound->listener->start($loop, function (Connection $connection) use ($loop, $bound, $handler, &$sessions, $state): void {
                 if ($state->isStopping()) {
                     $connection->closeGracefully();

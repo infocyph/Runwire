@@ -320,3 +320,9 @@ pressure or growth. The configured read chunk and write tick limits
 remain hard ceilings, as do per-tick budgets, buffer capacity, shared
 byte accounting and TLS/protocol boundaries. No default promotion is
 implied before comparative steady-state, transition and fairness evidence.
+
+Framed TCP and Unix native workers now attach the worker-owned queued-byte
+budget before accepting connections, just as native HTTP workers do.
+This covers Runwire connection queues, not kernel buffers or arbitrary
+application memory. Direct listener users may explicitly supply a shared
+budget before start.
