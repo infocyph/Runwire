@@ -201,6 +201,9 @@ function createFileSession(array $args): array
         if ($stat === false || ($stat['mode'] & 0170000) !== 0100000) {
             throw new RuntimeException('Executor file sessions require a regular file.');
         }
+        if (decodeFilePath($args, 'root') !== null && !matchesRegularFileEntry($stat, $path)) {
+            throw new RuntimeException('Restricted filesystem descriptor identity changed during open.');
+        }
     } catch (Throwable $error) {
         fclose($stream);
 
@@ -453,13 +456,24 @@ function copyFileRange(array $args): int
  */
 function matchesReplacementStage(mixed $stream, string $path): bool
 {
-    clearstatcache(true, $path);
     $descriptor = fstat($stream);
+
+    return $descriptor !== false && matchesRegularFileEntry($descriptor, $path);
+}
+
+/**
+ * Compare a descriptor snapshot with the current non-symlink regular entry.
+ * This is a post-open identity check, not atomic directory confinement.
+ * @param array{dev:int,ino:int,...} $descriptor
+ */
+function matchesRegularFileEntry(array $descriptor, string $path): bool
+{
+    clearstatcache(true, $path);
     $entry = lstat($path);
 
-    return $descriptor !== false && $entry !== false
-        && ($entry['mode'] & 0170000) === 0100000
-        && $descriptor['dev'] === $entry['dev'] && $descriptor['ino'] === $entry['ino'];
+    return $entry !== false && ($entry['mode'] & 0170000) === 0100000
+        && $descriptor['ino'] > 0 && $descriptor['dev'] === $entry['dev']
+        && $descriptor['ino'] === $entry['ino'];
 }
 
 /**

@@ -98,9 +98,12 @@ Available operations
      - Already dispatched worker operation may have side effects
 
 All path and persistent data reads/writes and copy endpoints use the same
-regular-descriptor open and post-open file-kind check. A path operation
-closes its descriptor after each job; this does not eliminate hostile
-concurrent path mutation before the native open.
+regular-descriptor open and post-open file-kind check. Restricted-root
+data operations additionally compare the descriptor device/inode with
+the current regular leaf entry before data I/O. A path operation closes
+its descriptor after each job. This is not atomic directory confinement:
+hostile concurrent path mutation before the native open and hard links
+to otherwise authorized files are outside the restricted-root guarantee.
 
 A single binary read/write is limited to 1 MiB in the current facade.
 Larger transfers must be chunked, not submitted as giant IPC messages.
