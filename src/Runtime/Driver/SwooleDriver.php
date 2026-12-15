@@ -170,12 +170,8 @@ final class SwooleDriver implements HostDriverInterface
             if ($name === '') {
                 continue;
             }
-            if (is_string($value) || is_int($value) || is_float($value)) {
-                $fields = [(string) $value];
-            } elseif (is_array($value) && $value !== [] && array_is_list($value)
-                && count(array_filter($value, is_string(...))) === count($value)) {
-                $fields = array_values(array_filter($value, is_string(...)));
-            } else {
+            $fields = self::headerValues($value);
+            if ($fields === []) {
                 continue;
             }
 
@@ -191,6 +187,20 @@ final class SwooleDriver implements HostDriverInterface
         }
 
         return $normalized;
+    }
+
+    /** @return list<string> */
+    private static function headerValues(mixed $value): array
+    {
+        if (is_string($value) || is_int($value) || is_float($value)) {
+            return [(string) $value];
+        }
+        if (!is_array($value) || !array_is_list($value)) {
+            return [];
+        }
+        $fields = array_filter($value, is_string(...));
+
+        return count($fields) === count($value) ? array_values($fields) : [];
     }
 
     /** @return Closure(string, int): object */
@@ -243,6 +253,20 @@ final class SwooleDriver implements HostDriverInterface
         $query = self::serverString($server, 'query_string');
 
         return $query === '' || str_contains($target, '?') ? $target : $target . '?' . $query;
+    }
+
+    /** @throws \RuntimeException */
+    private static function writeHeaders(Headers $headers, Closure $header): void
+    {
+        $fields = [];
+        foreach ($headers->fields() as $field) {
+            $fields[$field->name][] = $field->value;
+        }
+        foreach ($fields as $name => $values) {
+            if ($header($name, count($values) === 1 ? $values[0] : $values) === false) {
+                throw new RuntimeException('Swoole/OpenSwoole rejected an HTTP response header.');
+            }
+        }
     }
 
     /**
@@ -439,15 +463,7 @@ final class SwooleDriver implements HostDriverInterface
                 if ($status($code, ResponseSemantics::reasonPhrase($code)) === false) {
                     throw new RuntimeException('Swoole/OpenSwoole rejected the HTTP response status.');
                 }
-                $fields = [];
-                foreach ($headers->fields() as $field) {
-                    $fields[$field->name][] = $field->value;
-                }
-                foreach ($fields as $name => $values) {
-                    if ($header($name, count($values) === 1 ? $values[0] : $values) === false) {
-                        throw new RuntimeException('Swoole/OpenSwoole rejected an HTTP response header.');
-                    }
-                }
+                self::writeHeaders($headers, $header);
             },
             static function (string $chunk) use ($write): void {
                 if ($write($chunk) === false) {

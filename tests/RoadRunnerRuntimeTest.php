@@ -387,9 +387,12 @@ it('preserves RoadRunner final body accounting on a rejected host operation', fu
         /** @var list<string> */
         public array $bodies = [];
 
+        /** @throws \RuntimeException */
         #[\Override]
         public function respond(int $status, string $body, array $headers, bool $endOfStream): void
         {
+            expect($status)->toBe(200)
+                ->and($headers)->toBe(['content-length' => ['3']]);
             if ($endOfStream && $this->reject) {
                 throw new RuntimeException('Host rejected final frame.');
             }
@@ -403,6 +406,8 @@ it('preserves RoadRunner final body accounting on a rejected host operation', fu
         #[\Override]
         public function waitRequest(int $maxRequestBodyBytes): ?HttpRequest
         {
+            unset($maxRequestBodyBytes);
+
             return null;
         }
     };

@@ -246,6 +246,8 @@
     "Infocyph\\Runwire\\Supervisor\\WorkerContext",
     "Infocyph\\Runwire\\Supervisor\\WorkerGroup",
     "Infocyph\\Runwire\\SwooleOptions",
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketClientHandshake",
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketClientUpgrade",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketWireCodec",
     "Infocyph\\Runwire\\WebSocket\\WebSocketSession"
   ],
@@ -495,6 +497,7 @@
     "Infocyph\\Runwire\\Runtime\\Internal\\KernelResourceReader",
     "Infocyph\\Runwire\\Runtime\\Internal\\NativeDescriptorBudget",
     "Infocyph\\Runwire\\Runtime\\Internal\\ProcMemoryFields",
+    "Infocyph\\Runwire\\Runtime\\Internal\\WorkerRequestTurn",
     "Infocyph\\Runwire\\Runtime\\ProcessTreeMemoryProbe",
     "Infocyph\\Runwire\\Supervisor\\Enum\\RestartBackoffMode",
     "Infocyph\\Runwire\\Supervisor\\Enum\\RestartBudgetMode",

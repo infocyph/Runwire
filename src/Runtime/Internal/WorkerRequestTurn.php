@@ -16,12 +16,12 @@ final class WorkerRequestTurn
 {
     private bool $active = true;
 
+    /** @var (Closure(): bool)|null */
+    private ?Closure $dispatch;
+
     private ?Throwable $failure = null;
 
     private bool $recycleRequested = false;
-
-    /** @var (Closure(): bool)|null */
-    private ?Closure $dispatch;
 
     /** @param Closure(): bool $dispatch */
     public function __construct(Closure $dispatch)

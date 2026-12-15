@@ -22,10 +22,10 @@ use WeakReference;
 /** @internal Bounded HTTP/1 upgrade state; ownership transfers exactly once to WebSocketSession. */
 final class WebSocketClientUpgrade
 {
+    private ?int $closeObserver = null;
+
     /** @var Closure(?WebSocketSession, ?Throwable): void|null */
     private ?Closure $completion;
-
-    private ?int $closeObserver = null;
 
     private string $head = '';
 
@@ -209,6 +209,11 @@ final class WebSocketClientUpgrade
         $this->timer = null;
     }
 
+    private function settledAfterCancellationRegistration(): bool
+    {
+        return $this->isSettled();
+    }
+
     /** @throws \Throwable */
     private function watchUpgrade(): void
     {
@@ -238,7 +243,7 @@ final class WebSocketClientUpgrade
         $subscription = $this->dialOptions->cancellation?->onCancel(function (CancellationToken $token): void {
             $this->fail(new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
         });
-        if ($this->isSettled()) {
+        if ($this->settledAfterCancellationRegistration()) {
             $subscription?->unsubscribe();
         } else {
             $this->subscription = $subscription;

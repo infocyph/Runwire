@@ -84,6 +84,7 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
             }
 
             $this->assertCompleteLength($length);
+
             return $this->finish($finalChunk, $length);
         }
 
@@ -194,6 +195,17 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
         return $result;
     }
 
+    /** @return array<string, list<string>> */
+    private static function headerMap(Headers $fields): array
+    {
+        $headers = [];
+        foreach ($fields->fields() as $field) {
+            $headers[$field->name][] = $field->value;
+        }
+
+        return $headers;
+    }
+
     /**
      * @throws \LogicException
      */
@@ -224,17 +236,6 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
         }
 
         return $result;
-    }
-
-    /** @return array<string, list<string>> */
-    private static function headerMap(Headers $fields): array
-    {
-        $headers = [];
-        foreach ($fields->fields() as $field) {
-            $headers[$field->name][] = $field->value;
-        }
-
-        return $headers;
     }
 
     /**

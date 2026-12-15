@@ -23,6 +23,7 @@ final class NativePhpResponseWriterFactory
      * Creates a bounded native PHP response writer for the request method.
      * @throws \RuntimeException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     public function create(string $method, int $maxBodyBytes, ?RequestContext $requestContext = null): CallbackResponseWriter
     {
@@ -76,36 +77,6 @@ final class NativePhpResponseWriterFactory
     }
 
     /**
-     * @param resource $output
-     * @throws \InvalidArgumentException
-     */
-    private function writer(mixed $output, string $method, int $maxBodyBytes, ?RequestContext $requestContext): CallbackResponseWriter
-    {
-        $observeAbort = $requestContext !== null;
-
-        return new CallbackResponseWriter(
-            static function (int $status, Headers $headers): void {
-                http_response_code($status);
-                foreach ($headers->fields() as $field) {
-                    header(self::validatedHeaderLine($field), false);
-                }
-            },
-            static function (string $chunk) use ($output, $observeAbort): void {
-                self::writeChunk($output, $chunk, $observeAbort);
-            },
-            static function () use ($output, $observeAbort): void {
-                fclose($output);
-                if ($observeAbort && connection_aborted() !== 0) {
-                    throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
-                }
-            },
-            $maxBodyBytes,
-            $method === 'HEAD',
-            $requestContext,
-        );
-    }
-
-    /**
      * Only immutable HeaderField instances that passed constructor validation
      * can reach this sink. Names cannot contain separators and values cannot
      * contain CR, LF, NUL or other forbidden control bytes.
@@ -133,5 +104,35 @@ final class NativePhpResponseWriterFactory
             }
             $chunk = substr($chunk, $written);
         }
+    }
+
+    /**
+     * @param resource $output
+     * @throws \InvalidArgumentException
+     */
+    private function writer(mixed $output, string $method, int $maxBodyBytes, ?RequestContext $requestContext): CallbackResponseWriter
+    {
+        $observeAbort = $requestContext !== null;
+
+        return new CallbackResponseWriter(
+            static function (int $status, Headers $headers): void {
+                http_response_code($status);
+                foreach ($headers->fields() as $field) {
+                    header(self::validatedHeaderLine($field), false);
+                }
+            },
+            static function (string $chunk) use ($output, $observeAbort): void {
+                self::writeChunk($output, $chunk, $observeAbort);
+            },
+            static function () use ($output, $observeAbort): void {
+                fclose($output);
+                if ($observeAbort && connection_aborted() !== 0) {
+                    throw new CancelledException(CancellationReason::TRANSPORT_CANCELLED);
+                }
+            },
+            $maxBodyBytes,
+            $method === 'HEAD',
+            $requestContext,
+        );
     }
 }
