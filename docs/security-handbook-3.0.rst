@@ -151,6 +151,15 @@ Adversarial verification
    * - Workers
      - PID ownership, SIGKILL/reload recovery, no inherited live loop mutation
 
+Executor requests authenticate exact JSON bytes with HMAC-SHA256, using a
+distinct key for each worker generation and an implicit dispatch sequence.
+A captured packet cannot be replayed to its original worker or another
+generation. Dispatch order is independent of job identifiers so reserved
+file sessions may bypass blocked general work. Rejected authentication does
+not consume the sequence; authenticated malformed requests do. Replies
+remain private-pipe, exact-job correlated; this is not an isolation boundary
+against a compromised parent or operating-system process owner.
+
 Run the PHPForge security matrix, host integration acceptance,
 portable native probes and independent H2 reference tests on the
 *same immutable source*. A green single unit test is not an assurance

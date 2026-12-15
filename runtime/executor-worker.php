@@ -752,6 +752,7 @@ function recoverReplacement(array $args): bool
 
 /** @var array{stream:resource,mode:string}|null $session */
 $session = null;
+$sequence = 0;
 
 while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
     if (strlen($line) > MAX_MESSAGE_BYTES || !str_ends_with($line, "\n")) {
@@ -765,10 +766,11 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
         $signature = substr($line, 0, 64);
         $payload = substr($line, 65, -1);
         if (strlen($line) < 67 || $line[64] !== ':'
-            || preg_match('/^[a-f0-9]{64}$/D', $signature) !== 1
-            || !hash_equals(hash_hmac('sha256', $payload, $ipcKey), $signature)) {
+            || $sequence === PHP_INT_MAX
+            || !hash_equals(hash_hmac('sha256', ($sequence + 1) . ':' . $payload, $ipcKey), $signature)) {
             throw new InvalidArgumentException('Unauthenticated executor IPC request.');
         }
+        ++$sequence;
         $request = json_decode($payload, true, 16, JSON_THROW_ON_ERROR);
         if (!is_array($request) || !isset($request['id'], $request['op']) || !is_int($request['id'])) {
             throw new InvalidArgumentException('Invalid worker request.');

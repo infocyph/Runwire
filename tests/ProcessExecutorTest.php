@@ -451,6 +451,55 @@ it('does not execute unsigned or incorrectly signed subprocess requests', functi
     }
 });
 
+it('rejects replayed authenticated packets without consuming the next dispatch sequence', function (): void {
+    $fixture = tempnam(sys_get_temp_dir(), 'runwire-ipc-replay-');
+    \PHPUnit\Framework\Assert::assertIsString($fixture);
+    $key = bin2hex(random_bytes(32));
+    $pipes = [];
+    $process = proc_open(
+        [PHP_BINARY, '-d', 'display_errors=stderr', dirname(__DIR__) . '/runtime/executor-worker.php'],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        null,
+        ['RUNWIRE_EXECUTOR_IPC_KEY' => $key],
+        ['bypass_shell' => true],
+    );
+    \PHPUnit\Framework\Assert::assertIsResource($process);
+
+    try {
+        $packet = static function (int $sequence, int $id, string $data) use ($key, $fixture): string {
+            $payload = json_encode([
+                'id' => $id,
+                'op' => 'write',
+                'args' => ['path' => $fixture, 'data' => base64_encode($data), 'offset' => 0],
+            ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+
+            return hash_hmac('sha256', $sequence . ':' . $payload, $key) . ':' . $payload . "\n";
+        };
+        $first = $packet(1, 9, 'first');
+        $second = $packet(2, 2, 'later');
+        $third = $packet(3, 3, 'final');
+        fwrite($pipes[0], $first . $second . $first . $third);
+        fclose($pipes[0]);
+        $result = stream_get_contents($pipes[1]);
+        \PHPUnit\Framework\Assert::assertIsString($result);
+        expect(explode("\n", trim($result)))->toBe([
+            '{"id":9,"ok":true,"value":5}',
+            '{"id":2,"ok":true,"value":5}',
+            '{"id":-1,"ok":false,"error":"Unauthenticated executor IPC request."}',
+            '{"id":3,"ok":true,"value":5}',
+        ])->and(file_get_contents($fixture))->toBe('final');
+    } finally {
+        if (is_resource($pipes[0])) {
+            fclose($pipes[0]);
+        }
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
+        unlink($fixture);
+    }
+});
+
 it('does not allocate a subprocess for a fully canceled queue', function (): void {
     $loop = new SelectLoop();
     $executor = new ProcessExecutor($loop, 1, 2);

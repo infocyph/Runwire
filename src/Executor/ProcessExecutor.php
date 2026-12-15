@@ -64,7 +64,7 @@ final class ProcessExecutor
     /** @var array<int, int> Worker generation to unique open-job session identifier; zero means closing. */
     private array $fileSessions = [];
 
-    /** @var array<int, array{packet:string, operation:string, callback:Closure, worker:?int, timer:?int, subscription:?CancellationSubscription, deadline:?RequestDeadline, affinity:?int}> */
+    /** @var array<int, array{packet:string, packetBytes:int, operation:string, callback:Closure, worker:?int, timer:?int, subscription:?CancellationSubscription, deadline:?RequestDeadline, affinity:?int}> */
     private array $jobs = [];
 
     private int $nextJobId = 1;
@@ -79,7 +79,7 @@ final class ProcessExecutor
 
     private int $submitted = 0;
 
-    /** @var array<int, array{process:resource, input:resource, output:resource, readWatcher:int, writeWatcher:?int, outputBuffer:string, inputBuffer:string, inputOffset:int, job:?int}> */
+    /** @var array<int, array{process:resource, input:resource, output:resource, key:string, sequence:int, readWatcher:int, writeWatcher:?int, outputBuffer:string, inputBuffer:string, inputOffset:int, job:?int}> */
     private array $workers = [];
 
     /**
@@ -363,8 +363,7 @@ final class ProcessExecutor
         } catch (\JsonException $error) {
             throw new InvalidArgumentException('Executor arguments cannot be encoded without data loss.', 0, $error);
         }
-        $packet = hash_hmac('sha256', $payload, $this->ipcKey) . ':' . $payload . "\n";
-        $packetBytes = strlen($packet);
+        $packetBytes = strlen($payload) + 66;
         if ($packetBytes > self::MAX_PACKET_BYTES) {
             throw new InvalidArgumentException('Executor payload exceeds its bounded IPC limit.');
         }
@@ -374,7 +373,8 @@ final class ProcessExecutor
 
         ++$this->nextJobId;
         $this->jobs[$id] = [
-            'packet' => $packet,
+            'packet' => $payload,
+            'packetBytes' => $packetBytes,
             'operation' => $operation,
             'callback' => $this->traceScope?->wrap($completion) ?? Closure::fromCallable($completion),
             'worker' => null,
@@ -573,7 +573,7 @@ final class ProcessExecutor
             return;
         }
         unset($this->jobs[$id]);
-        $this->retainedPacketBytes -= strlen($job['packet']);
+        $this->retainedPacketBytes -= $job['packetBytes'];
         --$this->submitted;
         $job['subscription']?->unsubscribe();
         $this->compactPendingQueue();
@@ -611,7 +611,7 @@ final class ProcessExecutor
             return;
         }
         unset($this->jobs[$id]);
-        $this->retainedPacketBytes -= strlen($job['packet']);
+        $this->retainedPacketBytes -= $job['packetBytes'];
         if ($job['worker'] === null) {
             $this->compactPendingQueue();
         }

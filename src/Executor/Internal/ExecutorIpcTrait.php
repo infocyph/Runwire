@@ -38,7 +38,9 @@ trait ExecutorIpcTrait
         }
         $this->jobs[$jobId]['worker'] = $workerId;
         $worker['job'] = $jobId;
-        $worker['inputBuffer'] = $job['packet'];
+        $signature = hash_hmac('sha256', ++$worker['sequence'] . ':' . $job['packet'], $worker['key']);
+        $worker['inputBuffer'] = $signature . ':' . $job['packet'] . "\n";
+        $this->jobs[$jobId]['packet'] = '';
         $worker['inputOffset'] = 0;
         $worker['outputBuffer'] = '';
         $this->workers[$workerId] = $worker;
@@ -530,9 +532,9 @@ trait ExecutorIpcTrait
         $script = dirname(__DIR__, 3) . '/runtime/executor-worker.php';
         $pipes = [];
         $nullDevice = '/dev/null';
-        // A fresh key authenticates each request at the worker-owned IPC boundary.
+        $key = hash_hmac('sha256', 'worker:' . $this->nextWorkerId, $this->ipcKey);
         $environment = getenv();
-        $environment['RUNWIRE_EXECUTOR_IPC_KEY'] = $this->ipcKey;
+        $environment['RUNWIRE_EXECUTOR_IPC_KEY'] = $key;
         $process = proc_open(
             [$this->phpBinary, '-d', 'display_errors=stderr', $script],
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $nullDevice, 'a']],
@@ -569,6 +571,8 @@ trait ExecutorIpcTrait
             'process' => $process,
             'input' => $pipes[0],
             'output' => $pipes[1],
+            'key' => $key,
+            'sequence' => 0,
             'readWatcher' => $readWatcher,
             'writeWatcher' => null,
             'inputBuffer' => '',
