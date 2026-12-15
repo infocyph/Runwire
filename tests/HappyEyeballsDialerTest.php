@@ -397,7 +397,8 @@ it('retires the DNS handle returned after cancellation reenters resolver admissi
     }
 });
 
-it('rejects hostile asynchronous DNS answers before dial admission and releases the race', function (array $addresses, string $failureType): void {
+it('rejects hostile asynchronous DNS answers before dial admission and releases the race', function (string $address, int $count, bool $malformed): void {
+    $addresses = array_fill(0, $count, $address);
     $loop = new SelectLoop();
     $numeric = new Dialer($loop);
     $resolver = new class ($loop, $addresses) implements DnsResolverInterface {
@@ -410,7 +411,10 @@ it('rejects hostile asynchronous DNS answers before dial admission and releases 
             return $this->loop->cancel($id);
         }
 
-        /** @param callable(list<string>,?Throwable):void $completion */
+        /**
+         * @param callable(list<string>,?Throwable):void $completion
+         * @throws \OverflowException
+         */
         #[\Override]
         public function resolve(
             string $hostname,
@@ -418,6 +422,10 @@ it('rejects hostile asynchronous DNS answers before dial admission and releases 
             ?CancellationToken $token = null,
             ?RequestDeadline $deadline = null,
         ): int {
+            expect($hostname)->toBe('example.test')
+                ->and($token)->toBeNull()
+                ->and($deadline)->toBeNull();
+
             return $this->loop->defer(function () use ($completion): void {
                 $completion($this->addresses, null);
             });
@@ -427,9 +435,9 @@ it('rejects hostile asynchronous DNS answers before dial admission and releases 
     $completed = 0;
     try {
         for ($attempt = 0; $attempt < 2; ++$attempt) {
-            $racer->connect('tcp://example.test:443', static function (?Connection $connection, ?Throwable $error) use (&$completed, $failureType): void {
+            $racer->connect('tcp://example.test:443', static function (?Connection $connection, ?Throwable $error) use (&$completed, $malformed): void {
                 expect($connection)->toBeNull()
-                    ->and($error)->toBeInstanceOf($failureType);
+                    ->and($error)->toBeInstanceOf($malformed ? InvalidArgumentException::class : RuntimeException::class);
                 ++$completed;
             }, new DialOptions(addressPolicy: new \Infocyph\Runwire\Network\OutboundAddressPolicy()));
             $loop->run();
@@ -445,7 +453,8 @@ it('rejects hostile asynchronous DNS answers before dial admission and releases 
         $numeric->close();
     }
 })->with([
-    [['127.0.0.1', '::ffff:10.0.0.1'], RuntimeException::class],
-    [['not-an-ip'], InvalidArgumentException::class],
-    [array_fill(0, 17, '8.8.8.8'), InvalidArgumentException::class],
+    ['127.0.0.1', 1, false],
+    ['::ffff:10.0.0.1', 1, false],
+    ['not-an-ip', 1, true],
+    ['8.8.8.8', 17, true],
 ]);

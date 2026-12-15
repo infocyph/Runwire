@@ -449,7 +449,8 @@ it('settles a cancelled DNS caller despite independent native retirement rejecti
     }
 });
 
-it('rejects malformed oversized and ambiguous empty upstream answers without caching them', function (array $addresses): void {
+it('rejects malformed oversized and ambiguous empty upstream answers without caching them', function (string $address, int $count): void {
+    $addresses = array_fill(0, $count, $address);
     $loop = new SelectLoop();
     $upstream = cachedDnsFake();
     $resolver = new CachedDnsResolver($loop, $upstream, maxEntries: 1);
@@ -471,7 +472,7 @@ it('rejects malformed oversized and ambiguous empty upstream answers without cac
         $resolver->close();
     }
 })->with([
-    [[]],
-    [['not-an-ip']],
-    [array_fill(0, 17, '8.8.8.8')],
+    ['', 0],
+    ['not-an-ip', 1],
+    ['8.8.8.8', 17],
 ]);
