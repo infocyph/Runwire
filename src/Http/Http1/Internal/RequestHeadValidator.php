@@ -84,13 +84,16 @@ final class RequestHeadValidator
     private function contentLengths(Headers $headers): array
     {
         $lengths = [];
+        $conflict = false;
         foreach ($headers->all('content-length') as $value) {
             foreach (explode(',', $value) as $part) {
-                $lengths[] = $this->parseContentLength(trim($part));
+                $length = $this->parseContentLength($part);
+                $lengths[0] ??= $length;
+                $conflict = $conflict || $lengths[0] !== $length;
             }
         }
 
-        if ($lengths !== [] && count(array_unique($lengths)) !== 1) {
+        if ($conflict) {
             throw new ParseFailure(400, 'Conflicting Content-Length fields.');
         }
 

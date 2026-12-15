@@ -25,6 +25,8 @@ SEC13/HTC11 admission rollback remediation: reuse existing multiplex retirement 
 
 fix(qa): restore PHPForge ordering and blank-line policy: Exact fa0be406 analysis 3/3 passed; sampled QA Pest/PHPCS/Rector passed but Pint rejected HostRequestFactory static ordering and H2 rollback blank line in [49587210487](https://github.com/infocyph/Runwire/actions/runs/49587210487). Restore existing formatter conventions, no behavior change. Production PHP byte delta +1; zero files. Exact successor hosted verification pending; no dependency, threshold or gate change. FLOW-02/EXEC-03. No fully accepted closure.
 
+perf(http): eliminate duplicate Content-Length parse arrays: H1 retains one numeric slot and H2 a nullable scalar, still validates every declaration and preserves malformed/overflow precedence; regression covers duplicate agreement/conflict. Matched profile and full HTTP allocation audit pending. Production PHP byte delta +124; zero files. Exact successor hosted verification pending; no dependency, threshold or gate change. FLOW-02/EXEC-03. No fully accepted closure.
+
 Repository: infocyph/Runwire exclusively. Branch: `feature/runwire-4.2` from `main` at `0576e233b99b67489e41258837f5ea01b1c6944d`. Latest observed published release: 4.1.1 (2026-12-08).
 Engineering authority: [PHPForge Engineering Principles](https://github.com/infocyph/PHPForge/blob/main/resources/engineering-principles.md), reviewed blob `c1f68be02b22a4d3377b7be91f563b12e7f68955`. Recheck current authoritative revision, repository instructions, installed tooling and applicable rulings before implementation and after context recovery.
 
@@ -170,7 +172,7 @@ All applicable 13 PHPForge families CORE/FLOW/PERF/COMPAT/TYPE/STRUCT/REQUEST/ME
 | --- | --- | --- |
 | OPT01 | Reduce unnecessary objects on connection paths | Pending |
 | OPT02 | Reduce per-request allocations | Pending |
-| OPT03 | Minimize intermediate HTTP parsing arrays | Pending |
+| OPT03 | Minimize intermediate HTTP parsing arrays | Partial: duplicate length parsing avoids full parsed arrays and array_unique; measured allocation/throughput profile pending H1 retains one numeric slot and H2 a nullable scalar, still validates every declaration and preserves malformed/overflow precedence; regression covers duplicate agreement/conflict. Matched profile and full HTTP allocation audit pending. |
 | OPT04 | Minimize string copying and concatenation | Partial: executor offset-based packet writes implemented (P10-01); remaining string paths and profile open |
 | OPT05 | Optimize network byte queues | Prior targeted A/B elapsed -34.706%, heap unchanged; drained multi-chunk storage reset and compact owner simplification P03-02/02a; final measurement P17 |
 | OPT06 | Optimize bounded read/write buffers | Partial: shared-budget multi-chunk reset and overflow-safe upload allowance/accounting; earlier targeted A/B passed, final qualification P17 |

@@ -164,3 +164,15 @@ it('rejects HTTP/2 leading or trailing field whitespace before normalization', f
         ->and($validator->request([...$head, ['x-test', 'a b']])->headers->first('x-test'))->toBe('a b')
         ->and($validator->request([...$head, ['x-test', '']])->headers->first('x-test'))->toBe('');
 })->with([" leading", "trailing ", "\tleading", "trailing\t"]);
+
+it('retains exact duplicate length agreement and rejects conflicts in H1 and H2', function (): void {
+    $h1 = new \Infocyph\Runwire\Http\Http1\Internal\RequestHeadValidator();
+    $h2 = new RequestHeaderValidator('HTTP/2');
+    $pseudo = [[':method', 'POST'], [':scheme', 'https'], [':authority', 'example.test'], [':path', '/']];
+    $headers = \Infocyph\Runwire\Http\Headers::fromArray(['host' => 'example.test', 'content-length' => ['2, 02', '002']]);
+    expect($h1->validate($headers, 16)->contentLength)->toBe(2)
+        ->and($h2->request([...$pseudo, ['content-length', '2'], ['content-length', '02']])->contentLength)->toBe(2);
+    $conflict = \Infocyph\Runwire\Http\Headers::fromArray(['host' => 'example.test', 'content-length' => ['2', '3']]);
+    expect(fn() => $h1->validate($conflict, 16))->toThrow(\Infocyph\Runwire\Http\Http1\Internal\ParseFailure::class)
+        ->and(fn() => $h2->request([...$pseudo, ['content-length', '2'], ['content-length', '3']]))->toThrow(HeaderValidationException::class);
+});

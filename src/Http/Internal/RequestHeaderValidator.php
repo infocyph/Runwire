@@ -125,20 +125,21 @@ final readonly class RequestHeaderValidator
      */
     private function contentLength(Headers $headers): ?int
     {
-        $values = $headers->all('content-length');
-        if ($values === []) {
-            return null;
+        $length = null;
+        $conflict = false;
+        foreach ($headers->all('content-length') as $value) {
+            $parsed = $this->parseLength($value);
+            $length ??= $parsed;
+            $conflict = $conflict || $length !== $parsed;
         }
-
-        $parsed = array_map($this->parseLength(...), $values);
-        if (count(array_unique($parsed, SORT_REGULAR)) > 1) {
+        if ($conflict) {
             throw new HeaderValidationException(sprintf(
                 'Conflicting %s Content-Length fields are forbidden.',
                 $this->protocol,
             ));
         }
 
-        return $parsed[0];
+        return $length;
     }
 
     /**
