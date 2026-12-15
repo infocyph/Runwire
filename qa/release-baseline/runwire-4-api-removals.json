@@ -81,6 +81,7 @@
     "Infocyph\\Runwire\\Coroutine\\Barrier",
     "Infocyph\\Runwire\\Coroutine\\Channel",
     "Infocyph\\Runwire\\Coroutine\\CoroutineScope",
+    "Infocyph\\Runwire\\Coroutine\\Exception\\CoroutineDeadlockException",
     "Infocyph\\Runwire\\Coroutine\\Filesystem\\ScopedFileTransfer",
     "Infocyph\\Runwire\\Coroutine\\Filesystem\\ScopedFiles",
     "Infocyph\\Runwire\\Coroutine\\Internal\\CancellationWait",

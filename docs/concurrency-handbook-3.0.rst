@@ -257,3 +257,16 @@ rejects integer conversion overflow before calling the reactor. Native
 host range and scheduling resolution remain backend-specific. A rejected
 ext-event repeat rearm retires the logical handle and propagates failure.
 No backend promises hard real-time delivery.
+
+Deadlock diagnostics
+--------------------
+
+When a standalone coroutine scheduler returns from its event loop with live
+tasks, it captures its immutable aggregate diagnostics before requesting
+cancellation. Catch ``CoroutineDeadlockException`` and inspect
+``diagnostics()`` for runnable/suspended counts, ready backlog, loop handles
+and configured capacity limits. The existing exception constructor and
+``liveTasks`` property remain available. The snapshot contains counters only,
+not task, Fiber, request, payload or callback references. This diagnoses
+scheduler quiescence, not arbitrary blocking PHP calls or a host-owned loop
+that has not returned; it does not establish a complete wait-for graph.

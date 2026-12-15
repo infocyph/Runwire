@@ -207,14 +207,14 @@ final class FiberScheduler
                 return;
             }
 
-            $liveTasks = count($this->tasks);
+            $deadlock = CoroutineDeadlockException::fromSnapshot($this->diagnostics());
             $this->cancelAll(CancellationReason::HOST_CANCELLED);
             if (!$this->ready->isEmpty()) {
                 $this->scheduleDrain();
                 $this->loop->run();
             }
 
-            throw new CoroutineDeadlockException($liveTasks);
+            throw $deadlock;
         } finally {
             $this->driving = false;
         }

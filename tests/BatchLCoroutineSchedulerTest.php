@@ -166,12 +166,36 @@ it('waits for real stream readability and unregisters the watcher', function ():
     }
 });
 
-it('detects unresolved-future deadlock and cancels suspended tasks for cleanup', function (): void {
+it('captures pre-cancellation deadlock diagnostics and retires suspended tasks for reuse', function (): void {
     $runtime = new CoroutineRuntime();
+    $failure = null;
 
-    expect(fn() : mixed => $runtime->run(function (CoroutineScope $scope): mixed {
-        return $scope->deferred()->future()->await();
-    }))->toThrow(CoroutineDeadlockException::class);
+    try {
+        $runtime->run(function (CoroutineScope $scope): mixed {
+            $future = $scope->deferred()->future();
+            $child = $scope->spawn(static fn() => $future->await());
+
+            return $child->await();
+        });
+    } catch (CoroutineDeadlockException $error) {
+        $failure = $error;
+    }
+
+    \PHPUnit\Framework\Assert::assertInstanceOf(CoroutineDeadlockException::class, $failure);
+    $snapshot = $failure->diagnostics();
+    \PHPUnit\Framework\Assert::assertNotNull($snapshot);
+    expect($failure->liveTasks)->toBe(2)
+        ->and($snapshot->activeTasks)->toBe(2)
+        ->and($snapshot->suspendedTasks)->toBe(2)
+        ->and($snapshot->runnableTasks)->toBe(0)
+        ->and($snapshot->readyQueueDepth)->toBe(0)
+        ->and($snapshot->loopTimersActive)->toBe(0)
+        ->and($snapshot->loopReadWatchers)->toBe(0)
+        ->and($snapshot->loopWriteWatchers)->toBe(0)
+        ->and($runtime->activeTaskCount())->toBe(0)
+        ->and($runtime->run(static fn(): int => 42))->toBe(42)
+        ->and($snapshot->activeTasks)->toBe(2)
+        ->and((new CoroutineDeadlockException(1))->diagnostics())->toBeNull();
 });
 
 it('enforces the configured live task bound including the root task', function (): void {
