@@ -351,3 +351,10 @@ retaining user callbacks, or changing the current watcher on the same
 stream. A live native cancellation failure is a separate retryable ownership
 boundary, not an inactive handle. Backend conformance exercises repeated
 inactive cancellation and replacement isolation.
+
+The coroutine ready queue uses the existing bounded SPL FIFO and a task-ID
+membership map. A task has at most one ready item, and dequeue removes
+both references immediately. Churn regressions cover repeated saturation,
+FIFO reuse, duplicate rejection, payload release and scheduler waves.
+No tombstone-based queue or speculative alternative was introduced;
+matched allocation and scheduling profiles remain release evidence.

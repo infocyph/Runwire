@@ -12,7 +12,12 @@ use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Coroutine\Exception\ChannelClosedException;
 use Infocyph\Runwire\Coroutine\Exception\CoroutineOverflowException;
 use Infocyph\Runwire\Coroutine\Internal\CancellationWait;
+use Infocyph\Runwire\Coroutine\Internal\FiberScheduler;
+use Infocyph\Runwire\Coroutine\Internal\ReadyQueue;
+use Infocyph\Runwire\Coroutine\Internal\TaskLocalState;
+use Infocyph\Runwire\Coroutine\Task;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
@@ -793,4 +798,59 @@ it('rolls back partial selection admission and rejects foreign or duplicate case
         expect($next->await())->toBe('clean')->and($occupied->await())->toBe('existing');
     });
     expect($runtime->activeTaskCount())->toBe(0);
+});
+
+it('keeps ready queue admission bounded and FIFO under repeated fill and drain without retaining payload owners', function (): void {
+    $scheduler = new FiberScheduler(new SelectLoop(), new CoroutinePolicy());
+    $queue = new ReadyQueue(16);
+    $tasks = [];
+    for ($id = 1; $id <= 17; ++$id) {
+        $tasks[] = new Task($id, $scheduler, new CancellationSource(), static function (): void {}, new TaskLocalState());
+    }
+
+    for ($round = 0; $round < 64; ++$round) {
+        $owner = new \stdClass();
+        $reference = \WeakReference::create($owner);
+        for ($index = 0; $index < 16; ++$index) {
+            expect($queue->enqueue($tasks[$index], $owner))->toBeTrue()
+                ->and($queue->enqueue($tasks[$index], 'duplicate'))->toBeFalse();
+        }
+        unset($owner);
+        expect($queue->count())->toBe(16)
+            ->and(fn() => $queue->enqueue($tasks[16]))->toThrow(CoroutineOverflowException::class);
+        for ($index = 0; $index < 16; ++$index) {
+            $item = $queue->dequeue();
+            expect($item->task)->toBe($tasks[$index])
+                ->and($item->value)->toBe($reference->get());
+            unset($item);
+        }
+        expect($queue->isEmpty())->toBeTrue()
+            ->and($queue->count())->toBe(0)
+            ->and($reference->get())->toBeNull();
+    }
+});
+
+it('drains repeated bounded scheduler waves without increasing the ready backlog ceiling', function (): void {
+    $runtime = new CoroutineRuntime(policy: new CoroutinePolicy(maxTasks: 17, maxReadyBacklog: 17, maxResumesPerTick: 8));
+    $runtime->run(static function (CoroutineScope $scope): void {
+        for ($round = 0; $round < 32; ++$round) {
+            $tasks = [];
+            for ($index = 0; $index < 16; ++$index) {
+                $tasks[] = $scope->spawn(static function () use ($scope, $index): int {
+                    $scope->yieldNow();
+
+                    return $index;
+                });
+            }
+            foreach ($tasks as $index => $task) {
+                expect($task->await())->toBe($index);
+            }
+        }
+    });
+    $snapshot = $runtime->diagnostics();
+    expect($snapshot->activeTasks)->toBe(0)
+        ->and($snapshot->readyQueueDepth)->toBe(0)
+        ->and($snapshot->readyQueueMaxDepth)->toBeLessThanOrEqual(17)
+        ->and($snapshot->spawnedTotal)->toBe(513)
+        ->and($snapshot->completedTotal)->toBe(513);
 });
