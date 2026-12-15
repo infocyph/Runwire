@@ -405,3 +405,10 @@ without independent native capability, failure and security evidence.
 References: https://www.php.net/manual/en/class.eventdnsbase.php,
 https://www.php.net/manual/en/eventbufferevent.connecthost.php and
 https://openswoole.com/docs/modules/swoole-coroutine-getaddrinfo
+
+DNS cache retirement independently removes caller observers, deadline/deferred
+handles and orphaned upstream jobs. A failed native retirement retains only
+its handle, not the caller callback. Cancellation retains its original
+reason; successful results fail closed when their retirement fails.
+``retirementPending()`` exposes unresolved ownership; close or the next
+admission retries it, and new work is rejected if recovery fails.

@@ -375,6 +375,7 @@ it('expires positive cached DNS answers and keeps separate tenant cache owners i
     $upstream = cachedDnsFake();
     $first = new CachedDnsResolver($loop, $upstream, ttl: 0.005);
     $second = new CachedDnsResolver($loop, $upstream, ttl: 10.0);
+    /** @var \ArrayObject<string,list<string>> $seen */
     $seen = new \ArrayObject(['first' => [], 'second' => [], 'fresh' => []]);
 
     try {
@@ -408,5 +409,42 @@ it('expires positive cached DNS answers and keeps separate tenant cache owners i
     } finally {
         $first->close();
         $second->close();
+    }
+});
+
+it('settles a cancelled DNS caller despite independent native retirement rejection and retries owned handles', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $upstream = cachedDnsFake();
+    $resolver = new CachedDnsResolver($loop, $upstream, maxWaiters: 1);
+    $source = new CancellationSource();
+    $calls = 0;
+
+    try {
+        $id = $resolver->resolve('example.org', static function (array $addresses, ?Throwable $error) use (&$calls): void {
+            \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class, $error);
+            expect($addresses)->toBe([])
+                ->and($error->reason)->toBe(CancellationReason::HOST_CANCELLED);
+            ++$calls;
+        }, $source->token(), RequestDeadline::afterSeconds(30.0, hrtime(true)));
+        $reactor->rejectClearCount = 2;
+        $upstream->rejectCancelCount = 2;
+        expect($resolver->cancel($id))->toBeTrue()
+            ->and($calls)->toBe(1)
+            ->and($resolver->retirementPending())->toBeTrue()
+            ->and($source->token()->subscriptionCount())->toBe(0)
+            ->and($resolver->diagnostics()['waiters'])->toBe(0);
+        expect(fn() => $resolver->resolve('other.example', static function (): void {}))->toThrow(RuntimeException::class);
+        expect($upstream->requests)->toBe(1);
+        $resolver->close();
+        expect($resolver->retirementPending())->toBeFalse()
+            ->and($upstream->cancelled)->toBe(1)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($calls)->toBe(1);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $upstream->rejectCancelCount = 0;
+        $resolver->close();
+        $source->dispose();
     }
 });

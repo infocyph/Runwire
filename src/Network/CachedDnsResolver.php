@@ -10,6 +10,8 @@ use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Exception\DnsNoRecordsException;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use Infocyph\Runwire\Network\Internal\DnsRetirement;
 use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
@@ -23,6 +25,8 @@ final class CachedDnsResolver implements DnsResolverInterface
 {
     private readonly int $pid;
 
+    private readonly DnsRetirement $retirement;
+
     /** @var array<string,array{addresses:list<string>,expires:float,negative:bool}> */
     private array $cache = [];
 
@@ -32,6 +36,8 @@ final class CachedDnsResolver implements DnsResolverInterface
 
     /** @var array<string,array{lookup:int,job:int,waiters:array<int,true>}> */
     private array $pending = [];
+
+    private int $registering = 0;
 
     /** @var array<int,array{host:string,callback:Closure,subscription:?CancellationSubscription,timer:?int,deferred:?int,deadline:?int}> */
     private array $waiters = [];
@@ -61,6 +67,7 @@ final class CachedDnsResolver implements DnsResolverInterface
             throw new RuntimeException('Missing DNS resolver process owner.');
         }
         $this->pid = $pid;
+        $this->retirement = new DnsRetirement($loop, $upstream);
     }
 
     /**
@@ -89,11 +96,19 @@ final class CachedDnsResolver implements DnsResolverInterface
         $this->assertOwner();
         $this->closed = true;
         $this->cache = [];
-        $this->settleGroup(
-            array_keys($this->waiters),
-            [],
-            new CancelledException(CancellationReason::HOST_CANCELLED),
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            $this->retirement->retry(...),
+            fn() => $this->settleGroup(
+                array_keys($this->waiters),
+                [],
+                new CancelledException(CancellationReason::HOST_CANCELLED),
+            ),
+            $this->retirement->retry(...),
         );
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -123,7 +138,8 @@ final class CachedDnsResolver implements DnsResolverInterface
     ): int {
         $host = $this->assertLookup($hostname);
         $entry = $this->cachedEntry($host);
-        if ($entry === null && !isset($this->pending[$host]) && count($this->pending) >= $this->maxPending) {
+        if ($entry === null && !isset($this->pending[$host])
+            && (count($this->pending) >= $this->maxPending || $this->registering >= $this->maxPending)) {
             throw new OverflowException('DNS cache hostname capacity exhausted.');
         }
         $id = $this->nextId++;
@@ -152,9 +168,21 @@ final class CachedDnsResolver implements DnsResolverInterface
     }
 
     /**
+     * Reports unresolved native handles without changing the existing diagnostics shape.
+     * @throws \LogicException
+     */
+    public function retirementPending(): bool
+    {
+        $this->assertOwner();
+
+        return $this->registering > 0 || $this->retirement->pending();
+    }
+
+    /**
      * @throws \InvalidArgumentException
      * @throws \LogicException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     private function assertLookup(string $hostname): string
     {
@@ -162,6 +190,7 @@ final class CachedDnsResolver implements DnsResolverInterface
         if ($this->closed) {
             throw new LogicException('DNS cache is closed.');
         }
+        $this->retirement->retry();
         if (DialEndpoint::parse('tcp://' . $hostname . ':1')->isIpLiteral) {
             throw new InvalidArgumentException('DNS caching requires an actual hostname.');
         }
@@ -231,33 +260,28 @@ final class CachedDnsResolver implements DnsResolverInterface
         );
     }
 
-    /** @return null|Closure(list<string>, ?Throwable): void */
-    private function detachWaiter(int $id): ?Closure
+    /** @return array{callback:(Closure(list<string>,?Throwable):void)|null,failure:?Throwable} */
+    private function detachWaiter(int $id): array
     {
         $waiter = $this->waiters[$id] ?? null;
         if ($waiter === null) {
-            return null;
+            return ['callback' => null, 'failure' => null];
         }
         unset($this->waiters[$id]);
         $waiter['subscription']?->unsubscribe();
-        foreach ([$waiter['timer'], $waiter['deferred']] as $handle) {
-            if ($handle !== null) {
-                $this->loop->cancel($handle);
-            }
-        }
+        $failure = $this->retirement->handles($waiter['timer'], $waiter['deferred']);
         $host = $waiter['host'];
         if (isset($this->pending[$host]['waiters'][$id])) {
             unset($this->pending[$host]['waiters'][$id]);
             if ($this->pending[$host]['waiters'] === []) {
                 $job = $this->pending[$host]['job'];
                 unset($this->pending[$host]);
-                if ($job !== 0) {
-                    $this->upstream->cancel($job);
-                }
+                $error = $this->retirement->job($job);
+                $failure ??= $error;
             }
         }
 
-        return $waiter['callback'];
+        return ['callback' => $waiter['callback'], 'failure' => $failure];
     }
 
     /**
@@ -282,18 +306,29 @@ final class CachedDnsResolver implements DnsResolverInterface
         }
         $this->pending[$host] = ['lookup' => $id, 'job' => 0, 'waiters' => [$id => true]];
 
+        ++$this->registering;
+        $completed = false;
+
         try {
-            $job = $this->upstream->resolve($host, function (array $addresses, ?Throwable $error) use ($host, $id): void {
+            $job = $this->upstream->resolve($host, function (array $addresses, ?Throwable $error) use ($host, $id, &$completed): void {
+                $completed = true;
                 $this->completeHost($host, $id, $addresses, $error);
             });
             if (($this->pending[$host]['lookup'] ?? null) === $id) {
                 $this->pending[$host]['job'] = $job;
+            } elseif (!$completed) {
+                $failure = $this->retirement->job($job);
+                if ($failure !== null) {
+                    throw $failure;
+                }
             }
         } catch (Throwable $error) {
             if (($this->pending[$host]['lookup'] ?? null) !== $id) {
                 throw $error;
             }
             $this->completeHost($host, $id, [], $error);
+        } finally {
+            --$this->registering;
         }
     }
 
@@ -332,11 +367,16 @@ final class CachedDnsResolver implements DnsResolverInterface
     private function settle(int $id, array $addresses, ?Throwable $error): void
     {
         $deadlineAt = $this->waiters[$id]['deadline'] ?? null;
-        $callback = $this->detachWaiter($id);
+        $retired = $this->detachWaiter($id);
+        $callback = $retired['callback'];
         if ($callback !== null) {
             if (!$error instanceof CancelledException && $deadlineAt !== null && hrtime(true) >= $deadlineAt) {
                 $addresses = [];
                 $error = new CancelledException(CancellationReason::DEADLINE_EXCEEDED);
+            }
+            if ($error === null && $retired['failure'] !== null) {
+                $addresses = [];
+                $error = $retired['failure'];
             }
             $callback($addresses, $error);
         }

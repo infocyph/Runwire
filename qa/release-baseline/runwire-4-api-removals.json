@@ -435,6 +435,7 @@
     "Infocyph\\Runwire\\Loop\\Internal\\ReadinessRegistration",
     "Infocyph\\Runwire\\Loop\\Internal\\SelectPoll",
     "Infocyph\\Runwire\\Network\\Internal\\AdaptiveIoWindow",
+    "Infocyph\\Runwire\\Network\\Internal\\DnsRetirement",
     "Infocyph\\Runwire\\Network\\Internal\\ListenerSocketRetirement",
     "Infocyph\\Runwire\\Network\\Internal\\TransientTransportException",
     "Infocyph\\Runwire\\Network\\OutboundDescriptorBudget",
