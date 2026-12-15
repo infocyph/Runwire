@@ -27,6 +27,8 @@ final readonly class PoolIsolationKey
 
     private string $identity;
 
+    private bool $proxyRoute;
+
     private bool $requiresTls;
 
     /**
@@ -69,6 +71,7 @@ final readonly class PoolIsolationKey
         $this->expectedPort = $endpoint->port;
         $this->expectedPolicy = $tls === null ? null : VerifiedOutboundTlsPeers::fingerprint($tls);
         $this->requiresTls = $tls !== null;
+        $this->proxyRoute = $proxy !== null;
         $this->identity = hash('sha256', serialize([
             $endpoint->scheme,
             strtolower($endpoint->host ?? ''),
@@ -94,11 +97,12 @@ final readonly class PoolIsolationKey
     /**
      * A necessary transport-role/ALPN guard before admitting an idle socket.
      * Native TLS provenance must agree with the requested peer and configuration.
+     * Proxy route keys describe policy only; proxy reuse is unsupported.
      * Adopted streams and tenant/trust-file revisions remain caller-owned.
      */
     public function acceptsTransport(Connection $connection): bool
     {
-        if (!PoolTransportIdentity::matches($connection, $this->identity)
+        if ($this->proxyRoute || !PoolTransportIdentity::matches($connection, $this->identity)
             || VerifiedOutboundTlsPeers::tunnelPort($connection) !== null
             || $connection->isEncrypted() !== $this->requiresTls
             || ($this->expectedAlpn !== null && $connection->negotiatedProtocol() !== $this->expectedAlpn)) {

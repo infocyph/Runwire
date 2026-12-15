@@ -46,14 +46,12 @@ final class VerifiedTargetTlsUpgrade
     public static function bindTunnelPort(Connection $tunnel, TlsClientOptions $policy, callable $completion): callable
     {
         $port = VerifiedOutboundTlsPeers::tunnelPort($tunnel);
-        if ($port === null) {
-            return $completion;
-        }
-
         return static function (?Connection $connection, ?Throwable $error) use ($port, $policy, $completion): void {
             if ($connection !== null && $error === null) {
                 try {
                     VerifiedOutboundTlsPeers::registerPolicy($connection, $policy, $port);
+                    // The original-target TLS proof does not prove a reusable proxy route.
+                    PoolTransportIdentity::bind($connection, 'unpooled:tunnel');
                 } catch (Throwable $failure) {
                     ConnectionCallbackDispatcher::retire($failure, $connection->abort(...));
                     $completion(null, $failure);

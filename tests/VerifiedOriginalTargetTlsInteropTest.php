@@ -276,10 +276,15 @@ function runwireOriginalProxyCompletion(?Connection &$target, ?Throwable &$error
         expect($byteBudget)->toBeInstanceOf(\Infocyph\Runwire\Network\Internal\ByteBudget::class);
         $tunneled->upgradeToVerifiedTls(
             $tls,
-            static function (?Connection $secured, ?Throwable $error) use ($completion, $budget, $byteBudget): void {
+            static function (?Connection $secured, ?Throwable $error) use ($completion, $budget, $byteBudget, $tls): void {
                 if ($secured !== null) {
                     expect($secured->bufferBudget())->toBe($byteBudget);
                     VerifiedOutboundTlsPeers::assertOrigin($secured, 'https://origin.example/');
+                    $direct = new \Infocyph\Runwire\Network\PoolIsolationKey(
+                        \Infocyph\Runwire\Network\DialEndpoint::parse('tcp://origin.example:443'),
+                        'tenant', $tls, 'trust-r1', 'http/1.1',
+                    );
+                    expect($direct->acceptsTransport($secured))->toBeFalse();
                     expect(fn() => VerifiedOutboundTlsPeers::assertOrigin($secured, 'https://origin.example:8443/'))
                         ->toThrow(\InvalidArgumentException::class);
                 }

@@ -16,6 +16,14 @@ authentication policy revision. Separate origin, protocol, credential
 or authority contexts must never share a pooled connection. Its
 opaque digest is not a secret and does not authorize reuse.
 
+Proxy-route keys remain usable as opaque policy identities, but they
+cannot admit sockets to idle or managed HTTP pools. A verified original-
+target TLS upgrade preserves the explicit one-shot exchange contract and
+is fenced from subsequent pool admission, including caller-adopted
+tunnels whose native target port is unavailable. This prevents a direct
+origin key from relabeling a proxy connection after TLS handoff. No
+proxy connection coalescing or implicit proxy dial is supported.
+
 An experimental ``BoundedConnectionPool`` now adds finite active lease
 slots, FIFO waiter admission, explicit waiter timeouts/cancellation, and
 caller-owned release of successful or failed dials. A null connection

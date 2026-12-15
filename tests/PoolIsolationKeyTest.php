@@ -114,7 +114,8 @@ it('retains immutable tenant and route provenance after an idle socket is borrow
     $proxy = new PoolIsolationKey($endpoint, 'tenant-a', proxy: DialEndpoint::parse('tcp://proxy.test:3128'), proxyPolicyIdentity: 'revision-1');
 
     try {
-        expect($first->store($tenant, $connection))->toBeTrue()
+        expect($proxy->acceptsTransport($connection))->toBeFalse()
+            ->and($first->store($tenant, $connection))->toBeTrue()
             ->and($first->take($tenant))->toBe($connection)
             ->and($tenant->acceptsTransport($connection))->toBeTrue()
             ->and($other->acceptsTransport($connection))->toBeFalse()
