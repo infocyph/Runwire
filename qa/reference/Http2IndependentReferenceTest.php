@@ -5,8 +5,10 @@ declare(strict_types=1);
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
+use Infocyph\Runwire\Http\Client\ClientRedirectRetryPolicy;
 use Infocyph\Runwire\Http\Client\Http2OutboundClient;
 use Infocyph\Runwire\Http\Client\HttpNegotiatingOutboundClient;
+use Infocyph\Runwire\Http\Client\HttpPolicyClient;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Http2\Enum\ErrorCode;
@@ -27,6 +29,7 @@ foreach ([
     'strict H2 rejects H1-only peer without publishing request' => 'reject-h1',
     'omitted server push setting' => 'omit-push',
     'independent H2 provisional heads before final response' => 'informational-h2',
+    'independent H2 redirect to a second verified connection' => 'redirect-h2',
     'independent H1 provisional heads before final response' => 'informational-h1',
     'strict H2 rejects nonzero push' => 'push-one-strict',
     'negotiated H2 rejects nonzero push without downgrade' => 'push-one-auto',
@@ -98,7 +101,7 @@ foreach ([
             $peerCommand = ['python3', '-u', $script, $cert, $keyFile];
             if ($fallbackH1 || $rejectH1) {
                 $peerCommand[] = $rejectH1 ? 'deny' : ($mode === 'informational-h1' ? $mode : 'http1');
-            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2'], true)) {
+            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2', 'redirect-h2'], true)) {
                 $peerCommand[] = $mode;
             }
             $process = proc_open(
@@ -135,31 +138,36 @@ foreach ([
                 [ProtocolVersion::HTTP_2, ProtocolVersion::HTTP_1_1],
                 allowFallback: $auto && !$rejectH1,
             );
-            $client::connect(
-                $loop,
-                $race,
-                new ClientRequest('GET', 'https://127.0.0.1:' . $port . '/independent', protocol: $policy),
-                static function (int $code, Headers $headers) use (&$statusCode, &$type, &$reference, &$publishedStatuses): void {
-                    $statusCode = $code;
-                    $publishedStatuses[] = $code;
-                    $type = $headers->first('content-type');
-                    $reference = $headers->first('x-reference-server');
-                },
-                static function (string $chunk) use (&$body): void {
-                    $body .= $chunk;
-                },
-                static function (?Connection $unused, ?Throwable $error) use (&$completed, &$failure, $loop): void {
-                    Assert::assertNull($unused);
-                    $failure = $error;
-                    ++$completed;
-                    $loop->stop();
-                },
-                new DialOptions(tls: new TlsClientOptions(
-                    '127.0.0.1',
-                    caFile: $cert,
-                    alpnProtocols: $auto && !$rejectH1 ? ['h2', 'http/1.1'] : ['h2'],
-                )),
+            $request = new ClientRequest(
+                'GET',
+                'https://127.0.0.1:' . $port . ($mode === 'redirect-h2' ? '/redirect' : '/independent'),
+                protocol: $policy,
             );
+            $onHeaders = static function (int $code, Headers $headers) use (&$statusCode, &$type, &$reference, &$publishedStatuses): void {
+                $statusCode = $code;
+                $publishedStatuses[] = $code;
+                $type = $headers->first('content-type');
+                $reference = $headers->first('x-reference-server');
+            };
+            $onBody = static function (string $chunk) use (&$body): void {
+                $body .= $chunk;
+            };
+            $onComplete = static function (?Connection $unused, ?Throwable $error) use (&$completed, &$failure, $loop): void {
+                Assert::assertNull($unused);
+                $failure = $error;
+                ++$completed;
+                $loop->stop();
+            };
+            $options = new DialOptions(tls: new TlsClientOptions(
+                '127.0.0.1',
+                caFile: $cert,
+                alpnProtocols: $auto && !$rejectH1 ? ['h2', 'http/1.1'] : ['h2'],
+            ));
+            if ($mode === 'redirect-h2') {
+                (new HttpPolicyClient($loop, $race, $request, new ClientRedirectRetryPolicy(maxRedirects: 1), $onHeaders, $onBody, $onComplete, $options))->start();
+            } else {
+                $client::connect($loop, $race, $request, $onHeaders, $onBody, $onComplete, $options);
+            }
             $loop->run();
             Assert::assertSame(1, $completed);
             if ($expectedError !== null) {

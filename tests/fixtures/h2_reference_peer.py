@@ -23,7 +23,7 @@ negative_modes = {
     "wrong-stream": (b"", 0, 1, 1),
     "first-ack": (b"", 1, 0, 1),
 }
-modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", *negative_modes}
+modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", "redirect-h2", *negative_modes}
 if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in modes):
     raise SystemExit("Expected certificate, private key and optional reference mode")
 mode = sys.argv[3] if len(sys.argv) == 4 else "default"
@@ -62,6 +62,38 @@ def verify_rejected_settings(stream):
     if stream.recv(1):
         raise RuntimeError("Application bytes followed rejected SETTINGS")
 
+def redirect_exchange(stream, first):
+    if stream.selected_alpn_protocol() != "h2":
+        raise RuntimeError("Redirect peer requires verified H2")
+    connection = H2Connection(H2Configuration(client_side=False, header_encoding="utf-8"))
+    connection.initiate_connection()
+    stream.sendall(connection.data_to_send())
+    while True:
+        packet = stream.recv(65_536)
+        if not packet:
+            raise RuntimeError("Redirect request closed before validation")
+        for event in connection.receive_data(packet):
+            if not isinstance(event, RequestReceived):
+                continue
+            fields = dict(event.headers)
+            if fields.get(":method") != "GET" or fields.get(":path") != ("/redirect" if first else "/independent"):
+                raise RuntimeError("Unexpected redirect request")
+            if fields.get(":scheme") != "https" or not fields.get(":authority"):
+                raise RuntimeError("Invalid redirect authority")
+            if first:
+                connection.send_headers(event.stream_id, [(":status", "302"), ("location", "/independent"), ("content-length", "7")])
+                connection.send_data(event.stream_id, b"discard", end_stream=True)
+            else:
+                connection.send_headers(event.stream_id, [(":status", "200"), ("content-type", "text/plain"), ("x-reference-server", "hyper-h2")])
+                connection.send_data(event.stream_id, b"hyper-h2-reference", end_stream=True)
+            stream.sendall(connection.data_to_send())
+            time.sleep(0.1)
+            return
+        pending = connection.data_to_send()
+        if pending:
+            stream.sendall(pending)
+
+
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.minimum_version = ssl.TLSVersion.TLSv1_2
 context.set_alpn_protocols(["http/1.1"] if http1_mode else ["h2"])
@@ -73,6 +105,15 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
     server.listen(1)
     server.settimeout(8)
     print(server.getsockname()[1], flush=True)
+
+    if mode == 'redirect-h2':
+        for first in (True, False):
+            raw, _ = server.accept()
+            with context.wrap_socket(raw, server_side=True) as stream:
+                stream.settimeout(8)
+                redirect_exchange(stream, first)
+        print('reference-ok', file=sys.stderr)
+        raise SystemExit(0)
 
     raw, _ = server.accept()
     with context.wrap_socket(raw, server_side=True) as stream:
