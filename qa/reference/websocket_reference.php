@@ -40,8 +40,9 @@ function verifyReferenceLoop(SelectLoop $loop): void
     requireReference(
         $diagnostics->readWatchers === 0
         && $diagnostics->writeWatchers === 0
-        && $diagnostics->timersActive === 0,
-        'Reference WebSocket loop retained native registrations.',
+        && $diagnostics->timersActive === 0
+        && $diagnostics->deferredBacklog === 0,
+        'Reference WebSocket loop retained native registrations or deferred callbacks.',
     );
 }
 
