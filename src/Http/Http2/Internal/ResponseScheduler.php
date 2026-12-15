@@ -158,6 +158,12 @@ final class ResponseScheduler
         $this->relieveStreams();
     }
 
+    /** @internal Return encoded bytes not yet admitted to the transport queue. */
+    public function queuedWireBytes(): int
+    {
+        return $this->wireQueue->bytes();
+    }
+
     /**
      * Send one control frame through the transport scheduler.
      * @throws \OverflowException

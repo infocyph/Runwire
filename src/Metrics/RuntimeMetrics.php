@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Metrics;
 
+use Closure;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\LoopDiagnosticsSnapshot;
@@ -43,6 +44,9 @@ final class RuntimeMetrics implements MetricsProviderInterface
     private int $eventLoopLagNanoseconds = 0;
 
     private int $eventLoopTickNanoseconds = 0;
+
+    /** @var Closure(): array<string, array<string, int>>|null */
+    private ?Closure $httpBackpressureSource = null;
 
     private int $lastGcAtNanoseconds;
 
@@ -132,6 +136,15 @@ final class RuntimeMetrics implements MetricsProviderInterface
     public function enableLatencyDistributions(): void
     {
         $this->latencyDistributions ??= new RuntimeLatencyDistributions();
+    }
+
+    /**
+     * Return live native HTTP pressure, or null outside an attached HTTP worker.
+     * @return array<string, array<string, int>>|null
+     */
+    public function httpBackpressure(): ?array
+    {
+        return $this->httpBackpressureSource?->__invoke();
     }
 
     /**
@@ -300,6 +313,16 @@ final class RuntimeMetrics implements MetricsProviderInterface
                 ProtocolMetric::HTTP2_STREAMS_TOTAL,
             ),
         };
+    }
+
+    /**
+     * Bind or retire the native HTTP worker's on-demand diagnostics source.
+     * @param (Closure(): array<string, array<string, int>>)|null $source
+     * @internal
+     */
+    public function setHttpBackpressureSource(?Closure $source): void
+    {
+        $this->httpBackpressureSource = $source;
     }
 
     /**

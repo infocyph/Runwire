@@ -149,6 +149,23 @@ final class Http1Connection
     }
 
     /**
+     * Read live HTTP body pressure without registering another observer.
+     * @return array<string, int>|null
+     * @internal
+     */
+    public function backpressureSnapshot(): ?array
+    {
+        if ($this->closed || $this->webSocketOwner?->active() === true) {
+            return null;
+        }
+
+        return [
+            'request_body_bytes' => $this->body?->bufferedBytes() ?? 0,
+            'pressured_request_bodies' => (int) $this->bodyPressured,
+        ];
+    }
+
+    /**
      * Stop further keep-alive work and finish the accepted initial exchange.
      * @throws \InvalidArgumentException
      * @throws \OverflowException

@@ -150,6 +150,10 @@ final class NativeHttpWorker
             );
         }
 
+        $runtimeContext->metrics->setHttpBackpressureSource(static function () use (&$sessions, &$connections): array {
+            return NativeHttpConnection::pressureSummary($sessions, $connections);
+        });
+
         return new NativeWorkerHandle(
             stop: static function () use ($context): void {
                 $context->requestStop();
@@ -190,7 +194,9 @@ final class NativeHttpWorker
                 $sampler,
                 &$shutdown,
                 $state,
+                $runtimeContext,
             ): void {
+                $runtimeContext->metrics->setHttpBackpressureSource(null);
                 self::closeWorker($loop, $stopWatcher, $bound, $connections, $application, $context, $sampler, $shutdown, $state);
             },
             drained: static function () use (&$sessions, $state): bool {

@@ -104,6 +104,29 @@ worker IPC snapshot is unchanged; hosts may explicitly export the optional
 worker-local histogram through their own metrics collector. This is not
 end-to-end outbound latency or a supervisor-wide histogram.
 
+Native HTTP backpressure
+------------------------
+
+Read ``RuntimeMetrics::httpBackpressure()`` on demand within an attached
+native HTTP worker. The result contains fixed ``http1`` and ``http2``
+groups, counting live HTTP connections, unread request body bytes and
+pressured request bodies, transport read/write queued bytes, and
+transport read/write pressure. HTTP/2 also reports queued response
+stream bytes, pressured response streams, streams with pending DATA
+blocked by the connection or stream send window, and encoded protocol
+wire bytes not yet accepted by the socket queue. These are live gauges,
+not cumulative events, and do not count the same queued bytes in both
+protocol and transport queues. HTTP/1.1 does not expose HTTP/2-only fields.
+A connection upgraded to WebSocket is no longer an HTTP pressure owner.
+
+The view reads the existing bounded connection and stream inventories
+only when called. No per-request allocation, extra clock, polling timer,
+or automatic export is added. A native worker with no active HTTP
+connections returns zero gauges; an unattached or host-owned runtime
+returns null. The versioned supervisor IPC snapshot is unchanged:
+collect this view explicitly within the native HTTP worker, not as a
+supervisor-wide, host-native, outbound, or kernel buffer measurement.
+
 Outbound pool accounting
 ------------------------
 

@@ -64,6 +64,55 @@ final readonly class NativeHttpConnection
     }
 
     /**
+     * Aggregate the existing native HTTP owners on explicit diagnostic reads.
+     * @param array<int, self> $sessions
+     * @param array<int, Connection> $connections
+     * @return array<string, array<string, int>>
+     * @internal
+     */
+    public static function pressureSummary(array $sessions, array $connections): array
+    {
+        $common = [
+            'connections' => 0,
+            'request_body_bytes' => 0,
+            'pressured_request_bodies' => 0,
+            'transport_read_bytes' => 0,
+            'transport_write_bytes' => 0,
+            'transport_read_pressured' => 0,
+            'transport_write_pressured' => 0,
+        ];
+        $result = [
+            'http1' => $common,
+            'http2' => $common + [
+                'response_stream_bytes' => 0,
+                'pressured_response_streams' => 0,
+                'flow_blocked_streams' => 0,
+                'protocol_wire_bytes' => 0,
+            ],
+        ];
+        foreach ($sessions as $id => $session) {
+            $sample = $session->protocol->backpressureSnapshot();
+            if ($sample === null) {
+                continue;
+            }
+            $connection = $connections[$id];
+            $key = $session->version === ProtocolVersion::HTTP_1_1 ? 'http1' : 'http2';
+            $sample += [
+                'connections' => 1,
+                'transport_read_bytes' => $connection->receivedBytes(),
+                'transport_write_bytes' => $connection->pendingWriteBytes(),
+                'transport_read_pressured' => (int) $connection->isReadPressurePaused(),
+                'transport_write_pressured' => (int) $connection->isWritePressured(),
+            ];
+            foreach ($sample as $name => $value) {
+                $result[$key][$name] += min($value, PHP_INT_MAX - $result[$key][$name]);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
      * Begin graceful draining for the selected HTTP protocol.
      * @throws \InvalidArgumentException
      * @throws \OverflowException

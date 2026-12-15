@@ -231,6 +231,8 @@ it('accounts rejected and synchronous failed native requests exactly once', func
 
 it('drains an attached native TCP worker after a late coroutine reset failure', function (): void {
     $loop = new SelectLoop();
+    $runtime = RuntimeContext::standalone();
+    expect($runtime->metrics->httpBackpressure())->toBeNull();
     $worker = new WorkerContext('test', 0, 1, nativeCompletionPid(), 0);
     $handler = new CoroutineRequestHandler(new CoroutineRuntime(), static function ($request, $writer, CoroutineScope $scope): void {
         unset($request);
@@ -241,7 +243,7 @@ it('drains an attached native TCP worker after a late coroutine reset failure', 
     $listener = \Infocyph\Runwire\Network\TcpListener::bind($server->address, $server->listener, $server->connection);
     $handle = NativeHttpWorker::attach(
         $loop, $worker, new \Infocyph\Runwire\Runtime\Internal\BoundServer($server, $listener),
-        RuntimeContext::standalone(), new \Infocyph\Runwire\Runtime\RequestExecutionPolicy(),
+        $runtime, new \Infocyph\Runwire\Runtime\RequestExecutionPolicy(),
         new ApplicationLifecycleHooks(resetters: [new class implements RequestResetterInterface {
             /**
              * @throws \RuntimeException
@@ -254,6 +256,7 @@ it('drains an attached native TCP worker after a late coroutine reset failure', 
             }
         }]),
     );
+    expect($runtime->metrics->httpBackpressure()['http1']['connections'] ?? null)->toBe(0);
     $client = stream_socket_client('tcp://' . $listener->address());
     if (!is_resource($client)) {
         throw new RuntimeException('Unable to connect native lifecycle test client.');

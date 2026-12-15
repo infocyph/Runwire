@@ -117,6 +117,37 @@ final class Http2Connection
     }
 
     /**
+     * Read live stream pressure without adding per-frame instrumentation.
+     * @return array<string, int>|null
+     * @internal
+     */
+    public function backpressureSnapshot(): ?array
+    {
+        if ($this->closed) {
+            return null;
+        }
+
+        $sample = [
+            'request_body_bytes' => 0,
+            'pressured_request_bodies' => 0,
+            'response_stream_bytes' => 0,
+            'pressured_response_streams' => 0,
+            'flow_blocked_streams' => 0,
+            'protocol_wire_bytes' => $this->output->queuedWireBytes(),
+        ];
+        foreach ($this->requests->streams() as $stream) {
+            $queued = $stream->outbound->bytes();
+            $sample['request_body_bytes'] += $stream->body->bufferedBytes();
+            $sample['pressured_request_bodies'] += (int) $stream->body->pressured();
+            $sample['response_stream_bytes'] += $queued;
+            $sample['pressured_response_streams'] += (int) $stream->writePressured;
+            $sample['flow_blocked_streams'] += (int) ($queued > 0 && $this->flow->availableSend($stream) === 0);
+        }
+
+        return $sample;
+    }
+
+    /**
      * Begin graceful HTTP/2 connection draining.
      * @throws \InvalidArgumentException
      * @throws \OverflowException
