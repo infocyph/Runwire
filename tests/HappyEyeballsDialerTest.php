@@ -9,10 +9,12 @@ require_once __DIR__ . '/Support/SocketFixture.php';
 
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 use InvalidArgumentException;
 use OverflowException;
 use RuntimeException;
@@ -209,5 +211,35 @@ it('releases logical race capacity when cancellation subscription admission fail
         $numeric->close();
         $executor->close();
         $source->dispose();
+    }
+});
+
+it('retires numeric candidates and settles once after rejected logical timer cancellation', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $numeric = new Dialer($loop);
+    $racer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+    $errors = [];
+
+    try {
+        $id = $racer->connectResolved(['127.0.0.1', '127.0.0.2'], 80, static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+            expect($connection)->toBeNull();
+            $errors[] = $error;
+        });
+        expect($numeric->pendingCount())->toBe(1);
+        $reactor->rejectClearCount = 1;
+        expect($racer->cancel($id))->toBeTrue()
+            ->and($racer->cancel($id))->toBeFalse()
+            ->and($errors)->toHaveCount(1)
+            ->and($errors[0])->toBeInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class)
+            ->and($numeric->pendingCount())->toBe(0)
+            ->and($racer->pendingCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+    } finally {
+        $racer->close();
+        $numeric->close();
+        $executor->close();
     }
 });

@@ -201,7 +201,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| NET01 | P0 | Connection ownership pipeline consolidation | Partial: attachment and transfer rollback (P01-05a/d); backend cleanup failure matrix open; outbound dial fork ownership and late winner rejection; scoped address guard propagation restored; observer overflow rollback regression added |
+| NET01 | P0 | Connection ownership pipeline consolidation | Partial: attachment and transfer rollback (P01-05a/d); backend cleanup failure matrix open; outbound dial fork ownership and late winner rejection; scoped address guard propagation restored; observer overflow rollback regression added; logical address-race retirement independently cancels timers, DNS and numeric candidates, rejects a winner on retirement failure and settles stagger registration rejection; regression added, persistent backend cancellation qualification open |
 | NET02 | P1 | Read/write buffer allocation reduction | Partial: ByteQueue discard accounting profiled; fully drained multi-chunk reset P03-02; remaining read/write paths open |
 | NET03 | P1 | Adaptive but bounded I/O chunk sizing | Pending |
 | NET04 | P0 | Connection-level and worker-level budget coordination | Partial: shared ByteBudget regression and queued-byte aggregation; global coordination open |
@@ -450,6 +450,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+W02 NET01/RUN05/RUN12 / OPS/SEC/FLOW-02: logical Happy Eyeballs retirement now fences admission before independent timer/DNS/child teardown, retries a rejected timer once, aborts an unpublished winner on retirement failure and still completes exactly once. Stagger registration rejection terminates the race rather than retaining a live candidate. Injected Swoole timer rejection regression checks zero pending sockets/watchers/timers and one cancellation result. Persistent host rejection remains a separate qualification boundary; no universal cleanup claim. Exact-head verification pending.
 
 W02 mandatory gate reconciliation / TYPE/STRUCT/FLOW-02: exact cc064d6 reduced PHPStan to Supervisor complexity and Psalm to four findings; Rector requests promoted listener properties, now documented nullable across retirement, with bind/connect factories still validating real sockets. Dialer resource guard explicitly narrows the live stream for Psalm; Runtime private static ordering and brace position corrected. Existing retirement regressions retained, no gate weakening. Exact-head verification pending.
 

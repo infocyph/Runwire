@@ -255,24 +255,15 @@ final class HappyEyeballsAttempt
         $this->completed = true;
         ($this->onSettled)();
 
-        foreach ([$this->launchTimer, $this->timeoutTimer] as $timer) {
-            if ($timer !== null) {
-                $this->loop->cancel($timer);
-            }
-        }
-        $this->launchTimer = $this->timeoutTimer = null;
-        $this->subscription?->unsubscribe();
-        $this->subscription = null;
+        $failure = $this->retire();
+        if ($failure !== null) {
+            ConnectionCallbackDispatcher::retire($failure, static function () use ($winner): void {
+                $winner?->abort();
+            });
+            ($this->completion)(null, $error ?? $failure);
 
-        if ($this->dnsJob !== null) {
-            $this->resolver->cancel($this->dnsJob);
-            $this->dnsJob = null;
+            return;
         }
-
-        foreach (array_keys($this->children) as $child) {
-            $this->dialer->cancel($child);
-        }
-        $this->children = [];
         ($this->completion)($winner, $error);
     }
 
@@ -357,6 +348,45 @@ final class HappyEyeballsAttempt
         $this->launchCandidate();
     }
 
+    /** Retire every dependency independently after revoking the attempt. */
+    private function retire(): ?Throwable
+    {
+        $timers = [$this->launchTimer, $this->timeoutTimer];
+        $this->launchTimer = $this->timeoutTimer = null;
+        $dnsJob = $this->dnsJob;
+        $this->dnsJob = null;
+        $children = array_keys($this->children);
+        $this->children = [];
+        $this->subscription?->unsubscribe();
+        $this->subscription = null;
+        $failure = null;
+
+        foreach ($timers as $timer) {
+            if ($timer !== null) {
+                try {
+                    $this->loop->cancel($timer);
+                } catch (Throwable $error) {
+                    $failure ??= $error;
+                    ConnectionCallbackDispatcher::retire($failure, function () use ($timer): void {
+                        $this->loop->cancel($timer);
+                    });
+                }
+            }
+        }
+        if ($dnsJob !== null) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($dnsJob): void {
+                $this->resolver->cancel($dnsJob);
+            });
+        }
+        foreach ($children as $child) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($child): void {
+                $this->dialer->cancel($child);
+            });
+        }
+
+        return $failure;
+    }
+
     /**
      * @throws \LogicException
      */
@@ -375,10 +405,14 @@ final class HappyEyeballsAttempt
         }
 
         if ($this->launchTimer === null && count($this->children) < 2) {
-            $this->launchTimer = $this->loop->delay($this->staggerSeconds, function (): void {
-                $this->launchTimer = null;
-                $this->launchCandidate();
-            });
+            try {
+                $this->launchTimer = $this->loop->delay($this->staggerSeconds, function (): void {
+                    $this->launchTimer = null;
+                    $this->launchCandidate();
+                });
+            } catch (Throwable $error) {
+                $this->finish(null, $error);
+            }
         }
     }
 
