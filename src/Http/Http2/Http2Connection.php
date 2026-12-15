@@ -227,7 +227,7 @@ final class Http2Connection
         $this->settingsAckTimer = $this->loop->delay($this->limits->headerBlockTimeoutSeconds, function (): void {
             $this->settingsAckTimer = null;
             if (!$this->closed && !$this->settingsAcked) {
-                $this->failConnection(ErrorCode::SETTINGS_TIMEOUT, 'Peer did not acknowledge server SETTINGS in time.');
+                $this->failConnection(ErrorCode::SETTINGS_TIMEOUT);
             }
         });
     }
@@ -294,7 +294,7 @@ final class Http2Connection
      * @throws \OverflowException
      * @throws \Throwable
      */
-    private function failConnection(ErrorCode $code, string $message): void
+    private function failConnection(ErrorCode $code): void
     {
         if ($this->closed) {
             return;
@@ -313,7 +313,7 @@ final class Http2Connection
         $result = $this->output->sendControl(FrameWriter::goAway(
             $this->requests->lastAcceptedStreamId(),
             $code,
-            substr($message, 0, 128),
+            $code->name,
         ));
         if ($result->state === WriteState::CLOSED) {
             $this->connection->abort(CloseReason::PROTOCOL_ERROR);
@@ -618,9 +618,9 @@ final class Http2Connection
 
             $this->processBufferedFrames($data);
         } catch (ConnectionError $error) {
-            $this->failConnection($error->errorCode, $error->getMessage());
+            $this->failConnection($error->errorCode);
         } catch (Throwable) {
-            $this->failConnection(ErrorCode::INTERNAL_ERROR, 'Internal server error.');
+            $this->failConnection(ErrorCode::INTERNAL_ERROR);
         }
     }
 

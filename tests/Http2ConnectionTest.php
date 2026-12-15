@@ -173,14 +173,14 @@ function runwireOwnedHttp2ConnectionTestCase04(): void
 }
 
 
-it('does not expose unexpected callback exception text in HTTP/2 GOAWAY debug data', function (): void {
-    runwireOwnedHttp2ConnectionTestCase05();
-});
+it('does not expose unexpected callback exception text in HTTP/2 GOAWAY debug data', function (bool $typed): void {
+    runwireOwnedHttp2ConnectionTestCase05($typed);
+})->with([false, true]);
 
 /**
  * @throws \Throwable
  */
-function runwireOwnedHttp2ConnectionTestCase05(): void
+function runwireOwnedHttp2ConnectionTestCase05(bool $typed): void
 {
     $secret = 'tenant-secret-' . bin2hex(random_bytes(4));
     $headers = (new Encoder())->encode([
@@ -193,9 +193,11 @@ function runwireOwnedHttp2ConnectionTestCase05(): void
         . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $headers))
         . FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, 1, 'x'));
 
-    [$response] = runwireH2Exchange($wire, static function (HttpRequest $request) use ($secret): void {
-        $request->body->onData(static function () use ($secret): void {
-            throw new RuntimeException($secret);
+    [$response] = runwireH2Exchange($wire, static function (HttpRequest $request) use ($secret, $typed): void {
+        $request->body->onData(static function () use ($secret, $typed): void {
+            throw $typed
+                ? new \Infocyph\Runwire\Http\Http2\Internal\ConnectionError(ErrorCode::INTERNAL_ERROR, $secret)
+                : new RuntimeException($secret);
         });
     });
 
@@ -206,7 +208,7 @@ function runwireOwnedHttp2ConnectionTestCase05(): void
         }
     }
 
-    expect($debug)->not->toContain($secret);
+    expect($debug)->toBe(ErrorCode::INTERNAL_ERROR->name)->not->toContain($secret);
 }
 
 

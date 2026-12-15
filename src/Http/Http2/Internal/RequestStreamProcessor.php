@@ -60,7 +60,7 @@ final class RequestStreamProcessor
 
     /**
      * @param callable(HttpRequest, \Infocyph\Runwire\Http\Http2\Http2ResponseWriter): void $handler
-     * @param callable(ErrorCode, string): void $connectionFailure
+     * @param callable(ErrorCode): void $connectionFailure
      * @param callable(): void $rotationRequested
      * @param callable(StreamError): void $streamFailure
      * @param callable(): void $streamRemoved
@@ -420,7 +420,7 @@ final class RequestStreamProcessor
         $this->headerBlockTimer = $this->loop->delay($this->limits->headerBlockTimeoutSeconds, function (): void {
             $this->headerBlockTimer = null;
             if ($this->pendingHeaders !== null) {
-                ($this->connectionFailure)(ErrorCode::PROTOCOL_ERROR, 'HTTP/2 header block did not complete before timeout.');
+                ($this->connectionFailure)(ErrorCode::PROTOCOL_ERROR);
             }
         });
     }
