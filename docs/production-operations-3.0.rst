@@ -221,3 +221,21 @@ separately test certificate renewal and application data rollback
 because GitHub-hosted CI cannot certify those site-specific actions.
 This page documents a procedure, not an automatically executed
 deployment. See :doc:`operations-exercises-3.0`.
+
+Native descriptor startup budget
+--------------------------------
+
+On Linux, ``Runtime::descriptorReserve($additionalDescriptors)`` opts in
+to a conservative startup connection ceiling. The finite soft open-files
+limit is reduced by the existing descriptor inventory, all configured
+listener sockets, and the requested additional reserve. Prefork workers
+each retain their own process-local ceiling; portable native mode divides
+the remaining capacity across all stream listeners. The result only lowers
+existing listener, worker and admission limits. Zero disables the policy.
+Unavailable or exhausted opt-in budgets reject startup before binding.
+
+Reserve capacity for control channels, event-loop internals, outgoing
+connections, subprocess pipes, logs and files. This is a startup estimate,
+not a dynamic descriptor lease, global system-wide limit, or guarantee
+against later descriptor exhaustion. No descriptor scan is performed in
+the connection accept path. Host-owned drivers must use their own limits.

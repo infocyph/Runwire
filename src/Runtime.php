@@ -24,6 +24,7 @@ use Infocyph\Runwire\Runtime\Internal\BoundDatagramServer;
 use Infocyph\Runwire\Runtime\Internal\BoundServer;
 use Infocyph\Runwire\Runtime\Internal\BoundStreamServer;
 use Infocyph\Runwire\Runtime\Internal\NativeDatagramWorker;
+use Infocyph\Runwire\Runtime\Internal\NativeDescriptorBudget;
 use Infocyph\Runwire\Runtime\Internal\NativeHttpWorker;
 use Infocyph\Runwire\Runtime\Internal\NativeStreamWorker;
 use Infocyph\Runwire\Runtime\Internal\NativeTopologyValidator;
@@ -39,6 +40,7 @@ use Infocyph\Runwire\Supervisor\SupervisorEvent;
 use Infocyph\Runwire\Supervisor\SupervisorStatus;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerGroup;
+use InvalidArgumentException;
 use LogicException;
 
 /**
@@ -47,6 +49,8 @@ use LogicException;
 final class Runtime
 {
     private ?ControlOptions $controlOptions = null;
+
+    private ?int $descriptorReserve = null;
 
     private ?DevelopmentWatchPolicy $developmentWatchPolicy = null;
 
@@ -98,6 +102,25 @@ final class Runtime
         }
 
         $this->controlOptions = $options;
+
+        return $this;
+    }
+
+    /**
+     * Opt in to conservative Linux startup descriptor budgeting; zero disables it.
+     * Reserve covers additional non-inbound descriptors, including worker control and outgoing I/O.
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function descriptorReserve(int $reserve): self
+    {
+        if ($this->started) {
+            throw new LogicException('Runtime topology is frozen after run() starts.');
+        }
+        if ($reserve < 0) {
+            throw new InvalidArgumentException('Native descriptor reserve cannot be negative.');
+        }
+        $this->descriptorReserve = $reserve === 0 ? null : $reserve;
 
         return $this;
     }
@@ -203,7 +226,7 @@ final class Runtime
             $this->assertPortableNativeConfiguration();
         }
 
-        $bound = $this->bindServers();
+        $bound = $this->bindServers(NativeDescriptorBudget::resolve($this->descriptorReserve, $this->servers, $selection->capabilities->ownsWorkerPool));
 
         try {
             if ($selection->capabilities->ownsWorkerPool) {
@@ -342,10 +365,11 @@ final class Runtime
         ListenerOptions $options,
         int $workerLimit,
         AdmissionPolicy $admission,
+        int $descriptorLimit = PHP_INT_MAX,
     ): ListenerOptions {
         return new ListenerOptions(
             backlog: $options->backlog,
-            maxConnections: $admission->connectionLimit(min($options->maxConnections, $workerLimit)),
+            maxConnections: $admission->connectionLimit(min($options->maxConnections, $workerLimit, $descriptorLimit)),
             acceptBatchSize: $options->acceptBatchSize,
             socketContext: $options->socketContext,
             reusePort: $options->reusePort,
@@ -355,12 +379,12 @@ final class Runtime
     /**
      * @throws \InvalidArgumentException
      */
-    private static function workerUnixOptions(StreamServer $server, AdmissionPolicy $admission): UnixListenerOptions
+    private static function workerUnixOptions(StreamServer $server, AdmissionPolicy $admission, int $descriptorLimit = PHP_INT_MAX): UnixListenerOptions
     {
         $options = $server->unix ?? new UnixListenerOptions(listener: $server->listener);
 
         return new UnixListenerOptions(
-            listener: self::workerListenerOptions($options->listener, $server->workerConnectionLimit, $admission),
+            listener: self::workerListenerOptions($options->listener, $server->workerConnectionLimit, $admission, $descriptorLimit),
             removeStaleSocket: $options->removeStaleSocket,
             permissions: $options->permissions,
             unlinkOnClose: $options->unlinkOnClose,
@@ -393,7 +417,7 @@ final class Runtime
      * @return array<string, BoundServer|BoundStreamServer|BoundDatagramServer>
      * @throws \Throwable
      */
-    private function bindServers(): array
+    private function bindServers(int $descriptorLimit = PHP_INT_MAX): array
     {
         $bound = [];
 
@@ -408,12 +432,13 @@ final class Runtime
                                 $server->listener,
                                 $server->workerConnectionLimit,
                                 $this->options->admission,
+                                $descriptorLimit,
                             ),
                             $server->connection,
                             $server->tls,
                         ),
                     ),
-                    $server instanceof StreamServer => $this->bindStreamServer($server),
+                    $server instanceof StreamServer => $this->bindStreamServer($server, $descriptorLimit),
                     $server instanceof DatagramServer => new BoundDatagramServer(
                         $server,
                         DatagramListener::bind($server->address, $server->options),
@@ -431,7 +456,7 @@ final class Runtime
         }
     }
 
-    private function bindStreamServer(StreamServer $server): BoundStreamServer
+    private function bindStreamServer(StreamServer $server, int $descriptorLimit = PHP_INT_MAX): BoundStreamServer
     {
         $listener = match ($server->transport) {
             StreamTransport::TCP => TcpListener::bind(
@@ -440,13 +465,14 @@ final class Runtime
                     $server->listener,
                     $server->workerConnectionLimit,
                     $this->options->admission,
+                    $descriptorLimit,
                 ),
                 $server->connection,
                 $server->tls,
             ),
             StreamTransport::UNIX => UnixListener::bind(
                 $server->address,
-                self::workerUnixOptions($server, $this->options->admission),
+                self::workerUnixOptions($server, $this->options->admission, $descriptorLimit),
                 $server->connection,
             ),
         };
@@ -555,8 +581,9 @@ final class Runtime
             $this->controlOptions !== null
             || $this->developmentWatchPolicy?->enabled === true
             || $this->lifecycleListeners !== []
+            || $this->descriptorReserve !== null
         ) {
-            throw new LogicException('Host-owned serve() cannot use the native supervisor control/event/watch plane.');
+            throw new LogicException('Host-owned serve() cannot use native supervisor control/event/watch or descriptor budgeting.');
         }
 
         $this->started = true;

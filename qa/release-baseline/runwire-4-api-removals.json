@@ -416,6 +416,7 @@
     "Infocyph\\Runwire\\Runtime\\Host\\RoadRunnerStream",
     "Infocyph\\Runwire\\Runtime\\Internal\\CgroupHierarchy",
     "Infocyph\\Runwire\\Runtime\\Internal\\KernelResourceReader",
+    "Infocyph\\Runwire\\Runtime\\Internal\\NativeDescriptorBudget",
     "Infocyph\\Runwire\\Runtime\\Internal\\ProcMemoryFields",
     "Infocyph\\Runwire\\Runtime\\ProcessTreeMemoryProbe",
     "Infocyph\\Runwire\\Supervisor\\Enum\\RestartBackoffMode",
