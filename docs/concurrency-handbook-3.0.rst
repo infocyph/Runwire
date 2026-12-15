@@ -321,3 +321,10 @@ extra watchdog timers, host ownership or idle wakeups are introduced.
 Counters saturate at the platform integer ceiling. Passive diagnostics
 cannot detect indefinitely blocked code until control returns, and timing
 overhead must be included in final matched workload measurements.
+
+The portable reactor fails explicitly when the actual native select call
+reports its descriptor-set ceiling. The conservative connection limit is
+not a promise that inherited file descriptor numbers fit FD_SETSIZE.
+Select does not silently retry a permanent descriptor failure or change
+backend ownership while running. Independent high-descriptor qualification
+remains required on each supported platform.

@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Infocyph\Runwire\Loop\Internal\LoopTiming;
+use Infocyph\Runwire\Loop\Internal\SelectPoll;
 use Infocyph\Runwire\Loop\SelectLoop;
 
 it('runs deferred callbacks in registration order without consuming newly deferred work in the same batch', function (): void {
@@ -340,17 +342,13 @@ it('restores loop state after callback failure so the instance can run again', f
 });
 
 it('fails fast on permanent select failures while retaining recoverable cases', function (): void {
-    $policy = new ReflectionMethod(SelectLoop::class, 'assertRecoverableSelectFailure');
+    expect(static fn() => SelectPoll::assertRecoverableFailure(null, 0))
+        ->toThrow(RuntimeException::class, 'stream_select() failed permanently')
+        ->and(static fn() => SelectPoll::assertRecoverableFailure('stream_select(): FD_SETSIZE limit exceeded', 1))
+        ->toThrow(RuntimeException::class, 'native descriptor-set limit');
 
-    expect(static fn () : mixed => $policy->invoke(null, null, 0))
-        ->toThrow(RuntimeException::class, 'stream_select() failed permanently');
-
-    expect($policy->invoke(
-        null,
-        'stream_select(): Unable to select [4]: Interrupted system call',
-        0,
-    ))->toBeNull()
-        ->and($policy->invoke(null, null, 1))->toBeNull();
+    SelectPoll::assertRecoverableFailure('stream_select(): Unable to select [4]: Interrupted system call', 0);
+    SelectPoll::assertRecoverableFailure(null, 1);
 });
 
 it('prunes a writable watcher after its underlying resource is closed', function (): void {
@@ -490,7 +488,6 @@ it('does not dispatch a replacement watcher against readiness from an earlier re
         $events[] = 'old';
     });
     $loop->onReadable($readerA, static function ($ready, int $id) use ($loop, $old, $readerB, &$events): void {
-        \PHPUnit\Framework\Assert::assertIsResource($ready);
         expect(fread($ready, 1))->toBe('x');
         $loop->cancel($id);
         $loop->cancel($old);
@@ -525,4 +522,12 @@ it('records lateness for later due timers delayed by earlier callbacks in the sa
     expect($sample->maxLagNanoseconds)->toBeGreaterThanOrEqual(10_000_000)
         ->and($sample->callbackOverrunsTotal)->toBe(1)
         ->and($sample->timersActive)->toBe(0);
+});
+
+it('saturates shared callback counters and bounds native interval conversion', function (): void {
+    expect(LoopTiming::overruns(PHP_INT_MAX, 50, 1))->toBe(PHP_INT_MAX)
+        ->and(LoopTiming::overruns(0, 9, 10))->toBe(0)
+        ->and(LoopTiming::overruns(0, 10, 10))->toBe(1)
+        ->and(LoopTiming::millisecondLag(5_000_000, PHP_INT_MAX))->toBe(0)
+        ->and(LoopTiming::millisecondLag(5_000_000, 4))->toBe(1_000_000);
 });

@@ -8,6 +8,7 @@ use Closure;
 use Event;
 use EventBase;
 use Infocyph\Runwire\Internal\MonotonicTime;
+use Infocyph\Runwire\Loop\Internal\LoopTiming;
 use InvalidArgumentException;
 use LogicException;
 use OverflowException;
@@ -297,9 +298,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
             $elapsed = MonotonicTime::nowNanoseconds() - $started;
             $this->lastTickNanoseconds = $elapsed;
             $this->maxTickNanoseconds = max($this->maxTickNanoseconds, $elapsed);
-            if ($elapsed >= $this->callbackOverrunNanoseconds && $this->callbackOverrunsTotal < PHP_INT_MAX) {
-                ++$this->callbackOverrunsTotal;
-            }
+            $this->callbackOverrunsTotal = LoopTiming::overruns($this->callbackOverrunsTotal, $elapsed, $this->callbackOverrunNanoseconds);
         }
     }
 

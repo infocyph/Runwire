@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Loop;
 
 use Closure;
 use Infocyph\Runwire\Internal\MonotonicTime;
+use Infocyph\Runwire\Loop\Internal\LoopTiming;
 use Infocyph\Runwire\Loop\Internal\NativeSwooleReactor;
 use Infocyph\Runwire\Loop\Internal\SwooleReactorInterface;
 use InvalidArgumentException;
@@ -19,26 +20,26 @@ use Throwable;
  */
 final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterface
 {
+    private const int CALLBACK_OVERRUN_NANOSECONDS = 50_000_000;
+
     private const int MILLISECONDS_PER_SECOND = 1_000;
 
     private const int NANOS_PER_SECOND = 1_000_000_000;
-
-    private const int CALLBACK_OVERRUN_NANOSECONDS = 50_000_000;
 
     private readonly SwooleReactorInterface $reactor;
 
     private int $callbackOverrunsTotal = 0;
 
-    private int $lastTickNanoseconds = 0;
-
-    private int $maxTickNanoseconds = 0;
-
-    private int $maxLagNanoseconds = 0;
-
     /** @var array<int, Closure> */
     private array $deferred = [];
 
     private bool $idleCheckScheduled = false;
+
+    private int $lastTickNanoseconds = 0;
+
+    private int $maxLagNanoseconds = 0;
+
+    private int $maxTickNanoseconds = 0;
 
     private int $nextId = 1;
 
@@ -452,9 +453,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             $elapsed = MonotonicTime::nowNanoseconds() - $started;
             $this->lastTickNanoseconds = $elapsed;
             $this->maxTickNanoseconds = max($this->maxTickNanoseconds, $elapsed);
-            if ($elapsed >= self::CALLBACK_OVERRUN_NANOSECONDS && $this->callbackOverrunsTotal < PHP_INT_MAX) {
-                ++$this->callbackOverrunsTotal;
-            }
+            $this->callbackOverrunsTotal = LoopTiming::overruns($this->callbackOverrunsTotal, $elapsed, self::CALLBACK_OVERRUN_NANOSECONDS);
         }
     }
 
@@ -468,10 +467,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     private function recordTimerLag(int $scheduledAt, int $milliseconds): int
     {
         $now = MonotonicTime::nowNanoseconds();
-        $elapsed = $now - $scheduledAt;
-        if ($milliseconds <= intdiv($elapsed, 1_000_000)) {
-            $this->maxLagNanoseconds = max($this->maxLagNanoseconds, $elapsed - $milliseconds * 1_000_000);
-        }
+        $this->maxLagNanoseconds = max($this->maxLagNanoseconds, LoopTiming::millisecondLag($now - $scheduledAt, $milliseconds));
 
         return $now;
     }

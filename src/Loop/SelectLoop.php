@@ -6,11 +6,12 @@ namespace Infocyph\Runwire\Loop;
 
 use Closure;
 use Infocyph\Runwire\Internal\MonotonicTime;
+use Infocyph\Runwire\Loop\Internal\LoopTiming;
+use Infocyph\Runwire\Loop\Internal\SelectPoll;
 use Infocyph\Runwire\Loop\Internal\TimerQueue;
 use InvalidArgumentException;
 use LogicException;
 use OverflowException;
-use RuntimeException;
 use Throwable;
 
 /**
@@ -20,9 +21,9 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 {
     private const int MAX_DEFERRED_PER_TICK = 256;
 
-    private const int MAX_TIMERS_PER_TICK = 256;
-
     private const int MAX_READY_PER_DIRECTION = 256;
+
+    private const int MAX_TIMERS_PER_TICK = 256;
 
     private const int MICROS_PER_SECOND = 1_000_000;
 
@@ -32,14 +33,10 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
     private int $callbackOverrunsTotal = 0;
 
-    private int $deferredBudget = self::MAX_DEFERRED_PER_TICK;
-
-    private int $timerBudget = self::MAX_TIMERS_PER_TICK;
-
-    private int $readinessBudget = self::MAX_READY_PER_DIRECTION;
-
     /** @var array<int, Closure> */
     private array $deferred = [];
+
+    private int $deferredBudget = self::MAX_DEFERRED_PER_TICK;
 
     private int $lastTickNanoseconds = 0;
 
@@ -52,10 +49,14 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     /** @var array<int, int> */
     private array $readIndex = [];
 
+    private int $readinessBudget = self::MAX_READY_PER_DIRECTION;
+
     /** @var array<int, array{stream: resource|closed-resource, resource_id: int, callback: Closure}> */
     private array $readWatchers = [];
 
     private bool $running = false;
+
+    private int $timerBudget = self::MAX_TIMERS_PER_TICK;
 
     /** @var array<int, int> */
     private array $writeIndex = [];
@@ -270,21 +271,6 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     }
 
     /**
-     * @throws \RuntimeException
-     */
-    private static function assertRecoverableSelectFailure(?string $warning, int $prunedWatchers): void
-    {
-        if ($prunedWatchers > 0) {
-            return;
-        }
-        if ($warning !== null && str_contains($warning, 'Interrupted system call')) {
-            return;
-        }
-
-        throw new RuntimeException($warning ?? 'stream_select() failed permanently.');
-    }
-
-    /**
      * @param array<int, array{stream: resource|closed-resource, resource_id: int, callback: Closure}> $watchers
      * @return list<resource>
      */
@@ -399,9 +385,11 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         try {
             $callback(...$arguments);
         } finally {
-            if (MonotonicTime::nowNanoseconds() - $started >= $this->callbackOverrunNanoseconds && $this->callbackOverrunsTotal < PHP_INT_MAX) {
-                ++$this->callbackOverrunsTotal;
-            }
+            $this->callbackOverrunsTotal = LoopTiming::overruns(
+                $this->callbackOverrunsTotal,
+                MonotonicTime::nowNanoseconds() - $started,
+                $this->callbackOverrunNanoseconds,
+            );
         }
     }
 
@@ -424,30 +412,10 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         }
 
         [$seconds, $microseconds] = $this->selectTimeout();
-        $except = null;
         $selectWarning = null;
-        set_error_handler(static function (int $severity, string $message) use (&$selectWarning): bool {
-            if ($severity !== E_WARNING || !str_starts_with($message, 'stream_select():')) {
-                return false;
-            }
-
-            $selectWarning = $message;
-
-            return true;
-        });
-
-        try {
-            try {
-                $result = stream_select($read, $write, $except, $seconds, $microseconds);
-            } catch (\ValueError $error) {
-                throw new RuntimeException('stream_select() failed permanently.', 0, $error);
-            }
-        } finally {
-            restore_error_handler();
-        }
-
+        $result = SelectPoll::wait($read, $write, $seconds, $microseconds, $selectWarning);
         if ($result === false) {
-            self::assertRecoverableSelectFailure($selectWarning, $this->pruneClosedWatchers());
+            SelectPoll::assertRecoverableFailure($selectWarning, $this->pruneClosedWatchers());
 
             return;
         }
