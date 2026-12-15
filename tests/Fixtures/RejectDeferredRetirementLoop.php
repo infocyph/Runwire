@@ -17,6 +17,10 @@ final class RejectDeferredRetirementLoop implements LoopInterface
 
     private readonly SelectLoop $loop;
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
     public function __construct()
     {
         $this->loop = new SelectLoop();
@@ -33,12 +37,17 @@ final class RejectDeferredRetirementLoop implements LoopInterface
         return $this->loop->cancel($id);
     }
 
+    /** @throws \OverflowException */
     #[\Override]
     public function defer(callable $callback): int
     {
         return $this->deferredHandle = $this->loop->defer($callback);
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
     #[\Override]
     public function delay(float $seconds, callable $callback): int
     {
@@ -51,24 +60,41 @@ final class RejectDeferredRetirementLoop implements LoopInterface
         return $this->loop->now();
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
     #[\Override]
     public function onReadable(mixed $stream, callable $callback): int
     {
         return $this->loop->onReadable($stream, $callback);
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
     #[\Override]
     public function onWritable(mixed $stream, callable $callback): int
     {
         return $this->loop->onWritable($stream, $callback);
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
     #[\Override]
     public function repeat(float $interval, callable $callback): int
     {
         return $this->loop->repeat($interval, $callback);
     }
 
+    /**
+     * @throws \LogicException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
     #[\Override]
     public function run(): void
     {

@@ -293,7 +293,7 @@ it('preserves the WebSocket close-deadline failure when transport retirement als
     }
 });
 
-it('retires a deferred WebSocket application failure without losing its initiating exception', function (): void {
+it('retires a failed deferred WebSocket continuation without losing its initiating exception', function (): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     \PHPUnit\Framework\Assert::assertIsArray($pair);
     \PHPUnit\Framework\Assert::assertCount(2, $pair);
@@ -301,18 +301,18 @@ it('retires a deferred WebSocket application failure without losing its initiati
     $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
     $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
     $connection = new Connection($loop, $socket);
-    $session = new WebSocketSession($loop, $connection, clientMode: true, initialBytes: "\x81\x01x");
+    $session = new WebSocketSession($loop, $connection, new WebSocketOptions(maxFramesPerTurn: 1), clientMode: true, initialBytes: "\x81\x01x\x81\x01y");
     $calls = 0;
-    $session->onMessage(static function (): void {
-        throw new \RuntimeException('deferred consumer failed');
+    $session->onMessage(static function () use ($reactor): void {
+        $reactor->rejectNextDefer = true;
+        $reactor->rejectDeleteCount = 1;
     });
     $session->onClose(static function () use (&$calls): void {
         ++$calls;
     });
 
     try {
-        $reactor->rejectDeleteCount = 1;
-        expect($loop->run(...))->toThrow(\RuntimeException::class, 'deferred consumer failed')
+        expect($loop->run(...))->toThrow(\RuntimeException::class, 'Injected host defer rejection.')
             ->and($session->isClosed())->toBeTrue()
             ->and($calls)->toBe(1)
             ->and($loop->diagnostics()->timersActive)->toBe(0)

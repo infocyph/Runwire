@@ -14,6 +14,34 @@ trait WebSocketReceiveTrait
 {
     private ?int $pumpHandle = null;
 
+    /** @throws \Throwable */
+    private function dispatchAvailableFrames(): void
+    {
+        $processed = 0;
+        while ($processed < $this->options->maxFramesPerTurn && !$this->connection->isWritePressured()) {
+            $frames = $this->parser->parse(1);
+            if ($frames === []) {
+                break;
+            }
+
+            $this->dispatchFrame($frames[0]);
+            ++$processed;
+            if ($this->isClosed()) {
+                return;
+            }
+        }
+
+        if (
+            !$this->connection->isWritePressured()
+            && (
+                $this->connection->receivedBytes() > 0
+                || $processed === $this->options->maxFramesPerTurn
+            )
+        ) {
+            $this->schedulePump();
+        }
+    }
+
     private function dispatchFrame(WebSocketFrame $frame): void
     {
         if ($this->closeSent && $frame->opcode < 0x8) {
@@ -51,29 +79,7 @@ trait WebSocketReceiveTrait
                 )));
             }
 
-            $processed = 0;
-            while ($processed < $this->options->maxFramesPerTurn && !$this->connection->isWritePressured()) {
-                $frames = $this->parser->parse(1);
-                if ($frames === []) {
-                    break;
-                }
-
-                $this->dispatchFrame($frames[0]);
-                ++$processed;
-                if ($this->isClosed()) {
-                    return;
-                }
-            }
-
-            if (
-                !$this->connection->isWritePressured()
-                && (
-                    $this->connection->receivedBytes() > 0
-                    || $processed === $this->options->maxFramesPerTurn
-                )
-            ) {
-                $this->schedulePump();
-            }
+            $this->dispatchAvailableFrames();
         } catch (WebSocketProtocolException $error) {
             $this->protocolFailure($error->closeCode, $error->getMessage());
         } catch (Throwable $error) {

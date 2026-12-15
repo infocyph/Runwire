@@ -22,7 +22,6 @@ use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
-use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Throwable;
@@ -501,7 +500,7 @@ final class Http1Connection
             self::ERROR_PHRASES[$status] ?? 'Bad Request',
         );
         $result = $this->connection->write($wire);
-        if ($result->state === WriteState::REJECTED_LIMIT || $result->state === WriteState::CLOSED) {
+        if (!$result->accepted()) {
             $this->connection->abort(CloseReason::PROTOCOL_ERROR);
 
             return;

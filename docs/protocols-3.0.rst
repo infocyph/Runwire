@@ -67,8 +67,8 @@ closure revokes application callbacks and buffered messages even if a
 native one-shot rejects cancellation. A late delivery cannot retain or
 reactivate the closed session; explicit repeated close retries the
 retained registration while the owner is still available. Application
-callback failures abort the transport without replacing the initiating
-exception with a cleanup failure. Independent peer churn remains a
+callback failures retain the existing sanitized 1011 close policy;
+deferred reactor failures preserve the initiating exception through cleanup. Independent peer churn remains a
 release qualification requirement.
 
 
