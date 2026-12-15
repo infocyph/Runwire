@@ -11,6 +11,7 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\UnixListener;
 use Infocyph\Runwire\Protocol\FramedConnection;
 use Infocyph\Runwire\Supervisor\WorkerContext;
+use Throwable;
 
 /**
  * Runs framed TCP or Unix-domain stream sessions inside native event loops.
@@ -32,37 +33,58 @@ final class NativeStreamWorker
         $state = new WorkerStopState($ownsLoop);
         $handler = $bound->definition->handlerFor($context);
 
-        $bound->listener->start($loop, function (Connection $connection) use ($loop, $bound, $handler, &$sessions, $state): void {
-            if ($state->isStopping()) {
-                $connection->closeGracefully();
-
-                return;
-            }
-            $session = new FramedConnection(
-                $loop,
-                $connection,
-                $bound->definition->codec(),
-                $handler,
-                $bound->definition->maxFramesPerTick,
-            );
-            $id = spl_object_id($connection);
-            $sessions[$id] = $session;
-            $connection->onClose(static function () use (&$sessions, $id, $loop, $state): void {
-                unset($sessions[$id]);
-                if ($sessions === []) {
-                    $state->stopLoopIfStopping($loop);
-                }
+        $stopWatcher = null;
+        $close = static function () use ($loop, &$stopWatcher, $bound, &$sessions): void {
+            $failures = [];
+            ApplicationShutdown::collect($failures, static function () use ($loop, &$stopWatcher): void {
+                NativeWorkerHandle::cancelWatcher($loop, $stopWatcher);
             });
-        });
+            foreach ($sessions as $session) {
+                ApplicationShutdown::collect($failures, $session->abort(...));
+            }
+            ApplicationShutdown::collect($failures, static function () use ($bound): void {
+                self::closeWorkerListener($bound);
+            });
+            ApplicationShutdown::resolve(null, $failures);
+        };
 
-        $stopWatcher = $loop->onReadable(
-            $context->stopStream(),
-            static function () use ($context, $bound, $loop, &$sessions, $state): void {
-                self::beginDrain($context, $bound, $loop, $sessions, $state);
-            },
-        );
+        try {
+            $bound->listener->start($loop, function (Connection $connection) use ($loop, $bound, $handler, &$sessions, $state): void {
+                if ($state->isStopping()) {
+                    $connection->closeGracefully();
 
-        $context->ready();
+                    return;
+                }
+                $session = new FramedConnection(
+                    $loop,
+                    $connection,
+                    $bound->definition->codec(),
+                    $handler,
+                    $bound->definition->maxFramesPerTick,
+                );
+                $id = spl_object_id($connection);
+                $sessions[$id] = $session;
+                $connection->onClose(static function () use (&$sessions, $id, $loop, $state): void {
+                    unset($sessions[$id]);
+                    if ($sessions === []) {
+                        $state->stopLoopIfStopping($loop);
+                    }
+                });
+            });
+
+            $stopWatcher = $loop->onReadable(
+                $context->stopStream(),
+                static function () use ($context, $bound, $loop, &$sessions, $state): void {
+                    self::beginDrain($context, $bound, $loop, $sessions, $state);
+                },
+            );
+
+            $context->ready();
+        } catch (Throwable $error) {
+            $failures = [];
+            ApplicationShutdown::collect($failures, $close);
+            ApplicationShutdown::resolve($error, $failures);
+        }
 
         return new NativeWorkerHandle(
             stop: static function () use ($context): void {
@@ -76,16 +98,7 @@ final class NativeStreamWorker
                 }
                 $state->stopLoopIfStopping($loop);
             },
-            close: static function () use ($loop, &$stopWatcher, $bound, &$sessions): void {
-                if ($stopWatcher !== null) {
-                    $loop->cancel($stopWatcher);
-                    $stopWatcher = null;
-                }
-                foreach ($sessions as $session) {
-                    $session->abort();
-                }
-                self::closeWorkerListener($bound);
-            },
+            close: $close,
             drained: static function () use (&$sessions, $state): bool {
                 return $state->isStopping() && $sessions === [];
             },

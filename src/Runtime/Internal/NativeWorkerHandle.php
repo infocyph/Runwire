@@ -40,6 +40,19 @@ final class NativeWorkerHandle
     }
 
     /**
+     * Cancel an attachment watcher, retaining its handle on rejection.
+     * @param-out int|null $watcher
+     * @throws \Throwable
+     */
+    public static function cancelWatcher(LoopInterface $loop, ?int &$watcher): void
+    {
+        if ($watcher !== null) {
+            $loop->cancel($watcher);
+            $watcher = null;
+        }
+    }
+
+    /**
      * Release resources owned by the attachment.
      */
     public function close(): void

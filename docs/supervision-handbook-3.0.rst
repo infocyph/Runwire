@@ -427,3 +427,12 @@ returns. Status still reports the completed generation as not reloading during
 that notification, but nested reload requests are coalesced and recycle/scale
 admission is fenced. Shutdown during a readiness/completion notification revokes
 queued reload authority; an interrupted pump cannot announce stale completion.
+
+Native attachment teardown
+--------------------------
+
+HTTP, framed stream and datagram worker loops share primary/secondary
+shutdown failure resolution. Portable native shutdown attempts all attached
+workers and contexts in reverse order. A rejected stop watcher cancellation
+does not skip listener and application cleanup; a retained attachment handle
+can retry unfinished cancellation without repeating application shutdown.

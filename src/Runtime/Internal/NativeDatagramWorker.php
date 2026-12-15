@@ -8,6 +8,7 @@ use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Metrics\DiagnosticsPolicy;
 use Infocyph\Runwire\Supervisor\WorkerContext;
+use Throwable;
 
 /**
  * Runs native datagram servers inside native event loops.
@@ -27,7 +28,7 @@ final class NativeDatagramWorker
         $context->attachLoop($loop);
         $handler = $bound->definition->handlerFor($context);
         $drained = false;
-        $bound->listener->start($loop, $handler);
+        $stopWatcher = null;
 
         $stop = static function () use ($context, $bound, $loop, $ownsLoop, &$drained): void {
             if ($drained) {
@@ -42,14 +43,33 @@ final class NativeDatagramWorker
             }
         };
 
-        $stopWatcher = $loop->onReadable(
-            $context->stopStream(),
-            static function () use ($stop): void {
-                $stop();
-            },
-        );
+        $close = static function () use ($loop, &$stopWatcher, $bound, &$drained): void {
+            $failures = [];
+            ApplicationShutdown::collect(
+                $failures,
+                static function () use ($loop, &$stopWatcher): void {
+                    NativeWorkerHandle::cancelWatcher($loop, $stopWatcher);
+                },
+                $bound->listener->close(...),
+            );
+            $drained = true;
+            ApplicationShutdown::resolve(null, $failures);
+        };
 
-        $context->ready();
+        try {
+            $bound->listener->start($loop, $handler);
+            $stopWatcher = $loop->onReadable(
+                $context->stopStream(),
+                static function () use ($stop): void {
+                    $stop();
+                },
+            );
+            $context->ready();
+        } catch (Throwable $error) {
+            $failures = [];
+            ApplicationShutdown::collect($failures, $close);
+            ApplicationShutdown::resolve($error, $failures);
+        }
 
         return new NativeWorkerHandle(
             stop: static function () use ($context): void {
@@ -59,14 +79,7 @@ final class NativeDatagramWorker
                 $context->requestStop();
                 $stop();
             },
-            close: static function () use ($loop, &$stopWatcher, $bound, &$drained): void {
-                if ($stopWatcher !== null) {
-                    $loop->cancel($stopWatcher);
-                    $stopWatcher = null;
-                }
-                $bound->listener->close();
-                $drained = true;
-            },
+            close: $close,
             drained: static function () use (&$drained): bool {
                 return $drained;
             },

@@ -393,3 +393,30 @@ it('preserves native loop failure through teardown and retries unfinished attach
     $handle->close();
     expect($attempts)->toBe(2)->and($handle->drained())->toBeTrue();
 });
+
+it('completes native HTTP application and listener shutdown despite a rejected stop watcher cancellation', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $worker = new WorkerContext('test', 0, 1, nativeCompletionPid(), 0);
+    $shutdowns = 0;
+    $server = \Infocyph\Runwire\Server::http('127.0.0.1:0', static function (): void {});
+    $listener = \Infocyph\Runwire\Network\TcpListener::bind($server->address, $server->listener, $server->connection);
+    $handle = NativeHttpWorker::attach(
+        $loop, $worker, new \Infocyph\Runwire\Runtime\Internal\BoundServer($server, $listener),
+        RuntimeContext::standalone(), new \Infocyph\Runwire\Runtime\RequestExecutionPolicy(),
+        new ApplicationLifecycleHooks(shutdown: static function () use (&$shutdowns): void {
+            ++$shutdowns;
+        }),
+    );
+
+    try {
+        $reactor->rejectDeleteIn = 1;
+        expect($handle->close(...))->toThrow(\Infocyph\Runwire\Exception\ApplicationShutdownException::class)
+            ->and($shutdowns)->toBe(1)
+            ->and($listener->isClosed())->toBeTrue();
+        $handle->close();
+        expect($shutdowns)->toBe(1)->and($handle->drained())->toBeTrue();
+    } finally {
+        $worker->close();
+    }
+});

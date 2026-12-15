@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+W02 RUN01/RUN12 / CORE/OPS/EXEC: HTTP attachment startup rollback includes stop watcher; framed stream/datagram startup rollback and attachment close share their resource teardown; independent cleanup and retained stop handle retry preserve primary errors. Real native listener plus injected reactor rejection regression and handbook. Listener-internal cancellation failure handling and independent full fault qualification remain open; hosted verification pending.
+
 W02 RUN01/RUN12 / CORE/OPS/EXEC: share native loop/attachment failure resolution across HTTP, stream and datagram; portable runtime attempts every handle/context teardown independently and enforces single use after cleanup. Attachment close remains retryable after a failed callback. Regression preserves exact primary and secondary failures and verifies single-use runtime. Native attachment rollback/independent inner resource cleanup reviewed next; hosted verification pending.
 
 W02 RUN09 / OPS/CORE/EXEC: serialize reload completion notifications with existing topology authority, keep public completed status unchanged, queue nested reloads, fence recycle/scale during notification and discard stale completion after shutdown interrupts pump. Real multi-generation reentrant observer regression and handbook; reviewed source-only coordinator inventory. Independent overlap/fault qualification pending.

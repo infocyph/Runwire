@@ -134,11 +134,13 @@ final class NativeHttpWorker
         } catch (Throwable $error) {
             $failures = [];
 
-            try {
-                $bound->listener->close();
-            } catch (Throwable $closeError) {
-                $failures[] = $closeError;
-            }
+            ApplicationShutdown::collect(
+                $failures,
+                static function () use ($loop, &$stopWatcher): void {
+                    NativeWorkerHandle::cancelWatcher($loop, $stopWatcher);
+                },
+                $bound->listener->close(...),
+            );
 
             ApplicationShutdown::finish(
                 $application,
@@ -337,7 +339,6 @@ final class NativeHttpWorker
 
     /**
      * @param array<int, Connection> $connections
-     * @param-out null $stopWatcher
      * @throws \LogicException
      * @throws \Throwable
      */
@@ -351,19 +352,29 @@ final class NativeHttpWorker
         WorkerDiagnosticsSampler $sampler,
         bool &$shutdown,
     ): void {
-        if ($stopWatcher !== null) {
-            $loop->cancel($stopWatcher);
-            $stopWatcher = null;
-        }
+        $failures = [];
+        ApplicationShutdown::collect($failures, static function () use ($loop, &$stopWatcher): void {
+            NativeWorkerHandle::cancelWatcher($loop, $stopWatcher);
+        });
         foreach ($connections as $connection) {
-            $connection->abort(CloseReason::LOCAL_ABORT);
+            ApplicationShutdown::collect($failures, static function () use ($connection): void {
+                $connection->abort(CloseReason::LOCAL_ABORT);
+            });
         }
-        $sampler->sample(true);
-        $bound->listener->close();
+        ApplicationShutdown::collect(
+            $failures,
+            static function () use ($sampler): void {
+                $sampler->sample(true);
+            },
+            $bound->listener->close(...),
+        );
         if (!$shutdown) {
             $shutdown = true;
-            $application->shutdown($context->shutdownReason());
+            ApplicationShutdown::finish($application, reason: $context->shutdownReason(), additionalFailures: $failures);
+
+            return;
         }
+        ApplicationShutdown::resolve(null, $failures);
     }
 
     private static function completionCallback(
