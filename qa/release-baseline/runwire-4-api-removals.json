@@ -122,6 +122,8 @@
     "Infocyph\\Runwire\\Http\\Http1\\Http1Connection",
     "Infocyph\\Runwire\\Http\\Http1\\Http1ResponseWriter",
     "Infocyph\\Runwire\\Http\\Http1\\Internal\\Http1Input",
+    "Infocyph\\Runwire\\Http\\Http1\\Internal\\Http1Syntax",
+    "Infocyph\\Runwire\\Http\\Http1\\Internal\\RequestHeadValidator",
     "Infocyph\\Runwire\\Http\\Http2\\FrameWriter",
     "Infocyph\\Runwire\\Http\\Http2\\Hpack\\Decoder",
     "Infocyph\\Runwire\\Http\\Http2\\Hpack\\Encoder",

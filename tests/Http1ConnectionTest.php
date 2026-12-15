@@ -486,3 +486,34 @@ it('accepts an exact-limit request line with fragmented CRLF and rejects a longe
         fclose($client);
     }
 })->with([false, true]);
+
+it('rejects ambiguous transfer coding fields without dispatching either request', function (string $fields): void {
+    $calls = 0;
+    $response = runwireHttpExchange(
+        "POST / HTTP/1.1\r\nHost: x\r\n{$fields}\r\n0\r\n\r\nGET /next HTTP/1.1\r\nHost: x\r\n\r\n",
+        static function () use (&$calls): void {
+            ++$calls;
+        },
+    );
+    expect($calls)->toBe(0)
+        ->and($response)->toStartWith('HTTP/1.1 400 Bad Request')
+        ->and(substr_count($response, 'HTTP/1.1 '))->toBe(1);
+})->with([
+    'empty coding' => "Transfer-Encoding: \r\n",
+    'leading empty coding' => "Transfer-Encoding: ,chunked\r\n",
+    'trailing empty coding' => "Transfer-Encoding: chunked,\r\n",
+    'duplicate field with empty value' => "Transfer-Encoding: chunked\r\nTransfer-Encoding: \r\n",
+    'duplicate coding' => "Transfer-Encoding: chunked, chunked\r\n",
+]);
+
+it('treats request method names as case-sensitive for special target forms', function (): void {
+    foreach (["options * HTTP/1.1", "connect x:443 HTTP/1.1"] as $line) {
+        expect(runwireHttpExchange("{$line}\r\nHost: x:443\r\n\r\n", static function (): void {}))
+            ->toStartWith('HTTP/1.1 400 Bad Request');
+    }
+    $response = runwireHttpExchange(
+        "connect /custom HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        static fn (HttpRequest $request, ResponseWriterInterface $writer) => $writer->end($request->method),
+    );
+    expect($response)->toEndWith("\r\n\r\nconnect");
+});

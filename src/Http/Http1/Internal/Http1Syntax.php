@@ -85,14 +85,14 @@ final class Http1Syntax
     private function requestTarget(string $method, string $target): void
     {
         if ($target === '*') {
-            if (strcasecmp($method, 'OPTIONS') !== 0) {
+            if ($method !== 'OPTIONS') {
                 throw new ParseFailure(400, 'Asterisk-form request-target is permitted only for OPTIONS.');
             }
 
             return;
         }
 
-        if (strcasecmp($method, 'CONNECT') === 0) {
+        if ($method === 'CONNECT') {
             try {
                 AuthorityValidator::normalize($target);
             } catch (InvalidArgumentException) {

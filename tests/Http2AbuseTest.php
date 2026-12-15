@@ -197,3 +197,21 @@ it('rejects invalid HTTP/2 pseudo-header and connection-field combinations', fun
     }
     expect(fn () => $validator->trailers([[':path', '/']]))->toThrow(HeaderValidationException::class);
 });
+
+it('rejects raw whitespace and control characters in HTTP/2 request targets and preserves method case', function (): void {
+    $validator = new RequestHeaderValidator('HTTP/2');
+    foreach (["/bad path", "/bad\tpath", "/bad\x7Fpath", "/bad#fragment"] as $path) {
+        expect(fn () => $validator->request([
+            [':method', 'GET'], [':scheme', 'https'], [':authority', 'x'], [':path', $path],
+        ]))->toThrow(HeaderValidationException::class);
+    }
+    expect(fn () => $validator->request([
+        [':method', 'options'], [':scheme', 'https'], [':authority', 'x'], [':path', '*'],
+    ]))->toThrow(HeaderValidationException::class);
+    expect(fn () => $validator->request([
+        [':method', 'connect'], [':authority', 'x:443'],
+    ]))->toThrow(HeaderValidationException::class);
+    expect($validator->request([
+        [':method', 'connect'], [':scheme', 'https'], [':authority', 'x'], [':path', '/custom'],
+    ])->method)->toBe('connect');
+});

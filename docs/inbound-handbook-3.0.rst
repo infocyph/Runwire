@@ -315,3 +315,11 @@ resumes within its configured step budget. Closing the connection revokes
 and cancels that handle. Pipelined responses retain request order while
 other ready connections can run. Backend-specific fairness under native
 load remains part of independent qualification.
+
+The native HTTP/1 request parser requires exactly one Transfer-Encoding
+field containing a single chunked coding. Empty list elements and duplicate
+fields are rejected rather than normalized. HTTP method names are
+case-sensitive, including CONNECT and OPTIONS target-form rules. HTTP/2
+request paths reject unescaped whitespace, control characters and fragments.
+These strict parsing rules deliberately favor consistent admission over
+permissive normalization. Independent differential qualification is separate.

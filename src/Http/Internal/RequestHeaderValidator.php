@@ -240,7 +240,7 @@ final readonly class RequestHeaderValidator
     private function requestTarget(string $method, array $pseudo): array
     {
         $authority = $pseudo[':authority'] ?? null;
-        if (strcasecmp($method, 'CONNECT') === 0) {
+        if ($method === 'CONNECT') {
             return $this->connectTarget($pseudo, $authority);
         }
 
@@ -268,15 +268,15 @@ final readonly class RequestHeaderValidator
                 strtolower($scheme),
             ));
         }
-        if ($path === '*' && strcasecmp($method, 'OPTIONS') !== 0) {
+        if ($path === '*' && $method !== 'OPTIONS') {
             throw new HeaderValidationException(sprintf(
                 '%s :path "*" is permitted only for OPTIONS.',
                 $this->protocol,
             ));
         }
-        if (str_contains($path, '#')) {
+        if (preg_match('/[\x00-\x20\x7F#]/', $path) === 1) {
             throw new HeaderValidationException(sprintf(
-                '%s :path must not contain a fragment.',
+                '%s :path must not contain whitespace, control characters or a fragment.',
                 $this->protocol,
             ));
         }

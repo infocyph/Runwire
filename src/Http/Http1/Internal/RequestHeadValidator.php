@@ -27,17 +27,12 @@ final class RequestHeadValidator
     ): RequestHead {
         $this->validateHost($headers, $method, $target);
         $contentLengths = $this->contentLengths($headers);
-        $transferValues = $headers->all('transfer-encoding');
-        $transfer = $this->tokens($transferValues);
-
-        if ($transferValues !== [] && $contentLengths !== []) {
+        $transfer = $headers->all('transfer-encoding');
+        $chunked = $transfer !== [];
+        if ($chunked && $contentLengths !== []) {
             throw new ParseFailure(400, 'Transfer-Encoding with Content-Length is rejected.');
         }
-        if ($transferValues !== [] && $transfer === []) {
-            throw new ParseFailure(400, 'Transfer-Encoding must contain a valid transfer coding.');
-        }
-
-        if ($transfer !== [] && $transfer !== ['chunked']) {
+        if ($chunked && (count($transfer) !== 1 || strtolower(trim($transfer[0], " \t")) !== 'chunked')) {
             throw new ParseFailure(400, 'Only a single final chunked transfer coding is accepted.');
         }
 
@@ -53,7 +48,7 @@ final class RequestHeadValidator
 
         return new RequestHead(
             contentLength: $length,
-            chunked: $transfer === ['chunked'],
+            chunked: $chunked,
             expectContinue: $expect === ['100-continue'],
             closeRequested: in_array('close', $this->tokens($headers->all('connection')), true),
         );
@@ -150,7 +145,7 @@ final class RequestHeadValidator
             throw new ParseFailure(400, 'HTTP/1.1 Host field contains an invalid authority.');
         }
 
-        if (strcasecmp($method, 'CONNECT') === 0) {
+        if ($method === 'CONNECT') {
             try {
                 $normalizedTarget = AuthorityValidator::normalize($target);
             } catch (InvalidArgumentException) {
