@@ -503,6 +503,9 @@ final class WorkerContext
      */
     public function reportMetrics(RuntimeMetricsSnapshot $snapshot): void
     {
+        if (!$this->hasMetricsReceiver()) {
+            return;
+        }
         $json = json_encode($snapshot->toArray(), JSON_UNESCAPED_SLASHES);
         if (!is_string($json)) {
             return;

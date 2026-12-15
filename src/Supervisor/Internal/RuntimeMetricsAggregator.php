@@ -47,8 +47,8 @@ final class RuntimeMetricsAggregator
                 $requestMemoryDeltaHighWaterBytes,
                 $snapshot->requestMemoryDeltaHighWaterBytes,
             );
-            $workerAgeSeconds = max($workerAgeSeconds, $snapshot->workerAgeSeconds);
-            $workerBusySeconds = max($workerBusySeconds, $snapshot->workerBusySeconds);
+            $workerAgeSeconds = self::maxFinite($workerAgeSeconds, $snapshot->workerAgeSeconds);
+            $workerBusySeconds = self::maxFinite($workerBusySeconds, $snapshot->workerBusySeconds);
         }
 
         return new RuntimeMetricsSnapshot(
@@ -119,6 +119,11 @@ final class RuntimeMetricsAggregator
         $totals['queued_bytes_limit'] = self::saturatingAdd($totals['queued_bytes_limit'], $snapshot->queuedBytesLimit);
         $totals['rejected_connections'] = self::saturatingAdd($totals['rejected_connections'], $snapshot->rejectedConnectionsTotal);
         $totals['rejected_requests'] = self::saturatingAdd($totals['rejected_requests'], $snapshot->rejectedRequestsTotal);
+    }
+
+    private static function maxFinite(float $left, float $right): float
+    {
+        return is_finite($right) ? max($left, $right) : $left;
     }
 
     private static function saturatingAdd(int $left, int $right): int

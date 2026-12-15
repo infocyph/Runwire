@@ -352,3 +352,15 @@ host cancellation and worker shutdown use the transport-error category.
 Cancellation takes precedence over handler and reset failures for the single
 request-failure count. Cleanup failures still mark the worker unhealthy and
 retain their exception evidence, without counting the same request twice.
+
+Bounded diagnostic exports
+--------------------------
+
+Both direct serialization and received metric snapshots project only the
+fixed error/protocol enum keys. Unknown or negative counters cannot add
+labels, and nonfinite worker durations become zero at export. Aggregation
+ignores nonfinite direct duration samples rather than poisoning other workers'
+values. Worker reporting returns before JSON encoding when no receiver exists.
+The existing schema version and fixed keys remain unchanged. The projection
+has bounded work independent of the size of an externally supplied label map;
+matched export cost is still measured separately.

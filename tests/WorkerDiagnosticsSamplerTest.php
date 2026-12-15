@@ -52,3 +52,26 @@ it('limits supervisor report cadence while retaining forced terminal reports', f
     }
     expect($context->hasMetricsReceiver())->toBeFalse();
 });
+
+it('sends only the fixed bounded metric schema to a real supervisor channel', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    Assert::assertIsArray($pair);
+    [$parent, $child] = $pair;
+    $context = new WorkerContext('supervised', 0, 1, posix_getpid(), posix_getppid(), $child);
+    stream_set_blocking($parent, false);
+    try {
+        $context->reportMetrics(new \Infocyph\Runwire\Metrics\RuntimeMetricsSnapshot(
+            sampledAtMonotonicNanoseconds: 1,
+            workerAgeSeconds: INF,
+            errors: ['secret-diagnostic-label' => 3],
+        ));
+        $wire = stream_get_contents($parent);
+        Assert::assertIsString($wire);
+        expect($wire)->toStartWith('M:')
+            ->and($wire)->not->toContain('secret-diagnostic-label')
+            ->and(strlen($wire))->toBeLessThan(4_096);
+    } finally {
+        $context->close();
+        fclose($parent);
+    }
+});

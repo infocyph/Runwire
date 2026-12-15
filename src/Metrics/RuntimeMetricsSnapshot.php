@@ -123,10 +123,10 @@ final readonly class RuntimeMetricsSnapshot
             'request_lifetime_high_water_ns' => $this->requestLifetimeHighWaterNanoseconds,
             'connection_lifetime_high_water_ns' => $this->connectionLifetimeHighWaterNanoseconds,
             'request_memory_delta_high_water_bytes' => $this->requestMemoryDeltaHighWaterBytes,
-            'worker_age_seconds' => $this->workerAgeSeconds,
-            'worker_busy_seconds' => $this->workerBusySeconds,
-            'protocol' => $this->protocol,
-            'errors' => $this->errors,
+            'worker_age_seconds' => self::finiteSeconds($this->workerAgeSeconds),
+            'worker_busy_seconds' => self::finiteSeconds($this->workerBusySeconds),
+            'protocol' => self::bounded($this->protocol, ProtocolMetric::cases()),
+            'errors' => self::bounded($this->errors, ApplicationErrorClass::cases()),
         ];
     }
 
@@ -147,6 +147,11 @@ final readonly class RuntimeMetricsSnapshot
         return $result;
     }
 
+    private static function finiteSeconds(float $value): float
+    {
+        return is_finite($value) ? max(0.0, $value) : 0.0;
+    }
+
     /** @param array<string, mixed> $data */
     private static function integer(array $data, string $key): int
     {
@@ -164,6 +169,6 @@ final readonly class RuntimeMetricsSnapshot
             return 0.0;
         }
 
-        return is_finite((float) $value) ? max(0.0, (float) $value) : 0.0;
+        return self::finiteSeconds((float) $value);
     }
 }

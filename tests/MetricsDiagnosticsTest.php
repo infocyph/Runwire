@@ -353,3 +353,37 @@ it('classifies every cancellation consistently through direct and lifecycle acco
     [CancellationReason::TRANSPORT_CANCELLED, ApplicationErrorClass::CLIENT_CANCELLED],
     [CancellationReason::WORKER_SHUTDOWN, ApplicationErrorClass::TRANSPORT_ERROR],
 ]);
+
+it('bounds direct diagnostic serialization and aggregation to the fixed metric taxonomy', function (): void {
+    $labels = [];
+    for ($index = 0; $index < 4_096; ++$index) {
+        $labels['secret-label-' . $index] = $index;
+    }
+    $sample = new RuntimeMetricsSnapshot(
+        sampledAtMonotonicNanoseconds: 1,
+        workerAgeSeconds: INF,
+        workerBusySeconds: NAN,
+        protocol: $labels + [ProtocolMetric::HTTP1_CONNECTIONS_TOTAL->value => 3],
+        errors: $labels + [ApplicationErrorClass::PROTOCOL_ERROR->value => -1],
+    );
+    $wire = $sample->toArray();
+    $encoded = json_encode($wire, JSON_THROW_ON_ERROR);
+    expect(strlen($encoded))->toBeLessThan(4_096)
+        ->and($encoded)->not->toContain('secret-label-')
+        ->and($wire['protocol'])->toHaveCount(count(ProtocolMetric::cases()))
+        ->and($wire['errors'])->toHaveCount(count(ApplicationErrorClass::cases()))
+        ->and($wire['worker_age_seconds'])->toBe(0.0)
+        ->and($wire['worker_busy_seconds'])->toBe(0.0);
+    $decoded = RuntimeMetricsSnapshot::fromArray($wire);
+    expect($decoded?->protocol[ProtocolMetric::HTTP1_CONNECTIONS_TOTAL->value])->toBe(3)
+        ->and($decoded?->errors[ApplicationErrorClass::PROTOCOL_ERROR->value])->toBe(0);
+
+    $aggregate = RuntimeMetricsAggregator::aggregate([
+        $sample,
+        new RuntimeMetricsSnapshot(2, workerAgeSeconds: 7.0, workerBusySeconds: 2.0),
+    ]);
+    expect($aggregate->workerAgeSeconds)->toBe(7.0)
+        ->and($aggregate->workerBusySeconds)->toBe(2.0)
+        ->and($aggregate->protocol)->toHaveCount(count(ProtocolMetric::cases()))
+        ->and($aggregate->errors)->toHaveCount(count(ApplicationErrorClass::cases()));
+});
