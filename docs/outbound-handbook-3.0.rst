@@ -573,7 +573,7 @@ policy runner or consumer, retains or retires the connection. Existing
 ``start()`` retains the one-shot contract.
 
 Connection, admission and exchange deadlines
--------------------------------------------
+--------------------------------------------
 
 ``DialOptions::connectTimeoutSeconds`` bounds a physical dial (including
 TLS); its token/deadline controls end at connection handoff. The request's

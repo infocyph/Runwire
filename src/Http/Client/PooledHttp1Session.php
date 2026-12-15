@@ -14,6 +14,7 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\PoolIsolationKey;
 use Infocyph\Runwire\Network\TlsClientOptions;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
@@ -112,17 +113,15 @@ final class PooledHttp1Session
      */
     public function close(): void
     {
-        if ($this->closed) {
-            return;
-        }
         $this->closed = true;
-
-        try {
-            $this->pool->close();
-        } finally {
-            foreach ($this->inFlight as $handle) {
+        $failure = ConnectionCallbackDispatcher::retire(null, $this->pool->close(...));
+        foreach ($this->inFlight as $handle) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, static function () use ($handle): void {
                 $handle->cancel();
-            }
+            });
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 

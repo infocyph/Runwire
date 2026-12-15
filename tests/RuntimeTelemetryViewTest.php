@@ -36,7 +36,7 @@ it('exports bounded explicit duration buckets and omits saturated sums without c
     $metrics->connectionClosed(ProtocolVersion::HTTP_2, lifetimeNanoseconds: PHP_INT_MAX);
     $view = RuntimeTelemetryView::histograms($metrics);
     \PHPUnit\Framework\Assert::assertNotNull($view);
-    expect($view)->toHaveCount(3);
+    \PHPUnit\Framework\Assert::assertCount(3, $view);
     $sample = $view[2];
     expect($sample['name'])->toBe('runwire.http.connection.duration')
         ->and($sample['attributes'])->toBe(['network.protocol.version' => '1.1'])

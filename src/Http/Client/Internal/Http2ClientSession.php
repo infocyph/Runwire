@@ -114,7 +114,7 @@ final class Http2ClientSession
                 || $this->handshake->peerGoAwayErrorCode() !== ErrorCode::NO_ERROR->value)) {
             throw new RuntimeException('HTTP/2 peer closed or rejected the session before END_STREAM.');
         }
-        if ($this->dispatched) {
+        if ($this->dispatched || $this->handshake->peerMaxConcurrentStreams() === 0) {
             return $wire;
         }
 

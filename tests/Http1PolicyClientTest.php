@@ -234,7 +234,8 @@ it('retries only an empty transient disconnect and preserves terminal response f
     $watchdog = $loop->delay(2.0, static fn() => $loop->stop());
     $manager = $pooled ? new HttpSessionManager($loop, $dialer) : null;
     $manager?->register('policy', 'http://' . $address, ProtocolVersion::HTTP_1_1, 1);
-    $client = new HttpPolicyClient(
+    $clientClass = $pooled ? HttpPolicyClient::class : Http1PolicyClient::class;
+    $client = new $clientClass(
         $loop, $dialer,
         new ClientRequest('GET', 'http://' . $address . '/retry-after-head', protocol: new ClientProtocolPolicy(
             ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true,
@@ -250,7 +251,7 @@ it('retries only an empty transient disconnect and preserves terminal response f
         },
     );
     try {
-        if ($manager !== null) {
+        if ($manager !== null && $client instanceof HttpPolicyClient) {
             $client->startPooled($manager, 'policy');
         } else {
             $client->start();

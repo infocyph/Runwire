@@ -125,7 +125,7 @@ final class HttpSessionManager
             : new PooledHttp2Session($this->loop, $this->dialer, $origin, $tenant, $tlsPolicyIdentity ?? '', $options, $maxConnections);
         $this->routes[$key] = $route;
         $this->originReservations[$authority] = ($this->originReservations[$authority] ?? 0) + $reservation;
-        $this->tenantReservations[$tenant] = ($this->tenantReservations[$tenant] ?? 0) + $reservation;
+        $this->tenantReservations['tenant:' . $tenant] = ($this->tenantReservations['tenant:' . $tenant] ?? 0) + $reservation;
         $this->totalReservations += $reservation;
     }
 
@@ -183,7 +183,7 @@ final class HttpSessionManager
     private function assertCapacity(string $tenant, string $authority, int $reservation): void
     {
         if ($reservation > $this->maxConnections - $this->totalReservations
-            || $reservation > $this->maxPerTenant - ($this->tenantReservations[$tenant] ?? 0)
+            || $reservation > $this->maxPerTenant - ($this->tenantReservations['tenant:' . $tenant] ?? 0)
             || $reservation > $this->maxPerOrigin - ($this->originReservations[$authority] ?? 0)) {
             throw new OverflowException('HTTP session reservation quota exceeded.');
         }
