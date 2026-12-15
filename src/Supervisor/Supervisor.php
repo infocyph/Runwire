@@ -91,6 +91,8 @@ final class Supervisor
     /** @var array<string, WorkerGroup> */
     private array $groups = [];
 
+    private bool $recycleNotificationActive = false;
+
     private bool $running = false;
 
     private bool $started = false;
@@ -265,7 +267,7 @@ final class Supervisor
         if ($slot < 0 || $slot >= $definition->count) {
             throw new LogicException(sprintf('Worker slot %d is outside group "%s".', $slot, $group));
         }
-        if (!$this->running || $this->stopping || $this->reloadCoordinator->reloading()) {
+        if (!$this->running || $this->stopping || $this->reloadCoordinator->reloading() || $this->recycleNotificationActive) {
             return false;
         }
 
@@ -275,14 +277,9 @@ final class Supervisor
             return false;
         }
 
-        $this->emit(new SupervisorEvent(
-            SupervisorEventType::WORKER_RECYCLE_STARTED,
-            $this->now(),
-            group: $group,
-            slot: $slot,
-            pid: $oldPid,
-            generation: $old->generation,
-        ));
+        if (!$this->notifyRecycleStart($old)) {
+            return false;
+        }
         $this->spawnWorker(
             group: $definition,
             slot: $slot,
@@ -700,6 +697,27 @@ final class Supervisor
         ReadinessChannel::closeInherited($this->children);
     }
 
+    private function notifyRecycleStart(ChildRecord $record): bool
+    {
+        $this->recycleNotificationActive = true;
+
+        try {
+            $this->emit(new SupervisorEvent(
+                SupervisorEventType::WORKER_RECYCLE_STARTED,
+                $this->now(),
+                group: $record->group->name,
+                slot: $record->slot,
+                pid: $record->pid,
+                generation: $record->generation,
+            ));
+        } finally {
+            $this->recycleNotificationActive = false;
+        }
+
+        return !$this->stopping && !$this->reloadCoordinator->reloading()
+            && ChildSet::canRecycle($record, $this->children, $record->pid);
+    }
+
     private function now(): float
     {
         return hrtime(true) / self::NANOS_PER_SECOND;
@@ -817,9 +835,11 @@ final class Supervisor
         }
         $this->signalBridge->open($this->processSignals(...));
         $this->spawnInitialWorkers();
-        $this->autoscaler->start();
-        $this->resources->startMemoryObserver($this->loop);
-        $this->startDevelopmentWatcher();
+        if (!$this->stopping) {
+            $this->autoscaler->start();
+            $this->resources->startMemoryObserver($this->loop);
+            $this->startDevelopmentWatcher();
+        }
         $this->loop->run();
     }
 
@@ -918,6 +938,9 @@ final class Supervisor
                 posix_kill($pid, SIGKILL);
             },
         );
+        if ($setCurrent) {
+            $this->currentSlots[$group->name][$slot] = $pid;
+        }
         $this->emit(new SupervisorEvent(
             SupervisorEventType::WORKER_SPAWNED,
             $this->now(),
@@ -929,9 +952,6 @@ final class Supervisor
             restartCount: $restartCount,
             replacesPid: $replacesPid,
         ));
-        if ($setCurrent) {
-            $this->currentSlots[$group->name][$slot] = $pid;
-        }
     }
 
     private function startDevelopmentWatcher(): void

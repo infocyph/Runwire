@@ -138,6 +138,11 @@ final readonly class WorkerLifecycleCoordinator
         ReadinessChannel::ready($this->loop, $record);
         ($this->emitWorker)(SupervisorEventType::WORKER_READY, $record, null, null, null);
 
+        // A synchronous lifecycle observer can initiate stop or retirement.
+        if ($record->expectedStop || !$record->state->serving()) {
+            return;
+        }
+
         if ($record->replacesPid !== null) {
             $this->replacementReady($record, $children, $currentSlots, $groups);
         } else {

@@ -431,3 +431,63 @@ it('reaps stopping workers when the SIGCHLD notification is deliberately lost', 
         ->and($supervisor->status()->workerCount)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('does not fork a replacement after recycle observers reenter or request shutdown', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $results = new ArrayObject();
+    $events = new ArrayObject();
+    $supervisor->group(WorkerGroup::callbacks(
+        'reentrant-recycle', 1,
+        static function (WorkerContext $context): void { while (!$context->stopping()) { usleep(1_000); } },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $safety = $loop->delay(2.0, static fn() => $supervisor->stop(true));
+    $supervisor->onEvent(static function (SupervisorEvent $event) use ($supervisor, $loop, $results, $events, $safety): void {
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            $events->append($event->type);
+        }
+        if ($event->type === SupervisorEventType::WORKER_READY && $results->count() === 0) {
+            $loop->defer(static function () use ($supervisor, $results): void {
+                $results->append($supervisor->recycle('reentrant-recycle', 0));
+            });
+        }
+        if ($event->type === SupervisorEventType::WORKER_RECYCLE_STARTED && $results->count() === 0) {
+            $results->append('entered');
+            $results->append($supervisor->recycle('reentrant-recycle', 0));
+            $loop->cancel($safety);
+            $supervisor->stop();
+        }
+    });
+    $supervisor->run();
+
+    expect($results->getArrayCopy())->toBe(['entered', false, false])
+        ->and($events->count())->toBe(1)
+        ->and($supervisor->status()->workers)->toBe([])
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('publishes current slot ownership before spawn observers and does not start observations after stop', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $snapshots = new ArrayObject();
+    $supervisor->group(WorkerGroup::callbacks(
+        'spawn-observer', 2,
+        static function (WorkerContext $context): void { while (!$context->stopping()) { usleep(1_000); } },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $supervisor->observeProcessMemory(static function (): void {
+        throw new RuntimeException('Memory observation should not start after stop.');
+    }, 0.001);
+    $supervisor->onEvent(static function (SupervisorEvent $event) use ($supervisor, $snapshots): void {
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            $snapshots->append($supervisor->status()->currentWorkerCount);
+            $supervisor->stop();
+        }
+    });
+    $supervisor->run();
+    expect($snapshots->getArrayCopy())->toBe([1])
+        ->and($supervisor->processMemoryObserverFailures())->toBe(0)
+        ->and($supervisor->status()->workers)->toBe([])
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});

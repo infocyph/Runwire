@@ -380,3 +380,14 @@ connection failures are rejected. Cleanup never intentionally removes a
 different entry. This is not an atomic dirfd-based defense against an
 attacker concurrently replacing directory entries; restrict directory
 write permissions and serialize binders.
+
+Synchronous lifecycle observers
+-------------------------------
+
+Lifecycle callbacks run synchronously in the supervisor. A spawned
+worker's current slot is published before its spawn notification.
+A manual recycle notification is non-reentrant: nested recycle calls
+are rejected and the original action rechecks shutdown, reload and
+worker ownership before forking. Readiness notification cannot promote
+a worker retired by a callback. If a spawn observer initiates shutdown,
+startup does not register additional periodic observation sources.
