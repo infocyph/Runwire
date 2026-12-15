@@ -466,3 +466,48 @@ function runwireH2ConnectionInteger(string $payload): int
 
     return $decoded['value'];
 }
+
+it('continues budget-limited HTTP/2 output without waiting for a new peer event', function (): void {
+    $large = str_repeat('a', 32_769);
+    $small = str_repeat('b', 16_384);
+    [$wire] = runwireH2Exchange(
+        runwireH2ClientPrelude() . runwireH2Headers(1, '/large') . runwireH2Headers(3, '/small'),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use ($large, $small): void {
+            $writer->end($request->target === '/large' ? $large : $small);
+        },
+        new Http2Limits(maxFramesPerFlush: 1),
+    );
+    $payloads = [1 => '', 3 => ''];
+    $completed = [];
+    foreach (runwireH2Frames($wire) as $frame) {
+        if ($frame->knownType() !== FrameType::DATA || !isset($payloads[$frame->streamId])) {
+            continue;
+        }
+        $payloads[$frame->streamId] .= $frame->payload;
+        if ($frame->hasFlag(0x1)) {
+            $completed[] = $frame->streamId;
+        }
+    }
+    expect($payloads)->toBe([1 => $large, 3 => $small])
+        ->and($completed)->toBe([3, 1]);
+});
+
+it('stops budget-limited DATA delivery when peer flow credit is exhausted', function (): void {
+    $settings = [\Infocyph\Runwire\Http\Http2\PeerSettings::INITIAL_WINDOW_SIZE => 5];
+    [$wire] = runwireH2Exchange(
+        runwireH2ClientPrelude($settings) . runwireH2Headers(1),
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            $writer->end('1234567890');
+        },
+        new Http2Limits(maxFramesPerFlush: 1),
+    );
+    $data = '';
+    $ended = false;
+    foreach (runwireH2Frames($wire) as $frame) {
+        if ($frame->knownType() === FrameType::DATA && $frame->streamId === 1) {
+            $data .= $frame->payload;
+            $ended = $ended || $frame->hasFlag(0x1);
+        }
+    }
+    expect($data)->toBe('12345')->and($ended)->toBeFalse();
+});

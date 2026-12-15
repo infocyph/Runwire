@@ -323,3 +323,9 @@ case-sensitive, including CONNECT and OPTIONS target-form rules. HTTP/2
 request paths reject unescaped whitespace, control characters and fragments.
 These strict parsing rules deliberately favor consistent admission over
 permissive normalization. Independent differential qualification is separate.
+
+HTTP/2 response scheduling resumes a budget-limited DATA flush through one
+owned deferred continuation, even if the socket never reaches its pressure
+watermark. Stream rotation preserves sibling progress. Flow-credit stalls
+stop continuations until a real WINDOW_UPDATE or transport event, and
+connection cleanup revokes outstanding deferred work.

@@ -84,6 +84,7 @@ final class Http2Connection
         $this->controlBudget = new ControlFrameBudget($loop, $limits->maxControlFramesPerSecond);
 
         $this->output = self::createOutput($this);
+        $this->output->setContinuationLoop($loop);
         $this->requests = self::createRequests($this, $handlerClosure);
         $this->output->setActiveStreamCount(fn(): int => $this->requests->count());
         $connection->onData(fn() => $this->pump());

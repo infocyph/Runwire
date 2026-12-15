@@ -14,6 +14,7 @@ use Infocyph\Runwire\Http\Http2\Http2Limits;
 use Infocyph\Runwire\Http\Http2\Http2ResponseWriter;
 use Infocyph\Runwire\Http\Http2\PeerSettings;
 use Infocyph\Runwire\Http\Internal\AdaptiveLoadSample;
+use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\WriteState;
@@ -54,6 +55,10 @@ final class ResponseScheduler
 
     /** @var Closure(): int */
     private Closure $activeStreamCount;
+
+    private ?LoopInterface $continuationLoop = null;
+
+    private ?int $flushDeferred = null;
 
     /** @var array<int, true> */
     private array $flushQueue = [];
@@ -116,6 +121,7 @@ final class ResponseScheduler
         $this->pressuredStreams = [];
         $this->pendingStreamBytes = 0;
         $this->transportPressured = false;
+        $this->cancelContinuation();
     }
 
     /**
@@ -134,7 +140,7 @@ final class ResponseScheduler
      */
     public function flush(): void
     {
-        if ($this->blocked() || $this->flushQueue === []) {
+        if ($this->flushDeferred !== null || !$this->canFlush(0)) {
             return;
         }
 
@@ -146,6 +152,9 @@ final class ResponseScheduler
             }
         }
 
+        if ($frames === $this->limits->maxFramesPerFlush) {
+            $this->scheduleContinuation();
+        }
         $this->relieveStreams();
     }
 
@@ -170,6 +179,19 @@ final class ResponseScheduler
         /** @var Closure(): int $activeCountClosure */
         $activeCountClosure = Closure::fromCallable($activeStreamCount);
         $this->activeStreamCount = $activeCountClosure;
+    }
+
+    /**
+     * Bind the connection owner for bounded deferred flush continuation.
+     * @internal
+     * @throws \LogicException
+     */
+    public function setContinuationLoop(LoopInterface $loop): void
+    {
+        if ($this->continuationLoop !== null && $this->continuationLoop !== $loop) {
+            throw new LogicException('HTTP/2 response scheduler loop cannot be replaced.');
+        }
+        $this->continuationLoop = $loop;
     }
 
     /**
@@ -234,6 +256,15 @@ final class ResponseScheduler
     private function blocked(): bool
     {
         return $this->transportPressured || !$this->wireQueue->isEmpty();
+    }
+
+    private function cancelContinuation(): void
+    {
+        $handle = $this->flushDeferred;
+        $this->flushDeferred = null;
+        if ($handle !== null) {
+            $this->continuationLoop?->cancel($handle);
+        }
     }
 
     private function canFlush(int $frames): bool
@@ -604,6 +635,23 @@ final class ResponseScheduler
         foreach (array_keys($this->pressuredStreams) as $streamId) {
             $this->relieveStream($streamId);
         }
+    }
+
+    /**
+     * @throws \Throwable
+     */
+    private function scheduleContinuation(): void
+    {
+        if (!$this->canFlush(0)) {
+            return;
+        }
+        $this->flushDeferred ??= $this->continuationLoop?->defer(function (int $handle): void {
+            if ($this->flushDeferred !== $handle) {
+                return;
+            }
+            $this->flushDeferred = null;
+            $this->flush();
+        });
     }
 
     /**
