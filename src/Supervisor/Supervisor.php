@@ -716,7 +716,10 @@ final class Supervisor
         }
     }
 
-    /** @param resource $stream */
+    /**
+     * @param resource $stream
+     * @throws \Throwable
+     */
     private function handleReadyStream(int $pid, mixed $stream): void
     {
         $record = $this->children[$pid] ?? null;
@@ -926,32 +929,11 @@ final class Supervisor
             $recycleReplacement = false;
         }
 
-        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-        if ($pair === false) {
-            throw new SupervisorException('Unable to create worker readiness channel.');
-        }
-
-        [$parentReady, $childReady] = $pair;
-        if (!stream_set_blocking($parentReady, false)) {
-            fclose($parentReady);
-            fclose($childReady);
-
-            throw new SupervisorException('Unable to configure worker readiness channel.');
-        }
-
-        $pid = pcntl_fork();
-        if ($pid === -1) {
-            fclose($parentReady);
-            fclose($childReady);
-
-            throw new SupervisorException(sprintf('Unable to fork worker %s[%d].', $group->name, $slot));
-        }
-        if ($pid === 0) {
-            fclose($parentReady);
-            $this->runChild($group, $slot, $generation, $childReady);
-        }
-
-        fclose($childReady);
+        [$pid, $parentReady] = WorkerChildRuntime::fork(
+            $group->name,
+            $slot,
+            fn($childReady) => $this->runChild($group, $slot, $generation, $childReady),
+        );
         $record = new ChildRecord(
             group: $group,
             slot: $slot,

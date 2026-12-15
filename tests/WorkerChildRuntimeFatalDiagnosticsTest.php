@@ -93,3 +93,20 @@ it('reports safe worker-fatal cause metadata without changing exit semantics', f
     'anonymous application fatal preserves metadata and exit 70' => [false, 70, true],
     'anonymous warmup cause preserves metadata and exit 78' => [true, 78, true],
 ]);
+
+it('contains pre-bootstrap failure in the child instead of entering inherited supervisor cleanup', function (): void {
+    [$pid, $stream] = WorkerChildRuntime::fork('normalization-failure', 0, static function ($readyStream): never {
+        throw new RuntimeException('private normalization detail');
+    });
+
+    try {
+        expect($pid)->toBeGreaterThan(0);
+        $status = 0;
+        expect(pcntl_waitpid($pid, $status))->toBe($pid);
+        \PHPUnit\Framework\Assert::assertIsInt($status);
+        expect(pcntl_wifexited($status))->toBeTrue()
+            ->and(pcntl_wexitstatus($status))->toBe(70);
+    } finally {
+        fclose($stream);
+    }
+});

@@ -21,6 +21,49 @@ final class WorkerChildRuntime
 
     public const int WARMUP_FAILURE_EXIT_CODE = 78;
 
+    /**
+     * Create a readiness channel and fork one child; only the parent returns.
+     *
+     * @param callable(resource): never $run
+     * @return array{int, resource}
+     * @throws \Infocyph\Runwire\Exception\SupervisorException
+     */
+    public static function fork(string $group, int $slot, callable $run): array
+    {
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        if ($pair === false) {
+            throw new SupervisorException('Unable to create worker readiness channel.');
+        }
+
+        [$parentReady, $childReady] = $pair;
+        if (!stream_set_blocking($parentReady, false)) {
+            fclose($parentReady);
+            fclose($childReady);
+
+            throw new SupervisorException('Unable to configure worker readiness channel.');
+        }
+
+        $pid = pcntl_fork();
+        if ($pid === -1) {
+            fclose($parentReady);
+            fclose($childReady);
+
+            throw new SupervisorException(sprintf('Unable to fork worker %s[%d].', $group, $slot));
+        }
+        if ($pid === 0) {
+            fclose($parentReady);
+            try {
+                $run($childReady);
+            } catch (Throwable $error) {
+                self::terminateFailure(null, $error);
+            }
+        }
+
+        fclose($childReady);
+
+        return [$pid, $parentReady];
+    }
+
     /** @param resource $readyStream */
     public static function run(
         WorkerGroup $group,
