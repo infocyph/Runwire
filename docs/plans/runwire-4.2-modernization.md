@@ -463,6 +463,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+FLOW-02 / PERF / TYPE / EXEC-03: exact 7e5b108 six QA lanes and PHPStan passed; all three Psalm lanes reported seven strict numeric-operand findings across six benchmark scripts. Normalize the array_sum results to float before floating-point division, preserving sampling, formulas, thresholds and output. Candidate verification pending. This is remediation, not feature closure.
+
 W03 mandatory gate remediation / FLOW-02, STRUCT, TYPE, EXEC-03: exact f718dc7 all three PHPStan/Psalm lanes failed with identical two PHPStan and ten Psalm findings. Extract Fiber acceptance retirement and terminal validation by responsibility, declare actual thrown contracts, assert exact completed task result instead of redundant type and remove unreachable initial test assignment. All acceptance checks and thresholds preserved. Candidate CI pending; no objective closure claimed.
 
 W03 EVT05–07/OBS03 remediation and EVT04 high-FD classification: exact 2834d5e source/package/native/docs green, mandatory analysis/style failed. Extract actual native select invocation and failure classification, share bounded timer/overrun arithmetic across adapters, reconcile property ordering and test narrowing. Explicitly reject native FD_SETSIZE failure instead of retrying because of unrelated pruned handles. Classification and saturating arithmetic regressions added; no native qualification claim or weakened detector. Candidate CI pending.

@@ -117,7 +117,7 @@ $childCpuUs = max(0, runwireBenchmarkCpuMicroseconds($childrenAfter) - runwireBe
 $parentRssBytes = ($after['ru_maxrss'] ?? 0) * 1024;
 $childrenRssBytes = ($childrenAfter['ru_maxrss'] ?? 0) * 1024;
 sort($latencies, SORT_NUMERIC);
-$seconds = array_sum($latencies) / 1_000.0;
+$seconds = (float) array_sum($latencies) / 1_000.0;
 if ($seconds <= 0.0 || count($latencies) !== $count) {
     throw new RuntimeException('Insufficient complete protocol samples.');
 }
