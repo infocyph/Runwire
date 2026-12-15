@@ -14,6 +14,7 @@ use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
 use Infocyph\Runwire\Supervisor\Enum\WorkerExitReason;
 use Infocyph\Runwire\Supervisor\SupervisorEvent;
 use Infocyph\Runwire\Supervisor\WorkerGroup;
+use Throwable;
 
 /**
  * Schedules worker restarts with bounded backoff and reload-aware failure handling.
@@ -72,13 +73,21 @@ final class RestartCoordinator
 
     /**
      * Cancel every pending worker restart timer.
+     * @throws \Throwable
      */
     public function cancelAll(): void
     {
-        foreach ($this->timers as $timerId) {
-            $this->loop->cancel($timerId);
+        $failure = null;
+        foreach (array_keys($this->timers) as $key) {
+            try {
+                $this->cancel($key);
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
         }
-        $this->timers = [];
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /** Cancel any retry superseded by a newly spawned worker for the slot. */
@@ -219,7 +228,11 @@ final class RestartCoordinator
             : $record->generation;
         $this->timers[$key] = $this->loop->delay(
             $delaySeconds,
-            function () use ($record, $restartCount, $key, $restartGeneration): void {
+            function (int $timer) use ($record, $restartCount, $key, $restartGeneration): void {
+                if (($this->timers[$key] ?? null) !== $timer) {
+                    return;
+                }
+
                 unset($this->timers[$key]);
                 if (($this->isStopping)()) {
                     return;

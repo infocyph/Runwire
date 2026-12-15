@@ -421,16 +421,26 @@ final class Supervisor
 
         if (!$this->stopping) {
             $this->stopping = true;
-            $this->autoscaler->stop();
-            $this->resources->stopMemoryObserver();
-            $this->reloadCoordinator->resetForStop();
-            $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPING, $this->now()));
-            $this->restartCoordinator->cancelAll();
+            $this->failure = ShutdownCoordinator::cleanup(
+                $this->failure,
+                $this->autoscaler->stop(...),
+                $this->resources->stopMemoryObserver(...),
+                $this->reloadCoordinator->resetForStop(...),
+                fn() => $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPING, $this->now())),
+                $this->restartCoordinator->cancelAll(...),
+            );
         }
         foreach ($this->children as $record) {
-            $this->stopChild($record, WorkerState::STOPPING, $force, $reason);
+            $this->failure = ShutdownCoordinator::cleanup(
+                $this->failure,
+                fn() => $this->stopChild($record, WorkerState::STOPPING, $force, $reason),
+            );
         }
-        $this->shutdownCoordinator->begin($this->children, $force, $this->reapChildren(...));
+        try {
+            $this->shutdownCoordinator->begin($this->children, $force, $this->reapChildren(...));
+        } catch (Throwable $error) {
+            $this->failure = ShutdownCoordinator::cleanup($this->failure ?? $error, $this->loop->stop(...));
+        }
     }
 
     /**
@@ -840,7 +850,9 @@ final class Supervisor
             $this->resources->startMemoryObserver($this->loop);
             $this->startDevelopmentWatcher();
         }
-        $this->loop->run();
+        if (!$this->stopping || $this->failure === null) {
+            $this->loop->run();
+        }
     }
 
     /**

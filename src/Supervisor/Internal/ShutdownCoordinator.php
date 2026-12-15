@@ -68,13 +68,17 @@ final class ShutdownCoordinator
             return;
         }
         $this->cancel();
-        $this->deadline = $deadline;
-        $this->timer = $this->loop->repeat(0.1, function () use ($deadline, $reap): void {
+        $this->timer = $this->loop->repeat(0.1, function (int $timer) use ($deadline, $reap): void {
+            if ($this->timer !== $timer) {
+                return;
+            }
+
             $reap();
             if ($this->loop->now() >= $deadline) {
                 $this->loop->stop();
             }
         });
+        $this->deadline = $deadline;
     }
 
     /** Cancel the shutdown fallback and clear its deadline. */

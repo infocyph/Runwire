@@ -209,3 +209,10 @@ cancellation, cancellation propagation and scope cleanup independently;
 failed grace-timer cancellation retains the handle for explicit close retry.
 The original cleanup failure remains observable. This is not a guarantee
 that an uncooperative coroutine can be preempted.
+
+Supervisor shutdown retains its first failure, attempts independent admission
+revocation and child stop requests, and falls back to bounded forced reaping
+if the reactor refuses the shutdown timer. Restart cancellation attempts all
+owned handles and retains rejected cancellations for retry; stale restart
+callbacks cannot supersede newer timers. A failed shutdown is not reported
+as successful, even if child cleanup succeeds.

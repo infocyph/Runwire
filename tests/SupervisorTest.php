@@ -365,3 +365,39 @@ it('exports optional periodic supervisor memory observations and isolates export
         ->and($supervisor->status()->workers)->toBe([])
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('reaps every owned child if the supervisor shutdown fallback timer is rejected', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $supervisor = new Supervisor($loop);
+    $pids = [];
+    $supervisor->onEvent(static function (\Infocyph\Runwire\Supervisor\SupervisorEvent $event) use (&$pids): void {
+        if ($event->type === \Infocyph\Runwire\Supervisor\Enum\SupervisorEventType::WORKER_SPAWNED && $event->pid !== null) {
+            $pids[] = $event->pid;
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        name: 'shutdown-fault',
+        count: 2,
+        factory: static function (WorkerContext $context): void {
+            while (!$context->stopping()) {
+                usleep(1_000);
+            }
+        },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $loop->defer(static function () use ($reactor, $supervisor): void {
+        $reactor->rejectRepeatIn = 1;
+        $supervisor->stop();
+    });
+
+    expect(fn() => $supervisor->run())->toThrow(RuntimeException::class, 'Injected host repeat rejection.');
+    expect($pids)->toHaveCount(2)
+        ->and($supervisor->status()->workers)->toBe([])
+        ->and($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    foreach ($pids as $pid) {
+        expect(pcntl_waitpid($pid, $status, WNOHANG))->toBe(-1)
+            ->and(pcntl_get_last_error())->toBe(PCNTL_ECHILD);
+    }
+});
