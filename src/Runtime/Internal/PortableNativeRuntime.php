@@ -26,6 +26,8 @@ final class PortableNativeRuntime
 
     private ?int $drainPollTimer = null;
 
+    private bool $driving = false;
+
     /** @var list<NativeWorkerHandle> */
     private array $handles = [];
 
@@ -66,10 +68,18 @@ final class PortableNativeRuntime
         try {
             foreach ($this->bound as $name => $target) {
                 $this->attachTarget($name, $target);
+                if ($this->stopping) {
+                    break;
+                }
             }
-            $loop->run();
+            if (!$this->stopping) {
+                $this->driving = true;
+                $loop->run();
+            }
         } catch (Throwable $error) {
             $failure = $error;
+        } finally {
+            $this->driving = false;
         }
 
         $this->close($failure);
@@ -88,6 +98,11 @@ final class PortableNativeRuntime
             return;
         }
 
+        if (!$this->driving) {
+            $this->stopping = true;
+
+            return;
+        }
         if ($force) {
             $this->forceStop($loop);
 
@@ -140,20 +155,24 @@ final class PortableNativeRuntime
         };
     }
 
+    /** @throws \Throwable */
     private function cancelDrainTimers(): void
     {
         $loop = $this->loop;
         if ($loop === null) {
             return;
         }
-        if ($this->drainPollTimer !== null) {
-            $loop->cancel($this->drainPollTimer);
-            $this->drainPollTimer = null;
-        }
-        if ($this->drainDeadlineTimer !== null) {
-            $loop->cancel($this->drainDeadlineTimer);
-            $this->drainDeadlineTimer = null;
-        }
+        $failures = [];
+        ApplicationShutdown::collect(
+            $failures,
+            function () use ($loop): void {
+                NativeWorkerHandle::cancelWatcher($loop, $this->drainPollTimer);
+            },
+            function () use ($loop): void {
+                NativeWorkerHandle::cancelWatcher($loop, $this->drainDeadlineTimer);
+            },
+        );
+        ApplicationShutdown::resolve(null, $failures);
     }
 
     /**
@@ -192,6 +211,7 @@ final class PortableNativeRuntime
     {
         $this->stopping = true;
         $failures = [];
+        ApplicationShutdown::collect($failures, $this->cancelDrainTimers(...));
         foreach ($this->handles as $handle) {
             ApplicationShutdown::collect($failures, static function () use ($handle): void {
                 $handle->stop(true);
@@ -249,26 +269,35 @@ final class PortableNativeRuntime
     /**
      * @throws \OverflowException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     private function scheduleDrainCompletion(SelectLoop $loop): void
     {
-        $this->drainPollTimer = $loop->repeat(0.01, function () use ($loop): void {
-            if (!$this->allDrained()) {
-                return;
-            }
-
-            $this->cancelDrainTimers();
-            $loop->stop();
-        });
-        $this->drainDeadlineTimer = $loop->delay($this->drainTimeoutSeconds(), function () use ($loop): void {
-            foreach ($this->handles as $handle) {
-                if (!$handle->drained()) {
-                    $handle->stop(true);
+        try {
+            $this->drainPollTimer = $loop->repeat(0.01, function (int $timer) use ($loop): void {
+                if ($this->drainPollTimer !== $timer || !$this->driving || !$this->allDrained()) {
+                    return;
                 }
-            }
-            $this->cancelDrainTimers();
+
+                try {
+                    $this->cancelDrainTimers();
+                } finally {
+                    $loop->stop();
+                }
+            });
+            $this->drainDeadlineTimer = $loop->delay($this->drainTimeoutSeconds(), function (int $timer) use ($loop): void {
+                if ($this->drainDeadlineTimer !== $timer || !$this->driving) {
+                    return;
+                }
+                $this->drainDeadlineTimer = null;
+                $this->forceStop($loop);
+            });
+        } catch (Throwable $error) {
+            $failures = [];
+            ApplicationShutdown::collect($failures, $this->cancelDrainTimers(...));
             $loop->stop();
-        });
+            ApplicationShutdown::resolve($error, $failures);
+        }
     }
 
     /**

@@ -338,3 +338,8 @@ Native HTTP recycle grace deadlines are attachment-owned and cancelled when
 the last connection drains or the attachment closes. Cancellation revokes
 callback authority first and retains rejected handles for retry. Drain failure
 attempts remaining sessions and forces cleanup rather than abandoning them.
+
+Portable runtime startup latches stop requests during attachment creation and
+never starts later attachments or the loop after that interruption. During
+normal draining, poll and deadline cancellation are independent, and failed
+drain timer registration stops the loop and preserves the primary error.
