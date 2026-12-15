@@ -145,14 +145,18 @@ final class CoroutineScope
     public function close(): void
     {
         if ($this->closed) {
+            $failure = $this->cancelFailureChecks();
+            if ($failure !== null) {
+                throw $failure;
+            }
+
             return;
         }
 
         $this->closed = true;
-        $this->cancelFailureChecks();
+        $firstError = $this->cancelFailureChecks();
         $callbacks = $this->shutdownCallbacks;
         $this->shutdownCallbacks = [];
-        $firstError = null;
 
         try {
             foreach ($callbacks as $callback) {
@@ -196,6 +200,7 @@ final class CoroutineScope
     public function execute(callable $callback): mixed
     {
         $closure = $callback(...);
+        $primary = null;
 
         try {
             $result = $closure($this);
@@ -204,17 +209,12 @@ final class CoroutineScope
 
             return $result;
         } catch (Throwable $error) {
-            $reason = $error instanceof CancelledException
-                ? $error->reason
-                : CancellationReason::SCOPE_FAILED;
-            $this->cancelChildren($reason);
-            $this->join(false, true);
+            $primary = $error;
+            $this->joinAfterFailure($error);
 
             throw $error;
         } finally {
-            // Settle owned network resources while the scheduler still owns
-            // the event loop, or idle stream watchers could keep it alive.
-            $this->close();
+            $this->closeAfterExecution($primary);
         }
     }
 
@@ -290,21 +290,23 @@ final class CoroutineScope
         }
 
         $this->children = [];
-        $this->cancelFailureChecks();
+        $cleanupFailure = $this->cancelFailureChecks();
+        $failures = $propagateFailure ? $this->failures() : [];
+        if ($failures === []) {
+            if ($cleanupFailure !== null) {
+                throw $cleanupFailure;
+            }
 
-        if (!$propagateFailure) {
             return;
         }
-
-        $failures = $this->failures();
-        if ($failures === []) {
-            return;
+        if ($cleanupFailure !== null) {
+            $this->recordFailure($cleanupFailure);
         }
         if ($this->failureMode === TaskGroupFailureMode::COLLECT_ALL) {
             throw new TaskGroupException($failures);
         }
 
-        throw $this->primaryFailure ?? $failures[0];
+        throw $failures[0];
     }
 
     /**
@@ -640,18 +642,22 @@ final class CoroutineScope
             return;
         }
 
-        unset($this->failureChecks[$taskId]);
         $this->scheduler->loop()->cancel($handle);
+        unset($this->failureChecks[$taskId]);
     }
 
-    private function cancelFailureChecks(): void
+    private function cancelFailureChecks(): ?Throwable
     {
-        $handles = $this->failureChecks;
-        $this->failureChecks = [];
-
-        foreach ($handles as $handle) {
-            $this->scheduler->loop()->cancel($handle);
+        $failure = null;
+        foreach (array_keys($this->failureChecks) as $taskId) {
+            try {
+                $this->cancelFailureCheck($taskId);
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
         }
+
+        return $failure;
     }
 
     private function cancelSiblings(int $failedTaskId): void
@@ -660,6 +666,23 @@ final class CoroutineScope
             if ($taskId !== $failedTaskId && !$task->isComplete()) {
                 $task->cancel(CancellationReason::SCOPE_FAILED);
             }
+        }
+    }
+
+    /**
+     * Preserve the original callback or child failure across scope shutdown.
+     * @throws \Throwable
+     */
+    private function closeAfterExecution(?Throwable $primary): void
+    {
+        try {
+            $this->close();
+        } catch (Throwable $error) {
+            if ($primary === null) {
+                throw $error;
+            }
+            $this->recordFailure($primary);
+            $this->recordFailure($error);
         }
     }
 
@@ -713,6 +736,22 @@ final class CoroutineScope
 
         $this->recordFailure($error);
         $this->cancelSiblings($task->id());
+    }
+
+    /** Cancel and join children without replacing the original failure. */
+    private function joinAfterFailure(Throwable $primary): void
+    {
+        $reason = $primary instanceof CancelledException
+            ? $primary->reason
+            : CancellationReason::SCOPE_FAILED;
+        $this->cancelChildren($reason);
+
+        try {
+            $this->join(false, true);
+        } catch (Throwable $error) {
+            $this->recordFailure($primary);
+            $this->recordFailure($error);
+        }
     }
 
     /**

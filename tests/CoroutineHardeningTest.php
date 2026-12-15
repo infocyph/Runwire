@@ -1014,3 +1014,58 @@ it('rejects nested group admission after caller cancellation before starting any
     expect($runtime->activeTaskCount())->toBe(0)
         ->and($runtime->diagnostics()->loopTimersActive)->toBe(0);
 });
+
+it('preserves the original coroutine failure and runs every independent shutdown callback', function (): void {
+    $runtime = new CoroutineRuntime();
+    $original = new RuntimeException('primary coroutine failure');
+    $cleanup = new RuntimeException('secondary shutdown failure');
+    $captured = null;
+    $events = [];
+    $observed = null;
+
+    try {
+        $runtime->run(static function (CoroutineScope $scope) use ($original, $cleanup, &$captured, &$events): never {
+            $captured = $scope;
+            $scope->registerShutdown(static function () use ($cleanup, &$events): never {
+                $events[] = 'failed-cleanup';
+
+                throw $cleanup;
+            });
+            $scope->registerShutdown(static function () use (&$events): void {
+                $events[] = 'independent-cleanup';
+            });
+
+            throw $original;
+        });
+    } catch (RuntimeException $error) {
+        $observed = $error;
+    }
+
+    \PHPUnit\Framework\Assert::assertInstanceOf(CoroutineScope::class, $captured);
+    expect($observed)->toBe($original)
+        ->and($captured->secondaryFailures())->toBe([$cleanup])
+        ->and($events)->toBe(['failed-cleanup', 'independent-cleanup'])
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('reports cleanup failure when scope work itself succeeds and still runs sibling cleanup', function (): void {
+    $runtime = new CoroutineRuntime();
+    $cleanup = new RuntimeException('only shutdown failure');
+    $called = false;
+    $observed = null;
+    try {
+        $runtime->run(static function (CoroutineScope $scope) use ($cleanup, &$called): void {
+            $scope->registerShutdown(static function () use ($cleanup): never {
+                throw $cleanup;
+            });
+            $scope->registerShutdown(static function () use (&$called): void {
+                $called = true;
+            });
+        });
+    } catch (RuntimeException $error) {
+        $observed = $error;
+    }
+    expect($observed)->toBe($cleanup)
+        ->and($called)->toBeTrue()
+        ->and($runtime->activeTaskCount())->toBe(0);
+});

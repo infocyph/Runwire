@@ -381,3 +381,11 @@ through a longer-lived outer scope cannot extend a caller's deadline.
 Already-cancelled callers are rejected before allocating a child source
 or scheduling group work; cancellation after admission still cancels and
 joins the group through the existing structured ownership path.
+
+A structured scope preserves the original callback or task-group failure
+when independent shutdown work also fails. Secondary cleanup failures
+remain inspectable on the scope; when there is no primary failure, cleanup
+failure is reported directly. Failure-check handle cancellation attempts all
+independent handles and retains rejected ones for explicit close retry.
+Shutdown callbacks and source disposal are not skipped by an earlier
+failure-check retirement error.
