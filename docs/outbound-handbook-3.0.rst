@@ -543,3 +543,21 @@ emission. Hosted adapters do not claim native trailer fidelity. Never
 infer wire trailers from consumed host metadata or a Trailer declaration.
 Full outbound H2 and server response trailer support needs a separately
 qualified additive writer/stream contract. No silent reconstruction.
+
+Bounded session partitions
+--------------------------
+
+``HttpSessionManager`` provisions exact tenant/origin/protocol partitions
+using the existing H1 and H2 owners. Register the trust revision and dial
+policy before admission; a request cannot introduce a new origin or
+replace a registered trust policy. Reservations are hard conservative
+capacity partitions, not shared dynamic permits: H1 counts its maximum
+active plus idle slots, H2 counts every physical slot. All three global,
+per-tenant and per-origin limits must permit registration. The number of
+partitions is bounded by the reservation ceiling, and each uses its
+existing finite FIFO queue. No automatic fallback is attempted for a
+mixed-version policy; use the existing negotiated one-shot client for
+that policy. Rotate the owner on trust-policy changes, and close it before
+the caller-owned dialer. The manager is process-owned, not a cross-worker
+pool. Happy Eyeballs candidate sockets and DNS workers retain their own
+separate limits; reservations are not a universal OS descriptor ceiling.

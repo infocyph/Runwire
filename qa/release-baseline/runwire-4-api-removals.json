@@ -449,6 +449,7 @@
     "Infocyph\\Runwire\\Exception\\DnsNoRecordsException",
     "Infocyph\\Runwire\\Filesystem\\AsyncFileHandle",
     "Infocyph\\Runwire\\Http\\Client\\HttpPolicyClient",
+    "Infocyph\\Runwire\\Http\\Client\\HttpSessionManager",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2PoolMetrics",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2PoolSlot",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2PoolWaiter",
