@@ -245,25 +245,26 @@ final class HttpPolicyClient
             $this->finish(null, $error);
         }
     }
+
     /** @throws \Throwable */
     private function subscribeRetryCancellation(): void
     {
-    foreach ([$this->request->cancellation, $this->dialOptions?->cancellation] as $token) {
-        if ($this->isSettled()) {
-            break;
+        foreach ([$this->request->cancellation, $this->dialOptions?->cancellation] as $token) {
+            if ($this->isSettled()) {
+                break;
+            }
+            if ($token === null) {
+                continue;
+            }
+            $subscription = $token->onCancel(function (CancellationToken $cancelled): void {
+                $this->finish(null, new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
+            });
+            if ($this->isSettled()) {
+                $subscription->unsubscribe();
+            } elseif ($subscription->active()) {
+                $this->retrySubscriptions[] = $subscription;
+            }
         }
-        if ($token === null) {
-            continue;
-        }
-        $subscription = $token->onCancel(function (CancellationToken $cancelled): void {
-            $this->finish(null, new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
-        });
-        if ($this->isSettled()) {
-            $subscription->unsubscribe();
-        } elseif ($subscription->active()) {
-            $this->retrySubscriptions[] = $subscription;
-        }
-    }
     }
 
     private function waitForRetry(int $seconds): void
