@@ -22,6 +22,8 @@ final readonly class PoolIsolationKey
 
     private ?string $expectedPolicy;
 
+    private ?int $expectedPort;
+
     private string $identity;
 
     private bool $requiresTls;
@@ -63,6 +65,7 @@ final readonly class PoolIsolationKey
 
         $this->expectedAlpn = $negotiatedAlpn;
         $this->expectedPeer = $tls?->peerName;
+        $this->expectedPort = $endpoint->port;
         $this->expectedPolicy = $tls === null ? null : VerifiedOutboundTlsPeers::fingerprint($tls);
         $this->requiresTls = $tls !== null;
         $this->identity = hash('sha256', serialize([
@@ -100,9 +103,11 @@ final readonly class PoolIsolationKey
         }
         $peer = VerifiedOutboundTlsPeers::peerName($connection);
         $policy = VerifiedOutboundTlsPeers::policyFingerprint($connection);
+        $port = VerifiedOutboundTlsPeers::port($connection);
 
         return ($peer === null || ($this->expectedPeer !== null && strcasecmp($peer, $this->expectedPeer) === 0))
-            && ($policy === null || ($this->expectedPolicy !== null && hash_equals($this->expectedPolicy, $policy)));
+            && ($policy === null || ($this->expectedPolicy !== null && hash_equals($this->expectedPolicy, $policy)))
+            && ($port === null || $port === $this->expectedPort);
     }
 
     /** Compare two canonical pool isolation identities without disclosing policies. */

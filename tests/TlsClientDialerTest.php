@@ -68,7 +68,7 @@ function runwireRemoveClientTlsIdentity(array $identity): void
  * @param array{string, string, string} $identity
  * @param list<string>|null $serverAlpn
  * @param array<string, mixed>|null $serverExtraContext
- * @return array{?Connection, ?Throwable, bool}
+ * @return array{?Connection, ?Throwable, bool, int}
  * @throws \InvalidArgumentException
  * @throws \OverflowException
  * @throws \Infocyph\Runwire\Exception\ListenerException
@@ -118,7 +118,10 @@ function runwireClientTlsAttempt(
     $timeout = $loop->delay(1.5, static function () use ($loop): void {
         $loop->stop();
     });
-    $dialer->connect('tcp://' . $listener->address(), function (?Connection $ready, ?Throwable $error) use (
+    $endpoint = \Infocyph\Runwire\Network\DialEndpoint::parse('tcp://' . $listener->address());
+    \PHPUnit\Framework\Assert::assertNotNull($endpoint->port);
+    $port = $endpoint->port;
+    $dialer->connect($endpoint, function (?Connection $ready, ?Throwable $error) use (
         &$connection,
         &$failure,
         $clientState,
@@ -143,7 +146,7 @@ function runwireClientTlsAttempt(
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 
-    return [$connection, $failure, $accepted];
+    return [$connection, $failure, $accepted, $port];
 }
 
 it('establishes a verified nonblocking TLS client connection with explicit trusted root', function (): void {
@@ -158,13 +161,16 @@ function runwireOwnedTlsClientDialerTestCase01(): void
     $identity = runwireClientTlsIdentity();
 
     try {
-        [$connection, $error, $accepted] = runwireClientTlsAttempt($identity, 'localhost', $identity[1]);
+        [$connection, $error, $accepted, $port] = runwireClientTlsAttempt($identity, 'localhost', $identity[1]);
         \PHPUnit\Framework\Assert::assertInstanceOf(Connection::class, $connection);
         expect($error)->toBeNull()
             ->and($connection->isEncrypted())->toBeTrue()
             ->and(\Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::peerName($connection))->toBe('localhost')
             ->and($accepted)->toBeTrue();
-        \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::assertOrigin($connection, 'https://LOCALHOST/');
+        \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::assertOrigin($connection, 'https://LOCALHOST:' . $port . '/');
+        $wrongPort = $port === 443 ? 8443 : 443;
+        expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::assertOrigin($connection, 'https://localhost:' . $wrongPort . '/'))
+            ->toThrow(InvalidArgumentException::class);
         expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::assertOrigin($connection, 'https://wrong.invalid/'))
             ->toThrow(InvalidArgumentException::class);
         expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::register($connection, 'wrong.invalid'))

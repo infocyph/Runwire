@@ -433,3 +433,15 @@ expose explicit recoverRetirement() for retained native handles without
 closing healthy idle entries. The active pool resumes FIFO admission after
 recovery. Invalid unadmitted sockets do not acquire pool quota; if their
 abort throws, their submitting caller must retain cleanup ownership.
+
+Native direct TLS authority binding
+-----------------------------------
+
+Native direct TLS dials record the authenticated hostname, trust policy and
+original TCP port. Established H1/H2 exchanges reject a URI for another
+port before request admission, even if the certificate covers its hostname.
+Idle-pool admission likewise rejects known port mismatches. TLS after an
+explicit caller-selected tunnel still relies on the caller's target-port
+binding; the outer proxy socket port is not the origin port. Externally
+adopted streams remain caller-verified. Automatic session management must
+require complete origin provenance rather than assume it for adopted sockets.

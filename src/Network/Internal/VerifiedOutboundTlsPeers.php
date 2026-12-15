@@ -23,8 +23,11 @@ final class VerifiedOutboundTlsPeers
     /** @var WeakMap<Connection, string>|null */
     private static ?WeakMap $policies = null;
 
+    /** @var WeakMap<Connection, int>|null */
+    private static ?WeakMap $ports = null;
+
     /**
-     * Never relabel a Runwire-authenticated connection as another HTTPS host.
+     * Never relabel a Runwire-authenticated connection as another HTTPS authority.
      * Externally adopted transports retain their explicit caller-verification contract.
      * @throws \InvalidArgumentException
      */
@@ -34,9 +37,12 @@ final class VerifiedOutboundTlsPeers
         if ($peer === null) {
             return;
         }
-        $host = parse_url($uri, PHP_URL_HOST);
-        if (!is_string($host) || strcasecmp($peer, trim($host, '[]')) !== 0) {
-            throw new InvalidArgumentException('Outbound HTTPS origin differs from the authenticated TLS peer.');
+        $parts = parse_url($uri);
+        $host = is_array($parts) ? ($parts['host'] ?? null) : null;
+        $port = self::port($connection);
+        if (!is_string($host) || strcasecmp($peer, trim($host, '[]')) !== 0
+            || ($port !== null && ($parts['port'] ?? 443) !== $port)) {
+            throw new InvalidArgumentException('Outbound HTTPS origin differs from the authenticated TLS authority.');
         }
     }
 
@@ -68,6 +74,12 @@ final class VerifiedOutboundTlsPeers
         return self::$policies === null ? null : (self::$policies[$connection] ?? null);
     }
 
+    /** Return the native direct TCP port, or null for caller-selected tunnel targets. */
+    public static function port(Connection $connection): ?int
+    {
+        return self::$ports === null ? null : (self::$ports[$connection] ?? null);
+    }
+
     /**
      * Record the peer only after the dialer's secure client TLS handshake succeeded.
      * @throws \LogicException
@@ -94,8 +106,12 @@ final class VerifiedOutboundTlsPeers
      * Register complete native TLS configuration provenance after verified negotiation.
      * @throws \LogicException
      */
-    public static function registerPolicy(Connection $connection, TlsClientOptions $policy): void
+    public static function registerPolicy(Connection $connection, TlsClientOptions $policy, ?int $port = null): void
     {
+        $registeredPort = self::port($connection);
+        if ($port !== null && ($port < 1 || $port > 65_535 || ($registeredPort !== null && $registeredPort !== $port))) {
+            throw new LogicException('Authenticated TLS destination port cannot be invalid or replaced.');
+        }
         self::register($connection, $policy->peerName);
         $fingerprint = self::fingerprint($policy);
         $existing = self::policyFingerprint($connection);
@@ -108,5 +124,9 @@ final class VerifiedOutboundTlsPeers
             self::$policies = $policies;
         }
         self::$policies[$connection] ??= $fingerprint;
+        if ($port !== null) {
+            self::$ports ??= new WeakMap();
+            self::$ports[$connection] ??= $port;
+        }
     }
 }

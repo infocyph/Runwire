@@ -43,7 +43,7 @@ final class Dialer
     /**
      * @var array<int, array{
      *   stream:resource, state:DialAttemptLifecycle,
-     *   callback:Closure, options:DialOptions, tcp:bool, candidateIp:?string,
+     *   callback:Closure, options:DialOptions, tcp:bool, candidateIp:?string, candidatePort:?int,
      *   watcher:?int, timer:?int, subscription:?CancellationSubscription,
      *   tls:?ClientTlsHandshake, descriptor:?int
      * }>
@@ -160,6 +160,7 @@ final class Dialer
             'options' => $options,
             'tcp' => $endpoint->scheme === 'tcp',
             'candidateIp' => $endpoint->host,
+            'candidatePort' => $endpoint->port,
             'watcher' => null,
             'timer' => null,
             'subscription' => null,
@@ -411,7 +412,7 @@ final class Dialer
                 strictTlsPeerEof: $job['options']->tls !== null,
             );
             if ($job['options']->tls !== null) {
-                VerifiedOutboundTlsPeers::registerPolicy($connection, $job['options']->tls);
+                VerifiedOutboundTlsPeers::registerPolicy($connection, $job['options']->tls, $job['candidatePort']);
             }
             $this->transferDescriptor($connection, $job['descriptor']);
         } catch (Throwable $error) {

@@ -72,11 +72,15 @@ it('rejects native TLS pool provenance mismatches even with the same encryption 
     $different = new PoolIsolationKey($endpoint, 'tenant', new TlsClientOptions('other.test'), 'r1', 'h2');
     $trust = new TlsClientOptions('example.test', caFile: __FILE__);
     $wrongTrust = new PoolIsolationKey($endpoint, 'tenant', $trust, 'r1', 'h2');
+    $wrongPort = new PoolIsolationKey(DialEndpoint::parse('tcp://example.test:8443'), 'tenant', $actual, 'r1', 'h2');
     try {
-        \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::registerPolicy($connection, $actual);
+        \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::registerPolicy($connection, $actual, 443);
         expect($same->acceptsTransport($connection))->toBeTrue()
             ->and($different->acceptsTransport($connection))->toBeFalse()
-            ->and($wrongTrust->acceptsTransport($connection))->toBeFalse();
+            ->and($wrongTrust->acceptsTransport($connection))->toBeFalse()
+            ->and($wrongPort->acceptsTransport($connection))->toBeFalse();
+        expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::registerPolicy($connection, $actual, 8443))
+            ->toThrow(LogicException::class);
         expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::registerPolicy($connection, $trust))
             ->toThrow(LogicException::class);
         $pool = new \Infocyph\Runwire\Network\IdleConnectionPool($loop);
