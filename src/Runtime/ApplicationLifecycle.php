@@ -281,7 +281,11 @@ final class ApplicationLifecycle
         } catch (Throwable $error) {
             $finalizer->handlerFailed($error);
         } finally {
-            $finalizer->handlerFinished();
+            if ($completeResponse) {
+                $finalizer->hostTurnFinished();
+            } else {
+                $finalizer->handlerFinished();
+            }
         }
     }
 

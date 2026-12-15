@@ -297,3 +297,14 @@ pool lease/reborrow/retirement, and zero remaining portable loop handles.
 The existing FPM request-scope and RoadRunner strict descriptor tests remain
 separate. Allocator and process FD series are reported, not represented as
 complete host-native memory or kernel resource certification.
+
+Synchronous host reset boundary
+-------------------------------
+
+The common lifecycle treats host-owned response completion as a synchronous
+request boundary. A host callback cannot return with unsettled request-owned
+work or silently fail to reach terminal response ownership. Such a turn
+fences the application against reuse, cancels outstanding owned work and
+retains admission until that work settles. A normally joined task remains
+supported. Native asynchronous response ownership is unchanged. Cancellation
+is cooperative; a noncooperative operation requires host worker retirement.

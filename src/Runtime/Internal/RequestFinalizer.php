@@ -10,8 +10,10 @@ use Infocyph\Runwire\Exception\RequestLifecycleException;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Metrics\Enum\ApplicationErrorClass;
 use Infocyph\Runwire\RequestContext;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
 use Infocyph\Runwire\RuntimeContext;
+use LogicException;
 use Throwable;
 
 /**
@@ -98,6 +100,30 @@ final class RequestFinalizer
     {
         $this->handlerRunning = false;
         $this->finalizeIfReady();
+    }
+
+    /**
+     * A synchronous host turn must not return unsettled request-owned work.
+     * @throws \Throwable
+     */
+    public function hostTurnFinished(): void
+    {
+        if ($this->context->hasOwnedWork()) {
+            $failure = $this->requestFailure ?? new LogicException('Hosted request returned with unsettled owned work.');
+            $this->handlerFailed($failure);
+            ($this->unhealthy)($failure);
+            $this->context->cancel(CancellationReason::HOST_CANCELLED);
+            $this->handlerFinished();
+
+            throw $failure;
+        }
+        if (!$this->terminalObserved && $this->requestFailure === null) {
+            $failure = new LogicException('Hosted request returned without terminal response ownership.');
+            $this->handlerFailed($failure);
+            ($this->unhealthy)($failure);
+        }
+
+        $this->handlerFinished();
     }
 
     /**
