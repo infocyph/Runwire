@@ -330,7 +330,7 @@ final class Dialer
     }
 
     /**
-     * @throws \LogicException
+     * @throws \Throwable
      */
     private function finish(int $id, ?Connection $connection, ?Throwable $error): void
     {
@@ -338,6 +338,7 @@ final class Dialer
         if ($job === null) {
             return;
         }
+
         try {
             $this->release($id, $connection !== null, $error instanceof CancelledException);
         } catch (Throwable $cleanupFailure) {
@@ -467,6 +468,7 @@ final class Dialer
             return;
         }
         unset($this->pending[$id]);
+
         try {
             foreach ([$job['watcher'], $job['timer']] as $handle) {
                 if ($handle !== null) {

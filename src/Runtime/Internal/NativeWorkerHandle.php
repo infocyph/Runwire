@@ -41,7 +41,7 @@ final class NativeWorkerHandle
 
     /**
      * Cancel an attachment watcher, retaining its handle on rejection.
-     * @param-out int|null $watcher
+     * @param-out null $watcher
      * @throws \Throwable
      */
     public static function cancelWatcher(LoopInterface $loop, ?int &$watcher): void
@@ -72,6 +72,14 @@ final class NativeWorkerHandle
     }
 
     /**
+     * Determine whether graceful shutdown has drained this attachment.
+     */
+    public function drained(): bool
+    {
+        return $this->closed || ($this->drainedCallback)();
+    }
+
+    /**
      * Drive an owned loop, preserving its primary failure through teardown.
      * @throws \Throwable
      */
@@ -88,14 +96,6 @@ final class NativeWorkerHandle
         $failures = [];
         ApplicationShutdown::collect($failures, $this->close(...));
         ApplicationShutdown::resolve($failure, $failures);
-    }
-
-    /**
-     * Determine whether graceful shutdown has drained this attachment.
-     */
-    public function drained(): bool
-    {
-        return $this->closed || ($this->drainedCallback)();
     }
 
     /**

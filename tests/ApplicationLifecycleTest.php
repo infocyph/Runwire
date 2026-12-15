@@ -691,7 +691,12 @@ it('reuses immutable overload feedback independently for HTTP/1 and HTTP/2 under
 it('rejects recursive startup without executing boot or warmup twice', function (): void {
     $events = [];
     $owner = new class {
-        public ApplicationLifecycle $lifecycle;
+        public ?ApplicationLifecycle $lifecycle = null;
+
+        public function lifecycle(): ApplicationLifecycle
+        {
+            return $this->lifecycle ?? throw new LogicException('Fixture lifecycle not published.');
+        }
     };
     $lifecycle = new ApplicationLifecycle(
         static function (): void {},
@@ -699,7 +704,7 @@ it('rejects recursive startup without executing boot or warmup twice', function 
         hooks: new ApplicationLifecycleHooks(
             boot: static function () use ($owner, &$events): void {
                 $events[] = 'boot';
-                $owner->lifecycle->start();
+                $owner->lifecycle()->start();
             },
             warmup: static function () use (&$events): void {
                 $events[] = 'warmup';
@@ -719,7 +724,12 @@ it('rejects recursive startup without executing boot or warmup twice', function 
 it('does not warm up after boot initiates shutdown and prevents recursive shutdown hooks', function (): void {
     $events = [];
     $owner = new class {
-        public ApplicationLifecycle $lifecycle;
+        public ?ApplicationLifecycle $lifecycle = null;
+
+        public function lifecycle(): ApplicationLifecycle
+        {
+            return $this->lifecycle ?? throw new LogicException('Fixture lifecycle not published.');
+        }
     };
     $lifecycle = new ApplicationLifecycle(
         static function (): void {},
@@ -727,14 +737,14 @@ it('does not warm up after boot initiates shutdown and prevents recursive shutdo
         hooks: new ApplicationLifecycleHooks(
             boot: static function () use ($owner, &$events): void {
                 $events[] = 'boot';
-                $owner->lifecycle->shutdown();
+                $owner->lifecycle()->shutdown();
             },
             warmup: static function () use (&$events): void {
                 $events[] = 'warmup';
             },
             drain: static function () use ($owner, &$events): void {
                 $events[] = 'drain';
-                $owner->lifecycle->shutdown();
+                $owner->lifecycle()->shutdown();
             },
             shutdown: static function () use (&$events): void {
                 $events[] = 'shutdown';

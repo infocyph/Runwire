@@ -77,8 +77,13 @@ final class SupervisorResources
      * @throws \Throwable
      */
     public function configureWatchdog(
-        string $group, float $interval, float $timeout, bool $started, bool $registered,
-        callable $children, callable $expire,
+        string $group,
+        float $interval,
+        float $timeout,
+        bool $started,
+        bool $registered,
+        callable $children,
+        callable $expire,
     ): void {
         if ($started || !$registered) {
             throw new LogicException('Watchdog requires a registered group before startup.');

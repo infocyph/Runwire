@@ -577,65 +577,6 @@ final class Connection
     }
 
     /**
-     * @throws \Throwable
-     */
-    private function finalize(CloseReason $reason): void
-    {
-        if ($this->state === ConnectionState::CLOSED) {
-            return;
-        }
-
-        $this->state = ConnectionState::CLOSED;
-        $this->closeReason = $reason;
-        $failure = $this->retireLoopResources();
-
-        $stream = $this->stream;
-        $this->stream = null;
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
-        $this->receiveBuffer->clear();
-        $this->sendBuffer->clear();
-        $this->writeShutdownCallback = null;
-        $this->writeShutdownPending = false;
-
-        // Closing the native stream makes a rejected watcher inert. Retry
-        // retirement without withholding close notification or descriptor release.
-        if ($failure !== null) {
-            $this->retireLoopResources();
-        }
-        $callbacks = $this->closeCallbacks;
-        $this->closeCallbacks = [];
-        $failure = ConnectionCallbackDispatcher::retire(
-            $failure,
-            fn() => ConnectionCallbackDispatcher::dispatch(array_values($callbacks), $this, $reason),
-        );
-        if ($failure !== null) {
-            throw $failure;
-        }
-    }
-
-    private function retireLoopResources(): ?Throwable
-    {
-        return ConnectionCallbackDispatcher::retire(
-            null,
-            function (): void {
-                $this->scopeOwnership?->dispose();
-                $this->scopeOwnership = null;
-            },
-            function (): void {
-                $this->cancelWatcher($this->readWatcher);
-                $this->readWatcher = null;
-            },
-            function (): void {
-                $this->cancelWatcher($this->writeWatcher);
-                $this->writeWatcher = null;
-            },
-            $this->timeouts->cancel(...),
-        );
-    }
-
-    /**
      * Reader callbacks can synchronously close the transport.
      *
      * @throws \Throwable

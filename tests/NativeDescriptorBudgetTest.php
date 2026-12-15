@@ -12,6 +12,7 @@ use Infocyph\Runwire\RuntimeOptions;
 use Infocyph\Runwire\Server;
 use InvalidArgumentException;
 use LogicException;
+use RuntimeException;
 
 it('bounds native descriptor capacity across startup baseline, topology and reserve', function (): void {
     expect(NativeDescriptorBudget::softLimit("Limit Soft Limit Hard Limit Units\nMax open files            1024                 4096                 files\n"))->toBe(1024)
@@ -132,9 +133,11 @@ it('retires the established descriptor and notifies observers despite reactor ca
     });
 
     try {
+        stream_set_timeout($peer, 1);
         $reactor->rejectDeleteIn = 1;
         expect($connection->abort(...))->toThrow(RuntimeException::class)
-            ->and(is_resource($stream))->toBeFalse()
+            ->and(stream_get_contents($peer))->toBe('')
+            ->and(feof($peer))->toBeTrue()
             ->and($budget->activeCount())->toBe(0)
             ->and($budget->available())->toBe(1)
             ->and($loop->diagnostics()->readWatchers)->toBe(0);

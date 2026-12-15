@@ -7,7 +7,6 @@ namespace Infocyph\Runwire\Network\Internal;
 use Closure;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\CloseReason;
-use Throwable;
 
 /**
  * Manages idle and lifetime timers for a network connection.

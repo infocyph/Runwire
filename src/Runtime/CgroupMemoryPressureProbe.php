@@ -51,7 +51,7 @@ final readonly class CgroupMemoryPressureProbe
         return is_int($number) ? $number : null;
     }
 
-    /** @return int|'max'|null */
+    /** @return int|string|null */
     private static function tightestLimit(?string $maximum, ?string $high): int|string|null
     {
         $hard = $maximum === 'max' ? PHP_INT_MAX : self::parseBytes($maximum);

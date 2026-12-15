@@ -39,9 +39,7 @@ final class NativeStreamWorker
             ApplicationShutdown::collect($failures, static function () use ($loop, &$stopWatcher): void {
                 NativeWorkerHandle::cancelWatcher($loop, $stopWatcher);
             });
-            foreach ($sessions as $session) {
-                ApplicationShutdown::collect($failures, $session->abort(...));
-            }
+            self::retireSessions($sessions, $failures);
             ApplicationShutdown::collect($failures, static function () use ($bound): void {
                 self::closeWorkerListener($bound);
             });
@@ -161,5 +159,16 @@ final class NativeStreamWorker
             return;
         }
         $bound->listener->close();
+    }
+
+    /**
+     * @param array<int, FramedConnection> $sessions
+     * @param list<Throwable> $failures
+     */
+    private static function retireSessions(array $sessions, array &$failures): void
+    {
+        foreach ($sessions as $session) {
+            ApplicationShutdown::collect($failures, $session->abort(...));
+        }
     }
 }

@@ -483,7 +483,11 @@ final class Supervisor
     public function watchdog(string $group, float $heartbeatSeconds = 1.0, float $timeoutSeconds = 10.0): self
     {
         $this->resources->configureWatchdog(
-            $group, $heartbeatSeconds, $timeoutSeconds, $this->started, isset($this->groups[$group]),
+            $group,
+            $heartbeatSeconds,
+            $timeoutSeconds,
+            $this->started,
+            isset($this->groups[$group]),
             fn(): array => $this->children,
             $this->workerLifecycleCoordinator->heartbeatTimeout(...),
         );

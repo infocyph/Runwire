@@ -15,23 +15,6 @@ use Throwable;
 final class ConnectionCallbackDispatcher
 {
     /**
-     * Attempt independent retirement actions, preserving the first failure.
-     * @param callable(): void ...$actions
-     */
-    public static function retire(?Throwable $failure, callable ...$actions): ?Throwable
-    {
-        foreach ($actions as $action) {
-            try {
-                $action();
-            } catch (Throwable $error) {
-                $failure ??= $error;
-            }
-        }
-
-        return $failure;
-    }
-
-    /**
      * @param list<Closure> $callbacks
      * @throws \Throwable
      */
@@ -73,5 +56,22 @@ final class ConnectionCallbackDispatcher
 
             throw $throwable;
         }
+    }
+
+    /**
+     * Attempt independent retirement actions, preserving the first failure.
+     * @param callable(): void ...$actions
+     */
+    public static function retire(?Throwable $failure, callable ...$actions): ?Throwable
+    {
+        foreach ($actions as $action) {
+            try {
+                $action();
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+
+        return $failure;
     }
 }

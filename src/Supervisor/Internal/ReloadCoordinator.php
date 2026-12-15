@@ -132,7 +132,7 @@ final class ReloadCoordinator
         }
 
         $this->pump($groups, $currentSlots, $children);
-        if (!$this->reloading || $this->pending !== [] || $this->active !== []) {
+        if (!$this->reloading() || $this->pending !== [] || $this->active !== []) {
             return;
         }
         if (!ChildSet::reloadComplete($groups, $currentSlots, $children, $this->generation)) {
