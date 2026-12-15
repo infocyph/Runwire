@@ -517,3 +517,49 @@ PHP;
         rmdir($root);
     }
 });
+
+it('clears an authenticated journal after the stage name disappears without inferring publication', function (bool $published): void {
+    $root = sys_get_temp_dir() . '/runwire-recovery-absent-' . bin2hex(random_bytes(6));
+    expect(mkdir($root, 0700))->toBeTrue();
+    $path = $root . '/target';
+    $key = bin2hex(random_bytes(32));
+    $prefix = $root . '/.runwire-replace-' . hash('sha3-256', $key);
+    $stage = $prefix . '.stage';
+    $journal = $prefix . '.journal';
+    file_put_contents($path, 'original');
+    file_put_contents($stage, 'replacement');
+    chmod($stage, 0600);
+    $identity = stat($stage);
+    \PHPUnit\Framework\Assert::assertIsArray($identity);
+    $record = 'v1:' . $identity['dev'] . ':' . $identity['ino'];
+    file_put_contents($journal, $record . ':' . hash_hmac('sha3-256', $path . "\0" . $record, $key) . "\n");
+    chmod($journal, 0600);
+    expect($published ? rename($stage, $path) : unlink($stage))->toBeTrue();
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $files = new AsyncFileSystem($executor, $root);
+    $results = [];
+
+    try {
+        $files->recoverReplacement($path, $key, function (bool $removed, ?Throwable $error) use ($files, $path, $key, &$results): void {
+            $results[] = [$removed, $error];
+            $files->recoverReplacement($path, $key, static function (bool $removed, ?Throwable $error) use (&$results): void {
+                $results[] = [$removed, $error];
+            });
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($results)->toBe([[false, null], [false, null]])
+            ->and(file_exists($journal))->toBeFalse()
+            ->and(file_exists($stage))->toBeFalse()
+            ->and(file_get_contents($path))->toBe($published ? 'replacement' : 'original');
+    } finally {
+        $executor->close();
+        foreach ([$stage, $journal, $path] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+        rmdir($root);
+    }
+})->with([false, true]);

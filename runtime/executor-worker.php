@@ -678,7 +678,8 @@ function verifyReplacementReceipt(mixed $journal, string $stage, string $path, s
 
 /**
  * Recover a verified abandoned stage after its originating operation is drained.
- * The journal lock rejects live ownership. Missing proof never authorizes deletion;
+ * The journal lock rejects live ownership. A valid receipt also permits journal-only cleanup.
+ * Missing proof never authorizes deletion;
  * the destination is never opened, removed or claimed to have been published.
  * @param array<mixed> $args
  * @throws \Throwable
@@ -708,15 +709,13 @@ function recoverReplacement(array $args): bool
         if (!flock($journal, LOCK_EX | LOCK_NB) || !matchesReplacementStage($journal, $journalPath)) {
             throw new RuntimeException('Replacement recovery journal is busy or its identity changed.');
         }
-        if (!verifyReplacementReceipt($journal, $stage, $path, $key)) {
-            return false;
-        }
-        if (!unlink($stage)) {
+        $hasStage = verifyReplacementReceipt($journal, $stage, $path, $key);
+        if ($hasStage && !unlink($stage)) {
             throw new RuntimeException('Verified replacement stage could not be removed.');
         }
         removeReplacementFile($journal, $journalPath);
 
-        return true;
+        return $hasStage;
     } finally {
         fclose($journal);
     }

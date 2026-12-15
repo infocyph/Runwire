@@ -169,6 +169,7 @@ final readonly class AsyncFileSystem implements AsyncFileOperationsInterface
     /**
      * Remove only an authenticated, identity-matching abandoned stage.
      * Call after the originating operation has settled and its worker ownership is drained.
+     * An authenticated journal may be removed even if its stage is absent.
      * A false result means the publication outcome remains unknown; the target is never touched.
      * @param callable(bool, ?Throwable):void $completion
      * @throws \Throwable

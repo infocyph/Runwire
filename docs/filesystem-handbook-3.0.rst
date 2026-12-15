@@ -186,8 +186,10 @@ HMAC-SHA3-256 receipt binding the target path to the stage device/inode
 before writing stage data. After the originating operation has settled and
 worker retirement is confirmed (or the originating process is independently
 confirmed stopped), ``recoverReplacement()`` can remove only a verified
-stage and its journal. A busy journal or invalid identity returns an error;
-missing proof or a missing stage returns false, not a publication verdict.
+stage and its journal. A valid receipt with an absent stage permits
+journal-only cleanup and returns false. A busy journal or invalid proof
+returns an error; an absent journal returns false. Neither result is a
+publication verdict.
 The destination is never modified by recovery. Do not retry publication
 blindly or reuse a key. A kill between stage creation and durable receipt
 can still leave an unverified orphan; directory fsync, hostile concurrent
