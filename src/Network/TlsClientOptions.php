@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Network;
 
+use Infocyph\Runwire\Network\Internal\AlpnProtocols;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -31,7 +32,7 @@ final readonly class TlsClientOptions
     ) {
         self::validateIdentity($peerName, $caFile, $caPath);
         self::validateClientIdentity($clientCertificate, $clientPrivateKey, $clientPassphrase);
-        self::validateProtocols($alpnProtocols);
+        AlpnProtocols::validate($alpnProtocols);
         if (!is_finite($handshakeTimeoutSeconds) || $handshakeTimeoutSeconds <= 0) {
             throw new InvalidArgumentException('Client TLS handshake timeout must be finite and positive.');
         }
@@ -49,18 +50,21 @@ final readonly class TlsClientOptions
             throw new RuntimeException('Client TLS requires ext-openssl and available crypto primitives; no plaintext downgrade is allowed.');
         }
 
+        $dnsIdentity = filter_var($this->peerName, FILTER_VALIDATE_IP) === false;
         $options = [
             'verify_peer' => true,
             'verify_peer_name' => true,
             'peer_name' => $this->peerName,
-            'SNI_enabled' => true,
-            'SNI_server_name' => $this->peerName,
+            'SNI_enabled' => $dnsIdentity,
             'allow_self_signed' => false,
             'capture_peer_cert' => true,
             'disable_compression' => true,
             'verify_depth' => 8,
             'crypto_method' => $this->method(),
         ];
+        if ($dnsIdentity) {
+            $options['SNI_server_name'] = $this->peerName;
+        }
         if ($this->caFile !== null) {
             $options['cafile'] = $this->caFile;
         }
@@ -136,20 +140,4 @@ final readonly class TlsClientOptions
         }
     }
 
-    /**
-     * @param list<string> $alpnProtocols
-     * @throws \InvalidArgumentException
-     */
-    private static function validateProtocols(array $alpnProtocols): void
-    {
-        foreach ($alpnProtocols as $protocol) {
-            if ($protocol === '' || strlen($protocol) > 255
-                || str_contains($protocol, ',') || str_contains($protocol, "\0")) {
-                throw new InvalidArgumentException('Client TLS ALPN identifiers must be distinct, valid tokens.');
-            }
-        }
-        if (count(array_unique($alpnProtocols)) !== count($alpnProtocols)) {
-            throw new InvalidArgumentException('Client TLS ALPN identifiers must not repeat.');
-        }
-    }
-}
+

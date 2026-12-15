@@ -114,3 +114,23 @@ it('accepts only DNS hostnames or unbracketed IP literals as TLS peer identities
 it('rejects wildcard, URI, port and invalid DNS identities before dialing', function (string $name): void {
     expect(fn() => new TlsClientOptions($name))->toThrow(InvalidArgumentException::class);
 })->with(['*.example.com', 'https://example.com', 'example.com:443', 'bad/name', 'bad\\name', '-bad.example', 'bad..example', '[::1]']);
+
+it('suppresses SNI for IP literals without relaxing peer identity verification', function (string $peer): void {
+    $context = (new TlsClientOptions($peer))->context();
+    expect($context['SNI_enabled'])->toBeFalse()
+        ->and(array_key_exists('SNI_server_name', $context))->toBeFalse()
+        ->and($context['peer_name'])->toBe($peer)
+        ->and($context['verify_peer'])->toBeTrue()
+        ->and($context['verify_peer_name'])->toBeTrue();
+})->with(['127.0.0.1', '::1']);
+
+it('rejects oversized ALPN vectors consistently on both TLS roles', function (): void {
+    $protocols = array_map(static fn(int $index): string => str_pad((string) $index, 255, 'x'), range(0, 255));
+    expect(fn() => new TlsClientOptions('localhost', alpnProtocols: $protocols))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => new \Infocyph\Runwire\Network\TlsOptions(__FILE__, alpnProtocols: $protocols))->toThrow(InvalidArgumentException::class);
+});
+
+it('does not allow server extra context to re-enable explicitly disabled ALPN', function (): void {
+    $context = (new \Infocyph\Runwire\Network\TlsOptions(__FILE__, alpnProtocols: [], extraContext: ['alpn_protocols' => 'h2']))->context();
+    expect(array_key_exists('alpn_protocols', $context))->toBeFalse();
+});

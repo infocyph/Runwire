@@ -468,3 +468,18 @@ it('drains real verified TLS application bytes without classifying native stream
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('negotiates verified TLS without an ALPN selection when the server explicitly disables it', function (): void {
+    $identity = runwireClientTlsIdentity();
+    try {
+        [$connection, $error, $accepted] = runwireClientTlsAttempt(
+            $identity, 'localhost', $identity[1], serverAlpn: [], serverExtraContext: ['alpn_protocols' => 'h2'],
+        );
+        \PHPUnit\Framework\Assert::assertInstanceOf(Connection::class, $connection);
+        expect($error)->toBeNull()
+            ->and($connection->negotiatedProtocol())->toBeNull()
+            ->and($accepted)->toBeTrue();
+    } finally {
+        runwireRemoveClientTlsIdentity($identity);
+    }
+});

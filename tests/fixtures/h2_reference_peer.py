@@ -23,7 +23,7 @@ negative_modes = {
     "wrong-stream": (b"", 0, 1, 1),
     "first-ack": (b"", 1, 0, 1),
 }
-modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", "redirect-h2", "retry-h2", *negative_modes}
+modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", "redirect-h2", "retry-h2", "sni-h2", *negative_modes}
 if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in modes):
     raise SystemExit("Expected certificate, private key and optional reference mode")
 mode = sys.argv[3] if len(sys.argv) == 4 else "default"
@@ -101,6 +101,11 @@ context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.minimum_version = ssl.TLSVersion.TLSv1_2
 context.set_alpn_protocols(["http/1.1"] if http1_mode else ["h2"])
 context.load_cert_chain(sys.argv[1], sys.argv[2])
+if mode == "sni-h2":
+    def verify_sni(stream, name, context):
+        if name != "localhost":
+            raise ssl.SSLError("Expected the exact DNS origin in SNI")
+    context.set_servername_callback(verify_sni)
 
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

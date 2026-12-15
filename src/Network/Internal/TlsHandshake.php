@@ -134,6 +134,12 @@ final class TlsHandshake
             $protocol = $crypto['alpn_protocol'];
         }
 
+        if (is_string($protocol) && !in_array($protocol, $this->options->alpnProtocols, true)) {
+            $this->fail();
+
+            return;
+        }
+
         try {
             $this->retireReadiness();
         } catch (Throwable $error) {

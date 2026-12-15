@@ -416,3 +416,10 @@ names. Native peer-chain and hostname verification remain mandatory. The
 handshake must expose a captured certificate before publishing a verified
 connection. Its recorded peer identity cannot be relabeled. Externally
 adopted sockets retain their explicit caller-verification contract.
+
+Client DNS identities send the exact DNS name in SNI. IP literals do not
+send SNI and still require certificate IP verification. Both TLS roles
+validate the same unique ALPN vector and 65,535-byte wire limit; a native
+handshake cannot publish an unoffered ALPN value. Explicitly empty server
+ALPN cannot be overridden by extra context. No selected ALPN is distinct
+from an unapproved HTTP protocol fallback.

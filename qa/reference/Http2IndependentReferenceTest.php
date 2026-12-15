@@ -31,6 +31,7 @@ foreach ([
     'independent H2 provisional heads before final response' => 'informational-h2',
     'independent H2 redirect to a second verified connection' => 'redirect-h2',
     'independent H2 Retry-After on a second verified connection' => 'retry-h2',
+    'independent DNS identity SNI and ALPN negotiation' => 'sni-h2',
     'independent H1 provisional heads before final response' => 'informational-h1',
     'strict H2 rejects nonzero push' => 'push-one-strict',
     'negotiated H2 rejects nonzero push without downgrade' => 'push-one-auto',
@@ -102,7 +103,7 @@ foreach ([
             $peerCommand = ['python3', '-u', $script, $cert, $keyFile];
             if ($fallbackH1 || $rejectH1) {
                 $peerCommand[] = $rejectH1 ? 'deny' : ($mode === 'informational-h1' ? $mode : 'http1');
-            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2', 'redirect-h2', 'retry-h2'], true)) {
+            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2', 'redirect-h2', 'retry-h2', 'sni-h2'], true)) {
                 $peerCommand[] = $mode;
             }
             $process = proc_open(
@@ -139,11 +140,12 @@ foreach ([
                 [ProtocolVersion::HTTP_2, ProtocolVersion::HTTP_1_1],
                 allowFallback: $auto && !$rejectH1,
             );
+            $host = $mode === 'sni-h2' ? 'localhost' : '127.0.0.1';
             $request = new ClientRequest(
                 'GET',
-                'https://127.0.0.1:' . $port . ($mode === 'redirect-h2' ? '/redirect' : '/independent'),
+                'https://' . $host . ':' . $port . ($mode === 'redirect-h2' ? '/redirect' : '/independent'),
                 protocol: $policy,
-                deadline: \Infocyph\Runwire\RequestDeadline::afterSeconds(4.0, hrtime(true)),
+                deadline: $mode === 'retry-h2' ? \Infocyph\Runwire\RequestDeadline::afterSeconds(4.0, hrtime(true)) : null,
             );
             $onHeaders = static function (int $code, Headers $headers) use (&$statusCode, &$type, &$reference, &$publishedStatuses): void {
                 $statusCode = $code;
@@ -161,7 +163,7 @@ foreach ([
                 $loop->stop();
             };
             $options = new DialOptions(tls: new TlsClientOptions(
-                '127.0.0.1',
+                $host,
                 caFile: $cert,
                 alpnProtocols: $auto && !$rejectH1 ? ['h2', 'http/1.1'] : ['h2'],
             ));

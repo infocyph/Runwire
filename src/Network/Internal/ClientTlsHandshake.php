@@ -145,6 +145,12 @@ final class ClientTlsHandshake
             $alpn = $crypto['alpn_protocol'];
         }
 
+        if (is_string($alpn) && !in_array($alpn, $this->policy->alpnProtocols, true)) {
+            $this->fail(new RuntimeException('TLS negotiated an unoffered ALPN protocol.'));
+
+            return;
+        }
+
         try {
             $this->retireReadiness();
         } catch (Throwable $error) {
