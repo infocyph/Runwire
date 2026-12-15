@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http\Http1\Internal;
 
+use Infocyph\Runwire\Http\Http1\Http1Limits;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Internal\ByteQueue;
 
@@ -44,6 +45,29 @@ final readonly class Http1Input
     public function clear(): void
     {
         $this->buffer->clear();
+    }
+
+    /**
+     * Read a field-section line and enforce the aggregate byte and field limits.
+     * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
+    public function readFieldLine(Http1Limits $limits, int &$bytes, int &$count, string $kind): ?string
+    {
+        $line = $this->readLine($limits->maxHeaderLineBytes, 431);
+        if ($line === null) {
+            return null;
+        }
+        $bytes += strlen($line) + 2;
+        if ($bytes > $limits->maxHeaderBytes) {
+            throw new ParseFailure(431, sprintf('Request %ss exceed configured byte limit.', $kind));
+        }
+        if ($line !== '' && ++$count > $limits->maxHeaderCount) {
+            throw new ParseFailure(431, sprintf('Request %s count exceeds configured limit.', $kind));
+        }
+
+        return $line;
     }
 
     /**

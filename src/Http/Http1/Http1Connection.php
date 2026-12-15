@@ -310,9 +310,6 @@ final class Http1Connection
         }
 
         $length = min($remaining, 65_536, $capacity, $this->input->availableBytes());
-        if ($length <= 0) {
-            return false;
-        }
         $chunk = $this->input->take($length);
         $bytes = strlen($chunk);
         $this->bodyReceived += $bytes;
@@ -647,13 +644,9 @@ final class Http1Connection
      */
     private function parseHeaderLine(): bool
     {
-        $line = $this->input->readLine($this->limits->maxHeaderLineBytes, 431);
+        $line = $this->input->readFieldLine($this->limits, $this->headerBytes, $this->headerCount, 'header');
         if ($line === null) {
             return false;
-        }
-        $this->headerBytes += strlen($line) + 2;
-        if ($this->headerBytes > $this->limits->maxHeaderBytes) {
-            throw new ParseFailure(431, 'Request headers exceed configured byte limit.');
         }
         if ($line === '') {
             $this->cancelTimer($this->headerTimer);
@@ -661,10 +654,6 @@ final class Http1Connection
             $this->dispatchRequest();
 
             return true;
-        }
-        ++$this->headerCount;
-        if ($this->headerCount > $this->limits->maxHeaderCount) {
-            throw new ParseFailure(431, 'Request header count exceeds configured limit.');
         }
         $this->headerFields[] = $this->syntax->headerField($line);
 
@@ -698,22 +687,14 @@ final class Http1Connection
      */
     private function parseTrailerLine(): bool
     {
-        $line = $this->input->readLine($this->limits->maxHeaderLineBytes, 431);
+        $line = $this->input->readFieldLine($this->limits, $this->trailerBytes, $this->trailerCount, 'trailer');
         if ($line === null) {
             return false;
-        }
-        $this->trailerBytes += strlen($line) + 2;
-        if ($this->trailerBytes > $this->limits->maxHeaderBytes) {
-            throw new ParseFailure(431, 'Request trailers exceed configured byte limit.');
         }
         if ($line === '') {
             $this->finishBody(new Headers($this->trailerFields));
 
             return true;
-        }
-        ++$this->trailerCount;
-        if ($this->trailerCount > $this->limits->maxHeaderCount) {
-            throw new ParseFailure(431, 'Request trailer count exceeds configured limit.');
         }
         $this->trailerFields[] = $this->syntax->trailerField($line);
 
@@ -746,7 +727,7 @@ final class Http1Connection
 
         try {
             for ($steps = 0; $steps < $this->limits->maxParserStepsPerTick; ++$steps) {
-                if ($this->closed || !$this->step()) {
+                if (!$this->step()) {
                     return;
                 }
             }
@@ -848,6 +829,10 @@ final class Http1Connection
 
     private function step(): bool
     {
+        if ($this->closed) {
+            return false;
+        }
+
         return match ($this->state) {
             ParserState::REQUEST_LINE => $this->parseRequestLine(),
             ParserState::HEADERS => $this->parseHeaderLine(),
