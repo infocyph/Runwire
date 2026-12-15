@@ -1,0 +1,52 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Infocyph\Runwire\Tests;
+
+use Infocyph\Runwire\Loop\SwooleLoop;
+use Infocyph\Runwire\Supervisor\Internal\ChildRecord;
+use Infocyph\Runwire\Supervisor\Internal\ShutdownCoordinator;
+use Infocyph\Runwire\Supervisor\WorkerGroup;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use PHPUnit\Framework\Assert;
+use RuntimeException;
+
+it('retires every child handle despite independent cancellation failures and retries by record identity', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $owner = new ShutdownCoordinator($loop);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    Assert::assertIsArray($pair);
+    [$stream, $peer] = $pair;
+    $record = new ChildRecord(
+        group: WorkerGroup::callbacks('retirement', 1, static function (): void {}),
+        slot: 0,
+        pid: 123,
+        generation: 1,
+        restartCount: 0,
+        startedAtNs: 0,
+        readyStream: $stream,
+        readyWatcherId: $loop->onReadable($stream, static function (): void {}),
+        readyTimerId: $loop->delay(10.0, static function (): void {}),
+        killTimerId: $loop->delay(10.0, static function (): void {}),
+        lifecycleBuffer: 'partial',
+    );
+
+    try {
+        $reactor->rejectDeleteIn = 1;
+        $reactor->rejectClearCount = 1;
+        $failure = $owner->retireChild($record);
+        expect($failure)->toBeInstanceOf(RuntimeException::class)
+            ->and($record->readyStream)->toBeNull()
+            ->and($record->lifecycleBuffer)->toBe('')
+            ->and($record->killTimerId)->toBeNull()
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        expect($owner->retryRetired($failure))->toBe($failure)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $owner->retryRetired(null);
+        fclose($peer);
+    }
+});

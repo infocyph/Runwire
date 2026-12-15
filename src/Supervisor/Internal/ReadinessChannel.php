@@ -13,20 +13,31 @@ final class ReadinessChannel
 {
     /**
      * Close a worker readiness channel and cancel its watcher and timeout.
+     * @throws \Throwable
      */
     public static function close(LoopInterface $loop, ChildRecord $record): void
     {
-        if ($record->readyWatcherId > 0) {
-            $loop->cancel($record->readyWatcherId);
-            $record->readyWatcherId = 0;
-        }
-
-        self::ready($loop, $record);
-
+        $failure = ShutdownCoordinator::cleanup(
+            null,
+            static function () use ($loop, $record): void {
+                self::cancelWatcher($loop, $record);
+            },
+            static function () use ($loop, $record): void {
+                self::ready($loop, $record);
+            },
+        );
         $stream = $record->readyStream;
         $record->readyStream = null;
+        $record->lifecycleBuffer = '';
         if (is_resource($stream)) {
             fclose($stream);
+        }
+        if ($failure !== null) {
+            ShutdownCoordinator::cleanup($failure, static function () use ($loop, $record): void {
+                self::cancelWatcher($loop, $record);
+            });
+
+            throw $failure;
         }
     }
 
@@ -54,6 +65,9 @@ final class ReadinessChannel
      */
     public static function readMessages(ChildRecord $record, mixed $stream, callable $onMessage): void
     {
+        if ($record->readyStream !== $stream) {
+            return;
+        }
         $payload = fread($stream, 8_192);
         if (!is_string($payload) || $payload === '') {
             return;
@@ -75,6 +89,14 @@ final class ReadinessChannel
         if ($record->readyTimerId > 0) {
             $loop->cancel($record->readyTimerId);
             $record->readyTimerId = 0;
+        }
+    }
+
+    private static function cancelWatcher(LoopInterface $loop, ChildRecord $record): void
+    {
+        if ($record->readyWatcherId > 0) {
+            $loop->cancel($record->readyWatcherId);
+            $record->readyWatcherId = 0;
         }
     }
 }

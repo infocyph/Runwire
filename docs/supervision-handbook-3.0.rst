@@ -454,3 +454,9 @@ watcher retirement, closes the native listening socket even on cancellation
 failure and retries retained handles. TCP pending TLS cancellation is attempted
 independently; Unix worker close retains its original no-unlink authority on
 retry. The original reactor failure remains observable.
+
+Exited child retirement independently closes the lifecycle stream, cancels
+readiness and escalation timers, and retains rejected handle ownership by
+record identity for final retry. A stale callback cannot operate on a later
+child that reused the PID. An unresolved retirement fault stops supervision
+rather than admitting a replacement with uncertain loop ownership.

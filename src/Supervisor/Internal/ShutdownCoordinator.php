@@ -12,6 +12,9 @@ use Throwable;
  */
 final class ShutdownCoordinator
 {
+    /** @var array<int, ChildRecord> */
+    private array $retiring = [];
+
     private ?float $deadline = null;
 
     private ?int $timer = null;
@@ -89,6 +92,45 @@ final class ShutdownCoordinator
             $this->timer = null;
         }
         $this->deadline = null;
+    }
+
+    /**
+     * Retire an exited child's channel and escalation timer independently.
+     * Retain failed ownership by object identity, never by reusable PID.
+     */
+    public function retireChild(ChildRecord $record): ?Throwable
+    {
+        $key = spl_object_id($record);
+        $failure = self::cleanup(
+            null,
+            function () use ($record): void {
+                ReadinessChannel::close($this->loop, $record);
+            },
+            function () use ($record): void {
+                if ($record->killTimerId !== null) {
+                    $this->loop->cancel($record->killTimerId);
+                    $record->killTimerId = null;
+                }
+            },
+        );
+        if ($failure === null) {
+            unset($this->retiring[$key]);
+        } else {
+            $this->retiring[$key] = $record;
+        }
+
+        return $failure;
+    }
+
+    /** Retry retained child handles without signaling their former PIDs. */
+    public function retryRetired(?Throwable $failure): ?Throwable
+    {
+        foreach ($this->retiring as $record) {
+            $error = $this->retireChild($record);
+            $failure ??= $error;
+        }
+
+        return $failure;
     }
 
     /**

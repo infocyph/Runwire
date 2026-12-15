@@ -553,14 +553,6 @@ final class Supervisor
         return $this->restartCoordinator->cancel($key);
     }
 
-    private function closeChildWatchers(ChildRecord $record): void
-    {
-        ReadinessChannel::close($this->loop, $record);
-        if ($record->killTimerId !== null) {
-            $this->loop->cancel($record->killTimerId);
-        }
-    }
-
     private function closeControlServer(): void
     {
         $this->controlServer?->close();
@@ -613,11 +605,13 @@ final class Supervisor
             (int) hrtime(true) + self::FORCE_CLEANUP_NANOSECONDS,
         );
         foreach ($this->children as $record) {
-            $this->closeChildWatchers($record);
+            $error = $this->shutdownCoordinator->retireChild($record);
+            $this->failure ??= $error;
         }
 
-        $this->children = [];
+        $this->children = array_intersect_key($this->children, array_fill_keys($unreaped, true));
         $this->currentSlots = [];
+        $this->failure = $this->shutdownCoordinator->retryRetired($this->failure);
         if ($unreaped !== []) {
             throw new SupervisorException(sprintf(
                 'Force-cleanup deadline expired with unreaped child PID(s): %s.',
@@ -636,11 +630,7 @@ final class Supervisor
             return;
         }
 
-        ReadinessChannel::close($this->loop, $record);
-        if ($record->killTimerId !== null) {
-            $this->loop->cancel($record->killTimerId);
-            $record->killTimerId = null;
-        }
+        $retirementFailure = $this->shutdownCoordinator->retireChild($record);
 
         $exitCode = ChildReaper::exitCode($status);
         $termSignal = ChildReaper::termSignal($status);
@@ -673,6 +663,12 @@ final class Supervisor
             expected: $record->expectedStop,
         );
 
+        if ($retirementFailure !== null) {
+            $this->fail($retirementFailure);
+            $this->loop->stop();
+
+            return;
+        }
         $replacement = $this->replacementFor($pid);
         if ($replacement !== null && $replacement->replacesPid === $pid) {
             $replacement->replacesPid = null;
@@ -735,7 +731,7 @@ final class Supervisor
                 $this->groups,
             );
         });
-        if (feof($stream)) {
+        if ($record->readyStream === $stream && feof($stream)) {
             ReadinessChannel::close($this->loop, $record);
         }
     }
@@ -842,7 +838,8 @@ final class Supervisor
 
         unset($this->children[$pid]);
         ChildSet::removeCurrentSlot($record, $this->currentSlots);
-        $this->closeChildWatchers($record);
+        $error = $this->shutdownCoordinator->retireChild($record);
+        $this->failure ??= $error;
         if (!$this->stopping) {
             // Keep remaining worker ownership so the fatal drain can retire it safely.
             $this->fail(new SupervisorException('Kernel child state diverged from the supervisor child table.'));
@@ -970,15 +967,19 @@ final class Supervisor
         $this->restartCoordinator->cancelForSlot($group->name, $slot);
         $record->readyWatcherId = $this->loop->onReadable(
             $parentReady,
-            function ($stream) use ($pid): void {
-                $this->handleReadyStream($pid, $stream);
+            function ($stream) use ($record): void {
+                if (($this->children[$record->pid] ?? null) === $record) {
+                    $this->handleReadyStream($record->pid, $stream);
+                }
             },
         );
         $timeout = $readyTimeoutSeconds ?? $group->readyTimeoutSeconds;
         $record->readyTimerId = $this->loop->delay(
             $timeout,
-            function () use ($pid): void {
-                $this->workerLifecycleCoordinator->readinessTimeout($this->children[$pid] ?? null);
+            function () use ($record): void {
+                if (($this->children[$record->pid] ?? null) === $record) {
+                    $this->workerLifecycleCoordinator->readinessTimeout($record);
+                }
             },
         );
         if ($setCurrent) {
@@ -1052,7 +1053,7 @@ final class Supervisor
         $record->killTimerId = $this->loop->delay(
             $timeoutSeconds ?? $record->group->shutdownTimeoutSeconds,
             function () use ($record): void {
-                if (isset($this->children[$record->pid])) {
+                if (($this->children[$record->pid] ?? null) === $record) {
                     posix_kill($record->pid, SIGKILL);
                 }
             },
