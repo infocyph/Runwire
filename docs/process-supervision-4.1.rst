@@ -228,3 +228,8 @@ Worker shutdown isolates user completion-observer exceptions after successful
 executor retirement, but retains any executor with unresolved native or loop
 ownership. A failed retirement is observable and explicit worker close retries
 it rather than dropping the executor reference.
+
+Fatal worker exit keeps its classified warmup or runtime exit code even when
+failure notification, resource cleanup or the diagnostic sink also fails.
+Secondary failures are best-effort class/basename/line diagnostics only;
+exception messages and stack arguments are never printed by this path.

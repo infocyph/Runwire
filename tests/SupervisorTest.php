@@ -401,3 +401,49 @@ it('reaps every owned child if the supervisor shutdown fallback timer is rejecte
             ->and(pcntl_get_last_error())->toBe(PCNTL_ECHILD);
     }
 });
+
+it('preserves classified warmup exit and redacted diagnostics when fatal cleanup also fails', function (): void {
+    $log = tempnam(sys_get_temp_dir(), 'runwire-fatal-');
+    if ($log === false) {
+        throw new RuntimeException('Unable to allocate worker failure log.');
+    }
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $exits = [];
+    $supervisor->onEvent(static function (\Infocyph\Runwire\Supervisor\SupervisorEvent $event) use (&$exits): void {
+        if ($event->type === \Infocyph\Runwire\Supervisor\Enum\SupervisorEventType::WORKER_EXITED) {
+            $exits[] = $event->exitCode;
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        name: 'warmup-fault',
+        count: 1,
+        factory: static function (WorkerContext $context) use ($log): never {
+            ini_set('error_log', $log);
+            $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+            $executor = new \Infocyph\Runwire\Executor\ProcessExecutor(new \Infocyph\Runwire\Loop\SwooleLoop($reactor), 1, 1);
+            $context->ownExecutor($executor);
+            $executor->submit('sleep', ['milliseconds' => 1], static function (): void {}, deadline: \Infocyph\Runwire\RequestDeadline::afterSeconds(60.0, hrtime(true)));
+            $reactor->rejectClearCount = 2;
+
+            throw new \Infocyph\Runwire\Exception\ApplicationStartupException(
+                \Infocyph\Runwire\Runtime\Enum\ApplicationStartupPhase::WARMUP,
+                new RuntimeException('private-fixture-secret'),
+            );
+        },
+        automaticReady: false,
+        restartPolicy: new RestartPolicy(maxRestarts: 0),
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    try {
+        expect(fn() => $supervisor->run())->toThrow(SupervisorException::class, 'Restart budget exhausted');
+        $content = file_get_contents($log);
+        \PHPUnit\Framework\Assert::assertIsString($content);
+        expect($exits)->toBe([78])
+            ->and($content)->toContain('Runwire worker fatal:')
+            ->and($content)->toContain('Runwire worker cleanup:')
+            ->and($content)->not->toContain('private-fixture-secret');
+    } finally {
+        unlink($log);
+    }
+});

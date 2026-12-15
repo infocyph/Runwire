@@ -69,27 +69,21 @@ final class WorkerChildRuntime
             $context->close();
             self::terminate($exitCode);
         } catch (Throwable $error) {
-            // Fatal-only diagnostics: omit exception messages, stack arguments,
-            // and absolute paths because they may contain request credentials.
-            for ($cause = $error, $depth = 0; $cause !== null && $depth < 3; $cause = $cause->getPrevious(), ++$depth) {
-                // Anonymous class names append a NUL and their absolute source path.
-                $type = explode("\0", $cause::class, 2)[0];
-                $file = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($cause->getFile()));
-                error_log(sprintf(
-                    'Runwire worker fatal: depth=%d type=%s file=%s line=%d',
-                    $depth,
-                    $type,
-                    $file ?? 'unknown',
-                    $cause->getLine(),
-                ));
-            }
-
+            self::logFailure('fatal', $error);
             $warmupFailure = $error instanceof ApplicationStartupException
                 && $error->phase === ApplicationStartupPhase::WARMUP;
             if ($warmupFailure) {
-                $context?->reportWarmupFailure();
+                try {
+                    $context?->reportWarmupFailure();
+                } catch (Throwable $notificationFailure) {
+                    self::logFailure('warmup notification', $notificationFailure);
+                }
             }
-            $context?->close();
+            try {
+                $context?->close();
+            } catch (Throwable $cleanupFailure) {
+                self::logFailure('cleanup', $cleanupFailure);
+            }
             self::terminate($warmupFailure ? self::WARMUP_FAILURE_EXIT_CODE : 70);
         }
     }
@@ -106,6 +100,30 @@ final class WorkerChildRuntime
 
         if (!pcntl_signal(SIGTERM, $stopHandler) || !pcntl_signal(SIGINT, $stopHandler)) {
             throw new SupervisorException('Unable to install worker stop signal handlers.');
+        }
+    }
+
+    /**
+     * Best-effort fatal diagnostics without exception messages, stack arguments or paths.
+     */
+    private static function logFailure(string $category, Throwable $error): void
+    {
+        try {
+            for ($cause = $error, $depth = 0; $cause !== null && $depth < 3; $cause = $cause->getPrevious(), ++$depth) {
+                // Anonymous class names append a NUL and their absolute source path.
+                $type = explode("\0", $cause::class, 2)[0];
+                $file = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($cause->getFile()));
+                error_log(sprintf(
+                    'Runwire worker %s: depth=%d type=%s file=%s line=%d',
+                    $category,
+                    $depth,
+                    $type,
+                    $file ?? 'unknown',
+                    $cause->getLine(),
+                ));
+            }
+        } catch (Throwable) {
+            // A failing log sink cannot prevent classified process exit.
         }
     }
 
