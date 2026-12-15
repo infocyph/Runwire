@@ -270,3 +270,25 @@ and configured capacity limits. The existing exception constructor and
 not task, Fiber, request, payload or callback references. This diagnoses
 scheduler quiescence, not arbitrary blocking PHP calls or a host-owned loop
 that has not returned; it does not establish a complete wait-for graph.
+
+Multi-channel selection
+-----------------------
+
+``CoroutineScope::select()`` accepts a nonempty list of at most 1024 distinct
+channels owned by the active scheduler. A case is ``['channel' => $channel]``
+for receiving, or ``['channel' => $channel, 'send' => $value]`` for sending;
+a null send is valid. The result contains the winning zero-based ``index``
+and received ``value`` (null for a send). Already-ready cases use list order;
+a closed case raises the channel's normal close error when encountered.
+Blocked cases share one committed future and the existing FIFO waiter
+limits. Losing cases do not consume or publish values. Cancellation before
+commit, channel closure and partial registration failure remove all losing
+registrations before return or throw. No helper Fiber, busy polling, detached
+work or cross-scheduler channel selection is used.
+
+.. code-block:: php
+
+   $result = $scope->select([
+       ['channel' => $incoming],
+       ['channel' => $outgoing, 'send' => $message],
+   ]);

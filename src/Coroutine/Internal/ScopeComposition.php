@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Coroutine\Internal;
 
 use Closure;
+use Infocyph\Runwire\Coroutine\Channel;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Coroutine\Deferred;
 use Infocyph\Runwire\Coroutine\Future;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
+use InvalidArgumentException;
 use LogicException;
 use Throwable;
 
@@ -145,6 +147,49 @@ final class ScopeComposition
     }
 
     /**
+     * Select without spawning competing tasks or consuming losing values.
+     * @param array<array-key, mixed> $cases
+     * @return array{index:int,value:mixed}
+     * @throws \Throwable
+     */
+    public static function selectChannels(FiberScheduler $scheduler, array $cases): array
+    {
+        $cases = self::validateChannelCases($scheduler, $cases);
+        $cancellation = $scheduler->currentCancellation();
+        $cancellation->throwIfCancelled();
+        $selection = $scheduler->deferred();
+        $waiters = [];
+        foreach ($cases as $index => $case) {
+            $waiter = new ChannelSelectionWaiter($selection, $cancellation, $index, $case['value']);
+            if ($case['channel']->trySelection($waiter, $case['sending'])) {
+                /** @var array{index:int,value:mixed} $result */
+                $result = $selection->future()->result();
+
+                return $result;
+            }
+            $waiters[] = $waiter;
+        }
+
+        $registrations = [];
+        try {
+            foreach ($cases as $index => $case) {
+                $cancellation->throwIfCancelled();
+                $registrations[$index] = $case['channel']->registerSelection($waiters[$index], $case['sending']);
+            }
+
+            // A send/receive that committed before cancellation must not lose its value.
+            /** @var array{index:int,value:mixed} $result */
+            $result = $selection->future()->awaitCommitted();
+
+            return $result;
+        } finally {
+            foreach ($registrations as $index => $id) {
+                $cases[$index]['channel']->removeSelection($id, $cases[$index]['sending']);
+            }
+        }
+    }
+
+    /**
      * @template TValue
      * @template TResult
      * @param list<TValue> $values
@@ -207,6 +252,39 @@ final class ScopeComposition
             return;
         }
         self::resolveIfPending($winner, $value);
+    }
+
+    /**
+     * Validate all case shapes and scheduler identities before touching a channel.
+     * @param array<array-key, mixed> $cases
+     * @return list<array{channel:Channel,sending:bool,value:mixed}>
+     * @throws \InvalidArgumentException
+     */
+    private static function validateChannelCases(FiberScheduler $scheduler, array $cases): array
+    {
+        if ($cases === [] || !array_is_list($cases) || count($cases) > 1_024) {
+            throw new InvalidArgumentException('Channel selection requires 1 to 1024 cases.');
+        }
+        $validated = [];
+        $seen = [];
+        foreach ($cases as $case) {
+            if (!is_array($case) || !($case['channel'] ?? null) instanceof Channel) {
+                throw new InvalidArgumentException('A selection case requires a channel.');
+            }
+            $channel = $case['channel'];
+            $sending = array_key_exists('send', $case);
+            if (count($case) !== ($sending ? 2 : 1) || !$channel->usesScheduler($scheduler)) {
+                throw new InvalidArgumentException('Invalid selection case or foreign channel scheduler.');
+            }
+            $id = spl_object_id($channel);
+            if (isset($seen[$id])) {
+                throw new InvalidArgumentException('A channel may appear only once in a selection.');
+            }
+            $seen[$id] = true;
+            $validated[] = ['channel' => $channel, 'sending' => $sending, 'value' => $case['send'] ?? null];
+        }
+
+        return $validated;
     }
 
     /**

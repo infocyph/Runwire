@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\CancellationSource;
+use Infocyph\Runwire\Coroutine\Channel;
 use Infocyph\Runwire\Coroutine\CoroutinePolicy;
 use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
+use Infocyph\Runwire\Coroutine\Exception\ChannelClosedException;
 use Infocyph\Runwire\Coroutine\Exception\CoroutineOverflowException;
 use Infocyph\Runwire\Coroutine\Internal\CancellationWait;
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use InvalidArgumentException;
 use RuntimeException;
 
 
@@ -684,4 +688,109 @@ it('rolls back composite readiness registration when a later stream already has 
         fclose($pair[0]);
         fclose($pair[1]);
     }
+});
+
+it('selects ready cases in list order without consuming the other channels or confusing null', function (): void {
+    $runtime = new CoroutineRuntime();
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $left = $scope->channel(1);
+        $right = $scope->channel(1);
+        $left->send(null);
+        $right->send(false);
+
+        expect($scope->select([['channel' => $left], ['channel' => $right]]))
+            ->toBe(['index' => 0, 'value' => null])
+            ->and($right->receive())->toBeFalse()
+            ->and($scope->select([['channel' => $right, 'send' => null], ['channel' => $left, 'send' => 'unused']]))
+            ->toBe(['index' => 0, 'value' => null])
+            ->and($right->receive())->toBeNull()
+            ->and($left->size())->toBe(0);
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});
+
+it('commits one blocked receive and keeps a losing channel value even before the selector resumes', function (): void {
+    $runtime = new CoroutineRuntime();
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $left = $scope->channel(1);
+        $right = $scope->channel(1);
+        $task = $scope->spawn(static fn(): array => $scope->select([['channel' => $left], ['channel' => $right]]));
+        $scope->yieldNow();
+
+        $right->send('winner');
+        $left->send('retained');
+        expect($task->await())->toBe(['index' => 1, 'value' => 'winner'])
+            ->and($left->receive())->toBe('retained')
+            ->and($right->size())->toBe(0);
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});
+
+it('matches two selectors on a rendezvous channel while leaving losing send and receive cases untouched', function (): void {
+    $runtime = new CoroutineRuntime();
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $left = $scope->channel();
+        $right = $scope->channel();
+        $unused = $scope->channel();
+        $sender = $scope->spawn(static fn(): array => $scope->select([
+            ['channel' => $left, 'send' => 'loser'],
+            ['channel' => $right, 'send' => false],
+        ]));
+        $scope->yieldNow();
+
+        expect($scope->select([['channel' => $unused], ['channel' => $right]]))->toBe(['index' => 1, 'value' => false])
+            ->and($sender->await())->toBe(['index' => 1, 'value' => null]);
+
+        $receiver = $scope->spawn(static fn(): mixed => $left->receive());
+        $scope->yieldNow();
+        $left->send('new');
+        expect($receiver->await())->toBe('new');
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});
+
+it('removes all selection registrations on cancellation and on channel close', function (): void {
+    $runtime = new CoroutineRuntime(policy: new CoroutinePolicy(maxWaitersPerPrimitive: 1));
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $left = $scope->channel();
+        $right = $scope->channel();
+        $task = $scope->spawn(static fn(): array => $scope->select([['channel' => $left], ['channel' => $right]]));
+        $scope->yieldNow();
+        $task->cancel(CancellationReason::HOST_CANCELLED);
+        expect($task->await(...))->toThrow(CancelledException::class);
+
+        $next = $scope->spawn(static fn(): array => $scope->select([['channel' => $left], ['channel' => $right]]));
+        $scope->yieldNow();
+        $right->close();
+        expect($next->await(...))->toThrow(ChannelClosedException::class);
+        $receiver = $scope->spawn(static fn(): mixed => $left->receive());
+        $scope->yieldNow();
+        $left->send('after');
+        expect($receiver->await())->toBe('after');
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
+});
+
+it('rolls back partial selection admission and rejects foreign or duplicate cases before consuming values', function (): void {
+    $foreign = (new CoroutineRuntime())->run(static fn(CoroutineScope $scope): Channel => $scope->channel());
+    $runtime = new CoroutineRuntime(policy: new CoroutinePolicy(maxWaitersPerPrimitive: 1));
+    $runtime->run(static function (CoroutineScope $scope) use ($foreign): void {
+        $left = $scope->channel(1);
+        $right = $scope->channel();
+        $left->send('preserved');
+        expect(fn() => $scope->select([['channel' => $left], ['channel' => $foreign]]))->toThrow(InvalidArgumentException::class)
+            ->and(fn() => $scope->select([['channel' => $left], ['channel' => $left]]))->toThrow(InvalidArgumentException::class)
+            ->and(fn() => $scope->select([]))->toThrow(InvalidArgumentException::class)
+            ->and($left->receive())->toBe('preserved');
+
+        $occupied = $scope->spawn(static fn(): mixed => $right->receive());
+        $scope->yieldNow();
+        expect(fn() => $scope->select([['channel' => $left], ['channel' => $right]]))->toThrow(CoroutineOverflowException::class);
+        $next = $scope->spawn(static fn(): mixed => $left->receive());
+        $scope->yieldNow();
+        $left->send('clean');
+        $right->send('existing');
+        expect($next->await())->toBe('clean')->and($occupied->await())->toBe('existing');
+    });
+    expect($runtime->activeTaskCount())->toBe(0);
 });

@@ -419,6 +419,7 @@
   "addedTypes": [
     "Infocyph\\Runwire\\Coroutine\\Filesystem\\Internal\\ScopedFileAwait",
     "Infocyph\\Runwire\\Coroutine\\Filesystem\\ScopedFileHandle",
+    "Infocyph\\Runwire\\Coroutine\\Internal\\ChannelSelectionWaiter",
     "Infocyph\\Runwire\\Coroutine\\Internal\\ScopeComposition",
     "Infocyph\\Runwire\\Filesystem\\AsyncFileHandle",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\OutboundDial",

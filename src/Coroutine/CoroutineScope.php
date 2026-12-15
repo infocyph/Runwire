@@ -415,6 +415,22 @@ final class CoroutineScope
     }
 
     /**
+     * Commit the first ready channel case. A case containing a send key sends
+     * its value (including null); otherwise it receives. Already-ready cases
+     * use list order. Losing registrations are removed before returning.
+     *
+     * @param array<array-key, mixed> $cases
+     * @return array{index:int,value:mixed}
+     * @throws \Throwable
+     */
+    public function select(array $cases): array
+    {
+        $this->assertOpen();
+
+        return ScopeComposition::selectChannels($this->scheduler, $cases);
+    }
+
+    /**
      * Creates a semaphore bound to this scope's scheduler.
      * @throws \LogicException
      * @throws \Throwable
