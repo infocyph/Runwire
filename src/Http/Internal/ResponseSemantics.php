@@ -36,6 +36,20 @@ final readonly class ResponseSemantics
     }
 
     /**
+     * Validate a bounded provisional response before final-response admission.
+     * @throws \RuntimeException
+     */
+    public static function assertInformational(int $status, Headers $headers, bool $endStream, int $count): void
+    {
+        if ($status === 101 || $endStream || $headers->has('content-length') || $headers->has('transfer-encoding')) {
+            throw new \RuntimeException('Informational HTTP response cannot switch protocols, end the stream or declare framing.');
+        }
+        if ($count > 16) {
+            throw new \RuntimeException('HTTP informational response budget exceeded.');
+        }
+    }
+
+    /**
      * Return one validated response Content-Length value when declared.
      * @throws \InvalidArgumentException
      */

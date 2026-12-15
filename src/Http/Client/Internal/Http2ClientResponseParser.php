@@ -36,6 +36,8 @@ final class Http2ClientResponseParser
 
     private bool $headersSeen = false;
 
+    private int $informationalCount = 0;
+
     /**
      * Create an independently bounded response-stream decoder and callback gate.
      * @throws \InvalidArgumentException
@@ -162,11 +164,16 @@ final class Http2ClientResponseParser
             $regularSeen = true;
             $normal[$name][] = $value;
         }
-        if ($status === null || $status < 200) {
-            throw new RuntimeException('HTTP/2 response requires a terminal :status pseudo-header.');
+        if ($status === null) {
+            throw new RuntimeException('HTTP/2 response requires a :status pseudo-header.');
         }
 
         $headers = Headers::fromArray($normal);
+        if ($status < 200) {
+            ResponseSemantics::assertInformational($status, $headers, $this->endStreamOnHeaders, ++$this->informationalCount);
+
+            return;
+        }
         $this->expectedBodyBytes = $this->contentLength($headers, $status);
         if ($this->endStreamOnHeaders) {
             $this->assertCompleteBody();

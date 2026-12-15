@@ -358,3 +358,12 @@ credit needed by sibling streams.
 Response enqueue activity is recorded before flushing frames that may
 synchronously retire the HTTP/2 stream. An asynchronous application end
 cannot recreate an idle timer after stream cleanup.
+
+Outbound HTTP/1 and HTTP/2 response decoders accept up to 16 informational
+responses before the final head. Existing application callbacks publish only
+the final response; provisional metadata is validated and discarded. A 101
+switch, provisional framing fields, H2 provisional END_STREAM and excessive
+provisional responses are rejected. H1 EOF after a provisional head is an
+incomplete response rather than a pre-response retry opportunity. General
+server-side application-generated informational responses and host-specific
+capabilities remain separate from this final-only outbound contract.

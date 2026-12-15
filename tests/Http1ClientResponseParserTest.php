@@ -176,3 +176,34 @@ it('classifies only an empty pre-head EOF as retryable, not a truncated head', f
             ->and($failure->getMessage())->toContain('closed');
     }
 });
+
+it('keeps bounded informational H1 heads separate from the final response', function (): void {
+    $parser = new Http1ClientResponseParser();
+    $seen = [];
+    $head = static function (int $status) use (&$seen): void {
+        $seen[] = $status;
+    };
+    $parser->push("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n", $head, static function (): void {}, static function (): void {});
+    expect($seen)->toBe([])->and($parser->status())->toBeNull()->and($parser->done())->toBeFalse();
+    $parser->push("HTTP/1.1 204 No Content\r\n\r\n", $head, static function (): void {}, static function (): void {});
+    expect($seen)->toBe([204])->and($parser->done())->toBeTrue();
+});
+
+it('rejects invalid or excessive informational H1 responses before final publication', function (string $wire): void {
+    $parser = new Http1ClientResponseParser();
+    expect(fn() => $parser->push($wire, static function (): void {}, static function (): void {}, static function (): void {}))
+        ->toThrow(RuntimeException::class);
+    expect($parser->status())->toBeNull();
+})->with([
+    'switching' => "HTTP/1.1 101 Switching Protocols\r\n\r\n",
+    'length' => "HTTP/1.1 100 Continue\r\nContent-Length: 0\r\n\r\n",
+    'transfer' => "HTTP/1.1 103 Early Hints\r\nTransfer-Encoding: chunked\r\n\r\n",
+    'count' => str_repeat("HTTP/1.1 100 Continue\r\n\r\n", 17),
+]);
+
+it('does not classify EOF after an informational H1 head as a pre-response transport retry', function (): void {
+    $parser = new Http1ClientResponseParser();
+    $parser->push("HTTP/1.1 100 Continue\r\n\r\n", static function (): void {}, static function (): void {}, static function (): void {});
+    expect(fn() => $parser->finish(static function (): void {}))
+        ->toThrow(RuntimeException::class, 'complete framed response');
+});

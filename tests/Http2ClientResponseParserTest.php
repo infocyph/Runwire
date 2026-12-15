@@ -403,3 +403,44 @@ function runwireOwnedHttp2ResponseParserCase04(bool $head, int $status): void
         ->toThrow(RuntimeException::class);
     expect($body)->toBe('')->and($parser->done())->toBeFalse();
 }
+
+it('consumes provisional H2 blocks including continuation before publishing the final head', function (): void {
+    $parser = new Http2ClientResponseParser();
+    $encoder = new Encoder();
+    $seen = [];
+    $header = static function (int $status) use (&$seen): void {
+        $seen[] = $status;
+    };
+    $body = static function (): void {};
+    $block = $encoder->encode([[':status', '103'], ['link', '</style.css>; rel=preload']]);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0, 1, substr($block, 0, 1)), $header, $body);
+    $parser->push(new Frame(FrameType::CONTINUATION->value, 0x4, 1, substr($block, 1)), $header, $body);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x4, 1, $encoder->encode([[':status', '100']])), $header, $body);
+    expect($seen)->toBe([])->and($parser->done())->toBeFalse();
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x5, 1, $encoder->encode([[':status', '204']])), $header, $body);
+    expect($seen)->toBe([204])->and($parser->done())->toBeTrue();
+});
+
+it('rejects invalid or excessive provisional H2 responses before final publication', function (string $status, int $flags, bool $framing, int $count): void {
+    $parser = new Http2ClientResponseParser();
+    $encoder = new Encoder();
+    $pairs = [[':status', $status]];
+    if ($framing) {
+        $pairs[] = ['content-length', '0'];
+    }
+    $header = static function (): void {
+        throw new \LogicException('Informational head must not be published as final.');
+    };
+    $body = static function (): void {};
+    for ($index = 1; $index < $count; ++$index) {
+        $parser->push(new Frame(FrameType::HEADERS->value, $flags, 1, $encoder->encode($pairs)), $header, $body);
+    }
+    expect(fn() => $parser->push(new Frame(FrameType::HEADERS->value, $flags, 1, $encoder->encode($pairs)), $header, $body))
+        ->toThrow(RuntimeException::class);
+    expect($parser->done())->toBeFalse();
+})->with([
+    'switching' => ['101', 0x4, false, 1],
+    'ended' => ['103', 0x5, false, 1],
+    'length' => ['100', 0x4, true, 1],
+    'count' => ['100', 0x4, false, 17],
+]);

@@ -24,6 +24,8 @@ final class Http1ClientResponseParser
 
     private bool $done = false;
 
+    private int $informationalCount = 0;
+
     private bool $keepAlive = false;
 
     private int $remaining = 0;
@@ -65,7 +67,7 @@ final class Http1ClientResponseParser
 
             return;
         }
-        if ($this->state === 'head' && $this->buffer === '') {
+        if ($this->state === 'head' && $this->buffer === '' && $this->informationalCount === 0) {
             throw new TransientTransportException('HTTP/1.1 peer closed before a response head.');
         }
         if ($this->state !== 'until_eof' || $this->buffer !== '') {
@@ -334,10 +336,7 @@ final class Http1ClientResponseParser
         $head = Http1ClientResponseHeadParser::parse(substr($this->buffer, 0, $end), $this->maxBodyBytes, $this->headRequest);
         $this->buffer = substr($this->buffer, $end + 4);
         if ($head['code'] < 200) {
-            if ($head['code'] === 101) {
-
-                throw new RuntimeException('HTTP/1.1 protocol upgrade requires a dedicated owner.');
-            }
+            ResponseSemantics::assertInformational($head['code'], $head['headers'], false, ++$this->informationalCount);
 
             return;
         }
