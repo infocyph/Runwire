@@ -9,6 +9,7 @@ use Infocyph\Runwire\Control\ControlServer;
 use Infocyph\Runwire\Exception\SupervisorException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Runtime\CgroupMemoryPressureProbe;
 use Infocyph\Runwire\Runtime\DevelopmentWatchPolicy;
 use Infocyph\Runwire\Runtime\Internal\DevelopmentWatcher;
 use Infocyph\Runwire\Runtime\ProcessTreeMemoryProbe;
@@ -365,6 +366,23 @@ final class Supervisor
         if ($this->failure !== null) {
             throw $this->failure;
         }
+    }
+
+    /**
+     * Sample conservative visible worker-subtree RSS costs and cgroup pressure headroom.
+     * Both fields are null when capacity or worker cost cannot be observed.
+     * @return array{memoryHeadroomBytes:int|null,workerMemoryBytes:int|null}
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function sampleAutoscaleMemory(
+        string $group,
+        int $minimumWorkerBytes,
+        int $reserveBytes = 0,
+        ?ProcessTreeMemoryProbe $tree = null,
+        ?CgroupMemoryPressureProbe $cgroup = null,
+    ): array {
+        return $this->resources->sampleAutoscaleMemory($this->children, $group, $minimumWorkerBytes, $reserveBytes, $tree, $cgroup);
     }
 
     /**

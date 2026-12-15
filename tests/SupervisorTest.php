@@ -452,3 +452,54 @@ it('preserves classified warmup exit and redacted diagnostics when fatal cleanup
         unlink($log);
     }
 });
+
+it('provides opt-in autoscale memory estimates from observed owned worker subtrees and explicit reserve', function (): void {
+    if (PHP_OS_FAMILY !== 'Linux') {
+        expect((new Supervisor())->sampleAutoscaleMemory('absent', 1))->toBe([
+            'memoryHeadroomBytes' => null, 'workerMemoryBytes' => null,
+        ]);
+
+        return;
+    }
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $supervisor->group(WorkerGroup::callbacks(
+        'memory-cost', 1,
+        static function (WorkerContext $context): void {
+            while (!$context->stopping()) {
+                usleep(1_000);
+            }
+        },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $files = [
+        '/proc/self/cgroup' => '0::/',
+        '/proc/self/mountinfo' => '29 23 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup rw',
+        '/sys/fs/cgroup/memory.max' => '10000000000',
+        '/sys/fs/cgroup/memory.high' => '9000000000',
+        '/sys/fs/cgroup/memory.current' => '1000000000',
+    ];
+    $cgroup = new \Infocyph\Runwire\Runtime\CgroupMemoryPressureProbe(static fn(string $path): ?string => $files[$path] ?? null);
+    expect($supervisor->sampleAutoscaleMemory('memory-cost', 1, cgroup: $cgroup))->toBe([
+        'memoryHeadroomBytes' => null, 'workerMemoryBytes' => null,
+    ]);
+    $observed = false;
+    $safety = $loop->delay(3.0, static fn() => $supervisor->stop(true));
+    $loop->repeat(0.02, static function (int $timer) use ($loop, $supervisor, $cgroup, $safety, &$observed): void {
+        $sample = $supervisor->sampleAutoscaleMemory('memory-cost', 1_000_000, 100_000_000, cgroup: $cgroup);
+        if ($sample['workerMemoryBytes'] === null) {
+            return;
+        }
+        expect($sample['memoryHeadroomBytes'])->toBe(7_900_000_000)
+            ->and($sample['workerMemoryBytes'])->toBeGreaterThanOrEqual(1_000_000)
+            ->and($supervisor->sampleAutoscaleMemory('absent', 1, cgroup: $cgroup))->toBe([
+                'memoryHeadroomBytes' => null, 'workerMemoryBytes' => null,
+            ]);
+        $observed = true;
+        $loop->cancel($timer);
+        $loop->cancel($safety);
+        $supervisor->stop();
+    });
+    $supervisor->run();
+    expect($observed)->toBeTrue();
+});

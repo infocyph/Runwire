@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Supervisor\Internal;
 
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Runtime\CgroupMemoryPressureProbe;
 use Infocyph\Runwire\Runtime\ProcessTreeMemoryProbe;
 use InvalidArgumentException;
 use LogicException;
@@ -105,6 +106,42 @@ final class SupervisorResources
     }
 
     /**
+     * Estimate one additional worker using the largest visible group subtree RSS and an operator floor.
+     * @param array<int, ChildRecord> $children
+     * @return array{memoryHeadroomBytes:int|null,workerMemoryBytes:int|null}
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function sampleAutoscaleMemory(
+        array $children,
+        string $group,
+        int $minimumWorkerBytes,
+        int $reserveBytes,
+        ?ProcessTreeMemoryProbe $tree,
+        ?CgroupMemoryPressureProbe $cgroup,
+    ): array {
+        if ($minimumWorkerBytes < 1 || $reserveBytes < 0) {
+            throw new InvalidArgumentException('Autoscale memory floor must be positive and reserve nonnegative.');
+        }
+
+        $unknown = ['memoryHeadroomBytes' => null, 'workerMemoryBytes' => null];
+        $sample = $this->sample($children, $tree, false);
+        if ($sample === null) {
+            return $unknown;
+        }
+        $cost = self::groupMemoryCost($children, $sample['workers'], $group, $minimumWorkerBytes);
+        if ($cost === null) {
+            return $unknown;
+        }
+        $headroom = ($cgroup ?? new CgroupMemoryPressureProbe())->pressureHeadroomBytes();
+        if ($headroom === null) {
+            return $unknown;
+        }
+
+        return ['memoryHeadroomBytes' => max(0, $headroom - $reserveBytes), 'workerMemoryBytes' => $cost];
+    }
+
+    /**
      * Start the optional observer on the owning supervisor loop.
      * @throws \Throwable
      */
@@ -120,5 +157,28 @@ final class SupervisorResources
     public function stopMemoryObserver(): void
     {
         $this->periodic?->close();
+    }
+
+    /**
+     * @param array<int, ChildRecord> $children
+     * @param array<int, array{processCount:int,rssBytes:int,pssBytes:int|null}> $workers
+     */
+    private static function groupMemoryCost(array $children, array $workers, string $group, int $floor): ?int
+    {
+        $cost = $floor;
+        $serving = false;
+        foreach ($children as $pid => $record) {
+            if ($record->group->name !== $group) {
+                continue;
+            }
+            $memory = $workers[$pid] ?? null;
+            if ($memory === null) {
+                return null;
+            }
+            $cost = max($cost, $memory['rssBytes']);
+            $serving = $serving || ($record->state->serving() && !$record->expectedStop);
+        }
+
+        return $serving ? $cost : null;
     }
 }

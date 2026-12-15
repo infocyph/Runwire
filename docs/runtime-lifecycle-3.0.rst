@@ -288,3 +288,15 @@ limit. Unknown or malformed thresholds return null; a reached threshold returns
 zero. Existing ``headroomBytes()`` retains its hard-limit-only semantics.
 Pass the pressure-aware result as ``memoryHeadroomBytes`` when opting in to
 memory-aware autoscaling. Neither result guarantees allocation success.
+
+``Supervisor::sampleAutoscaleMemory($group, $minimumWorkerBytes, $reserveBytes)``
+returns both optional autoscale memory fields. Merge these into the existing
+periodic CPU/queue sampler. The estimate is the largest observed visible
+worker-subtree RSS in the group (including replacement/draining workers),
+with a positive operator-supplied floor. A serving worker and complete bounded
+observation are required. Headroom uses the pressure-aware cgroup probe minus
+an explicit nonnegative reserve. Either unavailable measurement returns both
+keys as null, retaining fail-closed opt-in. RSS can count shared pages more
+than once; it is not a measured incremental cgroup charge or an OOM guarantee.
+Use measured warmup/peak costs for the floor and reserve; independent live
+qualification remains necessary.
