@@ -92,8 +92,10 @@ final readonly class TlsOptions
         }
         $caFile = $context['cafile'] ?? null;
         $caPath = $context['capath'] ?? null;
-        if ((!is_string($caFile) || !is_file($caFile)) && (!is_string($caPath) || !is_dir($caPath))) {
-            throw new InvalidArgumentException('Required mutual TLS needs a configured trusted CA file or directory.');
+        if (($caFile !== null && (!is_string($caFile) || !is_file($caFile)))
+            || ($caPath !== null && (!is_string($caPath) || !is_dir($caPath)))
+            || ($caFile === null && $caPath === null)) {
+            throw new InvalidArgumentException('Required mutual TLS needs valid explicit trusted CA file or directory settings.');
         }
     }
 }

@@ -423,3 +423,12 @@ validate the same unique ALPN vector and 65,535-byte wire limit; a native
 handshake cannot publish an unoffered ALPN value. Explicitly empty server
 ALPN cannot be overridden by extra context. No selected ALPN is distinct
 from an unapproved HTTP protocol fallback.
+
+Mandatory native mutual TLS requires every supplied CA setting to be
+valid, never relying on a conflicting or malformed secondary trust
+setting. It forces verified client chains and captured client identity
+before server application admission; peer-triggered native crypto warnings
+remain within the handshake failure path. TLS 1.3 client-side handshake
+completion can precede a server rejection; server admission is the
+mutual-authentication boundary. Trusted, missing and independently
+untrusted client certificate regressions cover the native policy.

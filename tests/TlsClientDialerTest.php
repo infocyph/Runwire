@@ -483,3 +483,33 @@ it('negotiates verified TLS without an ALPN selection when the server explicitly
         runwireRemoveClientTlsIdentity($identity);
     }
 });
+
+it('never publishes an untrusted mutual TLS client certificate to the server application', function (int $version): void {
+    $server = runwireClientTlsIdentity();
+    $untrusted = runwireClientTlsIdentity();
+    try {
+        [$connection, $error, $accepted] = runwireClientTlsAttempt(
+            $server,
+            'localhost',
+            $server[1],
+            serverCryptoMethod: $version,
+            serverExtraContext: ['cafile' => $server[1], 'allow_self_signed' => true, 'verify_peer' => false],
+            clientOptions: new TlsClientOptions(
+                'localhost',
+                caFile: $server[1],
+                clientCertificate: $untrusted[1],
+                clientPrivateKey: $untrusted[2],
+            ),
+            serverRequiresClientCertificate: true,
+        );
+        expect($accepted)->toBeFalse();
+        if ($connection === null) {
+            \PHPUnit\Framework\Assert::assertInstanceOf(Throwable::class, $error);
+        } else {
+            expect($connection->isEncrypted())->toBeTrue();
+        }
+    } finally {
+        runwireRemoveClientTlsIdentity($untrusted);
+        runwireRemoveClientTlsIdentity($server);
+    }
+})->with([STREAM_CRYPTO_METHOD_TLSv1_2_SERVER, STREAM_CRYPTO_METHOD_TLSv1_3_SERVER]);

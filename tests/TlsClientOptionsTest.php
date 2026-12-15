@@ -134,3 +134,12 @@ it('does not allow server extra context to re-enable explicitly disabled ALPN', 
     $context = (new \Infocyph\Runwire\Network\TlsOptions(__FILE__, alpnProtocols: [], extraContext: ['alpn_protocols' => 'h2']))->context();
     expect(array_key_exists('alpn_protocols', $context))->toBeFalse();
 });
+
+it('rejects any malformed explicit mutual TLS trust setting even when the other setting exists', function (): void {
+    expect(fn() => new \Infocyph\Runwire\Network\TlsOptions(
+        __FILE__, extraContext: ['cafile' => __FILE__, 'capath' => '/missing/runwire-ca'], requireClientCertificate: true,
+    ))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => new \Infocyph\Runwire\Network\TlsOptions(
+            __FILE__, extraContext: ['cafile' => false, 'capath' => __DIR__], requireClientCertificate: true,
+        ))->toThrow(InvalidArgumentException::class);
+});
