@@ -335,9 +335,7 @@ final class ResponseScheduler
         }
         $stream->endPending = false;
         $stream->localEnd();
-        if ($stream->remoteOpen()) {
-            ($this->activityCallback)($stream);
-        }
+        ($this->activityCallback)($stream);
         ($this->cleanupClosed)($stream);
 
         return true;
@@ -406,9 +404,7 @@ final class ResponseScheduler
             $stream->localEnd();
             ($this->cleanupClosed)($stream);
         }
-        if ($stream->localOpen() || $stream->remoteOpen()) {
-            ($this->activityCallback)($stream);
-        }
+        ($this->activityCallback)($stream);
 
         return true;
     }

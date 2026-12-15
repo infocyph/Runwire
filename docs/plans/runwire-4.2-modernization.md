@@ -5,7 +5,7 @@
 **Maintainer directive (2026-12-15): deliver 100% of each selected objective, not incremental activity.** At 388 PR commits, only 55 of 154 implementation rows were advanced, 40 partial, 58 pending and one capability-blocked; 35 optimization rows are separate. This is not an acceptable closure rate, and advanced does not mean accepted. This section governs every continuation, including after context loss, and overrides conflicting historical batching advice. It does not override repository safety, compatibility, security or release gates.
 
 1. **Freeze scope and acceptance.** Read live HEAD, canonical candidate rows, authoritative PHPForge principles, repository instructions, relevant source/callers/tests, and actual hosted failures. Select the highest-priority coherent unfinished objective or inseparable group. Enumerate all original acceptance requirements, supported backends, integrations, failure paths and remaining evidence before editing. Reuse existing implementations; never reduce the original requirements or add new objectives to manufacture progress.
-2. **Finish the objective end to end.** Deliver production implementation, every required caller integration, error/cancellation/ownership paths, bounds, negative and regression tests, documentation, public API and source audit reconciliation in one coherent commit. No API-only stubs, placeholders, speculative scaffolding, test-only feature claims, deferred mandatory integration or cosmetic refactors. A coherent group may close several rows. One batch = one fully implemented canonical tracker task, not one commit. Ten batches means ten distinct completed tasks. QA remediation, tracker maintenance, test-only and partial work count separately; multiple commits for one task never increase completed-task count.
+2. **Finish the objective end to end.** Deliver production implementation, every required caller integration, error/cancellation/ownership paths, bounds, negative and regression tests, documentation, public API and source audit reconciliation in one coherent commit. No API-only stubs, placeholders, speculative scaffolding, test-only feature claims, deferred mandatory integration or cosmetic refactors. **One checklist item = one commit.** Select a single original canonical task ID, complete it and check its source-completion checkbox in that same commit. Do not split one item across nominal completion commits or combine different completed checklist items in one commit. Ten completed tasks means ten commits with ten distinct newly checked canonical items. QA remediation, tracker maintenance, test-only and partial work count separately; multiple commits for one task never increase completed-task count.
 3. **Two independent status dimensions.** Implementation: pending / partial / implemented / capability-blocked / approved unsupported. Acceptance: unverified / failed / passed with exact tested SHA and workflow evidence / release-only qualification pending. A partial backend implementation stays partial if another required supported backend is missing. A source-complete candidate can be implemented while unverified, but only all original acceptance obligations satisfied (or explicit maintainer-approved capability disposition) permits DONE. Never equate committed, advanced, implemented, CI queued, skipped or old green with DONE.
 4. **Evidence before advancement.** Inspect the relevant existing analyzer thresholds, PHPForge formatting and documentation requirements, reviewed inventory, published API and dependencies before publishing. Use GitHub Actions only. Group independently complete commits into one non-forced ref update to avoid cancelling useful CI, preserving one objective per commit. Review actual job logs and repair all confirmed diagnostics together. Do not weaken tests, suppress findings, alter gates, move work out of scope, or count cancelled runs as proof.
 5. **No repetition or churn.** Do not revisit verified behavior without a concrete newly evidenced defect. If the same failure recurs twice, or two successive work rounds close no objective, halt that approach and diagnose the root cause, consolidate the owner, and report the precise blocker or revised acceptance plan. Never silently loop on shutdown edge cases or formatting while larger required capabilities remain unfinished. After a genuine external blocker is recorded with evidence, supported alternatives and required decision, continue independent complete objectives where safe; no false phase closure.
@@ -73,6 +73,50 @@ Exact `0678ba53128d81e1609ecb95f1d90ee812eed826`: [Source Audit](https://github.
 Exact `97b4b451f07c4f7e1b11ab03d205a17b6d03a265`: Source Audit, Portable Native, Documentation, Release Candidate and clean install passed; sampled PHP 8.4 [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49522667746) Psalm passed, PHPStan reported seven nested histogram map mutation/type findings; sampled 8.5 stable Pest passed (including proxy timer and TLS tests), Comment Policy rejected literal-string parameter PHPDoc and Pint flagged proxy trait method order. Use fixed typed series owners allocated only when enabled; snapshot normalizes list at export, no reference aliasing or signature suppression. Correct trait method ordering. No gate changes. Other lanes still completing at inspection; exact new head verification pending. QA remediation separately accounted.
 
 Exact `3830d9bd1db0d7ffaf81eedfe6df361a18d8d86c`: [Source Audit](https://github.com/infocyph/Runwire/actions/runs/49524582099) missing PrivilegeDropper source ledger entry only; [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49524583004) PHPStan/Psalm both reject test metric union passed as numeric expectation; sampled stable/lowest QA fail Rector readonly class only. Correct exact inventory, narrow test types by runtime assertions and make histogram container readonly. Portable Native, Documentation, Release Candidate and clean install passed; independent qualification skipped. EXEC-03 exact new head verification pending; remediation not an objective.
+
+### Active task checklist (one check = one commit)
+
+Source implementation checklist for the outstanding canonical rows. A check means the complete original source/test/documentation contract is implemented or a maintainer-approved disposition is recorded; exact-head acceptance is separate. Rows in sections 4–5 remain authoritative, and every change must synchronize both this checklist and the original row. The 135 previously source-advanced items are not new checks. Partial work, QA and independent evidence never count as a new canonical check.
+
+- [ ] HTS05 — Slow-client and slow-upload protection audit (P0)
+- [ ] HTC11 — Idle connection and GOAWAY retirement (P0)
+- [ ] WS09 — Close-handshake and cancellation audit (P0)
+- [ ] SEC01 — HTTP parser ambiguity and malformed-input audit (P0)
+- [ ] SEC08 — Pool tenant and TLS identity isolation (P0)
+- [ ] SEC13 — Cancellation and cleanup failure isolation (P0)
+- [ ] SEC14 — Secret and diagnostic redaction (P0)
+- [ ] OBS08 — Error and cancellation classification consolidation (P0)
+- [ ] HTC03 — Shared request/response body streaming contracts (P1)
+- [ ] WS02 — Graduate supported outbound paths from experimental status (P1)
+- [ ] HST08 — Host-native capabilities reuse (P1)
+- [ ] OBS01 — Near-zero disabled instrumentation overhead (P1)
+- [ ] OBS06 — Protocol-specific backpressure diagnostics (P1)
+- [ ] NET12 — Inherited listener/socket activation evaluation (P2)
+- [ ] NET13 — Native nonblocking DNS backend evaluation (P2)
+- [ ] HTC08 — Request/response streaming compression evaluation (P2)
+- [ ] WS03 — Bounded permessage-deflate evaluation (P2)
+- [ ] WS04 — HTTP/2 extended CONNECT evaluation (P2)
+- [ ] PRC13 — Native PTY support feasibility (P2)
+
+Optimization rows still explicitly pending (measurement obligations retained):
+
+- [ ] OPT01 — Reduce unnecessary objects on connection paths
+- [ ] OPT02 — Reduce per-request allocations
+- [ ] OPT07 — Reduce network syscalls
+- [ ] OPT08 — Optimize TCP write batching
+- [ ] OPT12 — Reduce Fiber scheduling hops
+- [ ] OPT20 — Minimize DNS worker IPC overhead
+- [ ] OPT24 — Reduce supervisor state duplication
+- [ ] OPT25 — Optimize worker startup and warmup
+- [ ] OPT26 — Reduce autoloaded class count
+- [ ] OPT29 — Optimize GC policy using measured workloads
+- [ ] OPT34 — Measure sustained worker density
+
+Release/acceptance gates remain separate: P01/P02 full audit/consolidation, P16 independent exact-head qualification, P17 matched performance, P18 final release evidence.
+
+### Latest QA remediation (not a canonical feature check)
+
+Exact predecessor `8ad2ad32700ba95c2b7bf22711a880c3a71c121f`: [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49592453045) PHPStan ResponseScheduler class complexity 83/80 and PHPCS unused test argument; sampled Pest, Psalm, Pint and Rector passed. Move the existing activity-state guard to the connection-owned callback, preserving closed-stream non-rearming and actual output progress; assert the test request target. Production PHP delta -51 bytes / zero files. Successor CI pending; no feature closure.
 
 ## 1. Objective and immutable project constraints
 

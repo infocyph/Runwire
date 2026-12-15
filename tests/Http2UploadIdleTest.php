@@ -124,6 +124,7 @@ it('renews the HTTP/2 idle deadline only when response credit enables DATA progr
 
     try {
         $http = new Http2Connection($loop, $connection, new Http2Limits(), static function (HttpRequest $request, ResponseWriterInterface $writer) use ($queued): void {
+            expect($request->target)->toBe('/credit');
             if ($queued) {
                 expect($writer->start()->accepted())->toBeTrue()
                     ->and($writer->write('hello')->accepted())->toBeTrue();

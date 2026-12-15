@@ -630,7 +630,9 @@ final class Http2Connection
 
     private function touch(Http2Stream $stream): void
     {
-        $this->requests->touch($stream);
+        if ($stream->localOpen() || $stream->remoteOpen()) {
+            $this->requests->touch($stream);
+        }
     }
 
     /**
