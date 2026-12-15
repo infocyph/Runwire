@@ -396,3 +396,10 @@ per scope. A retained completed task does not keep its closed scope alive.
 Attached request completion consumes its observer before notification, releases
 its completion consumer, and retires scope accounting even if cleanup throws.
 Retained-task and exactly-once completion regressions cover these boundaries.
+
+All reactor adapters share the same checked logical handle allocation and
+bounded diagnostic timing arithmetic. Select and Event use the same validated
+callback threshold; the Swoole host retains its native scheduling ownership.
+No native handles, callback timing semantics or adapter-specific readiness
+maps are merged when their actual contracts differ. Handles remain monotonic
+across timer, defer and stream registrations and are never recycled.

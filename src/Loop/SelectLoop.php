@@ -7,11 +7,11 @@ namespace Infocyph\Runwire\Loop;
 use Closure;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\Internal\LoopTiming;
+use Infocyph\Runwire\Loop\Internal\ReadinessRegistration;
 use Infocyph\Runwire\Loop\Internal\SelectPoll;
 use Infocyph\Runwire\Loop\Internal\TimerQueue;
 use InvalidArgumentException;
 use LogicException;
-use OverflowException;
 use Throwable;
 
 /**
@@ -69,11 +69,7 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      */
     public function __construct(float $callbackOverrunSeconds = 0.05)
     {
-        if (!is_finite($callbackOverrunSeconds) || $callbackOverrunSeconds <= 0 || $callbackOverrunSeconds > 60.0) {
-            throw new InvalidArgumentException('Callback overrun threshold must be finite and between 0 and 60 seconds.');
-        }
-
-        $this->callbackOverrunNanoseconds = MonotonicTime::secondsToNanoseconds($callbackOverrunSeconds);
+        $this->callbackOverrunNanoseconds = LoopTiming::overrunThreshold($callbackOverrunSeconds);
         $this->timers = new TimerQueue();
     }
 
@@ -124,7 +120,7 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     #[\Override]
     public function defer(callable $callback): int
     {
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $this->deferred[$id] = Closure::fromCallable($callback);
 
         return $id;
@@ -138,7 +134,7 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     #[\Override]
     public function delay(float $seconds, callable $callback): int
     {
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $this->timers->addDelay($id, $seconds, Closure::fromCallable($callback));
 
         return $id;
@@ -202,7 +198,7 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     #[\Override]
     public function repeat(float $interval, callable $callback): int
     {
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $this->timers->addRepeat($id, $interval, Closure::fromCallable($callback));
 
         return $id;
@@ -290,18 +286,6 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         if ($budget < 1 || $budget > $ceiling) {
             throw new InvalidArgumentException('Tick work budget must be between 1 and the hard ceiling.');
         }
-    }
-
-    /**
-     * @throws \OverflowException
-     */
-    private function allocateId(): int
-    {
-        if ($this->nextId === PHP_INT_MAX) {
-            throw new OverflowException('Event loop handle space is exhausted.');
-        }
-
-        return $this->nextId++;
     }
 
     private function cancelWatcher(int $id, bool $readable): bool
@@ -606,7 +590,7 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             ));
         }
 
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $watcher = [
             'stream' => $stream,
             'resource_id' => $resourceId,

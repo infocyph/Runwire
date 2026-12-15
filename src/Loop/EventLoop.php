@@ -9,9 +9,9 @@ use Event;
 use EventBase;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\Internal\LoopTiming;
+use Infocyph\Runwire\Loop\Internal\ReadinessRegistration;
 use InvalidArgumentException;
 use LogicException;
-use OverflowException;
 use RuntimeException;
 use Throwable;
 
@@ -58,12 +58,9 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
         if (!self::supported()) {
             throw new RuntimeException('EventLoop requires the ext-event extension.');
         }
-        if (!is_finite($callbackOverrunSeconds) || $callbackOverrunSeconds <= 0 || $callbackOverrunSeconds > 60.0) {
-            throw new InvalidArgumentException('Callback overrun threshold must be finite and between 0 and 60 seconds.');
-        }
 
+        $this->callbackOverrunNanoseconds = LoopTiming::overrunThreshold($callbackOverrunSeconds);
         $this->base = new EventBase();
-        $this->callbackOverrunNanoseconds = MonotonicTime::secondsToNanoseconds($callbackOverrunSeconds);
     }
 
     /**
@@ -236,18 +233,6 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
     }
 
     /**
-     * @throws \OverflowException
-     */
-    private function allocateId(): int
-    {
-        if ($this->nextId === PHP_INT_MAX) {
-            throw new OverflowException('Event loop handle space is exhausted.');
-        }
-
-        return $this->nextId++;
-    }
-
-    /**
      * Retire a one-shot or rearm a still-owned repeat, preserving its checked deadline.
      * @throws \Throwable
      */
@@ -318,7 +303,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
         $seconds = $seconds === 0.0 ? 0.0 : max(0.000001, $seconds);
         $interval = MonotonicTime::secondsToNanoseconds($seconds, true);
         $deadline = MonotonicTime::addNanoseconds(MonotonicTime::nowNanoseconds(), $interval);
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $closure = Closure::fromCallable($callback);
         $event = Event::timer(
             $this->base,
@@ -365,7 +350,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
             throw new InvalidArgumentException(sprintf('Stream %d already has a %s watcher.', $resourceId, $direction));
         }
 
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $closure = Closure::fromCallable($callback);
         $event = new Event(
             $this->base,

@@ -6,9 +6,10 @@ namespace Infocyph\Runwire\Loop\Internal;
 
 use Closure;
 use Infocyph\Runwire\Loop\LoopInterface;
+use OverflowException;
 use Throwable;
 
-/** @internal Owns composite stream/deadline registration and rollback. */
+/** @internal Owns logical loop handles and composite stream/deadline registration. */
 final class ReadinessRegistration
 {
     /** @param list<int> $handles */
@@ -18,6 +19,19 @@ final class ReadinessRegistration
             $loop->cancel($handle);
         }
         $handles = [];
+    }
+
+    /**
+     * Allocate a never-reused logical handle from a backend-owned sequence.
+     * @throws \OverflowException
+     */
+    public static function nextHandle(int &$next): int
+    {
+        if ($next === PHP_INT_MAX) {
+            throw new OverflowException('Event loop handle space is exhausted.');
+        }
+
+        return $next++;
     }
 
     /**

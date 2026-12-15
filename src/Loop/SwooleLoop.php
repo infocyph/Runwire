@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\Internal\LoopTiming;
 use Infocyph\Runwire\Loop\Internal\NativeSwooleReactor;
+use Infocyph\Runwire\Loop\Internal\ReadinessRegistration;
 use Infocyph\Runwire\Loop\Internal\SwooleReactorInterface;
 use InvalidArgumentException;
 use LogicException;
@@ -102,7 +103,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     #[\Override]
     public function defer(callable $callback): int
     {
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $this->deferred[$id] = Closure::fromCallable($callback);
 
         try {
@@ -132,7 +133,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             return $this->defer($callback);
         }
 
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $closure = Closure::fromCallable($callback);
         $scheduledAt = MonotonicTime::nowNanoseconds();
         $nativeId = $this->reactor->after($milliseconds, function () use ($id, $closure, $scheduledAt, $milliseconds): void {
@@ -215,7 +216,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     public function repeat(float $interval, callable $callback): int
     {
         $milliseconds = self::milliseconds($interval, false);
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $closure = Closure::fromCallable($callback);
         $scheduledAt = MonotonicTime::nowNanoseconds();
         $nativeId = $this->reactor->repeat($milliseconds, function () use ($id, $closure, $milliseconds, &$scheduledAt): void {
@@ -316,18 +317,6 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         }
 
         return max(1, (int) $milliseconds);
-    }
-
-    /**
-     * @throws \OverflowException
-     */
-    private function allocateId(): int
-    {
-        if ($this->nextId === PHP_INT_MAX) {
-            throw new OverflowException('Event loop handle space is exhausted.');
-        }
-
-        return $this->nextId++;
     }
 
     /**
@@ -566,7 +555,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             ));
         }
 
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $watcher = [
             'stream' => $stream,
             'resource_id' => $resourceId,

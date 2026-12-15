@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Loop\EventLoop;
+use Infocyph\Runwire\Loop\Internal\LoopTiming;
+use Infocyph\Runwire\Loop\Internal\ReadinessRegistration;
 use Infocyph\Runwire\Loop\LoopFactory;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Loop\SwooleLoop;
@@ -179,4 +181,51 @@ it('does not touch native registrations for inactive handles or affect a replace
             fclose($peer);
         }
     }
+});
+
+it('preserves one monotonic logical handle namespace across reactor registration kinds', function (): void {
+    $loops = [new SelectLoop(), new SwooleLoop(new BatchOSwooleReactor())];
+    if (EventLoop::supported()) {
+        $loops[] = new EventLoop();
+    } else {
+        expect(fn() => new EventLoop())->toThrow(RuntimeException::class, 'ext-event');
+    }
+    foreach ($loops as $loop) {
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        \PHPUnit\Framework\Assert::assertIsArray($pair);
+        [$reader, $writer] = $pair;
+        $callback = static function (): void {};
+        try {
+            $handles = [
+                $loop->defer($callback),
+                $loop->delay(1.0, $callback),
+                $loop->repeat(1.0, $callback),
+                $loop->onReadable($reader, $callback),
+                $loop->onWritable($writer, $callback),
+            ];
+            expect($handles)->toBe([1, 2, 3, 4, 5]);
+            foreach ($handles as $id) {
+                expect($loop->cancel($id))->toBeTrue();
+            }
+            $next = $loop->defer($callback);
+            expect($next)->toBe(6)->and($loop->cancel($next))->toBeTrue();
+        } finally {
+            fclose($reader);
+            fclose($writer);
+        }
+    }
+});
+
+it('rejects logical handle overflow and invalid native thresholds before reuse', function (): void {
+    $next = PHP_INT_MAX - 1;
+    expect(ReadinessRegistration::nextHandle($next))->toBe(PHP_INT_MAX - 1)
+        ->and($next)->toBe(PHP_INT_MAX);
+    expect(static function () use (&$next): void {
+        ReadinessRegistration::nextHandle($next);
+    })->toThrow(OverflowException::class)
+        ->and($next)->toBe(PHP_INT_MAX);
+    expect(LoopTiming::overrunThreshold(0.05))->toBe(50_000_000)
+        ->and(fn() => LoopTiming::overrunThreshold(0.0))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => LoopTiming::overrunThreshold(INF))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => LoopTiming::overrunThreshold(60.1))->toThrow(InvalidArgumentException::class);
 });

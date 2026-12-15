@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Loop\Internal;
 
+use Infocyph\Runwire\Internal\MonotonicTime;
+use InvalidArgumentException;
+
 /** @internal Shared bounded reactor timing arithmetic. */
 final class LoopTiming
 {
@@ -21,6 +24,20 @@ final class LoopTiming
     public static function overruns(int $count, int $elapsed, int $threshold): int
     {
         return $elapsed >= $threshold && $count < PHP_INT_MAX ? $count + 1 : $count;
+    }
+
+    /**
+     * Validate the common native callback overrun threshold.
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
+    public static function overrunThreshold(float $seconds): int
+    {
+        if (!is_finite($seconds) || $seconds <= 0.0 || $seconds > 60.0) {
+            throw new InvalidArgumentException('Callback overrun threshold must be finite and between 0 and 60 seconds.');
+        }
+
+        return MonotonicTime::secondsToNanoseconds($seconds);
     }
 
     /**
