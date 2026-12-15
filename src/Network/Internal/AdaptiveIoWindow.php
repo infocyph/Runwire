@@ -23,6 +23,7 @@ final class AdaptiveIoWindow
         return $enabled ? new self($maximum) : null;
     }
 
+    /** Return the current bounded syscall chunk size. */
     public function bytes(): int
     {
         return $this->current;

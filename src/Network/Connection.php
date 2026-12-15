@@ -842,7 +842,7 @@ final class Connection
 
             return new WriteResult(WriteState::CLOSED, 0);
         }
-        $attempt = min($length, $this->writeWindow?->bytes() ?? $this->limits->maxWriteBytesPerTick);
+        $attempt = max(0, min($length, $this->writeWindow?->bytes() ?? $this->limits->maxWriteBytesPerTick));
         $written = StreamWriter::write($stream, $data, $attempt);
         if ($written === false) {
             $this->finalize(CloseReason::WRITE_ERROR);

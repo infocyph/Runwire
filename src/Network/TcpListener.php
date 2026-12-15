@@ -85,13 +85,19 @@ final class TcpListener
         $context = stream_context_create($contextOptions);
         $errno = 0;
         $error = '';
-        $stream = stream_socket_server(
-            $uri,
-            $errno,
-            $error,
-            STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,
-            $context,
-        );
+        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
+
+        try {
+            $stream = stream_socket_server(
+                $uri,
+                $errno,
+                $error,
+                STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,
+                $context,
+            );
+        } finally {
+            restore_error_handler();
+        }
         if (!is_resource($stream)) {
             throw new ListenerException(sprintf(
                 'Unable to bind TCP listener "%s": %s (%d).',

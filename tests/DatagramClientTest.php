@@ -100,7 +100,7 @@ it('delivers empty UDP packets and rejects oversized datagrams without merging m
 
 it('rejects hostnames for UDP without synchronous DNS or any created socket', function (): void {
     expect(fn() => DatagramClient::connect('udp://example.com:443'))
-        ->toThrow(Infocyph\Runwire\Exception\ListenerException::class);
+        ->toThrow(\Infocyph\Runwire\Exception\ListenerException::class);
 });
 
 

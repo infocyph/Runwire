@@ -18,11 +18,13 @@ final class DnsRetirement
     /** @var array<int,true> */
     private array $jobs = [];
 
+    /** Retain the caller-owned loop and resolver without closing either. */
     public function __construct(
         private readonly LoopInterface $loop,
         private readonly DnsResolverInterface $upstream,
     ) {}
 
+    /** Retire all supplied loop handles and retain only rejected ones. */
     public function handles(?int ...$handles): ?Throwable
     {
         $pending = [];
@@ -39,6 +41,7 @@ final class DnsRetirement
         return $failure;
     }
 
+    /** Retire one upstream lookup without discarding rejected ownership. */
     public function job(int $job): ?Throwable
     {
         if ($job === 0) {
@@ -57,6 +60,7 @@ final class DnsRetirement
         }
     }
 
+    /** Report unresolved native retirement. */
     public function pending(): bool
     {
         return $this->handles !== [] || $this->jobs !== [];
