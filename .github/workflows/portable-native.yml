@@ -100,6 +100,10 @@ jobs:
           php tests/fixtures/reactor_descriptor_acceptance.php high
           (ulimit -n 64; php tests/fixtures/reactor_descriptor_acceptance.php exhausted)
 
+      - name: Measure bounded Fiber suspension and terminal retirement
+        shell: bash
+        run: php tests/fixtures/fiber_lifecycle_acceptance.php
+
       - name: Run portable-native TLS acceptance
         shell: bash
         run: php tests/fixtures/portable_optional_protocol_acceptance.php
