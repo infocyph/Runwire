@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http\Client\Internal;
 
+use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Http2\Enum\ErrorCode;
 use Infocyph\Runwire\Http\Http2\Enum\FrameType;
@@ -299,18 +300,7 @@ final class Http2ClientHandshake
 
                 continue;
             }
-            if (in_array($field->name, [
-                'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization',
-                'transfer-encoding', 'upgrade', 'te',
-            ], true)) {
-                throw new RuntimeException('HTTP/2 request has forbidden connection-specific headers.');
-            }
-            if ($field->name === 'content-length' && $upload) {
-                throw new InvalidArgumentException('HTTP/2 streaming upload framing is owned by the serializer.');
-            }
-            if ($field->name === 'content-length' && trim($field->value) !== '0') {
-                throw new InvalidArgumentException('Nonzero Content-Length cannot be used without an upload body.');
-            }
+            $this->validateRequestField($field, $upload);
             $fields[] = [$field->name, $field->value];
         }
 
@@ -353,6 +343,26 @@ final class Http2ClientHandshake
         $this->receivedSettings = true;
 
         return FrameWriter::encode(FrameWriter::settings([], true));
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     */
+    private function validateRequestField(HeaderField $field, bool $upload): void
+    {
+    if (in_array($field->name, [
+        'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization',
+        'transfer-encoding', 'upgrade', 'te',
+    ], true)) {
+        throw new RuntimeException('HTTP/2 request has forbidden connection-specific headers.');
+    }
+    if ($field->name === 'content-length' && $upload) {
+        throw new InvalidArgumentException('HTTP/2 streaming upload framing is owned by the serializer.');
+    }
+    if ($field->name === 'content-length' && trim($field->value) !== '0') {
+        throw new InvalidArgumentException('Nonzero Content-Length cannot be used without an upload body.');
+    }
     }
 
     /**

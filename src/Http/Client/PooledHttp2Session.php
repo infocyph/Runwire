@@ -193,12 +193,7 @@ final class PooledHttp2Session
         if ($this->closed) {
             throw new LogicException('H2 pool is closed.');
         }
-        if (ClientRedirectRetryPolicy::origin($request->uriForSend()) !== $this->origin
-            || $request->protocol->negotiate('h2', true) !== ProtocolVersion::HTTP_2
-            || ($request->body === null && !in_array($request->method, ['GET', 'HEAD'], true))
-            || $request->method === 'CONNECT') {
-            throw new InvalidArgumentException('H2 pool requires an authorized same-origin request and supported method.');
-        }
+        $this->verifyRequest($request);
         if (count($this->waiting) + count($this->retiringWaits) >= $this->maxWaiting || $this->nextId === PHP_INT_MAX) {
             $this->poolMetrics?->waiterOverflow();
 
@@ -423,5 +418,16 @@ final class PooledHttp2Session
         }, $this->maxStreams);
         $slot->mux->observeCapacity($this->scheduleDrain(...));
         $slot->mux->start();
+    }
+
+    /** @throws \Throwable */
+    private function verifyRequest(ClientRequest $request): void
+    {
+        if (ClientRedirectRetryPolicy::origin($request->uriForSend()) !== $this->origin
+            || $request->protocol->negotiate('h2', true) !== ProtocolVersion::HTTP_2
+            || ($request->body === null && !in_array($request->method, ['GET', 'HEAD'], true))
+            || $request->method === 'CONNECT') {
+            throw new InvalidArgumentException('H2 pool requires an authorized same-origin request and supported method.');
+        }
     }
 }

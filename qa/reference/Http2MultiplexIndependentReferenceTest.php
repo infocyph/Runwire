@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Http2MultiplexConnection;
 use Infocyph\Runwire\Http\Headers;
@@ -12,7 +14,12 @@ use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\TlsClientOptions;
 use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Tests\Support\ReferenceUploadSource;
+use OpenSSLAsymmetricKey;
+use OpenSSLCertificate;
+use OpenSSLCertificateSigningRequest;
 use PHPUnit\Framework\Assert;
+use RuntimeException;
+use Throwable;
 
 require_once __DIR__ . '/Support/ReferenceUploadSource.php';
 

@@ -27,8 +27,9 @@ final class ReferenceUploadSource implements ClientBodySourceInterface
         return str_repeat('u', $length);
     }
 
+    /** @throws \InvalidArgumentException */
     #[\Override]
-    public function trailers(): ?Headers
+    public function trailers(): Headers
     {
         return Headers::fromArray(['x-upload-complete' => 'yes']);
     }

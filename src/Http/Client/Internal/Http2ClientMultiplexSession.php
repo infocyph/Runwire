@@ -244,16 +244,16 @@ final class Http2ClientMultiplexSession
         return ['stream' => $streamId, 'wire' => $wire];
     }
 
-    /** True once admission is permanently retired, including GOAWAY or unsent HPACK state. */
-    public function retiring(): bool
-    {
-        return $this->closed || $this->handshake->retiring() || $this->lastStreamId > 0x7FFF_FFFD;
-    }
-
     /** Reenable one or all temporarily starved producers. */
     public function resumeUpload(?int $stream = null): void
     {
         $this->uploads->resume($stream);
+    }
+
+    /** True once admission is permanently retired, including GOAWAY or unsent HPACK state. */
+    public function retiring(): bool
+    {
+        return $this->closed || $this->handshake->retiring() || $this->lastStreamId > 0x7FFF_FFFD;
     }
 
     /**

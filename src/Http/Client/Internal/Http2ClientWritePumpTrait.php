@@ -39,6 +39,21 @@ trait Http2ClientWritePumpTrait
     }
 
     /**
+     * Recheck settlement after invoking the caller-owned producer.
+     * @throws \Throwable
+     */
+    private function produceUpload(): bool
+    {
+        $wire = $this->session->nextUpload();
+        if ($this->isSettled()) {
+            return false;
+        }
+        $this->queue($wire);
+
+        return true;
+    }
+
+    /**
      * Move one bounded control or DATA segment when native write capacity exists.
      * @throws \Throwable
      */
@@ -51,12 +66,8 @@ trait Http2ClientWritePumpTrait
         if ($available <= 0) {
             return false;
         }
-        if ($this->outgoing === '') {
-            $wire = $this->session->nextUpload();
-            if ($this->isSettled()) {
-                return false;
-            }
-            $this->queue($wire);
+        if ($this->outgoing === '' && !$this->produceUpload()) {
+            return false;
         }
         if ($this->outgoing === '') {
             return false;
