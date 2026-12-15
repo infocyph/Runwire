@@ -222,6 +222,10 @@ final class FiberScheduler
                 $this->scheduleDrain();
             }
             $this->loop->run();
+            if (!$this->ready->isEmpty()) {
+                $this->recoverPendingWork();
+                $this->loop->run();
+            }
             if ($this->tasks === []) {
                 return;
             }
@@ -269,6 +273,18 @@ final class FiberScheduler
     public function removeTaskLocal(TaskLocal $key): bool
     {
         return $this->requireCurrentTask()->taskLocalState()->remove($key);
+    }
+
+    /**
+     * Re-arm owned ready work after a backend rejected both wake registrations.
+     * Never drives or takes ownership of the host loop.
+     * @throws \Throwable
+     */
+    public function recoverPendingWork(): void
+    {
+        if (!$this->ready->isEmpty() && !$this->draining) {
+            $this->scheduleDrain();
+        }
     }
 
     /**
@@ -612,10 +628,26 @@ final class FiberScheduler
             return;
         }
 
-        $this->loop->defer(function (int $id): void {
+        $wake = function (int $id): void {
             unset($id);
             $this->drain();
-        });
+        };
+
+        try {
+            $this->loop->defer($wake);
+        } catch (Throwable $error) {
+            // An initial admission has no committed work and must fail atomically.
+            if ($this->ready->isEmpty()) {
+                throw $error;
+            }
+
+            try {
+                $this->loop->delay(0.001, $wake);
+            } catch (Throwable) {
+                // The bounded ready queue still owns every committed resumption.
+                throw $error;
+            }
+        }
         $this->drainScheduled = true;
     }
 }

@@ -1149,3 +1149,52 @@ it('preserves a committed future grant when deadline retirement fails and fences
     expect($loop->diagnostics()->timersActive)->toBe(0)
         ->and($source->token()->subscriptionCount())->toBe(0);
 });
+
+it('uses one bounded timer wake when an already committed future cannot defer its scheduler drain', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $scheduler = new FiberScheduler($loop, new CoroutinePolicy());
+    $deferred = $scheduler->deferred();
+    $task = $scheduler->spawn(static fn(): mixed => $deferred->future()->await(), new CancellationSource());
+
+    $loop->run();
+    $reactor->rejectNextDefer = true;
+    $deferred->resolve('committed');
+    expect($loop->diagnostics()->timersActive)->toBe(1);
+    $loop->run();
+    expect($task->result())->toBe('committed')
+        ->and($scheduler->activeTaskCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('retains a committed wake when defer and timer admission fail and allows explicit host retry', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $runtime = new CoroutineRuntime($loop);
+    $holder = new \ArrayObject();
+    $task = $runtime->attachRequest(
+        \Infocyph\Runwire\RequestContext::standalone('wake-recovery'),
+        static function (CoroutineScope $scope) use ($holder): mixed {
+            $deferred = $scope->deferred();
+            $holder['deferred'] = $deferred;
+
+            return $deferred->future()->await();
+        },
+    );
+    $loop->run();
+    $deferred = $holder['deferred'];
+    \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Coroutine\Deferred::class, $deferred);
+    $reactor->rejectNextDefer = true;
+    $reactor->rejectNextAfter = true;
+    $deferred->resolve('retained');
+    expect($runtime->diagnostics()->readyQueueDepth)->toBe(1)
+        ->and($runtime->activeTaskCount())->toBe(1);
+
+    $runtime->recoverPendingWork();
+    $runtime->recoverPendingWork();
+    $loop->run();
+    expect($task->result())->toBe('retained')
+        ->and($runtime->activeTaskCount())->toBe(0)
+        ->and($runtime->diagnostics()->requestScopesActive)->toBe(0)
+        ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+});

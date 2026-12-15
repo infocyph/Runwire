@@ -422,3 +422,14 @@ Host readiness callbacks carry the exact monotonic logical handle, not only
 a resource identifier. A queued callback for a removed handle cannot target
 its replacement. Native ext-event deletion failure retains the registration
 and its indexes for explicit retry instead of reporting successful cleanup.
+
+Committed scheduler wake recovery
+---------------------------------
+
+A new task is not admitted when its initial defer fails. A committed
+resumption instead remains in the bounded ready queue and can use one
+one-shot timer wake if native defer rejects it. If both wake paths fail,
+``CoroutineRuntime::recoverPendingWork()`` explicitly retries scheduling
+without dispatching user code inline or driving the host reactor. The
+host must recover its native scheduling capability first; no detached
+poller or claim of recovery under permanent backend failure is made.

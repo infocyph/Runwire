@@ -122,6 +122,15 @@ final class CoroutineRuntime
     }
 
     /**
+     * Retry an explicitly failed native wake without driving the owning reactor.
+     * @throws \Throwable
+     */
+    public function recoverPendingWork(): void
+    {
+        $this->scheduler->recoverPendingWork();
+    }
+
+    /**
      * @template TResult
      * @return TResult
      * @param callable(CoroutineScope): TResult $callback
