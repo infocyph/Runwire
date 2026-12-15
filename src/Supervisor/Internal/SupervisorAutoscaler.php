@@ -44,6 +44,8 @@ final class SupervisorAutoscaler
     /** @var array<string, array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure,memoryAware:bool}> */
     private array $configurations = [];
 
+    private bool $observing = false;
+
     /** @var array<string, int> */
     private array $timers = [];
 
@@ -99,30 +101,62 @@ final class SupervisorAutoscaler
         ];
     }
 
-    /** Register bounded recurring native worker scale observations. */
+    /**
+     * Register recurring observations atomically, rolling back partial registration.
+     * @throws \Throwable
+     */
     public function start(): void
     {
-        foreach ($this->configurations as $name => $configuration) {
-            if (isset($this->timers[$name])) {
-                continue;
-            }
-            $this->timers[$name] = $this->loop->repeat(
-                $configuration['policy']->sampleSeconds,
-                function () use ($name): void {
-                    $this->sample($name);
-                },
-            );
+        if ($this->observing) {
+            return;
         }
+        $this->stop();
+
+        try {
+            foreach ($this->configurations as $name => $configuration) {
+                $this->timers[$name] = $this->loop->repeat(
+                    $configuration['policy']->sampleSeconds,
+                    function (int $timer) use ($name): void {
+                        if ($this->observing && ($this->timers[$name] ?? null) === $timer) {
+                            $this->sample($name);
+                        }
+                    },
+                );
+            }
+        } catch (Throwable $error) {
+            try {
+                $this->stop();
+            } catch (Throwable) {
+                // Retain failed cancellation handles for the next cleanup attempt.
+            }
+
+            throw $error;
+        }
+        $this->observing = true;
     }
 
-    /** Cancel all native autoscale observations during shutdown or restart. */
+    /**
+     * Revoke observation authority before independently cancelling every timer.
+     * @throws \Throwable
+     */
     public function stop(): void
     {
+        $this->observing = false;
+        $failure = null;
         foreach ($this->timers as $name => $timer) {
             $this->configurations[$name]['controller']->invalidateSample();
-            $this->loop->cancel($timer);
+
+            try {
+                $this->loop->cancel($timer);
+                unset($this->timers[$name]);
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
         }
-        $this->timers = [];
+
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -138,7 +172,7 @@ final class SupervisorAutoscaler
                     || array_key_exists('memoryHeadroomBytes', $metrics)
                     || array_key_exists('workerMemoryBytes', $metrics);
             }
-            if (!is_array($metrics)
+            if (($this->isBlocked)() || !is_array($metrics)
                 || !is_float($metrics['cpuRatio'] ?? null)
                 || !is_int($metrics['queued'] ?? null)
                 || !is_float($metrics['successfulRps'] ?? null)

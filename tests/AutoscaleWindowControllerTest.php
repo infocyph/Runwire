@@ -306,3 +306,36 @@ it('retains memory reservations through startup replacement and drain until slot
     expect($settled('group', 1, $groups, [10 => $record]))->toBeFalse()
         ->and($settled('group', 1, $groups, []))->toBeTrue();
 });
+
+it('rolls back partial autoscale timer admission and retries independent cancellation failures', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $autoscaler = new \Infocyph\Runwire\Supervisor\Internal\SupervisorAutoscaler(
+        $loop,
+        static fn(): bool => false,
+        static fn(string $name): \Infocyph\Runwire\Supervisor\WorkerGroup => new \Infocyph\Runwire\Supervisor\WorkerGroup($name, 1, static function (): void {}),
+        static function (): void {},
+        static fn(): bool => false,
+        static function (): void {},
+        static function (): void {},
+        static fn(): float => 0.0,
+    );
+    $metrics = static fn(): array => ['cpuRatio' => 0.5, 'queued' => 0, 'successfulRps' => 1.0, 'p99Milliseconds' => 1.0];
+    $autoscaler->configure('alpha', new AutoscalePolicy(), $metrics);
+    $autoscaler->configure('beta', new AutoscalePolicy(), $metrics);
+    try {
+        $reactor->rejectRepeatIn = 2;
+        expect(fn() => $autoscaler->start())->toThrow(RuntimeException::class, 'Injected host repeat rejection.')
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+        $autoscaler->start();
+        expect($loop->diagnostics()->timersActive)->toBe(2);
+        $reactor->rejectClearIn = 1;
+        expect(fn() => $autoscaler->stop())->toThrow(RuntimeException::class, 'failed to clear')
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $autoscaler->start();
+        expect($loop->diagnostics()->timersActive)->toBe(2);
+    } finally {
+        $autoscaler->stop();
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0);
+});

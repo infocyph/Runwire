@@ -21,6 +21,10 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
 
     public bool $rejectNextDefer = false;
 
+    public int $rejectRepeatIn = 0;
+
+    public int $rejectClearIn = 0;
+
     private int $nextTimerId = 1;
 
     private bool $resumed = false;
@@ -75,7 +79,7 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     #[\Override]
     public function clearTimer(int $timerId): bool
     {
-        if (!isset($this->timers[$timerId])) {
+        if (($this->rejectClearIn > 0 && --$this->rejectClearIn === 0) || !isset($this->timers[$timerId])) {
             return false;
         }
 
@@ -122,9 +126,13 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
         return 1;
     }
 
+    /** @throws \RuntimeException */
     #[\Override]
     public function repeat(int $milliseconds, Closure $callback): int
     {
+        if ($this->rejectRepeatIn > 0 && --$this->rejectRepeatIn === 0) {
+            throw new RuntimeException('Injected host repeat rejection.');
+        }
         unset($milliseconds);
         $id = $this->nextTimerId++;
         $this->timers[$id] = ['callback' => $callback, 'repeat' => true];

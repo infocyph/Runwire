@@ -391,3 +391,13 @@ are rejected and the original action rechecks shutdown, reload and
 worker ownership before forking. Readiness notification cannot promote
 a worker retired by a callback. If a spawn observer initiates shutdown,
 startup does not register additional periodic observation sources.
+
+Autoscale observation ownership
+-------------------------------
+
+Observation timer admission is transactional. A failed registration
+rolls back prior handles; shutdown revokes sampling authority before
+attempting every cancellation and retains failed handles for retry.
+A sampler that initiates shutdown or reload cannot authorize a new
+resize from its now-obsolete observation. Native child creation also
+refuses admission after shutdown.

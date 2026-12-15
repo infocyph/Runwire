@@ -62,3 +62,35 @@ it('resizes real native worker slots after sustained windows and drains scaled-i
         ->and($overlappingSlots)->toBe(0)
         ->and($supervisor->status()->workers)->toBe([]);
 });
+
+it('does not resize when a metrics sampler initiates supervisor shutdown', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $spawns = new ArrayObject();
+    $supervisor->group(WorkerGroup::callbacks(
+        'stop-from-sampler', 1,
+        static function ($context): void { while (!$context->stopping()) { usleep(1_000); } },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $supervisor->onEvent(static function (\Infocyph\Runwire\Supervisor\SupervisorEvent $event) use ($spawns): void {
+        if ($event->type === \Infocyph\Runwire\Supervisor\Enum\SupervisorEventType::WORKER_SPAWNED) {
+            $spawns->append($event->pid);
+        }
+    });
+    $supervisor->autoscale('stop-from-sampler', new AutoscalePolicy(
+        minWorkers: 1, maxWorkers: 3, sampleSeconds: 1.0, workerOverride: 3,
+    ), static function () use ($supervisor): array {
+        $supervisor->stop();
+
+        return ['cpuRatio' => 0.9, 'queued' => 100, 'successfulRps' => 1.0, 'p99Milliseconds' => 300.0];
+    });
+    $safety = $loop->delay(4.0, static fn() => $supervisor->stop(true));
+    try {
+        $supervisor->run();
+        expect($spawns->count())->toBe(1)
+            ->and($supervisor->status()->workers)->toBe([]);
+    } finally {
+        $loop->cancel($safety);
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0);
+});

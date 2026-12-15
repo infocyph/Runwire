@@ -870,6 +870,9 @@ final class Supervisor
         bool $recycleReplacement = false,
         ?float $readyTimeoutSeconds = null,
     ): void {
+        if ($this->stopping) {
+            return;
+        }
         if ($replacesPid !== null && !isset($this->currentSlots[$group->name][$slot])) {
             $replacesPid = null;
             $setCurrent = true;
