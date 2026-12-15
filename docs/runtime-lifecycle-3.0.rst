@@ -243,3 +243,15 @@ Ordinary ``status()`` and control-plane requests do not trigger kernel
 reads. The diagnostic does not reserve memory or automatically estimate
 worker cost, and inherits the non-atomic leader-thread discovery
 limitations of the process tree probe.
+
+For periodic export, configure ``Supervisor::observeProcessMemory($observer,
+$intervalSeconds, $probe, $includePss)`` once before startup. The callback
+receives the same nullable snapshot as the explicit diagnostic, runs on
+the supervisor loop (not a request worker), and must remain fast and
+nonblocking. The default interval is five seconds; no timer or procfs
+read is added when disabled. Sampling uses the same bounded traversal.
+Unavailable data is exported as null. A thrown sample or exporter
+exception is isolated and counted by
+``Supervisor::processMemoryObserverFailures()``; subsequent observations
+continue. Shutdown cancels the periodic owner before child teardown.
+This does not add a metrics backend or guarantee complete OS accounting.

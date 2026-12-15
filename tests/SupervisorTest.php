@@ -333,3 +333,35 @@ it('exposes explicit supervisor and owned worker memory without changing ordinar
     $supervisor->run();
     expect($observed)->toBeTrue();
 });
+
+it('exports optional periodic supervisor memory observations and isolates exporter failure through shutdown', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $samples = new ArrayObject();
+    $probe = new \Infocyph\Runwire\Runtime\ProcessTreeMemoryProbe(static fn(string $path): ?string => null);
+    $supervisor->group(WorkerGroup::callbacks(
+        name: 'memory-export',
+        count: 1,
+        factory: static function (WorkerContext $context): void {
+            while (!$context->stopping()) {
+                usleep(1_000);
+            }
+        },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $safety = $loop->delay(2.0, static fn() => $supervisor->stop(true));
+    $supervisor->observeProcessMemory(static function (?array $sample) use ($samples, $supervisor, $loop, $safety): void {
+        $samples->append($sample);
+        if ($samples->count() === 1) {
+            throw new RuntimeException('Intentional exporter failure.');
+        }
+        $loop->cancel($safety);
+        $supervisor->stop();
+    }, 0.01, $probe);
+    expect(fn() => $supervisor->observeProcessMemory(static function (): void {}))->toThrow(LogicException::class);
+    $supervisor->run();
+    expect($samples->getArrayCopy())->toBe([null, null])
+        ->and($supervisor->processMemoryObserverFailures())->toBe(1)
+        ->and($supervisor->status()->workers)->toBe([])
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});

@@ -222,6 +222,18 @@ final class Supervisor
     }
 
     /**
+     * Schedule optional supervisor process-memory observation and export before startup.
+     * @param callable(?array{total:array{processCount:int,rssBytes:int,pssBytes:int|null},workers:array<int,array{processCount:int,rssBytes:int,pssBytes:int|null}>}):void $observer
+     * @throws \Throwable
+     */
+    public function observeProcessMemory(callable $observer, float $intervalSeconds = 5.0, ?ProcessTreeMemoryProbe $probe = null, bool $includePss = false): self
+    {
+        $this->resources->configureMemoryObserver($observer, $intervalSeconds, fn(): ?array => $this->sampleProcessMemory($probe, $includePss), $this->started);
+
+        return $this;
+    }
+
+    /**
      * Register a supervisor lifecycle event listener.
      *
      * @param callable(SupervisorEvent): void $listener
@@ -231,6 +243,12 @@ final class Supervisor
         $this->events->listen($listener);
 
         return $this;
+    }
+
+    /** Return the number of failed periodic memory observations or exporter calls. */
+    public function processMemoryObserverFailures(): int
+    {
+        return $this->resources->observerFailures();
     }
 
     /**
@@ -335,6 +353,7 @@ final class Supervisor
                 $this->failure,
                 $this->shutdownCoordinator->cancel(...),
                 $this->autoscaler->stop(...),
+                $this->resources->stopMemoryObserver(...),
                 $this->stopDevelopmentWatcher(...),
                 $this->restartCoordinator->cancelAll(...),
                 $this->forceCleanupChildren(...),
@@ -406,6 +425,7 @@ final class Supervisor
         if (!$this->stopping) {
             $this->stopping = true;
             $this->autoscaler->stop();
+            $this->resources->stopMemoryObserver();
             $this->reloadCoordinator->resetForStop();
             $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPING, $this->now()));
             $this->restartCoordinator->cancelAll();
@@ -798,6 +818,7 @@ final class Supervisor
         $this->signalBridge->open($this->processSignals(...));
         $this->spawnInitialWorkers();
         $this->autoscaler->start();
+        $this->resources->startMemoryObserver($this->loop);
         $this->startDevelopmentWatcher();
         $this->loop->run();
     }
