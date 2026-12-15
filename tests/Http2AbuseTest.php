@@ -288,7 +288,9 @@ it('returns connection credit for rejected DATA on closed streams without affect
     foreach (runwireH2Frames($response) as $frame) {
         if ($frame->knownType() === FrameType::WINDOW_UPDATE && $frame->streamId === 0) {
             $increment = unpack('N', $frame->payload);
-            $credited += is_array($increment) ? (int) $increment[1] : 0;
+            \PHPUnit\Framework\Assert::assertIsArray($increment);
+            \PHPUnit\Framework\Assert::assertIsInt($increment[1]);
+            $credited += $increment[1];
         }
         $reset = $reset || ($frame->knownType() === FrameType::RST_STREAM && $frame->streamId === 1);
         $sibling = $sibling || ($frame->knownType() === FrameType::DATA && $frame->streamId === 3 && $frame->payload === 'ok');

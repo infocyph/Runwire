@@ -9,6 +9,8 @@ use Infocyph\Runwire\Http\Http2\Frame;
 use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Http2Connection;
 use Infocyph\Runwire\Http\Http2\Http2Limits;
+use Infocyph\Runwire\Http\HttpRequest;
+use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
@@ -54,3 +56,32 @@ it('preserves the upload idle deadline when DATA delivers no application bytes',
     'empty data' => ['', 0],
     'padding only' => ["\x02\x00\x00", 0x8],
 ]);
+
+it('retires the idle deadline when an asynchronously ended HTTP/2 response closes its stream', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    Assert::assertIsArray($pair);
+    Assert::assertCount(2, $pair);
+    [$server, $client] = $pair;
+    $connection = new Connection($loop, $server);
+    $response = null;
+
+    try {
+        $http = new Http2Connection($loop, $connection, new Http2Limits(), static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$response): void {
+            expect($request->target)->toBe('/async');
+            $response = $writer;
+        });
+        fwrite($client, runwireH2ClientPrelude() . FrameWriter::encode(new Frame(FrameType::SETTINGS->value, 0x1, 0)) . runwireH2Headers(1, '/async'));
+        expect($reactor->fireReadable($server))->toBeTrue()
+            ->and($http->activeStreams())->toBe(1);
+        Assert::assertInstanceOf(ResponseWriterInterface::class, $response);
+        expect($response->start()->accepted())->toBeTrue()
+            ->and($response->end('ok')->accepted())->toBeTrue()
+            ->and($http->activeStreams())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $connection->abort();
+        fclose($client);
+    }
+});

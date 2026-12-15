@@ -512,32 +512,3 @@ it('stops budget-limited DATA delivery when peer flow credit is exhausted', func
     }
     expect($data)->toBe('12345')->and($ended)->toBeFalse();
 });
-
-it('retires the idle deadline when an asynchronously ended HTTP/2 response closes its stream', function (): void {
-    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
-    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
-    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-    \PHPUnit\Framework\Assert::assertIsArray($pair);
-    \PHPUnit\Framework\Assert::assertCount(2, $pair);
-    [$server, $client] = $pair;
-    $connection = new Connection($loop, $server);
-    $response = null;
-
-    try {
-        $http = new Http2Connection($loop, $connection, new Http2Limits(), static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$response): void {
-            expect($request->target)->toBe('/async');
-            $response = $writer;
-        });
-        fwrite($client, runwireH2ClientPrelude() . FrameWriter::encode(new Frame(FrameType::SETTINGS->value, 0x1, 0)) . runwireH2Headers(1, '/async'));
-        expect($reactor->fireReadable($server))->toBeTrue()
-            ->and($http->activeStreams())->toBe(1);
-        \PHPUnit\Framework\Assert::assertInstanceOf(ResponseWriterInterface::class, $response);
-        expect($response->start()->accepted())->toBeTrue()
-            ->and($response->end('ok')->accepted())->toBeTrue()
-            ->and($http->activeStreams())->toBe(0)
-            ->and($loop->diagnostics()->timersActive)->toBe(0);
-    } finally {
-        $connection->abort();
-        fclose($client);
-    }
-});
