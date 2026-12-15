@@ -41,6 +41,7 @@ final readonly class PrivilegeDropper
         $this->assertTransitionAllowed($currentUid);
         $this->initializeSupplementaryGroups($uid, $username, $targetGid);
         $this->applyPrimaryGid($currentGid, $targetGid);
+        $this->verifyIdentity(null, $targetGid);
         $this->applyUid($currentUid, $uid);
         $this->verifyIdentity($uid, $targetGid);
     }

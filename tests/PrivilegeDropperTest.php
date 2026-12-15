@@ -190,3 +190,12 @@ function runwireOwnedPrivilegeDropperTestCase10(): void
 
     expect($system->calls)->toBe(['passwd:1001']);
 }
+
+it('verifies the primary group before making an irreversible UID transition', function (): void {
+    $system = new TestIdentitySystem();
+    $system->applyGid = false;
+    expect(fn() => new PrivilegeDropper($system)->apply(1001, 2001))
+        ->toThrow(SupervisorException::class, 'Worker GID verification failed after transition to 2001.');
+    expect($system->uid)->toBe(0)
+        ->and($system->calls)->toBe(['passwd:1001', 'initgroups:runwire:2001', 'setgid:2001']);
+});

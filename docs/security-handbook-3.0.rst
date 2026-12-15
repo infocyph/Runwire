@@ -101,7 +101,21 @@ Process, file and host boundaries
 
 Use a dedicated service user with the least privileges needed for
 ports, certs and writable directories. Privilege dropping must
-be deliberate and must occur in the intended worker context.
+be deliberate and must occur in the intended worker context. A UID
+transition initializes the target account's supplementary groups, verifies
+the new effective GID before relinquishing UID privileges, and verifies
+the final effective identity before readiness or application bootstrap.
+A GID-only policy changes the primary group, not the UID or supplementary
+groups; an already matching identity is a no-op, not a group sanitization.
+Do not configure root as a security boundary. The native child closes
+inherited supervisor control and readiness endpoints, while explicitly
+prefork-bound listener ownership is retained. Inherited active reactor,
+executor and connection-pool ownership is rejected. The subprocess launcher
+configures only descriptors 0, 1 and 2, and stdio inheritance is explicit.
+Portable PHP cannot guarantee closure of arbitrary extension/application
+FDs or universal close-on-exec behavior; operators must create sensitive
+resources post-fork or establish their own descriptor hygiene. A UID/GID
+change does not revoke already-open descriptors or provide a sandbox.
 Native process supervision needs POSIX/PCNTL; request-driven hosts
 must not run arbitrary uncontrolled worker masters.
 
