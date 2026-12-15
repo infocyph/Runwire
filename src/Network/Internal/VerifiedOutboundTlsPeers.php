@@ -36,6 +36,9 @@ final class VerifiedOutboundTlsPeers
      */
     public static function assertOrigin(Connection $connection, string $uri): void
     {
+        if ($connection->isEncrypted() && self::tunnelPort($connection) !== null) {
+            throw new InvalidArgumentException('Encrypted proxy tunnel is not a verified HTTP origin transport.');
+        }
         $peer = self::peerName($connection);
         if ($peer === null) {
             return;
@@ -142,8 +145,12 @@ final class VerifiedOutboundTlsPeers
         if ($port < 1 || $port > 65_535) {
             throw new LogicException('Proxy tunnel destination port is invalid.');
         }
+        $registered = self::tunnelPort($connection);
+        if ($registered !== null && $registered !== $port) {
+            throw new LogicException('Negotiated proxy tunnel destination port cannot be replaced.');
+        }
         self::$tunnelPorts ??= new WeakMap();
-        self::$tunnelPorts[$connection] = $port;
+        self::$tunnelPorts[$connection] ??= $port;
     }
 
     /** Return the negotiated proxy target port, distinct from the outer TCP port. */

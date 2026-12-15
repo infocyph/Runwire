@@ -83,6 +83,7 @@ final class HttpConnectTunnel
         if ($this->state !== 'new') {
             throw new LogicException('HTTP CONNECT tunnel may start exactly once.');
         }
+        $this->assertFreshTunnel();
         $this->token?->throwIfCancelled();
         if ($this->handshake->usesAuthentication()) {
             $this->assertVerifiedProxyPeer('HTTP CONNECT');

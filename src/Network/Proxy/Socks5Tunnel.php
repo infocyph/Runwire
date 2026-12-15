@@ -83,6 +83,7 @@ final class Socks5Tunnel
         if ($this->phase !== 'new') {
             throw new LogicException('SOCKS5 tunnel may start only once.');
         }
+        $this->assertFreshTunnel();
         $this->token?->throwIfCancelled();
         if ($this->handshake->usesAuthentication()) {
             $this->assertVerifiedProxyPeer('SOCKS5');

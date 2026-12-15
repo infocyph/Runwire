@@ -27,6 +27,14 @@ trait ProxyTunnelLifecycle
 
     private bool $wireStarted = false;
 
+    /** @throws \LogicException */
+    private function assertFreshTunnel(): void
+    {
+        if (VerifiedOutboundTlsPeers::tunnelPort($this->connection) !== null) {
+            throw new LogicException('Proxy transport has already transferred to a tunnel target.');
+        }
+    }
+
     /** @throws \RuntimeException */
     private function assertTargetPolicy(): void
     {

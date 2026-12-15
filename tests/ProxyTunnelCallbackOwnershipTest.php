@@ -9,6 +9,7 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\ConnectionFactory;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackOwnership;
+use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Network\Proxy\HttpConnectHandshake;
 use Infocyph\Runwire\Network\Proxy\HttpConnectTunnel;
 use Infocyph\Runwire\Network\Proxy\Socks5Handshake;
@@ -179,3 +180,34 @@ function runwireOwnedProxyTunnelCallbackOwnershipTestCase04(): void
     $ownership->release($second);
     expect($ownership->unclaimed())->toBeTrue();
 }
+
+it('refuses another negotiation on an already established proxy tunnel without sending bytes', function (bool $http): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$stream, $peer] = $pair;
+    $loop = new SelectLoop();
+    $connection = ConnectionFactory::accepted($loop, $stream);
+    $calls = 0;
+    $complete = static function () use (&$calls): void {
+        ++$calls;
+    };
+    $tunnel = $http
+        ? new HttpConnectTunnel($loop, $connection, new HttpConnectHandshake(), 'example.com', 8443, $complete)
+        : new Socks5Tunnel($loop, $connection, new Socks5Handshake(), '127.0.0.1', 8443, $complete);
+
+    try {
+        VerifiedOutboundTlsPeers::registerTunnelPort($connection, 443);
+        expect($tunnel->start(...))->toThrow(LogicException::class, 'already transferred')
+            ->and($calls)->toBe(0)
+            ->and(VerifiedOutboundTlsPeers::tunnelPort($connection))->toBe(443)
+            ->and($connection->callbacksOwnedBy($tunnel))->toBeFalse()
+            ->and($connection->state())->not->toBe(ConnectionState::CLOSED);
+        expect(fn() => VerifiedOutboundTlsPeers::registerTunnelPort($connection, 8443))->toThrow(LogicException::class);
+        stream_set_blocking($peer, false);
+        expect(fread($peer, 1))->toBe('');
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+})->with([true, false]);

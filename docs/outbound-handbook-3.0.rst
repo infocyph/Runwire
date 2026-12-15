@@ -598,3 +598,12 @@ once, revokes its completion consumer and retires timers, close observers and
 cancellation subscriptions independently. Admission or cleanup failure aborts
 the socket rather than publishing a partly transferred session. Native and
 independent peer qualification remain required before stable graduation.
+
+An encrypted proxy transport that has entered a CONNECT/SOCKS5 tunnel is
+not an authenticated HTTP origin, even if the requested origin matches the
+outer proxy certificate. Connected HTTP exchanges reject that role. The
+negotiated tunnel target port is immutable and further proxy negotiation
+on the same transferred socket is rejected before any credentials or
+request bytes are emitted. Cleartext tunnels can still perform the existing
+separate verified origin TLS handshake; arbitrary nested proxy chains are
+not supported by these single-hop adapters.
