@@ -245,7 +245,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTS11 | P0 | GOAWAY and graceful drain qualification | Partial: P08-03 regression implemented; broader acceptance and CI pending |
 | HTS12 | P1 | Informational response fidelity | Pending |
 | HTS13 | P1 | Request/response trailer fidelity audit | Pending |
-| HTS14 | P0 | Streaming response backpressure optimization | Pending |
+| HTS14 | P0 | Streaming response backpressure optimization | Partial: H2 queued response activity recorded before synchronous flush/retirement, avoiding orphan stream idle timer after asynchronous response end; deterministic host-reactor regression. Reentrant pressure relief, native/host streaming fidelity and measured optimization remain open. |
 | HTS15 | P1 | TLS and protocol negotiation overhead reduction | Pending |
 | HTS16 | P0 | Independent protocol interoperability and fuzz qualification | Pending |
 
@@ -462,6 +462,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+Exact prior candidate `fc2b2de0003145ffef9fb9b8d6fd79a87e683dc4`: [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49501206923) passed all 3 analysis and 6 QA lanes; [Source Audit](https://github.com/infocyph/Runwire/actions/runs/49501206326), [Portable Native](https://github.com/infocyph/Runwire/actions/runs/49501206342), [Documentation](https://github.com/infocyph/Runwire/actions/runs/49501206277), [Release Candidate](https://github.com/infocyph/Runwire/actions/runs/49501206344) passed. HTS04/05/06/07/10 portable regressions verified at that revision only; independent H2, real-host and platform qualification skipped on draft, measured gates open. Four new H2 body accounting, deferred error boundary, rejected DATA credit and terminal timer fixes require fresh verification.
 
 HTS07: audited existing H2 stream queue rotation, flow controller and transport drain callback. A full maxFramesPerFlush turn could leave output stranded when neither socket pressure nor new peer input occurred. Bind the owning loop with an additive internal method, schedule only after actual frame-budget exhaustion, coalesce new flush triggers, revoke deferred handle on cleanup and stop on zero-progress credit stalls. Portable full sibling-body/END_STREAM and flow-credit regressions; independent load and peer qualification pending.
 

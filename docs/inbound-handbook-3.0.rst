@@ -354,3 +354,7 @@ HTTP/2 DATA rejected after remote closure still debits the connection
 receive window, but its discarded bytes are immediately credited back to
 that connection only. Closed streams cannot permanently consume receive
 credit needed by sibling streams.
+
+Response enqueue activity is recorded before flushing frames that may
+synchronously retire the HTTP/2 stream. An asynchronous application end
+cannot recreate an idle timer after stream cleanup.

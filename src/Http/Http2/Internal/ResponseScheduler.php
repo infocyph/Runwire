@@ -523,8 +523,8 @@ final class ResponseScheduler
         if ($data !== '' || $end) {
             $this->flushQueue[$stream->id] = true;
         }
-        $this->flush();
         ($this->activityCallback)($stream);
+        $this->flush();
 
         return $this->streamWriteResult($stream);
     }
