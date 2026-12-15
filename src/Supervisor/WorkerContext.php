@@ -225,15 +225,10 @@ final class WorkerContext
             }
         }
 
-        if ($this->controlWatcher !== null && $this->controlLoop !== null) {
-            try {
-                $this->controlLoop->cancel($this->controlWatcher);
-                $this->controlWatcher = null;
-                $this->controlLoop = null;
-            } catch (Throwable $error) {
-                // Keep the handle to allow a later close() to retry its cancellation.
-                $failure ??= $error;
-            }
+        try {
+            $this->retireControlWatcher();
+        } catch (Throwable $error) {
+            $failure ??= $error;
         }
 
         $this->lifecycleBuffer = '';
@@ -243,6 +238,13 @@ final class WorkerContext
         $readyStream = $this->readyStream;
         if (is_resource($readyStream)) {
             fclose($readyStream);
+        }
+        if ($this->controlWatcher !== null) {
+            try {
+                $this->retireControlWatcher();
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
         }
 
         foreach (['stopRead', 'stopWrite'] as $property) {
@@ -734,6 +736,16 @@ final class WorkerContext
         }
 
         return $observed;
+    }
+
+    /** Retain a rejected control handle until native cancellation succeeds. */
+    private function retireControlWatcher(): void
+    {
+        if ($this->controlWatcher !== null) {
+            $this->controlLoop?->cancel($this->controlWatcher);
+            $this->controlWatcher = null;
+        }
+        $this->controlLoop = null;
     }
 
     /**

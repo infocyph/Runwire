@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Supervisor\Enum\ShutdownReason;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 
 it('wakes the worker control flow when stop is requested', function (): void {
     [$readyParent, $readyChild] = runwireWorkerContextTestSocketPair();
@@ -163,6 +165,27 @@ it('bounds worker control reads and rejects oversized frame suffixes and diagnos
         $context->reportDeadlineExceeded("request\nR\n");
         $context->reportDeadlineExceeded('safe-request');
         expect(stream_get_contents($parent))->toBe("D:safe-request\n");
+    } finally {
+        $context->close();
+        fclose($parent);
+    }
+});
+
+it('retires a worker control watcher after native socket close despite initial cancellation rejection', function (): void {
+    [$parent, $child] = runwireWorkerContextTestSocketPair();
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $context = new WorkerContext('control-retirement', 0, 1, posix_getpid(), posix_getppid(), $child);
+    $context->attachLoop($loop);
+
+    try {
+        expect($loop->diagnostics()->readWatchers)->toBe(1);
+        $reactor->rejectDeleteIn = 1;
+        expect($context->close(...))->toThrow(RuntimeException::class)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($context->acceptingBackgroundWork())->toBeFalse()
+            ->and(is_resource($child))->toBeFalse();
+        $context->close();
     } finally {
         $context->close();
         fclose($parent);
