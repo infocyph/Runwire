@@ -189,7 +189,10 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
                 'enabled' => true, 'admissions' => 2, 'fresh_streams' => 1,
                 'reuse_hits' => 1, 'fresh_dial_slots' => 1, 'rejected' => 1,
                 'waiter_overflow' => 1, 'wait_samples' => 3,
-            ])->and($metrics['wait_total_ns'])->toBeGreaterThanOrEqual($metrics['wait_max_ns']);
+            ]);
+            \PHPUnit\Framework\Assert::assertIsInt($metrics['wait_total_ns']);
+            \PHPUnit\Framework\Assert::assertIsInt($metrics['wait_max_ns']);
+            expect($metrics['wait_total_ns'])->toBeGreaterThanOrEqual($metrics['wait_max_ns']);
         } else {
             Http2OutboundClient::connect(
                 $loop,

@@ -11,7 +11,7 @@ use Infocyph\Runwire\Metrics\Internal\RuntimeLatencySeries;
  * Fixed-size worker-local duration distributions. No request identifiers or
  * user-controlled dimensions; the final bucket is strictly above the last bound.
  */
-final class RuntimeLatencyDistributions
+final readonly class RuntimeLatencyDistributions
 {
     /** @var list<int> */
     public const array UPPER_BOUNDS_NS = [
@@ -21,7 +21,7 @@ final class RuntimeLatencyDistributions
     ];
 
     /** @var array<string,RuntimeLatencySeries> */
-    private readonly array $series;
+    private array $series;
 
     /** Allocate four fixed series only when explicitly enabled. */
     public function __construct()

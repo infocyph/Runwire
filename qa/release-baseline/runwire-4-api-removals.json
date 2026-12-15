@@ -228,6 +228,7 @@
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildRecord",
     "Infocyph\\Runwire\\Supervisor\\Internal\\ChildSet",
     "Infocyph\\Runwire\\Supervisor\\Internal\\PeriodicTaskRegistry",
+    "Infocyph\\Runwire\\Supervisor\\Internal\\PrivilegeDropper",
     "Infocyph\\Runwire\\Supervisor\\Internal\\ReadinessChannel",
     "Infocyph\\Runwire\\Supervisor\\Internal\\ReloadCoordinator",
     "Infocyph\\Runwire\\Supervisor\\Internal\\RestartCoordinator",
