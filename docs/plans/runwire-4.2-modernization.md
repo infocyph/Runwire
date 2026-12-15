@@ -214,7 +214,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | NET11 | P1 | Datagram overload and packet-loss diagnostics | Pending |
 | NET12 | P2 | Inherited listener/socket activation evaluation | Pending |
 | NET13 | P2 | Native nonblocking DNS backend evaluation | Pending |
-| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Partial: admission rollback, exact cancellation reason, finite absolute deadline for success/failure, async DNS callback exactly-once fix (P06-01/02/05/05a/06/07); TTL, negative classification and tenant qualification open; expired and overflowing logical deadline before DNS, original cancellation reason preserved; logical race subscription overflow now releases timer and capacity; broader cache qualification open |
+| NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Partial: admission rollback, exact cancellation reason, finite absolute deadline for success/failure, async DNS callback exactly-once fix (P06-01/02/05/05a/06/07); TTL, negative classification and tenant qualification open; expired and overflowing logical deadline before DNS, original cancellation reason preserved; logical race subscription overflow now releases timer and capacity; synchronous DNS completion never resurrects a settled handle, reentrant cancellation retains admission until the returned handle retires; broader cache qualification open |
 
 ### Inbound HTTP/1.1 and HTTP/2 (P07)
 
@@ -450,6 +450,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+W02 NET14/RUN12 / TYPE/OPS/SEC: logical DNS admission now distinguishes synchronous completion from a still-owned returned handle. Reentrant cancellation holds race capacity until admission returns and the actual DNS handle retires; reconciliation never invokes user completion twice. Deterministic fake resolver regressions exercise synchronous success and cancellation during resolve. Existing async resolver, deadline, and scope semantics preserved. Exact-head hosted verification pending; broader cache/tenant qualification remains open.
 
 W02 RUN12 / OPS/MEM/EXEC: WorkerContext retires the lifecycle control watcher independently, closes its actual socket even on reactor rejection, retries the inert native registration immediately, preserves the first failure and retains unresolved handle ownership for another close. Fault regression verifies endpoint closure, zero read watchers and revoked work admission. No public declaration or dependency change; exact-head hosted verification pending.
 

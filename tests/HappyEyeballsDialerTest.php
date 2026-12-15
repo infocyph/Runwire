@@ -7,13 +7,19 @@ namespace Infocyph\Runwire\Tests;
 require_once __DIR__ . '/Support/SocketFixture.php';
 
 
+use Infocyph\Runwire\CancellationSource;
+use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Dialer;
+use Infocyph\Runwire\Network\DialOptions;
+use Infocyph\Runwire\Network\DnsResolverInterface;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\RequestDeadline;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 use InvalidArgumentException;
 use OverflowException;
@@ -108,20 +114,20 @@ it('preserves the original cancellation reason for a pre-cancelled logical dial'
     $executor = new ProcessExecutor($loop, 1, 2);
     $dialer = new Dialer($loop);
     $racer = new HappyEyeballsDialer($loop, $dialer, new AsyncDnsResolver($executor));
-    $source = new \Infocyph\Runwire\CancellationSource();
-    $source->cancel(\Infocyph\Runwire\Runtime\Enum\CancellationReason::SCOPE_FAILED);
+    $source = new CancellationSource();
+    $source->cancel(CancellationReason::SCOPE_FAILED);
     $errors = [];
 
     try {
         $racer->connect('tcp://localhost:80', static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
             expect($connection)->toBeNull();
             $errors[] = $error;
-        }, new \Infocyph\Runwire\Network\DialOptions(cancellation: $source->token()));
+        }, new DialOptions(cancellation: $source->token()));
         $loop->run();
         expect($errors)->toHaveCount(1);
         $failure = $errors[0] ?? null;
         \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class, $failure);
-        expect($failure->reason)->toBe(\Infocyph\Runwire\Runtime\Enum\CancellationReason::SCOPE_FAILED)
+        expect($failure->reason)->toBe(CancellationReason::SCOPE_FAILED)
             ->and($racer->pendingCount())->toBe(0)
             ->and($executor->diagnostics()['submitted'])->toBe(0)
             ->and($loop->diagnostics()->timersActive)->toBe(0);
@@ -144,12 +150,12 @@ it('rejects an expired logical dial before DNS or socket admission', function ()
         $racer->connect('tcp://localhost:80', static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
             expect($connection)->toBeNull();
             $errors[] = $error;
-        }, new \Infocyph\Runwire\Network\DialOptions(deadline: new \Infocyph\Runwire\RequestDeadline(0)));
+        }, new DialOptions(deadline: new RequestDeadline(0)));
         $loop->run();
         expect($errors)->toHaveCount(1);
         $failure = $errors[0] ?? null;
         \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class, $failure);
-        expect($failure->reason)->toBe(\Infocyph\Runwire\Runtime\Enum\CancellationReason::DEADLINE_EXCEEDED)
+        expect($failure->reason)->toBe(CancellationReason::DEADLINE_EXCEEDED)
             ->and($executor->diagnostics()['submitted'])->toBe(0)
             ->and($racer->pendingCount())->toBe(0)
             ->and($dialer->pendingCount())->toBe(0);
@@ -171,7 +177,7 @@ it('settles an unrepresentable hostname deadline without leaking race capacity',
         $racer->connect('tcp://localhost:80', static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
             expect($connection)->toBeNull();
             $errors[] = $error;
-        }, new \Infocyph\Runwire\Network\DialOptions(connectTimeoutSeconds: PHP_FLOAT_MAX));
+        }, new DialOptions(connectTimeoutSeconds: PHP_FLOAT_MAX));
         expect($errors)->toHaveCount(1)
             ->and($errors[0])->toBeInstanceOf(OverflowException::class)
             ->and($racer->pendingCount())->toBe(0)
@@ -189,7 +195,7 @@ it('releases logical race capacity when cancellation subscription admission fail
     $executor = new ProcessExecutor($loop, 1, 1);
     $numeric = new Dialer($loop);
     $racer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor), 1);
-    $source = new \Infocyph\Runwire\CancellationSource();
+    $source = new CancellationSource();
     $errors = [];
 
     try {
@@ -199,7 +205,7 @@ it('releases logical race capacity when cancellation subscription admission fail
         $racer->connect('tcp://localhost:80', static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
             expect($connection)->toBeNull();
             $errors[] = $error;
-        }, new \Infocyph\Runwire\Network\DialOptions(cancellation: $source->token()));
+        }, new DialOptions(cancellation: $source->token()));
         expect($errors)->toHaveCount(1)
             ->and($errors[0])->toBeInstanceOf(OverflowException::class)
             ->and($racer->pendingCount())->toBe(0)
@@ -274,5 +280,105 @@ it('retains persistent logical timer retirement under race capacity until explic
         $racer->close();
         $numeric->close();
         $executor->close();
+    }
+});
+
+it('does not cancel an already delivered DNS handle after synchronous resolver completion', function (): void {
+    $loop = new SelectLoop();
+    $numeric = new Dialer($loop);
+    $resolver = new class implements DnsResolverInterface {
+        public int $cancelled = 0;
+
+        #[\Override]
+        public function cancel(int $id): bool
+        {
+            ++$this->cancelled;
+
+            return true;
+        }
+
+        /** @param callable(list<string>,?Throwable):void $completion */
+        #[\Override]
+        public function resolve(
+            string $hostname,
+            callable $completion,
+            ?CancellationToken $token = null,
+            ?RequestDeadline $deadline = null,
+        ): int {
+            $completion(['127.0.0.1'], null);
+
+            return 17;
+        }
+    };
+    $racer = new HappyEyeballsDialer($loop, $numeric, $resolver);
+    $errors = [];
+
+    try {
+        $id = $racer->connect('tcp://localhost:80', static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+            expect($connection)->toBeNull();
+            $errors[] = $error;
+        });
+        expect($numeric->pendingCount())->toBe(1);
+        expect($racer->cancel($id))->toBeTrue()
+            ->and($resolver->cancelled)->toBe(0)
+            ->and($errors)->toHaveCount(1)
+            ->and($racer->retirementPending())->toBeFalse()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $racer->close();
+        $numeric->close();
+    }
+});
+
+it('retires the DNS handle returned after cancellation reenters resolver admission', function (): void {
+    $loop = new SelectLoop();
+    $numeric = new Dialer($loop);
+    $source = new CancellationSource();
+    $resolver = new class ($source) implements DnsResolverInterface {
+        /** @var list<int> */
+        public array $cancelled = [];
+
+        public function __construct(private readonly CancellationSource $source) {}
+
+        #[\Override]
+        public function cancel(int $id): bool
+        {
+            $this->cancelled[] = $id;
+
+            return true;
+        }
+
+        /** @param callable(list<string>,?Throwable):void $completion */
+        #[\Override]
+        public function resolve(
+            string $hostname,
+            callable $completion,
+            ?CancellationToken $token = null,
+            ?RequestDeadline $deadline = null,
+        ): int {
+            $this->source->cancel(CancellationReason::SCOPE_FAILED);
+
+            return 17;
+        }
+    };
+    $racer = new HappyEyeballsDialer($loop, $numeric, $resolver, 1);
+    $errors = [];
+
+    try {
+        $racer->connect('tcp://localhost:80', static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+            expect($connection)->toBeNull();
+            $errors[] = $error;
+        }, new DialOptions(cancellation: $source->token()));
+        expect($resolver->cancelled)->toBe([17])
+            ->and($errors)->toHaveCount(1)
+            ->and($errors[0])->toBeInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class)
+            ->and($racer->pendingCount())->toBe(0)
+            ->and($racer->retirementPending())->toBeFalse()
+            ->and($numeric->pendingCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $racer->close();
+        $numeric->close();
+        $source->dispose();
     }
 });

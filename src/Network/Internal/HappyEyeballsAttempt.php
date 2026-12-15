@@ -34,6 +34,8 @@ final class HappyEyeballsAttempt
 
     private bool $completed = false;
 
+    private bool $dnsAdmission = false;
+
     private ?int $dnsJob = null;
 
     private ?Throwable $lastError = null;
@@ -83,7 +85,7 @@ final class HappyEyeballsAttempt
     /** Report only unresolved logical timer and DNS ownership. */
     public function retirementPending(): bool
     {
-        return $this->launchTimer !== null || $this->timeoutTimer !== null || $this->dnsJob !== null;
+        return $this->dnsAdmission || $this->launchTimer !== null || $this->timeoutTimer !== null || $this->dnsJob !== null;
     }
 
     /** Retry retired logical dependencies without re-dispatching completion. */
@@ -127,10 +129,12 @@ final class HappyEyeballsAttempt
             return;
         }
 
+        $this->dnsAdmission = true;
         try {
-            $this->dnsJob = $this->resolver->resolve(
+            $job = $this->resolver->resolve(
                 $hostname,
                 function (array $addresses, ?Throwable $error): void {
+                    $this->dnsAdmission = false;
                     $this->dnsJob = null;
 
                     if ($this->completed) {
@@ -147,8 +151,11 @@ final class HappyEyeballsAttempt
                 $this->options->cancellation,
                 $this->options->deadline,
             );
+            $this->captureDnsJob($job);
         } catch (Throwable $error) {
             $this->finish(null, $error);
+        } finally {
+            $this->finishDnsAdmission();
         }
     }
 
@@ -277,6 +284,14 @@ final class HappyEyeballsAttempt
         }
     }
 
+    /** Do not resurrect a DNS handle already delivered synchronously. */
+    private function captureDnsJob(int $job): void
+    {
+        if ($this->dnsAdmission) {
+            $this->dnsJob = $job;
+        }
+    }
+
     /**
      * @throws \LogicException
      */
@@ -297,6 +312,16 @@ final class HappyEyeballsAttempt
             return;
         }
         ($this->completion)($winner, $error);
+    }
+
+    /** Retire a handle returned after reentrant cancellation and reconcile ownership. */
+    private function finishDnsAdmission(): void
+    {
+        $this->dnsAdmission = false;
+        if ($this->completed) {
+            $this->retryRetirement();
+            ($this->onSettled)();
+        }
     }
 
     /**

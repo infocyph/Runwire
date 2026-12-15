@@ -93,6 +93,8 @@ final class HappyEyeballsDialer
             $error ??= $failure;
             if (!$attempt->retirementPending()) {
                 unset($this->retiring[$id]);
+            } elseif ($failure === null) {
+                $error ??= new RuntimeException('Logical DNS admission has not completed retirement.');
             }
         }
         if ($error !== null) {
@@ -213,9 +215,9 @@ final class HappyEyeballsDialer
             $this->staggerSeconds,
             Closure::fromCallable($completion),
             function () use ($id): void {
-                $attempt = $this->pending[$id];
-                unset($this->pending[$id]);
-                if ($attempt->retirementPending()) {
+                $attempt = $this->pending[$id] ?? $this->retiring[$id] ?? null;
+                unset($this->pending[$id], $this->retiring[$id]);
+                if ($attempt !== null && $attempt->retirementPending()) {
                     $this->retiring[$id] = $attempt;
                 }
             },
