@@ -512,3 +512,29 @@ it('stops budget-limited DATA delivery when peer flow credit is exhausted', func
     }
     expect($data)->toBe('12345')->and($ended)->toBeFalse();
 });
+
+it('emits provisional HTTP/2 headers without END_STREAM before the final response', function (): void {
+    [$wire] = runwireH2Exchange(
+        runwireH2ClientPrelude() . runwireH2Headers(1, '/hints'),
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            expect($request->target)->toBe('/hints');
+            \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Http\InformationalResponseWriterInterface::class, $writer);
+            expect($writer->informational(103, \Infocyph\Runwire\Http\Headers::fromArray(['link' => '</style.css>; rel=preload']))->accepted())->toBeTrue()
+                ->and($writer->isStarted())->toBeFalse();
+            expect(fn() => $writer->informational(101))->toThrow(RuntimeException::class);
+            expect($writer->end('ok')->accepted())->toBeTrue();
+        },
+    );
+    $decoder = new Decoder();
+    $heads = [];
+    foreach (runwireH2Frames($wire) as $frame) {
+        if ($frame->knownType() === FrameType::HEADERS) {
+            $heads[] = $decoder->decode($frame->payload);
+            expect($frame->hasFlag(0x1))->toBeFalse();
+        }
+    }
+    expect($heads)->toBe([
+        [[':status', '103'], ['link', '</style.css>; rel=preload']],
+        [[':status', '200'], ['content-length', '2']],
+    ]);
+});

@@ -367,3 +367,10 @@ provisional responses are rejected. H1 EOF after a provisional head is an
 incomplete response rather than a pre-response retry opportunity. General
 server-side application-generated informational responses and host-specific
 capabilities remain separate from this final-only outbound contract.
+
+Native HTTP/1 and HTTP/2 writers expose the optional
+``InformationalResponseWriterInterface`` capability for 1xx metadata before
+the final response. Status 101 remains owned by protocol upgrade. At most
+16 accepted provisional heads are permitted, with the automatic HTTP/1
+100 Continue counted through the same writer. Hosted adapters do not
+advertise this capability until their real host supports provisional output.

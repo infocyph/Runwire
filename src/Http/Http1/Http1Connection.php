@@ -442,7 +442,7 @@ final class Http1Connection
         $this->body = $body;
         $this->writer = $writer;
         $this->configureRequestBody($head, $body);
-        $this->sendContinueIfNeeded($head);
+        $this->sendContinueIfNeeded($head, $writer);
 
         $request = new HttpRequest(
             $this->method,
@@ -807,12 +807,12 @@ final class Http1Connection
      * @throws \OverflowException
      * @throws \Throwable
      */
-    private function sendContinueIfNeeded(RequestHead $head): void
+    private function sendContinueIfNeeded(RequestHead $head, Http1ResponseWriter $writer): void
     {
         if (!$head->expectContinue || (!$head->chunked && $head->contentLength === 0)) {
             return;
         }
-        $result = $this->connection->write("HTTP/1.1 100 Continue\r\n\r\n");
+        $result = $writer->informational(100);
         if (!$result->accepted()) {
             throw new ParseFailure(503, 'Unable to queue 100 Continue response.');
         }

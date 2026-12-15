@@ -517,3 +517,19 @@ it('treats request method names as case-sensitive for special target forms', fun
     );
     expect($response)->toEndWith("\r\n\r\nconnect");
 });
+
+it('writes native HTTP/1 informational responses without starting the final head', function (): void {
+    $response = runwireHttpExchange(
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            expect($request->method)->toBe('GET');
+            \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Http\InformationalResponseWriterInterface::class, $writer);
+            expect($writer->informational(103, Headers::fromArray(['link' => '</style.css>; rel=preload']))->accepted())->toBeTrue()
+                ->and($writer->isStarted())->toBeFalse();
+            expect(fn() => $writer->informational(101))->toThrow(RuntimeException::class);
+            expect($writer->end('ok')->accepted())->toBeTrue();
+        },
+    );
+    expect($response)->toStartWith("HTTP/1.1 103 Early Hints\r\nlink: </style.css>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\n")
+        ->and($response)->toEndWith("\r\n\r\nok");
+});

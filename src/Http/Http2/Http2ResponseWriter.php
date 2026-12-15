@@ -7,9 +7,9 @@ namespace Infocyph\Runwire\Http\Http2;
 use Closure;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\InformationalResponseWriterInterface;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Http\Internal\ResponseTerminalState;
-use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\WriteResult;
 use InvalidArgumentException;
@@ -18,7 +18,7 @@ use LogicException;
 /**
  * Writes bounded HTTP/2 responses through stream-aware scheduling callbacks.
  */
-final class Http2ResponseWriter implements ResponseWriterInterface
+final class Http2ResponseWriter implements InformationalResponseWriterInterface
 {
     /** @var Closure(): void */
     private readonly Closure $onEnd;
@@ -44,6 +44,8 @@ final class Http2ResponseWriter implements ResponseWriterInterface
     private ?int $contentLength = null;
 
     private bool $ended = false;
+
+    private int $informationalCount = 0;
 
     private bool $started = false;
 
@@ -111,6 +113,36 @@ final class Http2ResponseWriter implements ResponseWriterInterface
         }
 
         return $this->finish($result);
+    }
+
+    /**
+     * Send provisional response metadata without starting the final response.
+     * @throws \LogicException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
+    #[\Override]
+    public function informational(int $status, ?Headers $headers = null): WriteResult
+    {
+        if ($this->ended) {
+            return $this->closedResult();
+        }
+        if ($this->started) {
+            throw new LogicException('Informational HTTP response requires an unstarted final response.');
+        }
+        $headers ??= new Headers();
+        ResponseSemantics::assertInformational($status, $headers, false, $this->informationalCount + 1);
+        [$fields] = $this->normalizeHeaders($headers);
+        $block = [[':status', (string) $status]];
+        foreach ($fields as $field) {
+            $block[] = [$field->name, $field->value];
+        }
+        $result = ($this->sendHeaders)($status, $block);
+        if ($result->accepted()) {
+            ++$this->informationalCount;
+        }
+
+        return $result;
     }
 
     /**

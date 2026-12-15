@@ -41,7 +41,7 @@ final readonly class ResponseSemantics
      */
     public static function assertInformational(int $status, Headers $headers, bool $endStream, int $count): void
     {
-        if ($status === 101 || $endStream || $headers->has('content-length') || $headers->has('transfer-encoding')) {
+        if ($status < 100 || $status >= 200 || $status === 101 || $endStream || $headers->has('content-length') || $headers->has('transfer-encoding')) {
             throw new \RuntimeException('Informational HTTP response cannot switch protocols, end the stream or declare framing.');
         }
         if ($count > 16) {
@@ -89,6 +89,9 @@ final readonly class ResponseSemantics
     public static function reasonPhrase(int $status): string
     {
         return match ($status) {
+            100 => 'Continue',
+            102 => 'Processing',
+            103 => 'Early Hints',
             200 => 'OK',
             201 => 'Created',
             202 => 'Accepted',
