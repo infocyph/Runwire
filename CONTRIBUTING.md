@@ -23,7 +23,9 @@ composer install
 Full development and release validation requires `ext-event`, `ext-pcntl`, and `ext-posix`. Runwire keeps ext-event optional for production consumers, but the release-analysis toolchain must load it so PHPProbe can resolve the native `Event` / `EventBase` symbols used by the accelerated loop. Verify the release-analysis runtime before running the guard:
 
 ```bash
-php -m | grep -E '^(event|pcntl|posix)
+php -m | grep -E '^(event|pcntl|posix)$'
+```
+
 Inspect the detected PHPForge configuration:
 
 ```bash

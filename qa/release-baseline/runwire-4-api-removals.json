@@ -443,12 +443,6 @@
       "symbol": "Infocyph\\Runwire\\Supervisor\\RestartPolicy::__construct",
       "before": "public function __construct( public int $maxRestarts = 10, public float $windowSeconds = 60.0, public float $initialBackoffSeconds = 0.05, public float $maxBackoffSeconds = 5.0, )",
       "after": "public function __construct( public int $maxRestarts = 10, public float $windowSeconds = 60.0, public float $initialBackoffSeconds = 0.05, public float $maxBackoffSeconds = 5.0, public RestartBudgetMode $budgetMode = RestartBudgetMode::GROUP_ROLLING, public RestartBackoffMode $backoffMode = RestartBackoffMode::EXPONENTIAL, )"
-    },
-    {
-      "type": "method_signature",
-      "symbol": "Infocyph\\Runwire\\Http\\Client\\PooledHttp1Session::__construct",
-      "before": "public function __construct( private readonly LoopInterface $loop, private readonly HappyEyeballsDialer $dialer, string $origin, string $scope, ?DialOptions $options = null, ?string $tlsPolicyIdentity = null, int $maxConnections = 8, )",
-      "after": "public function __construct( private readonly LoopInterface $loop, private readonly HappyEyeballsDialer $dialer, string $origin, string $scope, ?DialOptions $options = null, ?string $tlsPolicyIdentity = null, int $maxConnections = 8, bool $enableMetrics = true, )"
     }
   ],
   "addedTypes": [
@@ -464,6 +458,7 @@
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2PoolMetrics",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2PoolSlot",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2PoolWaiter",
+    "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2PoolWaiterLifecycleTrait",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\HttpPolicyExecutionTrait",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\OutboundDial",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\RetryAfterPolicy",
@@ -514,6 +509,7 @@
     "Infocyph\\Runwire\\Supervisor\\Internal\\ShutdownCoordinator",
     "Infocyph\\Runwire\\Supervisor\\Internal\\SupervisorResources",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerWatchdog",
-    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketHeartbeatTrait"
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketHeartbeatTrait",
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketReceiveTrait"
   ]
 }

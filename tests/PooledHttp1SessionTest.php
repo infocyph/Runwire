@@ -62,7 +62,9 @@ it('reuses the same real keep-alive H1 socket for two requests and frees all lea
     $executor = new ProcessExecutor($loop, 1, 1);
     $numeric = new Dialer($loop);
     $dialer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
-    $session = new PooledHttp1Session($loop, $dialer, $origin, 'test-scope', enableMetrics: $enableMetrics);
+    $session = $enableMetrics
+        ? new PooledHttp1Session($loop, $dialer, $origin, 'test-scope')
+        : PooledHttp1Session::withoutMetrics($loop, $dialer, $origin, 'test-scope');
     $policy = new ClientProtocolPolicy(ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true);
     $accepted = 0;
     $served = 0;

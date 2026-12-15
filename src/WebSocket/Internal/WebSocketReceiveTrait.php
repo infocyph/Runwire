@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Infocyph\Runwire\WebSocket\Internal;
+
+/** @internal Owns bounded inbound frame dispatch and deferred read admission. */
+trait WebSocketReceiveTrait
+{
+    private ?int $pumpHandle = null;
+
+    private function dispatchFrame(WebSocketFrame $frame): void
+    {
+        if ($this->closeSent && $frame->opcode < 0x8) {
+            return;
+        }
+        $this->lastActivityAt = $this->loop->now();
+
+        match ($frame->opcode) {
+            0x0 => $this->handleContinuation($frame),
+            0x1, 0x2 => $this->handleDataFrame($frame),
+            0x8 => $this->handlePeerClose($frame->payload),
+            0x9 => $this->handlePing($frame->payload),
+            0xA => null,
+            default => throw new WebSocketProtocolException(1002, 'Unsupported WebSocket opcode.'),
+        };
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \Throwable
+     */
+    private function pump(): void
+    {
+        $this->pumpHandle = null;
+        if ($this->closed) {
+            return;
+        }
+
+        try {
+            $available = $this->connection->receivedBytes();
+            if ($available > 0) {
+                $this->parser->append($this->connection->read(min(
+                    $available,
+                    $this->options->maxReadBytesPerTurn,
+                )));
+            }
+
+            $processed = 0;
+            while ($processed < $this->options->maxFramesPerTurn && !$this->connection->isWritePressured()) {
+                $frames = $this->parser->parse(1);
+                if ($frames === []) {
+                    break;
+                }
+
+                $this->dispatchFrame($frames[0]);
+                ++$processed;
+                if ($this->isClosed()) {
+                    return;
+                }
+            }
+
+            if (
+                !$this->connection->isWritePressured()
+                && (
+                    $this->connection->receivedBytes() > 0
+                    || $processed === $this->options->maxFramesPerTurn
+                )
+            ) {
+                $this->schedulePump();
+            }
+        } catch (WebSocketProtocolException $error) {
+            $this->protocolFailure($error->closeCode, $error->getMessage());
+        }
+    }
+
+    private function schedulePump(): void
+    {
+        if ($this->closed || $this->pumpHandle !== null) {
+            return;
+        }
+
+        $this->pumpHandle = $this->loop->defer(function (int $handle): void {
+            if ($this->pumpHandle === $handle) {
+                $this->pump();
+            }
+        });
+    }
+}

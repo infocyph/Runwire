@@ -16,6 +16,7 @@ use Infocyph\Runwire\WebSocket\Internal\WebSocketFrame;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrameParser;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketHeartbeatTrait;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketReceiveTrait;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketWireCodec;
 use InvalidArgumentException;
 use OverflowException;
@@ -27,6 +28,7 @@ use Throwable;
 final class WebSocketSession
 {
     use WebSocketHeartbeatTrait;
+    use WebSocketReceiveTrait;
 
     private const int MAX_DRAIN_OBSERVERS = 16;
 
@@ -68,8 +70,6 @@ final class WebSocketSession
     private ?Closure $messageCallback = null;
 
     private bool $peerCloseReceived = false;
-
-    private ?int $pumpHandle = null;
 
     /**
      * @internal WebSocket sessions are created by the HTTP/1 upgrade owner.
@@ -377,23 +377,7 @@ final class WebSocketSession
         }
     }
 
-    private function dispatchFrame(WebSocketFrame $frame): void
-    {
-        if ($this->closeSent && $frame->opcode < 0x8) {
-            return;
-        }
-        $this->lastActivityAt = $this->loop->now();
-
-        match ($frame->opcode) {
-            0x0 => $this->handleContinuation($frame),
-            0x1, 0x2 => $this->handleDataFrame($frame),
-            0x8 => $this->handlePeerClose($frame->payload),
-            0x9 => $this->handlePing($frame->payload),
-            0xA => null,
-            default => throw new WebSocketProtocolException(1002, 'Unsupported WebSocket opcode.'),
-        };
-    }
-
+    /** @throws \Throwable */
     private function finishClosed(): void
     {
         if ($this->closed) {
@@ -574,67 +558,6 @@ final class WebSocketSession
         } catch (Throwable) {
             $this->connection->abort(CloseReason::PROTOCOL_ERROR);
         }
-    }
-
-    /**
-     * @throws \InvalidArgumentException
-     * @throws \Throwable
-     */
-    private function pump(): void
-    {
-        $this->pumpHandle = null;
-        if ($this->closed) {
-            return;
-        }
-
-        try {
-            $available = $this->connection->receivedBytes();
-            if ($available > 0) {
-                $this->parser->append($this->connection->read(min(
-                    $available,
-                    $this->options->maxReadBytesPerTurn,
-                )));
-            }
-
-            $processed = 0;
-            while ($processed < $this->options->maxFramesPerTurn && !$this->connection->isWritePressured()) {
-                $frames = $this->parser->parse(1);
-                if ($frames === []) {
-                    break;
-                }
-
-                $this->dispatchFrame($frames[0]);
-                ++$processed;
-                if ($this->isClosed()) {
-                    return;
-                }
-            }
-
-            if (
-                !$this->connection->isWritePressured()
-                && (
-                    $this->connection->receivedBytes() > 0
-                    || $processed === $this->options->maxFramesPerTurn
-                )
-            ) {
-                $this->schedulePump();
-            }
-        } catch (WebSocketProtocolException $error) {
-            $this->protocolFailure($error->closeCode, $error->getMessage());
-        }
-    }
-
-    private function schedulePump(): void
-    {
-        if ($this->closed || $this->pumpHandle !== null) {
-            return;
-        }
-
-        $this->pumpHandle = $this->loop->defer(function (int $handle): void {
-            if ($this->pumpHandle === $handle) {
-                $this->pump();
-            }
-        });
     }
 
     /**

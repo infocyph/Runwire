@@ -10,6 +10,7 @@ use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\Internal\Http2PoolMetrics;
 use Infocyph\Runwire\Http\Client\Internal\Http2PoolSlot;
 use Infocyph\Runwire\Http\Client\Internal\Http2PoolWaiter;
+use Infocyph\Runwire\Http\Client\Internal\Http2PoolWaiterLifecycleTrait;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
@@ -30,6 +31,8 @@ use Throwable;
 /** Explicit origin/tenant-scoped automatic H2 connection owner. */
 final class PooledHttp2Session
 {
+    use Http2PoolWaiterLifecycleTrait;
+
     private readonly DialEndpoint $endpoint;
 
     private readonly PoolIsolationKey $key;
@@ -51,12 +54,6 @@ final class PooledHttp2Session
 
     /** @var array<int,Http2PoolSlot> */
     private array $slots = [];
-
-    /** @var array<int,array{wait:?CancellationWait,timer:?int}> */
-    private array $retiringWaits = [];
-
-    /** @var array<int,Http2PoolWaiter> */
-    private array $waiting = [];
 
     /**
      * Reserve an independent finite trust domain. Rotate the owner when trust changes.
@@ -264,38 +261,6 @@ final class PooledHttp2Session
         }
     }
 
-    private function complete(Http2PoolWaiter $waiter, ?Throwable $error): void
-    {
-        if ($waiter->handle->settled()) {
-            return;
-        }
-        $waiter->handle->complete();
-        ($waiter->completion)($error);
-    }
-
-    /** @throws \Throwable */
-    private function detach(int $id): ?Http2PoolWaiter
-    {
-        $waiter = $this->waiting[$id] ?? null;
-        if ($waiter === null) {
-            return null;
-        }
-
-        unset($this->waiting[$id]);
-        $this->retiringWaits[$id] = ['wait' => $waiter->wait, 'timer' => $waiter->timer];
-        $this->poolMetrics?->observe($waiter->started);
-
-        try {
-            $this->retireWait($id);
-        } catch (Throwable $error) {
-            $this->complete($waiter, $error);
-
-            throw $error;
-        }
-
-        return $waiter;
-    }
-
     /** @throws \Throwable */
     private function drain(): void
     {
@@ -411,56 +376,6 @@ final class PooledHttp2Session
             $this->rejectOldest($error);
             $this->scheduleDrain();
         }
-    }
-
-    /** @throws \Throwable */
-    private function reject(int $id, Throwable $error): void
-    {
-        $waiter = $this->detach($id);
-        if ($waiter !== null) {
-            $this->poolMetrics?->reject();
-
-            try {
-                $this->complete($waiter, $error);
-            } finally {
-                $this->scheduleDrain();
-            }
-        }
-    }
-
-    /** @throws \Throwable */
-    private function rejectOldest(Throwable $error): void
-    {
-        $id = array_key_first($this->waiting);
-        if ($id !== null) {
-            $this->reject($id, $error);
-        }
-    }
-
-    /** @throws \Throwable */
-    private function retireWait(int $id): void
-    {
-        $retirement = $this->retiringWaits[$id] ?? null;
-        if ($retirement === null) {
-            return;
-        }
-        $failure = ConnectionCallbackDispatcher::retire(
-            null,
-            function () use ($id, $retirement): void {
-                $retirement['wait']?->close();
-                $this->retiringWaits[$id]['wait'] = null;
-            },
-            function () use ($id, $retirement): void {
-                if ($retirement['timer'] !== null) {
-                    $this->loop->cancel($retirement['timer']);
-                }
-                $this->retiringWaits[$id]['timer'] = null;
-            },
-        );
-        if ($failure !== null) {
-            throw $failure;
-        }
-        unset($this->retiringWaits[$id]);
     }
 
     /** @throws \Throwable */

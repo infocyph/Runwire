@@ -63,7 +63,6 @@ final class PooledHttp1Session
         ?DialOptions $options = null,
         ?string $tlsPolicyIdentity = null,
         int $maxConnections = 8,
-        bool $enableMetrics = true,
     ) {
         $parts = self::parseOrigin($origin);
         $this->scheme = $parts['scheme'];
@@ -105,7 +104,28 @@ final class PooledHttp1Session
             $tlsPolicyIdentity,
             $secure ? 'http/1.1' : null,
         );
-        $this->pool = new BoundedConnectionPool($loop, maxActive: $maxConnections, enableMetrics: $enableMetrics);
+        $this->pool = new BoundedConnectionPool($loop, maxActive: $maxConnections, enableMetrics: true);
+    }
+
+    /**
+     * Create a managed session without optional pool timing and counters.
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     * @throws \LogicException
+     */
+    public static function withoutMetrics(
+        LoopInterface $loop,
+        HappyEyeballsDialer $dialer,
+        string $origin,
+        string $scope,
+        ?DialOptions $options = null,
+        ?string $tlsPolicyIdentity = null,
+        int $maxConnections = 8,
+    ): self {
+        $session = new self($loop, $dialer, $origin, $scope, $options, $tlsPolicyIdentity, $maxConnections);
+        $session->pool->disableMetrics();
+
+        return $session;
     }
 
     /**

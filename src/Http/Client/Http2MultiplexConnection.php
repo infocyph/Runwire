@@ -421,6 +421,7 @@ final class Http2MultiplexConnection
         $this->outgoing .= $bytes;
     }
 
+    /** @throws \Throwable */
     private function releaseRequest(int $streamId): void
     {
         $watchers = $this->requestWatchers[$streamId] ?? null;

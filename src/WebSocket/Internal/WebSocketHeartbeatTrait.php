@@ -42,6 +42,7 @@ trait WebSocketHeartbeatTrait
         $this->scheduleHeartbeat(min($remaining, $untilPing > 0.0 ? $untilPing : $this->options->heartbeatIntervalSeconds));
     }
 
+    /** @throws \Throwable */
     private function retireHeartbeat(): void
     {
         $this->cancelTimer($this->heartbeatTimer);
