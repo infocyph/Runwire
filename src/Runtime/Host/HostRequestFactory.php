@@ -113,22 +113,19 @@ final class HostRequestFactory
     /**
      * @param array<string, mixed> $server
      * @return array<string, string|list<string>>
+     * @throws \InvalidArgumentException
      */
     private function headers(array $server): array
     {
         $headers = [];
         $lengths = [];
         foreach ($server as $key => $value) {
-            if (!is_string($value) && !is_int($value) && !is_float($value)) {
-                if ($key === 'CONTENT_LENGTH' || $key === 'HTTP_CONTENT_LENGTH') {
-                    throw new InvalidArgumentException('Invalid exposed host Content-Length.');
-                }
+            if ($key === 'CONTENT_LENGTH' || $key === 'HTTP_CONTENT_LENGTH') {
+                $lengths[] = self::lengthValue($value);
 
                 continue;
             }
-            if ($key === 'CONTENT_LENGTH' || $key === 'HTTP_CONTENT_LENGTH') {
-                $lengths[] = (string) $value;
-
+            if (!is_string($value) && !is_int($value) && !is_float($value)) {
                 continue;
             }
             if (str_starts_with($key, 'HTTP_')) {
@@ -147,6 +144,16 @@ final class HostRequestFactory
         }
 
         return $headers;
+    }
+
+    /** @throws \InvalidArgumentException */
+    private static function lengthValue(mixed $value): string
+    {
+        if (!is_string($value) && !is_int($value) && !is_float($value)) {
+            throw new InvalidArgumentException('Invalid exposed host Content-Length.');
+        }
+
+        return (string) $value;
     }
 
     /**

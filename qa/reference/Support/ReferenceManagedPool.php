@@ -68,6 +68,26 @@ final class ReferenceManagedPool
         }
     }
 
+    private function assertResponses(string $mode): void
+    {
+        ksort($this->errors);
+        ksort($this->statuses);
+        ksort($this->bodies);
+        if ($mode === 'managed-deadline') {
+            Assert::assertCount(2, $this->errors);
+            Assert::assertInstanceOf(\RuntimeException::class, $this->errors['one']);
+            Assert::assertStringContainsString('deadline', $this->errors['one']->getMessage());
+            Assert::assertNull($this->errors['two']);
+            Assert::assertSame(['two' => 200], $this->statuses);
+            Assert::assertSame(['two' => 'hyper-h2-second'], $this->bodies);
+
+            return;
+        }
+        Assert::assertSame(['one' => null, 'two' => null], $this->errors);
+        Assert::assertSame(['one' => 200, 'two' => 200], $this->statuses);
+        Assert::assertSame(['one' => 'hyper-h2-first', 'two' => $mode === 'managed-slow' ? 'slow-second' : 'hyper-h2-second'], $this->bodies);
+    }
+
     /** @throws \Throwable */
     private function verifyPolicy(SelectLoop $loop, HappyEyeballsDialer $dialer, HttpSessionManager $manager, string $origin, ClientProtocolPolicy $protocol): void
     {
@@ -131,21 +151,6 @@ final class ReferenceManagedPool
             );
         }
         $loop->run();
-        ksort($this->errors);
-        ksort($this->statuses);
-        ksort($this->bodies);
-        if ($mode === 'managed-deadline') {
-            Assert::assertCount(2, $this->errors);
-            Assert::assertInstanceOf(\RuntimeException::class, $this->errors['one']);
-            Assert::assertStringContainsString('deadline', $this->errors['one']->getMessage());
-            Assert::assertNull($this->errors['two']);
-            Assert::assertSame(['two' => 200], $this->statuses);
-            Assert::assertSame(['two' => 'hyper-h2-second'], $this->bodies);
-
-            return;
-        }
-        Assert::assertSame(['one' => null, 'two' => null], $this->errors);
-        Assert::assertSame(['one' => 200, 'two' => 200], $this->statuses);
-        Assert::assertSame(['one' => 'hyper-h2-first', 'two' => $mode === 'managed-slow' ? 'slow-second' : 'hyper-h2-second'], $this->bodies);
+        $this->assertResponses($mode);
     }
 }
