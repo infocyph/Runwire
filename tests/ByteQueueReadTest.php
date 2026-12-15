@@ -146,3 +146,28 @@ it('reuses fully drained multi-chunk queues without retaining byte charges', fun
     expect($queue->read(5))->toBe('again')
         ->and($budget->used())->toBe(4);
 });
+
+it('joins a fully requested chunk sequence without changing sparse-head order or another owner charge', function (): void {
+    $budget = new ByteBudget(1_024);
+    $queue = new ByteQueue($budget);
+    $other = new ByteQueue($budget);
+    $other->append('reserved');
+    $queue->append('discard');
+    $queue->append('alpha');
+    $queue->append("\0beta");
+    $queue->append('gamma');
+    $queue->discard(7);
+
+    expect($queue->peek())->toBe("alpha\0betagamma")
+        ->and($budget->used())->toBe(23)
+        ->and($queue->read(PHP_INT_MAX))->toBe("alpha\0betagamma")
+        ->and($budget->used())->toBe(8);
+    $queue->append('abc');
+    $queue->append('def');
+    expect($queue->read(1))->toBe('a')
+        ->and($queue->peek())->toBe('bcdef')
+        ->and($queue->read(PHP_INT_MAX))->toBe('bcdef')
+        ->and($budget->used())->toBe(8);
+    $other->clear();
+    expect($budget->used())->toBe(0);
+});

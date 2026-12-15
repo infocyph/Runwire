@@ -164,6 +164,10 @@ final class ByteQueue
             return $this->front($remaining);
         }
 
+        if ($remaining === $this->bytes && $this->headOffset === 0) {
+            return implode('', $this->chunks);
+        }
+
         $parts = [];
         $index = $this->head;
         $offset = $this->headOffset;
@@ -201,6 +205,13 @@ final class ByteQueue
         if ($remaining <= strlen($this->chunks[$this->head]) - $this->headOffset) {
             $result = $this->front($remaining);
             $this->discard($remaining);
+
+            return $result;
+        }
+
+        if ($remaining === $this->bytes && $this->headOffset === 0) {
+            $result = implode('', $this->chunks);
+            $this->clear();
 
             return $result;
         }

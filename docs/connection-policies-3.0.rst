@@ -346,3 +346,9 @@ identity through the socket handoff. This is explicit for standalone and
 worker-owned dialers: merely registering shutdown ownership does not
 retroactively attach a budget to an already-established connection. The
 budget covers Runwire queues, not native TLS or application allocations.
+
+Complete queued reads and peeks join existing whole chunks directly when
+there is no partial head offset, avoiding a second temporary chunk array.
+Partial reads preserve bounded slicing; shared budget charges are released
+exactly once on consumption. This reduces intermediate allocations by
+construction; measured throughput and peak memory remain qualification items.
