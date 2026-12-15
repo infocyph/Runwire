@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Network;
 
 use Closure;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use InvalidArgumentException;
 use LogicException;
 use OverflowException;
@@ -49,6 +50,9 @@ final class BoundedConnectionPool
     ];
 
     private int $nextId = 1;
+
+    /** @var array<int, int> */
+    private array $retiringTimers = [];
 
     /** @var array<int, array{key:PoolIsolationKey, callback:Closure, timer:int}> */
     private array $waiting = [];
@@ -105,7 +109,7 @@ final class BoundedConnectionPool
 
             return $id;
         }
-        if (count($this->waiting) >= $this->maxWaiting) {
+        if (count($this->waiting) + count($this->retiringTimers) >= $this->maxWaiting) {
             if ($this->enableMetrics) {
                 ++$this->metricCounts['waiter_overflow'];
             }
@@ -163,26 +167,21 @@ final class BoundedConnectionPool
     public function close(): void
     {
         $this->assertProcessOwner();
-        if ($this->closed) {
-            return;
-        }
         $this->closed = true;
-        $waiters = $this->waiting;
-        $this->waiting = [];
         if ($this->enableMetrics) {
-            $this->metricCounts['waiter_closed'] += count($waiters);
+            $this->metricCounts['waiter_closed'] += count($this->waiting);
         }
         $firstError = null;
-        foreach ($waiters as $id => $entry) {
-            $this->loop->cancel($entry['timer']);
-
-            try {
-                ($entry['callback'])($id, null, new RuntimeException('Connection pool closed.'));
-            } catch (Throwable $error) {
-                $firstError ??= $error;
-            }
+        foreach (array_keys($this->waiting) as $id) {
+            $firstError = ConnectionCallbackDispatcher::retire($firstError, function () use ($id): void {
+                $this->rejectWaiter($id, new RuntimeException('Connection pool closed.'));
+            });
         }
-        $this->idle->close();
+        foreach ($this->retiringTimers as $id => $timer) {
+            $failure = $this->retireTimer($id, $timer);
+            $firstError ??= $failure;
+        }
+        $firstError = ConnectionCallbackDispatcher::retire($firstError, $this->idle->close(...));
         if ($firstError !== null) {
             throw $firstError;
         }
@@ -245,6 +244,17 @@ final class BoundedConnectionPool
     }
 
     /**
+     * Report unresolved native timer or idle connection retirement.
+     * @throws \LogicException
+     */
+    public function retirementPending(): bool
+    {
+        $this->assertProcessOwner();
+
+        return $this->retiringTimers !== [] || $this->idle->retirementPending();
+    }
+
+    /**
      * Number of bounded FIFO acquisitions awaiting a lease permit.
      * @throws \LogicException
      */
@@ -299,7 +309,15 @@ final class BoundedConnectionPool
      */
     private function grant(int $id, PoolIsolationKey $key, Closure $callback): void
     {
-        $connection = $this->idle->take($key);
+        try {
+            $connection = $this->idle->take($key);
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, static function () use ($callback, $id, $error): void {
+                $callback($id, null, $error);
+            });
+
+            throw $error;
+        }
         if ($this->enableMetrics) {
             ++$this->metricCounts[$connection === null ? 'fresh_dial_slots' : 'reuse_hits'];
         }
@@ -326,13 +344,21 @@ final class BoundedConnectionPool
         }
         $entry = $this->waiting[$id];
         unset($this->waiting[$id]);
-        $this->loop->cancel($entry['timer']);
+        $failure = $this->retireTimer($id, $entry['timer']);
+        if ($failure !== null) {
+            ConnectionCallbackDispatcher::retire($failure, static function () use ($entry, $id, $failure): void {
+                ($entry['callback'])($id, null, $failure);
+            });
+
+            throw $failure;
+        }
         if ($this->enableMetrics) {
             ++$this->metricCounts['waiter_grants'];
         }
         $this->grant($id, $entry['key'], $entry['callback']);
     }
 
+    /** @throws \Throwable */
     private function rejectWaiter(int $id, RuntimeException $error): void
     {
         $entry = $this->waiting[$id] ?? null;
@@ -340,8 +366,13 @@ final class BoundedConnectionPool
             return;
         }
         unset($this->waiting[$id]);
-        $this->loop->cancel($entry['timer']);
-        ($entry['callback'])($id, null, $error);
+        $failure = $this->retireTimer($id, $entry['timer']);
+        $failure = ConnectionCallbackDispatcher::retire($failure, static function () use ($entry, $id, $error): void {
+            ($entry['callback'])($id, null, $error);
+        });
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -360,5 +391,20 @@ final class BoundedConnectionPool
         if ($this->enableMetrics) {
             ++$this->metricCounts[$retained ? 'idle_retained' : 'idle_rejected'];
         }
+    }
+
+    /** Preserve rejected waiter handles without retaining their completion callbacks. */
+    private function retireTimer(int $id, int $timer): ?Throwable
+    {
+        try {
+            $this->loop->cancel($timer);
+            unset($this->retiringTimers[$id]);
+        } catch (Throwable $error) {
+            $this->retiringTimers[$id] = $timer;
+
+            return $error;
+        }
+
+        return null;
     }
 }

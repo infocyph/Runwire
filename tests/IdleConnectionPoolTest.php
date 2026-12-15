@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\IdleConnectionPool;
 use Infocyph\Runwire\Network\PoolIsolationKey;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use RuntimeException;
 
 
 it('never reuses a stream under a different tenant scope and closes overflow victims', function (): void {
@@ -150,5 +153,42 @@ it('does not borrow an expired idle connection before its timer has been dispatc
         $pool->close();
         $connection->abort();
         fclose($peer);
+    }
+});
+
+it('closes every idle socket even when native expiry cancellation rejects retirement', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $pool = new IdleConnectionPool($loop, 2);
+    $key = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-idle-retirement.sock'), 'worker');
+    $first = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    $second = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($first);
+    \PHPUnit\Framework\Assert::assertIsArray($second);
+    [$socketA, $peerA] = $first;
+    [$socketB, $peerB] = $second;
+    $a = new Connection($loop, $socketA);
+    $b = new Connection($loop, $socketB);
+
+    try {
+        expect($pool->store($key, $a))->toBeTrue()->and($pool->store($key, $b))->toBeTrue();
+        $reactor->rejectClearCount = 3;
+        expect($pool->close(...))->toThrow(RuntimeException::class)
+            ->and($pool->count())->toBe(0)
+            ->and($a->state())->toBe(ConnectionState::CLOSED)
+            ->and($b->state())->toBe(ConnectionState::CLOSED)
+            ->and($pool->retirementPending())->toBeTrue()
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $pool->close();
+        expect($pool->retirementPending())->toBeFalse()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $pool->close();
+        $a->abort();
+        $b->abort();
+        fclose($peerA);
+        fclose($peerB);
     }
 });

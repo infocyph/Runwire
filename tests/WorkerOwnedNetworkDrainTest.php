@@ -2,11 +2,18 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\BoundedConnectionPool;
 use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\PoolIsolationKey;
 use Infocyph\Runwire\Supervisor\WorkerContext;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use LogicException;
+use RuntimeException;
+use Throwable;
 
 it('retires owned pool waiters on stop without duplicate completion', function (): void {
     $loop = new SelectLoop();
@@ -37,6 +44,41 @@ it('retires owned pool waiters on stop without duplicate completion', function (
         expect(static fn() => $context->ownPool($pool))->toThrow(LogicException::class);
     } finally {
         $context->close();
+        $pool->close();
+    }
+});
+
+it('settles every pool waiter despite persistent timer rejection and retries retained worker ownership', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $worker = new WorkerContext('pool-retirement', 0, 1, posix_getpid(), posix_getpid());
+    $pool = new BoundedConnectionPool($loop, 1, 2);
+    $key = new PoolIsolationKey(DialEndpoint::parse('tcp://127.0.0.1:9001'), 'worker');
+    $results = [];
+
+    try {
+        $worker->ownPool($pool);
+        $lease = $pool->acquire($key, static function (): void {});
+        $receive = static function (int $id, mixed $connection, ?Throwable $error) use (&$results): void {
+            expect($connection)->toBeNull()->and($error)->toBeInstanceOf(RuntimeException::class);
+            $results[] = $id;
+        };
+        $first = $pool->acquire($key, $receive);
+        $second = $pool->acquire($key, $receive);
+        $reactor->rejectClearCount = 3;
+        expect($worker->close(...))->toThrow(RuntimeException::class, 'Worker pool retirement remains unresolved')
+            ->and($results)->toBe([$first, $second])
+            ->and($pool->waitingCount())->toBe(0)
+            ->and($pool->retirementPending())->toBeTrue()
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $worker->close();
+        expect($pool->retirementPending())->toBeFalse()
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($results)->toBe([$first, $second])
+            ->and($pool->release($lease))->toBeTrue();
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $worker->close();
         $pool->close();
     }
 });

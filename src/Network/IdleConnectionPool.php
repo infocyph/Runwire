@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Network;
 
 use Infocyph\Runwire\Loop\LoopInterface;
-use Infocyph\Runwire\Network\Enum\ConnectionState;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use InvalidArgumentException;
 use LogicException;
 use RuntimeException;
@@ -26,6 +26,12 @@ final class IdleConnectionPool
     private array $entries = [];
 
     private int $nextId = 1;
+
+    /** @var array<int, Connection> */
+    private array $retiringConnections = [];
+
+    /** @var array<int, int> */
+    private array $retiringTimers = [];
 
     /**
      * Set finite idle retention and hard connection admission limit.
@@ -50,17 +56,28 @@ final class IdleConnectionPool
 
     /**
      * Close the store and all borrowed-but-not-yet-issued idle sockets.
-     * @throws \LogicException
+     * @throws \Throwable
      */
     public function close(): void
     {
         $this->assertProcessOwner();
-        if ($this->closed) {
-            return;
-        }
         $this->closed = true;
+        $failure = null;
         foreach (array_keys($this->entries) as $id) {
-            $this->discard($id);
+            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($id): void {
+                $this->discard($id);
+            });
+        }
+        foreach ($this->retiringTimers as $id => $timer) {
+            $error = $this->retireTimer($id, $timer);
+            $failure ??= $error;
+        }
+        foreach ($this->retiringConnections as $id => $connection) {
+            $error = $this->retireConnection($id, $connection);
+            $failure ??= $error;
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -73,6 +90,17 @@ final class IdleConnectionPool
         $this->assertProcessOwner();
 
         return count($this->entries);
+    }
+
+    /**
+     * Report unresolved native retirement, excluding live idle entries.
+     * @throws \LogicException
+     */
+    public function retirementPending(): bool
+    {
+        $this->assertProcessOwner();
+
+        return $this->retiringTimers !== [] || $this->retiringConnections !== [];
     }
 
     /**
@@ -95,12 +123,16 @@ final class IdleConnectionPool
             return false;
         }
 
-        while (count($this->entries) >= $this->maxIdle) {
-            $oldest = array_key_first($this->entries);
-            if ($oldest === null) {
-                break;
+        try {
+            if (!$this->makeRoom()) {
+                $connection->abort();
+
+                return false;
             }
-            $this->discard($oldest);
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, $connection->abort(...));
+
+            throw $error;
         }
 
         $id = $this->nextId++;
@@ -152,8 +184,13 @@ final class IdleConnectionPool
             $entry['timer'] = $timer;
             $this->entries[$id] = $entry;
         } catch (Throwable $error) {
-            $this->discard($id);
-            $connection->abort();
+            ConnectionCallbackDispatcher::retire(
+                $error,
+                function () use ($id): void {
+                    $this->discard($id);
+                },
+                $connection->abort(...),
+            );
 
             throw $error;
         }
@@ -193,7 +230,10 @@ final class IdleConnectionPool
             if ($connection->isPoolIdleSafe()) {
                 return $connection;
             }
-            $connection->abort();
+            $failure = $this->retireConnection($id, $connection);
+            if ($failure !== null) {
+                throw $failure;
+            }
         }
 
         return null;
@@ -209,17 +249,34 @@ final class IdleConnectionPool
         }
     }
 
-    /**
-     * @throws \LogicException
-     */
+    /** @throws \Throwable */
     private function discard(int $id): void
     {
-        $this->release($id)?->abort();
+        $connection = $this->release($id);
+        if ($connection === null) {
+            return;
+        }
+        $failure = $this->retireConnection($id, $connection);
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
-    /**
-     * @throws \LogicException
-     */
+    /** Retired entries consume the same finite ownership quota as live idle entries. */
+    private function makeRoom(): bool
+    {
+        while (count($this->entries) + count($this->retiringTimers + $this->retiringConnections) >= $this->maxIdle) {
+            $oldest = array_key_first($this->entries);
+            if ($oldest === null) {
+                return false;
+            }
+            $this->discard($oldest);
+        }
+
+        return true;
+    }
+
+    /** @throws \Throwable */
     private function release(int $id): ?Connection
     {
         $entry = $this->entries[$id] ?? null;
@@ -227,15 +284,50 @@ final class IdleConnectionPool
             return null;
         }
         unset($this->entries[$id]);
-        if ($entry['timer'] !== null) {
-            $this->loop->cancel($entry['timer']);
-        }
         $connection = $entry['connection'];
+        $failure = $entry['timer'] === null ? null : $this->retireTimer($id, $entry['timer']);
         if ($entry['observer'] !== null) {
             $connection->unregisterCloseObserver($entry['observer']);
         }
-        $connection->releaseCallbacks($this);
+        if ($connection->callbacksOwnedBy($this)) {
+            $connection->releaseCallbacks($this);
+        }
+        if ($failure !== null) {
+            $this->retireConnection($id, $connection);
 
-        return $connection->state() === ConnectionState::OPEN ? $connection : null;
+            throw $failure;
+        }
+
+        return $connection;
+    }
+
+    /** Retain failed socket retirement for a later explicit close. */
+    private function retireConnection(int $id, Connection $connection): ?Throwable
+    {
+        try {
+            $connection->abort();
+            unset($this->retiringConnections[$id]);
+        } catch (Throwable $error) {
+            $this->retiringConnections[$id] = $connection;
+
+            return $error;
+        }
+
+        return null;
+    }
+
+    /** Preserve rejected native timers independently of socket retirement. */
+    private function retireTimer(int $id, int $timer): ?Throwable
+    {
+        try {
+            $this->loop->cancel($timer);
+            unset($this->retiringTimers[$id]);
+        } catch (Throwable $error) {
+            $this->retiringTimers[$id] = $timer;
+
+            return $error;
+        }
+
+        return null;
     }
 }
