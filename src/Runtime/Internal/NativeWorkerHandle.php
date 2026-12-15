@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Runtime\Internal;
 
 use Closure;
+use Infocyph\Runwire\Loop\LoopInterface;
+use Throwable;
 
 /**
  * Controls one native worker attachment without owning its event loop.
@@ -20,6 +22,8 @@ final class NativeWorkerHandle
     private readonly Closure $stopCallback;
 
     private bool $closed = false;
+
+    private bool $closing = false;
 
     /**
      * @param callable(): void $stop
@@ -40,12 +44,37 @@ final class NativeWorkerHandle
      */
     public function close(): void
     {
-        if ($this->closed) {
+        if ($this->closed || $this->closing) {
             return;
         }
 
-        $this->closed = true;
-        ($this->closeCallback)();
+        $this->closing = true;
+
+        try {
+            ($this->closeCallback)();
+            $this->closed = true;
+        } finally {
+            $this->closing = false;
+        }
+    }
+
+    /**
+     * Drive an owned loop, preserving its primary failure through teardown.
+     * @throws \Throwable
+     */
+    public function drive(LoopInterface $loop): void
+    {
+        $failure = null;
+
+        try {
+            $loop->run();
+        } catch (Throwable $error) {
+            $failure = $error;
+        }
+
+        $failures = [];
+        ApplicationShutdown::collect($failures, $this->close(...));
+        ApplicationShutdown::resolve($failure, $failures);
     }
 
     /**

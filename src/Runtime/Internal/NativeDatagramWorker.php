@@ -89,10 +89,6 @@ final class NativeDatagramWorker
         $loop = new SelectLoop($diagnostics->callbackOverrunSeconds);
         $handle = self::attach($loop, $context, $bound, ownsLoop: true);
 
-        try {
-            $loop->run();
-        } finally {
-            $handle->close();
-        }
+        $handle->drive($loop);
     }
 }

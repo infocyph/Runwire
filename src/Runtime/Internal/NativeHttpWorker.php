@@ -212,23 +212,7 @@ final class NativeHttpWorker
             ownsLoop: true,
         );
 
-        $failure = null;
-
-        try {
-            $loop->run();
-        } catch (Throwable $error) {
-            $failure = $error;
-        }
-
-        $shutdownFailures = [];
-
-        try {
-            $handle->close();
-        } catch (Throwable $error) {
-            $shutdownFailures[] = $error;
-        }
-
-        ApplicationShutdown::resolve($failure, $shutdownFailures);
+        $handle->drive($loop);
     }
 
     /**

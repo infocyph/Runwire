@@ -360,3 +360,36 @@ it('bounds accepted idle connections by the recycling grace period', function ()
         $worker->close();
     }
 });
+
+it('preserves native loop failure through teardown and retries unfinished attachment close', function (): void {
+    $loop = new SelectLoop();
+    $primary = new RuntimeException('loop failure');
+    $secondary = new RuntimeException('close failure');
+    $attempts = 0;
+    $handle = new \Infocyph\Runwire\Runtime\Internal\NativeWorkerHandle(
+        stop: static function (): void {},
+        forceStop: static function (): void {},
+        close: static function () use (&$attempts, $secondary): void {
+            if (++$attempts === 1) {
+                throw $secondary;
+            }
+        },
+        drained: static fn(): bool => false,
+    );
+    $loop->defer(static function () use ($primary): void {
+        throw $primary;
+    });
+
+    try {
+        $handle->drive($loop);
+        throw new LogicException('Expected combined shutdown failure.');
+    } catch (\Infocyph\Runwire\Exception\ApplicationShutdownException $error) {
+        expect($error->primaryFailure)->toBe($primary)
+            ->and($error->shutdownFailures)->toBe([$secondary]);
+    }
+
+    expect($handle->drained())->toBeFalse();
+    $handle->close();
+    $handle->close();
+    expect($attempts)->toBe(2)->and($handle->drained())->toBeTrue();
+});

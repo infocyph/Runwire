@@ -12,6 +12,7 @@ use Infocyph\Runwire\Supervisor\Enum\WorkerRole;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
 use LogicException;
+use Throwable;
 
 /**
  * Runs native listeners in one process when prefork process capabilities are unavailable.
@@ -29,6 +30,8 @@ final class PortableNativeRuntime
     private array $handles = [];
 
     private ?SelectLoop $loop = null;
+
+    private bool $started = false;
 
     private bool $stopping = false;
 
@@ -51,21 +54,25 @@ final class PortableNativeRuntime
      */
     public function run(): void
     {
-        if ($this->loop !== null) {
+        if ($this->started) {
             throw new LogicException('Portable native runtime can only be run once.');
         }
 
         $loop = new SelectLoop($this->options->diagnostics->callbackOverrunSeconds);
         $this->loop = $loop;
+        $this->started = true;
+        $failure = null;
 
         try {
             foreach ($this->bound as $name => $target) {
                 $this->attachTarget($name, $target);
             }
             $loop->run();
-        } finally {
-            $this->close();
+        } catch (Throwable $error) {
+            $failure = $error;
         }
+
+        $this->close($failure);
     }
 
     /**
@@ -151,19 +158,22 @@ final class PortableNativeRuntime
     /**
      * @throws \Throwable
      */
-    private function close(): void
+    private function close(?Throwable $primary): void
     {
-        $this->cancelDrainTimers();
+        $failures = [];
+        ApplicationShutdown::collect($failures, $this->cancelDrainTimers(...));
         foreach (array_reverse($this->handles) as $handle) {
-            $handle->close();
+            ApplicationShutdown::collect($failures, $handle->close(...));
         }
         foreach (array_reverse($this->contexts) as $context) {
-            $context->close();
+            ApplicationShutdown::collect($failures, $context->close(...));
         }
 
         $this->handles = [];
         $this->contexts = [];
         $this->loop = null;
+
+        ApplicationShutdown::resolve($primary, $failures);
     }
 
     private function drainTimeoutSeconds(): float

@@ -95,6 +95,7 @@ it('serves HTTP through the single-process native fallback without prefork capab
             ->and($capabilities->supportsGracefulReload)->toBeFalse()
             ->and($response)->toContain('HTTP/1.1 200')
             ->and($response)->toContain('runwire-portable-ok');
+        expect($portable->run(...))->toThrow(LogicException::class);
     } finally {
         fclose($client);
         $listener->close();
