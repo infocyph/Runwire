@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\WebSocket\Internal;
 
 use Infocyph\Runwire\Network\Enum\CloseReason;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Throwable;
 
 /** @internal Owns the shared session's monotonic liveness timer and activity state. */
@@ -67,7 +68,7 @@ trait WebSocketHeartbeatTrait
             try {
                 $this->heartbeat();
             } catch (Throwable $error) {
-                $this->connection->abort(CloseReason::LOCAL_ABORT);
+                ConnectionCallbackDispatcher::retire($error, fn() => $this->connection->abort(CloseReason::LOCAL_ABORT));
 
                 throw $error;
             }

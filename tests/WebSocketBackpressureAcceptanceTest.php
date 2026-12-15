@@ -292,3 +292,75 @@ it('preserves the WebSocket close-deadline failure when transport retirement als
         fclose($peer);
     }
 });
+
+it('retires a deferred WebSocket application failure without losing its initiating exception', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket);
+    $session = new WebSocketSession($loop, $connection, clientMode: true, initialBytes: "\x81\x01x");
+    $calls = 0;
+    $session->onMessage(static function (): void {
+        throw new \RuntimeException('deferred consumer failed');
+    });
+    $session->onClose(static function () use (&$calls): void {
+        ++$calls;
+    });
+
+    try {
+        $reactor->rejectDeleteCount = 1;
+        expect($loop->run(...))->toThrow(\RuntimeException::class, 'deferred consumer failed')
+            ->and($session->isClosed())->toBeTrue()
+            ->and($calls)->toBe(1)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+        $connection->abort();
+        $session->close();
+        expect($calls)->toBe(1)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $reactor->rejectDeleteCount = 0;
+        $connection->abort();
+        $session->close();
+        fclose($peer);
+    }
+});
+
+it('revokes an admitted WebSocket pump even when native one-shot retirement is rejected', function (bool $retry): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $loop = new \Infocyph\Runwire\Tests\Fixtures\RejectDeferredRetirementLoop();
+    $connection = new Connection($loop, $socket);
+    $session = new WebSocketSession($loop, $connection, clientMode: true, initialBytes: "\x81\x01x");
+    $reference = \WeakReference::create($session);
+    $calls = 0;
+    $session->onMessage(static function (): void {
+        throw new \RuntimeException('Stale WebSocket frame was delivered.');
+    });
+    $session->onClose(static function () use (&$calls): void {
+        ++$calls;
+    });
+
+    try {
+        expect($connection->abort(...))->toThrow(\RuntimeException::class, 'Injected deferred retirement rejection.')
+            ->and($session->isClosed())->toBeTrue()
+            ->and($calls)->toBe(1);
+        if ($retry) {
+            $loop->rejectRetirement = false;
+            $session->close();
+        }
+        unset($session);
+        expect($reference->get())->toBeNull();
+        $loop->run();
+        expect($calls)->toBe(1);
+    } finally {
+        $loop->rejectRetirement = false;
+        $connection->abort();
+        fclose($peer);
+    }
+})->with([false, true]);

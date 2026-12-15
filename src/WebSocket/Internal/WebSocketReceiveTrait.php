@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\WebSocket\Internal;
 
+use Infocyph\Runwire\Network\Enum\CloseReason;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use Throwable;
+use WeakReference;
+
 /** @internal Owns bounded inbound frame dispatch and deferred read admission. */
 trait WebSocketReceiveTrait
 {
@@ -71,6 +76,10 @@ trait WebSocketReceiveTrait
             }
         } catch (WebSocketProtocolException $error) {
             $this->protocolFailure($error->closeCode, $error->getMessage());
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, fn() => $this->connection->abort(CloseReason::LOCAL_ABORT));
+
+            throw $error;
         }
     }
 
@@ -80,9 +89,11 @@ trait WebSocketReceiveTrait
             return;
         }
 
-        $this->pumpHandle = $this->loop->defer(function (int $handle): void {
-            if ($this->pumpHandle === $handle) {
-                $this->pump();
+        $owner = WeakReference::create($this);
+        $this->pumpHandle = $this->loop->defer(static function (int $handle) use ($owner): void {
+            $session = $owner->get();
+            if ($session !== null && $session->pumpHandle === $handle) {
+                $session->pump();
             }
         });
     }

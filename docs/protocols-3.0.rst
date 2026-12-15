@@ -62,6 +62,16 @@ HTTP/1.1 or HTTP/2 to Runwire. There is no WebTransport implementation.
 WebSocket status
 ----------------
 
+Deferred inbound WebSocket dispatch is owned by the session. Terminal
+closure revokes application callbacks and buffered messages even if a
+native one-shot rejects cancellation. A late delivery cannot retain or
+reactivate the closed session; explicit repeated close retries the
+retained registration while the owner is still available. Application
+callback failures abort the transport without replacing the initiating
+exception with a cleanup failure. Independent peer churn remains a
+release qualification requirement.
+
+
 Inbound HTTP/1.1 WebSocket upgrade validates request headers, masking,
 bounded fragmentation, UTF-8, ping/pong, close and session ownership.
 Runwire 4.0 also has an **experimental** outbound
