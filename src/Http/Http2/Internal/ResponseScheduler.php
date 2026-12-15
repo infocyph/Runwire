@@ -567,11 +567,13 @@ final class ResponseScheduler
 
     private function relieveStreams(): void
     {
-        if ($this->blocked()) {
-            return;
-        }
         foreach (array_keys($this->pressuredStreams) as $streamId) {
-            $this->relieveStream($streamId);
+            if ($this->blocked()) {
+                return;
+            }
+            if (isset($this->pressuredStreams[$streamId])) {
+                $this->relieveStream($streamId);
+            }
         }
     }
 
