@@ -207,3 +207,37 @@ it('holds disk reads behind a deliberately stalled socket and remains timer-resp
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 })->with(['full-size queue' => 16_384, 'queue smaller than a file chunk' => 8_192]);
+
+it('rejects incompatible or closed persistent transfer handles before consuming network data', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-transfer-mode-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'original');
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$stream, $peer] = $pair;
+    fwrite($peer, "a\0b");
+    stream_socket_shutdown($peer, STREAM_SHUT_WR);
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $connection = new Connection($loop, $stream);
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($connection, $executor, $path): void {
+            $scope->registerShutdown($executor->close(...));
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            $network = new AsyncConnection($connection, $scope);
+            $transfer = new ScopedFileTransfer($files, $network);
+            $handle = $files->open($path, FileAccessMode::READ);
+            expect(fn() => $transfer->receiveToHandle($handle, 3))->toThrow(\LogicException::class, 'mode forbids');
+            $handle->close();
+            expect(fn() => $transfer->receiveToHandle($handle, 3))->toThrow(\LogicException::class, 'closed');
+            expect($network->receive(3))->toBe("a\0b");
+        });
+        expect(file_get_contents($path))->toBe('original')
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        $connection->abort();
+        fclose($peer);
+        unlink($path);
+    }
+});

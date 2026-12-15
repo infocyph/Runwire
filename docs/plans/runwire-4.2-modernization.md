@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+FS04/05: persistent transfer checks task ownership, closed state and access mode before network input consumption or backpressure wait; wrong-mode/closed handles cannot discard already-buffered socket bytes. Real socket regression proves bytes remain available and destination unchanged. A later worker failure is not a transactional transfer rollback. Exact-head verification pending.
+
 FS05: reject scoped filesystem work before admission when called outside the owning active scheduler task or when that task is already cancelled. Shared scope preflight reuses existing task cancellation and scope lifecycle owner, no extra scheduler yield. Real reactor callback regression proves zero submitted mutations, then successful in-task read. No new externally required feature; additive internal helper only. Exact-head CI pending.
 
 FS03/09/10: consolidate path read/write and existing persistent/copy regular descriptor acquisition, including actual post-open fstat kind checks and common bounded read range semantics. Validate numeric/data bounds before opening; retain per-job descriptor close, restricted root guard and explicit hostile concurrent mutation boundary. Real IPC parity test covers zero-length, past EOF and binary partial range in both path and persistent modes. Four existing worker fingerprints refreshed. Exact-head verification and independent filesystem qualification pending.

@@ -149,7 +149,10 @@ shutdown also revokes it. The caller still owns the borrowed executor.
 ``ScopedFileTransfer::sendFromHandle()`` and ``receiveToHandle()`` reuse
 that stable descriptor with the same bounded socket transfer and
 backpressure logic as the path-based operations; neither closes the
-handle or the connection.
+handle or the connection. Closed or access-incompatible handles are
+rejected before consuming network input or waiting on output pressure.
+A later worker failure can still interrupt a transfer after bytes have
+been consumed; this is not a transactional network-to-file operation.
 Callback-based handles remain the caller's explicit responsibility.
 ``ScopedFiles::replace`` awaits the same one-operation staged replacement,
 with optional file sync and the scope's cancellation/deadline. Both scoped

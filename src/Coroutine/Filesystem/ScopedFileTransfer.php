@@ -52,6 +52,8 @@ final readonly class ScopedFileTransfer
         int $offset = 0,
         int $chunkBytes = self::DEFAULT_CHUNK_BYTES,
     ): int {
+        $handle->assertTransferAccess(true);
+
         return $this->receiveRange($handle->write(...), $maxBytes, $offset, $chunkBytes);
     }
 
@@ -86,6 +88,8 @@ final readonly class ScopedFileTransfer
         int $offset = 0,
         int $chunkBytes = self::DEFAULT_CHUNK_BYTES,
     ): int {
+        $handle->assertTransferAccess(false);
+
         return $this->sendRange($handle->read(...), $maxBytes, $offset, $chunkBytes);
     }
 
