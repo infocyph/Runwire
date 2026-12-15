@@ -239,3 +239,21 @@ connections, subprocess pipes, logs and files. This is a startup estimate,
 not a dynamic descriptor lease, global system-wide limit, or guarantee
 against later descriptor exhaustion. No descriptor scan is performed in
 the connection accept path. Host-owned drivers must use their own limits.
+
+Externally activated listener descriptors
+-----------------------------------------
+
+The supported native topology binds its own listener before forking and
+attaches that listener to a child-owned loop. This is not systemd socket
+activation. Runwire 4.2 does not automatically consume LISTEN_PID,
+LISTEN_FDS or LISTEN_FDNAMES, or adopt arbitrary php://fd resources.
+A future externally activated listener must prove descriptor identity,
+TCP listening versus connected state, address/family and permissions,
+close-on-exec and transfer semantics, and Unix path ownership without
+unlinking service-manager-owned sockets. A PHP file-descriptor wrapper
+and a successful socket import alone do not establish these contracts.
+The current bind/reload/prefork path remains supported; externally
+activated descriptor adoption is not enabled by this release candidate.
+
+References: https://www.php.net/manual/en/wrappers.php.php and
+https://www.freedesktop.org/software/systemd/man/latest/sd_listen_fds.html

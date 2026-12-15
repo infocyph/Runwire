@@ -380,3 +380,24 @@ ALPN and host protocol metadata are rejected, never relabeled as H2 or H1.
 Do not interpret policy objects as opened sockets.
 ``tests/HttpOutboundDispatcherTest.php`` and the independent hyper-h2
 reference verify retained routing, peer and settlement contracts.
+
+Native DNS feasibility boundary
+-------------------------------
+
+The default resolver returns bounded numeric candidates through the
+existing cancellable worker executor; an optional bounded cache coalesces
+callers without sharing tenant ownership or extending individual deadlines.
+The native TCP dialer must still validate each candidate and actual peer.
+The PHP asynchronous-connect flag is not a standalone cancellable DNS API.
+Optional ext-event DNS connects through EventBufferEvent::connectHost;
+that path does not provide the existing pre-connect candidate policy and
+independent lookup/connection ownership contract. Hosted Swoole-family
+DNS APIs have distinct coroutine/build/timeout behavior and have not been
+qualified for independent bounded A/AAAA cancellation on Runwire Fibers.
+Do not enable global hooks or introduce a DNS wire implementation to
+replace the existing executor. No native resolver backend is promoted
+without independent native capability, failure and security evidence.
+
+References: https://www.php.net/manual/en/class.eventdnsbase.php,
+https://www.php.net/manual/en/eventbufferevent.connecthost.php and
+https://openswoole.com/docs/modules/swoole-coroutine-getaddrinfo
