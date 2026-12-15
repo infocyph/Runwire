@@ -277,6 +277,7 @@ function readFileSession(array $args, ?array $session): string
         || !is_int($offset) || $offset < 0 || $offset > PHP_INT_MAX - $length) {
         throw new InvalidArgumentException('Invalid file session read range.');
     }
+
     return readFileBytes(fileSessionStream($session, 'read'), $length, $offset);
 }
 

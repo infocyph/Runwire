@@ -184,10 +184,7 @@ final class ProcessExecutor
     /** @return array{submitted:int, completed:int, failed:int, cancelled:int, active:int, queued:int, workers:int, peakQueued:int} */
     public function diagnostics(): array
     {
-        $active = 0;
-        foreach ($this->workers as $worker) {
-            $active += (int) ($worker['job'] !== null);
-        }
+        $active = $this->activeCount();
 
         return [
             'submitted' => $this->submitted,
@@ -310,6 +307,17 @@ final class ProcessExecutor
         }
 
         return $this->admit($operation, $arguments, $completion, $token, $deadline, $worker);
+    }
+
+    /** Count occupied workers from the single authoritative worker registry. */
+    private function activeCount(): int
+    {
+        $active = 0;
+        foreach ($this->workers as $worker) {
+            $active += (int) ($worker['job'] !== null);
+        }
+
+        return $active;
     }
 
     /**
@@ -551,12 +559,7 @@ final class ProcessExecutor
 
     private function queuedCount(): int
     {
-        $active = 0;
-        foreach ($this->workers as $worker) {
-            $active += (int) ($worker['job'] !== null);
-        }
-
-        return count($this->jobs) - $active;
+        return count($this->jobs) - $this->activeCount();
     }
 
     /** @throws \LogicException */
