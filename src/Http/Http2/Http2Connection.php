@@ -529,11 +529,12 @@ final class Http2Connection
             return;
         }
 
-        $this->parserDeferred = $this->loop->defer(function (): void {
-            $this->parserDeferred = null;
-            if (!$this->closed) {
-                $this->processBufferedFrames('');
+        $this->parserDeferred = $this->loop->defer(function (int $handle): void {
+            if ($this->parserDeferred !== $handle) {
+                return;
             }
+            $this->parserDeferred = null;
+            $this->pump();
         });
     }
 
@@ -593,13 +594,8 @@ final class Http2Connection
         }
 
         try {
-            $data = $this->connection->read();
-            if ($data === '') {
-                return;
-            }
-
-            $data = $this->consumePreface($data);
-            if ($data === '' || !$this->prefaceComplete) {
+            $data = $this->consumePreface($this->connection->read());
+            if (!$this->prefaceComplete) {
                 return;
             }
 

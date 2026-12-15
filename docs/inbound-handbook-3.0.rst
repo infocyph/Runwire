@@ -344,3 +344,8 @@ HTTP/2 early final responses stop delivery to the application, not inbound
 framing validation. Discarded DATA continues to count against the body
 limit and declared Content-Length; padding is excluded from content length.
 Flow credit remains accounted for on discarded payloads.
+
+HTTP/2 deferred parser turns use the same connection-error boundary as
+read-ready turns. Malformed frames and exhausted control budgets reached
+after a parser yield generate the same GOAWAY error, rather than throwing
+through the reactor. A continuation checks its own handle before running.

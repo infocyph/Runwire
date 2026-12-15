@@ -252,3 +252,20 @@ it('accounts discarded inbound DATA after an early HTTP/2 response', function (s
     'long body' => ['abcd', 3, 8, ErrorCode::PROTOCOL_ERROR->value],
     'over body limit' => ['abcdefghi', 3, 8, ErrorCode::CANCEL->value],
 ]);
+
+it('maps malformed frames reached in deferred parser turns to GOAWAY instead of escaping the reactor', function (): void {
+    $wire = runwireH2ClientPrelude()
+        . FrameWriter::encode(new Frame(FrameType::PING->value, 0, 0, '12345678'))
+        . FrameWriter::encode(new Frame(FrameType::PING->value, 0, 0, 'bad'));
+
+    expect(runwireH2GoAwayError($wire, new Http2Limits(maxFramesPerTurn: 1)))
+        ->toBe(ErrorCode::FRAME_SIZE_ERROR->value);
+});
+
+it('enforces control work budget across deferred parser turns', function (): void {
+    $wire = runwireH2ClientPrelude()
+        . str_repeat(FrameWriter::encode(new Frame(FrameType::PING->value, 0, 0, '12345678')), 4);
+
+    expect(runwireH2GoAwayError($wire, new Http2Limits(maxFramesPerTurn: 1, maxControlFramesPerSecond: 2)))
+        ->toBe(ErrorCode::ENHANCE_YOUR_CALM->value);
+});
