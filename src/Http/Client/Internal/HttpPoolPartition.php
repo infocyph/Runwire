@@ -29,6 +29,7 @@ final class HttpPoolPartition
         $this->wake = null;
     }
 
+    /** Schedule the existing partition owner without synchronous admission. */
     public function wake(): void
     {
         $this->wake?->__invoke();

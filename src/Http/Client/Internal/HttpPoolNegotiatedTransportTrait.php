@@ -55,6 +55,7 @@ trait HttpPoolNegotiatedTransportTrait
             }
             $slot->h1Busy = false;
             $slot->retiring = true;
+
             try {
                 $this->retire($id);
             } finally {
@@ -111,6 +112,7 @@ trait HttpPoolNegotiatedTransportTrait
         if ($idle === null || $idle !== $slot->connection || !$idle->isPoolIdleSafe()) {
             $slot->retiring = true;
         }
+
         try {
             $this->complete($waiter, $error);
         } finally {

@@ -112,7 +112,7 @@ final class PooledHttp2Session
             tls: $tls,
             addressPolicy: $options->addressPolicy,
         );
-        $this->key = new PoolIsolationKey($this->endpoint, $partition?->key ?? $scope, $tls, $tls === null ? null : $tlsPolicyIdentity, $negotiation === null ? 'h2' : null);
+        $this->key = new PoolIsolationKey($this->endpoint, $partition->key ?? $scope, $tls, $tls === null ? null : $tlsPolicyIdentity, $negotiation === null ? 'h2' : null);
         $partition?->observe($this->scheduleDrain(...));
     }
 
@@ -240,6 +240,34 @@ final class PooledHttp2Session
     }
 
     /** @throws \Throwable */
+    private function acceptDial(int $id, Http2PoolSlot $slot, ?Connection $connection, ?Throwable $error): void
+    {
+        $slot->dial = null;
+        if ($slot->retiring || ($this->slots[$id] ?? null) !== $slot || $this->closed) {
+            $connection?->abort();
+
+            return;
+        }
+        if ($connection === null || $error !== null) {
+            $connection?->abort();
+            $this->retire($id);
+            $this->rejectOldest($error ?? new RuntimeException('H2 pool dial returned no connection.'));
+            $this->scheduleDrain();
+
+            return;
+        }
+        $slot->connection = $connection;
+
+        try {
+            $this->startTransport($id, $slot, $connection);
+        } catch (Throwable $failure) {
+            $this->retire($id);
+            $this->rejectOldest($failure);
+            $this->scheduleDrain();
+        }
+    }
+
+    /** @throws \Throwable */
     private function admit(int $id, Http2PoolSlot $slot, Http2MultiplexConnection $mux): void
     {
         $waiter = $this->detach($id);
@@ -347,29 +375,7 @@ final class PooledHttp2Session
                 $this->scheduleDrain();
             });
             $dial = $this->dialer->connect($this->endpoint, function (?Connection $connection, ?Throwable $error) use ($id, $slot): void {
-                $slot->dial = null;
-                if ($slot->retiring || ($this->slots[$id] ?? null) !== $slot || $this->closed) {
-                    $connection?->abort();
-
-                    return;
-                }
-                if ($connection === null || $error !== null) {
-                    $connection?->abort();
-                    $this->retire($id);
-                    $this->rejectOldest($error ?? new RuntimeException('H2 pool dial returned no connection.'));
-                    $this->scheduleDrain();
-
-                    return;
-                }
-                $slot->connection = $connection;
-
-                try {
-                    $this->startTransport($id, $slot, $connection);
-                } catch (Throwable $failure) {
-                    $this->retire($id);
-                    $this->rejectOldest($failure);
-                    $this->scheduleDrain();
-                }
+                $this->acceptDial($id, $slot, $connection, $error);
             }, $this->options);
             if (($this->slots[$id] ?? null) === $slot && !$slot->retiring && $slot->connection === null) {
                 $slot->dial = $dial;

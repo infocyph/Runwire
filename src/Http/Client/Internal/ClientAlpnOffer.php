@@ -27,6 +27,7 @@ final readonly class ClientAlpnOffer
         return $offered;
     }
 
+    /** Compare exact wire permissions without reusing destination authorization. */
     public static function samePolicy(ClientProtocolPolicy $a, ClientProtocolPolicy $b): bool
     {
         return $a->preferred === $b->preferred && $a->allowedVersions === $b->allowedVersions

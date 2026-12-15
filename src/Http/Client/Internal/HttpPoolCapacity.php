@@ -101,15 +101,10 @@ final class HttpPoolCapacity
     /** Idle slots yield only when another partition needs their capacity. */
     public function shouldYield(HttpPoolPartition $holder): bool
     {
-        foreach ($this->pending as $candidate) {
-            if ($candidate !== $holder && $this->blockedBy($candidate, $holder)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($this->pending, fn(HttpPoolPartition $candidate): bool => $candidate !== $holder && $this->blockedBy($candidate, $holder));
     }
 
+    /** Return fixed reservations plus currently held dynamic physical permits. */
     public function used(): int
     {
         return $this->used;
