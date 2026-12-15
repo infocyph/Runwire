@@ -102,6 +102,7 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
     /**
      * @throws \RuntimeException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     private function handleCurrentRequest(RuntimeApplicationInterface $application): void
     {

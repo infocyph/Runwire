@@ -451,7 +451,7 @@ input; response streaming and disconnect detection are host-dependent.
 The existing capability-array schema and runtime ownership remain unchanged.
 
 Optional PSR metadata fidelity
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 PSR-7/17 conversion accepts only known-empty seekable request bodies and
 requires the origin-form request target to match the URI path and query.

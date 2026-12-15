@@ -188,6 +188,7 @@ final class TlsHandshake
     private function enableCrypto(mixed $stream): bool|int
     {
         set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
+
         try {
             return stream_socket_enable_crypto($stream, true, $this->options->method());
         } finally {

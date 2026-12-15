@@ -74,19 +74,8 @@ final readonly class TlsClientOptions
         if ($this->alpnProtocols !== []) {
             $options['alpn_protocols'] = implode(',', $this->alpnProtocols);
         }
-        if ($this->clientCertificate !== null) {
-            $certificate = realpath($this->clientCertificate);
-            $options['local_cert'] = $certificate === false ? $this->clientCertificate : $certificate;
-        }
-        if ($this->clientPrivateKey !== null) {
-            $privateKey = realpath($this->clientPrivateKey);
-            $options['local_pk'] = $privateKey === false ? $this->clientPrivateKey : $privateKey;
-        }
-        if ($this->clientPassphrase !== null) {
-            $options['passphrase'] = $this->clientPassphrase;
-        }
 
-        return $options;
+        return $this->withClientIdentity($options);
     }
 
     /**
@@ -138,5 +127,26 @@ final readonly class TlsClientOptions
         if ($caPath !== null && ($caPath === '' || !is_dir($caPath))) {
             throw new InvalidArgumentException('Client TLS CA directory must exist.');
         }
+    }
+
+    /**
+     * @param array<string, bool|int|string> $options
+     * @return array<string, bool|int|string>
+     */
+    private function withClientIdentity(array $options): array
+    {
+        if ($this->clientCertificate !== null) {
+            $certificate = realpath($this->clientCertificate);
+            $options['local_cert'] = $certificate === false ? $this->clientCertificate : $certificate;
+        }
+        if ($this->clientPrivateKey !== null) {
+            $privateKey = realpath($this->clientPrivateKey);
+            $options['local_pk'] = $privateKey === false ? $this->clientPrivateKey : $privateKey;
+        }
+        if ($this->clientPassphrase !== null) {
+            $options['passphrase'] = $this->clientPassphrase;
+        }
+
+        return $options;
     }
 }

@@ -14,6 +14,7 @@ use Infocyph\Runwire\RuntimeCapabilities;
  */
 final readonly class HttpTransportCapabilities
 {
+    /** Create a conservative transport feature snapshot. */
     public function __construct(
         public HttpFeatureSupport $requestStreaming = HttpFeatureSupport::UNAVAILABLE,
         public HttpFeatureSupport $responseStreaming = HttpFeatureSupport::UNAVAILABLE,

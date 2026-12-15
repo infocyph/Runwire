@@ -129,29 +129,8 @@ final class ClientTlsHandshake
             return;
         }
 
-        $ssl = stream_context_get_options($stream)['ssl'] ?? null;
-        $certificate = is_array($ssl) ? ($ssl['peer_certificate'] ?? null) : null;
-        if (!$certificate instanceof \OpenSSLCertificate) {
-            $this->fail(new RuntimeException('Verified TLS handshake did not expose its peer certificate.'));
-
-            return;
-        }
-
-        $meta = stream_get_meta_data($stream);
-        /** @var array<string, mixed>|null $crypto Native TLS metadata can include negotiated ALPN. */
-        $crypto = $meta['crypto'] ?? null;
-        $alpn = null;
-        if (is_array($crypto) && array_key_exists('alpn_protocol', $crypto)) {
-            $alpn = $crypto['alpn_protocol'];
-        }
-
-        if (is_string($alpn) && !in_array($alpn, $this->policy->alpnProtocols, true)) {
-            $this->fail(new RuntimeException('TLS negotiated an unoffered ALPN protocol.'));
-
-            return;
-        }
-
         try {
+            $alpn = $this->verifiedProtocol($stream);
             $this->retireReadiness();
         } catch (Throwable $error) {
             $this->fail($error);
@@ -160,7 +139,7 @@ final class ClientTlsHandshake
         }
         $this->finished = true;
         $this->stream = null;
-        ($this->onSuccess)(is_string($alpn) ? $alpn : null);
+        ($this->onSuccess)($alpn);
     }
 
     /**
@@ -227,5 +206,33 @@ final class ClientTlsHandshake
     {
         $this->readiness?->close();
         $this->readiness = null;
+    }
+
+    /**
+     * @param resource $stream
+     * @throws \RuntimeException
+     */
+    private function verifiedProtocol(mixed $stream): ?string
+    {
+        $ssl = stream_context_get_options($stream)['ssl'] ?? null;
+        $certificate = is_array($ssl) ? ($ssl['peer_certificate'] ?? null) : null;
+        if (!$certificate instanceof \OpenSSLCertificate) {
+            throw new RuntimeException('Verified TLS handshake did not expose its peer certificate.');
+        }
+
+        $meta = stream_get_meta_data($stream);
+        /** @var array<string, mixed>|null $crypto Native TLS metadata can include negotiated ALPN. */
+        $crypto = $meta['crypto'] ?? null;
+        $alpn = null;
+        if (is_array($crypto) && array_key_exists('alpn_protocol', $crypto)) {
+            $alpn = $crypto['alpn_protocol'];
+        }
+
+        if (is_string($alpn) && !in_array($alpn, $this->policy->alpnProtocols, true)) {
+            throw new RuntimeException('TLS negotiated an unoffered ALPN protocol.');
+        }
+
+
+        return is_string($alpn) ? $alpn : null;
     }
 }

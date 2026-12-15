@@ -20,6 +20,7 @@ use Infocyph\Runwire\Network\Internal\ConnectionScopeOwnership;
 use Infocyph\Runwire\Network\Internal\ConnectionTimeouts;
 use Infocyph\Runwire\Network\Internal\StreamWriter;
 use Infocyph\Runwire\Network\Internal\TcpSocketTuner;
+use Infocyph\Runwire\Network\Internal\TlsStreamReader;
 use Infocyph\Runwire\Network\Internal\VerifiedTargetTlsUpgrade;
 use InvalidArgumentException;
 use RuntimeException;
@@ -735,7 +736,7 @@ final class Connection
                 $this->limits->maxReadBytesPerTick - $readThisTick,
                 $capacity,
             ));
-            $chunk = fread($stream, $length);
+            $chunk = $this->encrypted ? TlsStreamReader::read($stream, $length) : fread($stream, $length);
             if ($chunk === false) {
                 $this->finalize(CloseReason::READ_ERROR);
 

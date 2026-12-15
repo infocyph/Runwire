@@ -13,6 +13,7 @@ use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\WriteResult;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrame;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrameParser;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketHeartbeatTrait;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketWireCodec;
 use InvalidArgumentException;
@@ -24,6 +25,8 @@ use Throwable;
  */
 final class WebSocketSession
 {
+    use WebSocketHeartbeatTrait;
+
     private const int MAX_DRAIN_OBSERVERS = 16;
 
     private readonly ?ByteBudget $budget;
@@ -60,10 +63,6 @@ final class WebSocketSession
 
     private ?int $fragmentOpcode = null;
 
-    private ?int $heartbeatTimer;
-
-    private float $lastActivityAt;
-
     /** @var Closure(self, WebSocketMessage): void|null */
     private ?Closure $messageCallback = null;
 
@@ -92,7 +91,6 @@ final class WebSocketSession
         $this->options = self::retainOptions($options);
         $this->parser = new WebSocketFrameParser($this->options, $this->budget, expectMasked: !$this->clientMode);
         $this->lastActivityAt = $this->loop->now();
-        $this->heartbeatTimer = null;
 
         $connection->handoffCallbacks(
             $this,
@@ -508,65 +506,6 @@ final class WebSocketSession
     }
 
     /**
-     * @throws \InvalidArgumentException
-     * @throws \OverflowException
-     * @throws \Throwable
-     */
-    private function heartbeat(): void
-    {
-        if ($this->closed || $this->closing) {
-            return;
-        }
-
-        $idle = $this->loop->now() - $this->lastActivityAt;
-        $remaining = $this->options->idleTimeoutSeconds - $idle;
-        if ($remaining <= 0.0) {
-            $this->close(1001, 'idle timeout');
-
-            return;
-        }
-
-        $untilPing = $this->options->heartbeatIntervalSeconds - $idle;
-        if ($untilPing <= 0.0 && !$this->ping()->accepted()) {
-            $this->connection->abort(CloseReason::WRITE_ERROR);
-
-            return;
-        }
-        $this->scheduleHeartbeat(min($remaining, $untilPing > 0.0 ? $untilPing : $this->options->heartbeatIntervalSeconds));
-    }
-
-    private function retireHeartbeat(): void
-    {
-        $handle = $this->heartbeatTimer;
-        $this->heartbeatTimer = null;
-        $this->cancelTimer($handle);
-    }
-
-    /**
-     * Arm one monotonic liveness check; no timer churn on inbound frames.
-     * @throws \Throwable
-     */
-    private function scheduleHeartbeat(float $seconds): void
-    {
-        if ($this->isClosing()) {
-            return;
-        }
-        $this->heartbeatTimer = $this->loop->delay(max(0.000_001, $seconds), function (int $handle): void {
-            if ($this->heartbeatTimer !== $handle) {
-                return;
-            }
-            $this->heartbeatTimer = null;
-            try {
-                $this->heartbeat();
-            } catch (Throwable $error) {
-                $this->connection->abort(CloseReason::LOCAL_ABORT);
-
-                throw $error;
-            }
-        });
-    }
-
-    /**
      * @throws \Throwable
      */
     private function notifyDrain(): void
@@ -698,6 +637,7 @@ final class WebSocketSession
         $this->closeCode = $code;
         $this->closeReason = $reason;
         $this->clearFragment();
+
         try {
             $this->retireHeartbeat();
         } catch (Throwable $error) {

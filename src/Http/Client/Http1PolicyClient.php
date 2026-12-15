@@ -16,24 +16,25 @@ use Throwable;
  */
 final class Http1PolicyClient
 {
-    private readonly HttpPolicyClient $client;
+    private ?HttpPolicyClient $client;
 
     /**
      * @param callable(int,Headers):void $onHeaders
      * @param callable(string):void $onBody
      * @param callable(?Connection,?Throwable):void $onComplete
+     * @throws \InvalidArgumentException
      */
     public function __construct(
-        private readonly LoopInterface $loop,
-        private readonly HappyEyeballsDialer $dialer,
-        private ClientRequest $request,
-        private readonly ClientRedirectRetryPolicy $policy,
+        LoopInterface $loop,
+        HappyEyeballsDialer $dialer,
+        ClientRequest $request,
+        ClientRedirectRetryPolicy $policy,
         callable $onHeaders,
         callable $onBody,
         callable $onComplete,
-        private readonly ?DialOptions $dialOptions = null,
+        ?DialOptions $dialOptions = null,
     ) {
-        $this->client = new HttpPolicyClient($this->loop, $this->dialer, $this->request, $this->policy, $onHeaders, $onBody, $onComplete, $this->dialOptions, http1Only: true);
+        $this->client = new HttpPolicyClient($loop, $dialer, $request, $policy, $onHeaders, $onBody, $onComplete, $dialOptions, http1Only: true);
     }
 
     /**
@@ -42,6 +43,11 @@ final class Http1PolicyClient
      */
     public function start(): void
     {
-        $this->client->start();
+        $client = $this->client;
+        if ($client === null) {
+            throw new \RuntimeException('HTTP policy client may start only once.');
+        }
+        $this->client = null;
+        $client->start();
     }
 }

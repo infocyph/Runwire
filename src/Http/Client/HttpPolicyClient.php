@@ -86,6 +86,19 @@ final class HttpPolicyClient
         $this->send();
     }
 
+    /**
+     * @throws \RuntimeException
+     * @throws \Infocyph\Runwire\Exception\CancelledException
+     */
+    private function assertRetryWindow(int $seconds): void
+    {
+        $this->request->cancellation?->throwIfCancelled();
+        $this->dialOptions?->cancellation?->throwIfCancelled();
+        if ($seconds >= RetryAfterPolicy::remaining($this->request, $this->dialOptions)) {
+            throw new RuntimeException('HTTP Retry-After exceeds the remaining total deadline.');
+        }
+    }
+
     private function finish(?Connection $connection, ?Throwable $error): void
     {
         if ($this->settled) {
@@ -94,6 +107,7 @@ final class HttpPolicyClient
             return;
         }
         $this->settled = true;
+
         try {
             $this->releaseRetryWait();
         } catch (Throwable $failure) {
@@ -183,6 +197,11 @@ final class HttpPolicyClient
         }
     }
 
+    private function isSettled(): bool
+    {
+        return $this->settled;
+    }
+
     private function releaseRetryWait(): void
     {
         foreach ($this->retrySubscriptions as $subscription) {
@@ -193,63 +212,6 @@ final class HttpPolicyClient
         $this->retryTimer = null;
         if ($handle !== null) {
             $this->loop->cancel($handle);
-        }
-    }
-
-    /**
-     * @throws \RuntimeException
-     * @throws \Infocyph\Runwire\Exception\CancelledException
-     */
-    private function assertRetryWindow(int $seconds): void
-    {
-        $this->request->cancellation?->throwIfCancelled();
-        $this->dialOptions?->cancellation?->throwIfCancelled();
-        if ($seconds >= RetryAfterPolicy::remaining($this->request, $this->dialOptions)) {
-            throw new RuntimeException('HTTP Retry-After exceeds the remaining total deadline.');
-        }
-    }
-
-    private function isSettled(): bool
-    {
-        return $this->settled;
-    }
-
-    private function waitForRetry(int $seconds): void
-    {
-        try {
-            $this->assertRetryWindow($seconds);
-            $resume = function (int $handle): void {
-                if ($this->retryTimer !== $handle) {
-                    return;
-                }
-                $this->retryTimer = null;
-                try {
-                    $this->releaseRetryWait();
-                    $this->assertRetryWindow(0);
-                    $this->send();
-                } catch (Throwable $error) {
-                    $this->finish(null, $error);
-                }
-            };
-            $this->retryTimer = $seconds === 0 ? $this->loop->defer($resume) : $this->loop->delay($seconds, $resume);
-            foreach ([$this->request->cancellation, $this->dialOptions?->cancellation] as $token) {
-                if ($this->isSettled()) {
-                    break;
-                }
-                if ($token === null) {
-                    continue;
-                }
-                $subscription = $token->onCancel(function (CancellationToken $cancelled): void {
-                    $this->finish(null, new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
-                });
-                if ($this->isSettled()) {
-                    $subscription->unsubscribe();
-                } elseif ($subscription->active()) {
-                    $this->retrySubscriptions[] = $subscription;
-                }
-            }
-        } catch (Throwable $error) {
-            $this->finish(null, $error);
         }
     }
 
@@ -279,6 +241,51 @@ final class HttpPolicyClient
                 },
                 $this->dialOptions,
             );
+        } catch (Throwable $error) {
+            $this->finish(null, $error);
+        }
+    }
+    /** @throws \Throwable */
+    private function subscribeRetryCancellation(): void
+    {
+    foreach ([$this->request->cancellation, $this->dialOptions?->cancellation] as $token) {
+        if ($this->isSettled()) {
+            break;
+        }
+        if ($token === null) {
+            continue;
+        }
+        $subscription = $token->onCancel(function (CancellationToken $cancelled): void {
+            $this->finish(null, new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
+        });
+        if ($this->isSettled()) {
+            $subscription->unsubscribe();
+        } elseif ($subscription->active()) {
+            $this->retrySubscriptions[] = $subscription;
+        }
+    }
+    }
+
+    private function waitForRetry(int $seconds): void
+    {
+        try {
+            $this->assertRetryWindow($seconds);
+            $resume = function (int $handle): void {
+                if ($this->retryTimer !== $handle) {
+                    return;
+                }
+                $this->retryTimer = null;
+
+                try {
+                    $this->releaseRetryWait();
+                    $this->assertRetryWindow(0);
+                    $this->send();
+                } catch (Throwable $error) {
+                    $this->finish(null, $error);
+                }
+            };
+            $this->retryTimer = $seconds === 0 ? $this->loop->defer($resume) : $this->loop->delay($seconds, $resume);
+            $this->subscribeRetryCancellation();
         } catch (Throwable $error) {
             $this->finish(null, $error);
         }

@@ -62,6 +62,7 @@ final class NativePhpResponseWriterFactory
     public function dispatch(RuntimeApplicationInterface $application, HttpRequest $request, int $maxBodyBytes): void
     {
         $previous = ignore_user_abort(true);
+
         try {
             $writer = $this->create($request->method, $maxBodyBytes, $request->context);
             $application->handle($request, $writer, completeResponse: true);

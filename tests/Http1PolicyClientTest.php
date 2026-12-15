@@ -316,7 +316,9 @@ it('replays only an admitted Retry-After response and releases waiting ownership
             fwrite($socket, $reply);
             stream_socket_shutdown($socket, STREAM_SHUT_WR);
             if ($cancel) {
-                $cancelTimer = $loop->delay(0.05, static fn() => $source->cancel(\Infocyph\Runwire\Runtime\Enum\CancellationReason::HOST_CANCELLED));
+                $cancelTimer = $loop->delay(0.05, static function () use ($source): void {
+                    $source->cancel(\Infocyph\Runwire\Runtime\Enum\CancellationReason::HOST_CANCELLED);
+                });
             }
         });
     });

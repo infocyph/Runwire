@@ -13,7 +13,7 @@ use Infocyph\Runwire\RequestDeadline;
 
 it('admits only bounded unambiguous Retry-After values under a finite total deadline', /** @param list<string> $values */ function (array $values, ?int $expected): void {
     $request = new ClientRequest('GET', 'https://example.test/', deadline: RequestDeadline::afterSeconds(60.0, hrtime(true)));
-    expect(RetryAfterPolicy::seconds($request, new ClientRedirectRetryPolicy(), null, 0, 30, 503, Headers::fromArray(['retry-after' => $values]), 1_700_000_000))
+    expect(RetryAfterPolicy::seconds($request, new ClientRedirectRetryPolicy(), null, 0, 30, 503, Headers::fromArray(['retry-after' => array_values(array_map(static fn(mixed $value): string => is_string($value) ? $value : throw new \InvalidArgumentException('Invalid fixture header.'), $values))]), 1_700_000_000))
         ->toBe($expected);
 })->with([
     [['0'], 0],
