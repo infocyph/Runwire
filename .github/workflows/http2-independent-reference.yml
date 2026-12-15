@@ -39,7 +39,7 @@ jobs:
         shell: bash
         run: |
           python3 -m venv .ci/h2-reference-venv
-          .ci/h2-reference-venv/bin/python -m pip install --disable-pip-version-check 'h2==4.2.0'
+          .ci/h2-reference-venv/bin/python -m pip install --disable-pip-version-check 'h2==4.2.0' 'h11==0.16.0'
           echo "$PWD/.ci/h2-reference-venv/bin" >> "$GITHUB_PATH"
 
       - name: Install Runwire dev test dependencies (no native event backend)
@@ -66,6 +66,26 @@ jobs:
         with:
           name: outbound-h12-profile-php-${{ matrix.php }}
           path: benchmark-results/u07-outbound-match.json
+          retention-days: 90
+
+      - name: Verify seeded independent HTTP framing and bounded control abuse
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          mkdir -p benchmark-results
+          python3 tests/interop/independent_http_framing.py | tee benchmark-results/independent-http-framing.json
+          jq -e '.correctness_passed == true and .seed == 42016
+            and (.http1.negative_cases | length) == 10
+            and ([.http1.negative_cases[] | select(.runwire_rejects and .fragmented_trials == 3)] | length) == 10
+            and (.http2.negative_cases | length) == 3
+            and .http2.positive_controls == 4' benchmark-results/independent-http-framing.json >/dev/null
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: independent-http-framing-php-${{ matrix.php }}
+          path: benchmark-results/independent-http-framing.json
           retention-days: 90
 
       - name: Verify strict GOAWAY filtering and post-GOAWAY accepted DATA
