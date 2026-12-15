@@ -219,8 +219,8 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         $id = ReadinessRegistration::nextHandle($this->nextId);
         $closure = Closure::fromCallable($callback);
         $scheduledAt = MonotonicTime::nowNanoseconds();
-        $nativeId = $this->reactor->repeat($milliseconds, function () use ($id, $closure, $milliseconds, &$scheduledAt): void {
-            if (!isset($this->timers[$id])) {
+        $nativeId = $this->reactor->repeat($milliseconds, function () use ($id, &$closure, $milliseconds, &$scheduledAt): void {
+            if ($closure === null || !isset($this->timers[$id])) {
                 return;
             }
 
@@ -229,6 +229,8 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             try {
                 $this->invoke($closure, $id);
             } catch (Throwable $error) {
+                $closure = null;
+
                 try {
                     $this->cancelTimer($id);
                 } finally {

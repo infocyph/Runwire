@@ -119,3 +119,26 @@ it('schedules a host idle wakeup only when the bridge becomes idle or explicitly
         ->and($loop->cancel($pending))->toBeTrue()
         ->and($reactor->deferCalls)->toBe(2);
 });
+
+it('revokes a failed repeating host callback even when native timer retirement is rejected', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $marker = new \stdClass();
+    $reference = \WeakReference::create($marker);
+    $calls = 0;
+    $handle = $loop->repeat(1.0, static function () use ($marker, &$calls): void {
+        ++$calls;
+        $marker->called = true;
+
+        throw new \RuntimeException('Host callback failed.');
+    });
+    unset($marker);
+    $reactor->rejectClearCount = 1;
+    expect($reactor->fireNextTimer(...))->toThrow(\RuntimeException::class, 'Host callback failed.')
+        ->and($loop->diagnostics()->timersActive)->toBe(1)
+        ->and($reference->get())->toBeNull();
+    expect($reactor->fireNextTimer())->toBeTrue()
+        ->and($calls)->toBe(1)
+        ->and($loop->cancel($handle))->toBeTrue()
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
