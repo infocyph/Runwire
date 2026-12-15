@@ -30,6 +30,9 @@ final class HappyEyeballsDialer
     /** @var array<int, HappyEyeballsAttempt> */
     private array $pending = [];
 
+    /** @var array<int, HappyEyeballsAttempt> */
+    private array $retiring = [];
+
     /**
      * Create a bounded race coordinator over the shared outgoing connector.
      * @throws \InvalidArgumentException
@@ -76,9 +79,6 @@ final class HappyEyeballsDialer
     public function close(): void
     {
         $this->assertProcessOwner();
-        if ($this->closed) {
-            return;
-        }
         $this->closed = true;
         $error = null;
         foreach (array_keys($this->pending) as $id) {
@@ -86,6 +86,13 @@ final class HappyEyeballsDialer
                 $this->cancel($id);
             } catch (Throwable $failure) {
                 $error ??= $failure;
+            }
+        }
+        foreach ($this->retiring as $id => $attempt) {
+            $failure = $attempt->retryRetirement();
+            $error ??= $failure;
+            if (!$attempt->retirementPending()) {
+                unset($this->retiring[$id]);
             }
         }
         if ($error !== null) {
@@ -162,6 +169,17 @@ final class HappyEyeballsDialer
     }
 
     /**
+     * Report unresolved logical race cleanup independently of pending results.
+     * @throws \LogicException
+     */
+    public function retirementPending(): bool
+    {
+        $this->assertProcessOwner();
+
+        return $this->retiring !== [];
+    }
+
+    /**
      * @throws \LogicException
      */
     private function assertProcessOwner(): void
@@ -182,7 +200,7 @@ final class HappyEyeballsDialer
         if ($this->closed) {
             throw new LogicException('Happy Eyeballs dialer is closed.');
         }
-        if (count($this->pending) >= $this->maxPending || $this->nextId === PHP_INT_MAX) {
+        if (count($this->pending) + count($this->retiring) >= $this->maxPending || $this->nextId === PHP_INT_MAX) {
             throw new OverflowException('Happy Eyeballs pending capacity exhausted.');
         }
 
@@ -195,7 +213,11 @@ final class HappyEyeballsDialer
             $this->staggerSeconds,
             Closure::fromCallable($completion),
             function () use ($id): void {
+                $attempt = $this->pending[$id];
                 unset($this->pending[$id]);
+                if ($attempt->retirementPending()) {
+                    $this->retiring[$id] = $attempt;
+                }
             },
         );
 

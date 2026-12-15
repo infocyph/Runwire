@@ -243,3 +243,36 @@ it('retires numeric candidates and settles once after rejected logical timer can
         $executor->close();
     }
 });
+
+it('retains persistent logical timer retirement under race capacity until explicit close', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $numeric = new Dialer($loop);
+    $racer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor), 1);
+    $errors = [];
+
+    try {
+        $id = $racer->connectResolved(['127.0.0.1', '127.0.0.2'], 80, static function (?Connection $connection, ?Throwable $error) use (&$errors): void {
+            expect($connection)->toBeNull();
+            $errors[] = $error;
+        });
+        $reactor->rejectClearCount = 4;
+        expect($racer->cancel($id))->toBeTrue()
+            ->and($racer->pendingCount())->toBe(0)
+            ->and($racer->retirementPending())->toBeTrue()
+            ->and($numeric->pendingCount())->toBe(0)
+            ->and($errors)->toHaveCount(1)
+            ->and($loop->diagnostics()->timersActive)->toBe(2);
+        expect(fn() => $racer->connectResolved(['127.0.0.1'], 80, static function (): void {}))->toThrow(OverflowException::class);
+        $racer->close();
+        expect($racer->retirementPending())->toBeFalse()
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($errors)->toHaveCount(1);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $racer->close();
+        $numeric->close();
+        $executor->close();
+    }
+});

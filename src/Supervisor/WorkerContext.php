@@ -703,7 +703,8 @@ final class WorkerContext
 
         WorkerOwnedResourceCleanup::network($happyDialers, $dialers, $connections, $pools);
         $this->ownedDialers = array_filter($dialers, static fn(Dialer $dialer): bool => $dialer->retirementPending());
-        if ($this->ownedDialers !== []) {
+        $this->ownedHappyDialers = array_filter($happyDialers, static fn(HappyEyeballsDialer $dialer): bool => $dialer->retirementPending());
+        if ($this->ownedDialers !== [] || $this->ownedHappyDialers !== []) {
             throw new RuntimeException('Worker dialer retirement remains unresolved; retry close.');
         }
     }

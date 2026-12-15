@@ -80,6 +80,39 @@ final class HappyEyeballsAttempt
         $this->finish(null, new CancelledException(CancellationReason::HOST_CANCELLED));
     }
 
+    /** Report only unresolved logical timer and DNS ownership. */
+    public function retirementPending(): bool
+    {
+        return $this->launchTimer !== null || $this->timeoutTimer !== null || $this->dnsJob !== null;
+    }
+
+    /** Retry retired logical dependencies without re-dispatching completion. */
+    public function retryRetirement(): ?Throwable
+    {
+        $failure = null;
+        foreach (['launchTimer', 'timeoutTimer'] as $property) {
+            $timer = $this->{$property};
+            if ($timer !== null) {
+                try {
+                    $this->loop->cancel($timer);
+                    $this->{$property} = null;
+                } catch (Throwable $error) {
+                    $failure ??= $error;
+                }
+            }
+        }
+        if ($this->dnsJob !== null) {
+            try {
+                $this->resolver->cancel($this->dnsJob);
+                $this->dnsJob = null;
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+
+        return $failure;
+    }
+
     /**
      * Resolve A/AAAA using worker processes before starting candidate sockets.
      * @throws \LogicException
@@ -253,9 +286,8 @@ final class HappyEyeballsAttempt
             return;
         }
         $this->completed = true;
-        ($this->onSettled)();
-
         $failure = $this->retire();
+        ($this->onSettled)();
         if ($failure !== null) {
             ConnectionCallbackDispatcher::retire($failure, static function () use ($winner): void {
                 $winner?->abort();
@@ -341,9 +373,15 @@ final class HappyEyeballsAttempt
         }
         $this->lastError = $error;
 
-        if ($this->launchTimer !== null) {
-            $this->loop->cancel($this->launchTimer);
-            $this->launchTimer = null;
+        try {
+            if ($this->launchTimer !== null) {
+                $this->loop->cancel($this->launchTimer);
+                $this->launchTimer = null;
+            }
+        } catch (Throwable $failure) {
+            $this->finish(null, $failure);
+
+            return;
         }
         $this->launchCandidate();
     }
@@ -351,32 +389,14 @@ final class HappyEyeballsAttempt
     /** Retire every dependency independently after revoking the attempt. */
     private function retire(): ?Throwable
     {
-        $timers = [$this->launchTimer, $this->timeoutTimer];
-        $this->launchTimer = $this->timeoutTimer = null;
-        $dnsJob = $this->dnsJob;
-        $this->dnsJob = null;
         $children = array_keys($this->children);
         $this->children = [];
+        $this->candidates = [];
         $this->subscription?->unsubscribe();
         $this->subscription = null;
-        $failure = null;
-
-        foreach ($timers as $timer) {
-            if ($timer !== null) {
-                try {
-                    $this->loop->cancel($timer);
-                } catch (Throwable $error) {
-                    $failure ??= $error;
-                    ConnectionCallbackDispatcher::retire($failure, function () use ($timer): void {
-                        $this->loop->cancel($timer);
-                    });
-                }
-            }
-        }
-        if ($dnsJob !== null) {
-            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($dnsJob): void {
-                $this->resolver->cancel($dnsJob);
-            });
+        $failure = $this->retryRetirement();
+        if ($failure !== null) {
+            $this->retryRetirement();
         }
         foreach ($children as $child) {
             $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($child): void {
