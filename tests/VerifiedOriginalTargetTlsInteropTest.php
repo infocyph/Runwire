@@ -279,6 +279,9 @@ function runwireOriginalProxyCompletion(?Connection &$target, ?Throwable &$error
             static function (?Connection $secured, ?Throwable $error) use ($completion, $budget, $byteBudget): void {
                 if ($secured !== null) {
                     expect($secured->bufferBudget())->toBe($byteBudget);
+                    VerifiedOutboundTlsPeers::assertOrigin($secured, 'https://origin.example/');
+                    expect(fn() => VerifiedOutboundTlsPeers::assertOrigin($secured, 'https://origin.example:8443/'))
+                        ->toThrow(\InvalidArgumentException::class);
                 }
                 expect($budget->activeCount())->toBe($secured === null ? 0 : 1);
                 $completion($secured, $error);

@@ -175,3 +175,70 @@ function runwireFaultProxyPeerAction(string $failureMode, string $protocol, mixe
         }
     };
 }
+
+it('settles once and releases all other proxy resources when native timer cancellation initially fails', function (bool $http): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$stream, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = ConnectionFactory::accepted($loop, $stream);
+    $source = new CancellationSource();
+    $errors = [];
+    $done = static function (?\Infocyph\Runwire\Network\Connection $ready, ?Throwable $error) use (&$errors): void {
+        expect($ready)->toBeNull()
+            ->and($error)->toBeInstanceOf(CancelledException::class);
+        $errors[] = $error;
+    };
+    $tunnel = $http
+        ? new HttpConnectTunnel($loop, $connection, new HttpConnectHandshake(), 'origin.example', 443, $done, token: $source->token())
+        : new Socks5Tunnel($loop, $connection, new Socks5Handshake(), '127.0.0.1', 443, $done, token: $source->token());
+    try {
+        $tunnel->start();
+        $reactor->rejectClearCount = 1;
+        expect($tunnel->cancel())->toBeTrue()
+            ->and($tunnel->cancel())->toBeFalse()
+            ->and($errors)->toHaveCount(1)
+            ->and($source->token()->subscriptionCount())->toBe(0)
+            ->and($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+    } finally {
+        $connection->abort();
+        $source->dispose();
+        fclose($peer);
+    }
+})->with([true, false]);
+
+it('rejects buffered unsolicited proxy negotiation bytes before sending a request', function (bool $http): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$stream, $peer] = $pair;
+    $loop = new SelectLoop();
+    $connection = ConnectionFactory::accepted($loop, $stream);
+    $errors = [];
+    $done = static function (?\Infocyph\Runwire\Network\Connection $ready, ?Throwable $error) use (&$errors): void {
+        expect($ready)->toBeNull()
+            ->and($error)->toBeInstanceOf(RuntimeException::class);
+        $errors[] = $error;
+    };
+    $tunnel = $http
+        ? new HttpConnectTunnel($loop, $connection, new HttpConnectHandshake(), 'origin.example', 443, $done)
+        : new Socks5Tunnel($loop, $connection, new Socks5Handshake(), '127.0.0.1', 443, $done);
+    try {
+        fwrite($peer, $http ? "HTTP/1.1 200 Connection Established\r\n\r\n" : "\x05\x00");
+        $loop->delay(0.01, static function () use ($loop): void { $loop->stop(); });
+        $loop->run();
+        expect($connection->receivedBytes())->toBeGreaterThan(0);
+        $tunnel->start();
+        expect($errors)->toHaveCount(1)
+            ->and($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+})->with([true, false]);

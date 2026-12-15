@@ -542,7 +542,7 @@ final class Connection
 
         /** @var resource $stream */
         $stream = $this->stream;
-        $completion = $this->retireForTlsUpgrade($stream, $completion);
+        $completion = $this->retireForTlsUpgrade($stream, VerifiedTargetTlsUpgrade::bindTunnelPort($this, $policy, $completion));
         VerifiedTargetTlsUpgrade::startWithBudget(
             $this->loop,
             $stream,

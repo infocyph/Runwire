@@ -39,6 +39,33 @@ final class VerifiedTargetTlsUpgrade
     }
 
     /**
+     * Bind the successful proxy negotiation target port to the authenticated origin, not the outer proxy socket.
+     * @param callable(?Connection,?Throwable):void $completion
+     * @return callable(?Connection,?Throwable):void
+     */
+    public static function bindTunnelPort(Connection $tunnel, TlsClientOptions $policy, callable $completion): callable
+    {
+        $port = VerifiedOutboundTlsPeers::tunnelPort($tunnel);
+        if ($port === null) {
+            return $completion;
+        }
+
+        return static function (?Connection $connection, ?Throwable $error) use ($port, $policy, $completion): void {
+            if ($connection !== null && $error === null) {
+                try {
+                    VerifiedOutboundTlsPeers::registerPolicy($connection, $policy, $port);
+                } catch (Throwable $failure) {
+                    ConnectionCallbackDispatcher::retire($failure, $connection->abort(...));
+                    $completion(null, $failure);
+
+                    return;
+                }
+            }
+            $completion($connection, $error);
+        };
+    }
+
+    /**
      * The old cleartext Connection has already retired all watchers and given
      * this worker unique ownership of its socket.
      *

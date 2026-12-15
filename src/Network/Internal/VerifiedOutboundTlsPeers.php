@@ -26,6 +26,9 @@ final class VerifiedOutboundTlsPeers
     /** @var WeakMap<Connection, int>|null */
     private static ?WeakMap $ports = null;
 
+    /** @var WeakMap<Connection, int>|null */
+    private static ?WeakMap $tunnelPorts = null;
+
     /**
      * Never relabel a Runwire-authenticated connection as another HTTPS authority.
      * Externally adopted transports retain their explicit caller-verification contract.
@@ -74,7 +77,7 @@ final class VerifiedOutboundTlsPeers
         return self::$policies === null ? null : (self::$policies[$connection] ?? null);
     }
 
-    /** Return the native direct TCP port, or null for caller-selected tunnel targets. */
+    /** Return the native direct TCP or verified tunnel destination port, if known. */
     public static function port(Connection $connection): ?int
     {
         return self::$ports === null ? null : (self::$ports[$connection] ?? null);
@@ -128,5 +131,24 @@ final class VerifiedOutboundTlsPeers
             self::$ports ??= new WeakMap();
             self::$ports[$connection] ??= $port;
         }
+    }
+
+    /**
+     * Record the target port of a successfully negotiated CONNECT or SOCKS5 tunnel.
+     * @throws \LogicException
+     */
+    public static function registerTunnelPort(Connection $connection, int $port): void
+    {
+        if ($port < 1 || $port > 65_535) {
+            throw new LogicException('Proxy tunnel destination port is invalid.');
+        }
+        self::$tunnelPorts ??= new WeakMap();
+        self::$tunnelPorts[$connection] = $port;
+    }
+
+    /** Return the negotiated proxy target port, distinct from the outer TCP port. */
+    public static function tunnelPort(Connection $connection): ?int
+    {
+        return self::$tunnelPorts === null ? null : (self::$tunnelPorts[$connection] ?? null);
     }
 }

@@ -442,7 +442,9 @@ original TCP port. Established H1/H2 exchanges reject a URI for another
 port before request admission, even if the certificate covers its hostname.
 Idle-pool admission likewise rejects known port mismatches. TLS after an
 explicit caller-selected tunnel still relies on the caller's target-port
-binding; the outer proxy socket port is not the origin port. Externally
+binding for externally adopted tunnels. Successfully negotiated native
+CONNECT/SOCKS5 tunnels now transfer the target port to the authenticated
+origin; the outer proxy socket port is never used for that purpose. Externally
 adopted streams remain caller-verified. Automatic session management must
 require complete origin provenance rather than assume it for adopted sockets.
 
@@ -463,3 +465,12 @@ and idle retirement; callers must close the owner before dropping its loop.
 Only bodyless GET/HEAD is supported by the current shared H2 engine.
 Cross-origin/tenant global scheduling, negotiated fallback and policy-runner
 integration remain unfinished; do not treat this as the unified manager.
+
+Both proxy protocols share callback, deadline, cancellation and retirement
+ownership while retaining their distinct wire parsers. Terminal settlement
+attempts each cleanup action independently and preserves the first failure.
+A failed claim never aborts a different callback owner. A successfully
+negotiated cleartext tunnel can transfer its target port to verified TLS;
+remote proxy egress and routing are still trusted, and encrypted proxy
+nesting is still unsupported. Automatic proxy selection and pooled proxy
+routes are not provided by this lifecycle.
