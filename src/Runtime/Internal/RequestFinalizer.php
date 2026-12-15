@@ -162,6 +162,7 @@ final class RequestFinalizer
             $failures[] = $error;
         }
         $this->admission->release($this->version);
+
         try {
             $this->context->complete();
         } catch (Throwable $error) {

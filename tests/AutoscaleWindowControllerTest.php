@@ -2,8 +2,12 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Supervisor\AutoscalePolicy;
 use Infocyph\Runwire\Supervisor\Internal\AutoscaleWindowController;
+use InvalidArgumentException;
+use RuntimeException;
 
 it('requires sustained pressure and prevents scale-in until cooldown and stable idle windows', function (): void {
     $gate = new AutoscaleWindowController(new AutoscalePolicy(

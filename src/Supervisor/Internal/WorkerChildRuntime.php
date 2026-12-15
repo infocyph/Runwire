@@ -69,22 +69,7 @@ final class WorkerChildRuntime
             $context->close();
             self::terminate($exitCode);
         } catch (Throwable $error) {
-            self::logFailure('fatal', $error);
-            $warmupFailure = $error instanceof ApplicationStartupException
-                && $error->phase === ApplicationStartupPhase::WARMUP;
-            if ($warmupFailure) {
-                try {
-                    $context?->reportWarmupFailure();
-                } catch (Throwable $notificationFailure) {
-                    self::logFailure('warmup notification', $notificationFailure);
-                }
-            }
-            try {
-                $context?->close();
-            } catch (Throwable $cleanupFailure) {
-                self::logFailure('cleanup', $cleanupFailure);
-            }
-            self::terminate($warmupFailure ? self::WARMUP_FAILURE_EXIT_CODE : 70);
+            self::terminateFailure($context, $error);
         }
     }
 
@@ -171,5 +156,28 @@ final class WorkerChildRuntime
     private static function terminate(int $status): never
     {
         (\exit(...))($status);
+    }
+
+    /** Complete the fatal-exit path without losing its original classification. */
+    private static function terminateFailure(?WorkerContext $context, Throwable $error): never
+    {
+        self::logFailure('fatal', $error);
+        $warmupFailure = $error instanceof ApplicationStartupException
+            && $error->phase === ApplicationStartupPhase::WARMUP;
+        if ($warmupFailure) {
+            try {
+                $context?->reportWarmupFailure();
+            } catch (Throwable $notificationFailure) {
+                self::logFailure('warmup notification', $notificationFailure);
+            }
+        }
+
+        try {
+            $context?->close();
+        } catch (Throwable $cleanupFailure) {
+            self::logFailure('cleanup', $cleanupFailure);
+        }
+
+        self::terminate($warmupFailure ? self::WARMUP_FAILURE_EXIT_CODE : 70);
     }
 }

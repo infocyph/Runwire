@@ -205,6 +205,38 @@ trait ExecutorIpcTrait
     }
 
     /**
+     * Complete the shared shutdown transaction while preserving its first failure.
+     * @throws \Throwable
+     */
+    private function finishClose(?Throwable $failure): void
+    {
+        try {
+            if (!$this->asynchronousClose) {
+                $this->reapRetiredSynchronously();
+            }
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
+
+        try {
+            $this->retryRetiringHandles();
+            $this->notifyDrained();
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
+
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /** Whether any native process or loop handle still requires retirement. */
+    private function hasPendingRetirement(): bool
+    {
+        return $this->retiringProcesses !== [] || $this->retiringHandles !== [];
+    }
+
+    /**
      * @throws \LogicException
      * @throws \Throwable
      */
@@ -303,12 +335,6 @@ trait ExecutorIpcTrait
         }
 
         $this->completeWorkerResponse($id, $jobId, $value, $error);
-    }
-
-    /** Whether any native process or loop handle still requires retirement. */
-    private function hasPendingRetirement(): bool
-    {
-        return $this->retiringProcesses !== [] || $this->retiringHandles !== [];
     }
 
     /** @throws \Throwable */
@@ -414,12 +440,6 @@ trait ExecutorIpcTrait
         }
     }
 
-    /** First unresolved retirement failure, independently of native reaping progress. */
-    private function retirementFailure(): ?Throwable
-    {
-        return $this->reapFailure ?? $this->retiringHandles[array_key_first($this->retiringHandles)] ?? null;
-    }
-
     /**
      * @param resource $process
      * @throws \Throwable
@@ -434,6 +454,14 @@ trait ExecutorIpcTrait
         if (!$this->closed || $this->asynchronousClose) {
             $this->scheduleReap();
         }
+    }
+
+    /** First unresolved retirement failure, independently of native reaping progress. */
+    private function retirementFailure(): ?Throwable
+    {
+        $first = array_key_first($this->retiringHandles);
+
+        return $this->reapFailure ?? ($first === null ? null : $this->retiringHandles[$first]);
     }
 
     /** @throws \Throwable */

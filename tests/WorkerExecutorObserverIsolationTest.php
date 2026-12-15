@@ -2,9 +2,13 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Supervisor\WorkerContext;
+use RuntimeException;
+use Throwable;
 
 it('drains every owned executor even when one completion observer throws', function (): void {
     $loop = new SelectLoop();

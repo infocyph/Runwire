@@ -515,31 +515,6 @@ final class ProcessExecutor
         $this->cancel($id, CancellationReason::DEADLINE_EXCEEDED);
     }
 
-    /**
-     * Complete the shared shutdown transaction while preserving its first failure.
-     * @throws \Throwable
-     */
-    private function finishClose(?Throwable $failure): void
-    {
-        try {
-            if (!$this->asynchronousClose) {
-                $this->reapRetiredSynchronously();
-            }
-        } catch (Throwable $error) {
-            $failure ??= $error;
-        }
-        try {
-            $this->retryRetiringHandles();
-            $this->notifyDrained();
-        } catch (Throwable $error) {
-            $failure ??= $error;
-        }
-
-        if ($failure !== null) {
-            throw $failure;
-        }
-    }
-
     private function nextQueuedJob(): ?int
     {
         while (!$this->pending->isEmpty()) {
@@ -643,6 +618,7 @@ final class ProcessExecutor
         $job['subscription']?->unsubscribe();
         $timerFailure = $job['timer'] === null ? null : $this->cancelRetiringHandle($job['timer']);
         $error ??= $timerFailure;
+
         if ($error instanceof CancelledException) {
             ++$this->cancelled;
         } elseif ($error !== null) {

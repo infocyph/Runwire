@@ -430,17 +430,13 @@ final class Supervisor
                 $this->restartCoordinator->cancelAll(...),
             );
         }
-        foreach ($this->children as $record) {
-            $this->failure = ShutdownCoordinator::cleanup(
-                $this->failure,
-                fn() => $this->stopChild($record, WorkerState::STOPPING, $force, $reason),
-            );
-        }
-        try {
-            $this->shutdownCoordinator->begin($this->children, $force, $this->reapChildren(...));
-        } catch (Throwable $error) {
-            $this->failure = ShutdownCoordinator::cleanup($this->failure ?? $error, $this->loop->stop(...));
-        }
+        $this->failure = $this->shutdownCoordinator->stopChildren(
+            $this->children,
+            $force,
+            fn(ChildRecord $record) => $this->stopChild($record, WorkerState::STOPPING, $force, $reason),
+            $this->reapChildren(...),
+            $this->failure,
+        );
     }
 
     /**
@@ -845,14 +841,7 @@ final class Supervisor
         }
         $this->signalBridge->open($this->processSignals(...));
         $this->spawnInitialWorkers();
-        if (!$this->stopping) {
-            $this->autoscaler->start();
-            $this->resources->startMemoryObserver($this->loop);
-            $this->startDevelopmentWatcher();
-        }
-        if (!$this->stopping || $this->failure === null) {
-            $this->loop->run();
-        }
+        $this->startObserversAndDrive();
     }
 
     /**
@@ -982,6 +971,19 @@ final class Supervisor
             $this->reload(...),
         );
         $this->developmentWatcher->start();
+    }
+
+    /** @throws \Throwable */
+    private function startObserversAndDrive(): void
+    {
+        if (!$this->stopping) {
+            $this->autoscaler->start();
+            $this->resources->startMemoryObserver($this->loop);
+            $this->startDevelopmentWatcher();
+        }
+        if ($this->failure === null) {
+            $this->loop->run();
+        }
     }
 
     private function stopChild(

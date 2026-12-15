@@ -266,8 +266,11 @@ final class UnixListener
         }
     }
 
-    private static function connectionRefused(int $errno): bool
+    private static function connectionRefused(?int $errno): bool
     {
+        if ($errno === null) {
+            return false;
+        }
         if (defined('SOCKET_ECONNREFUSED')) {
             return $errno === constant('SOCKET_ECONNREFUSED');
         }

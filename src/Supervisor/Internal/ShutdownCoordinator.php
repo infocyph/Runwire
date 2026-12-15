@@ -90,4 +90,27 @@ final class ShutdownCoordinator
         }
         $this->deadline = null;
     }
+
+    /**
+     * Signal every owned child and preserve failure while establishing the reap fallback.
+     * @param array<int, ChildRecord> $children
+     * @param callable(ChildRecord): void $stop
+     * @param callable(): void $reap
+     */
+    public function stopChildren(array $children, bool $force, callable $stop, callable $reap, ?Throwable $failure): ?Throwable
+    {
+        foreach ($children as $record) {
+            $failure = self::cleanup($failure, static function () use ($stop, $record): void {
+                $stop($record);
+            });
+        }
+
+        try {
+            $this->begin($children, $force, $reap);
+        } catch (Throwable $error) {
+            return self::cleanup($failure ?? $error, $this->loop->stop(...));
+        }
+
+        return $failure;
+    }
 }

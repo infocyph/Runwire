@@ -103,8 +103,10 @@ it('restores caller umask and safely reclaims an unchanged refused socket', func
     try {
         $listener = UnixListener::bind($path, new UnixListenerOptions(permissions: 0600));
         clearstatcache(true, $path);
+        $permissions = fileperms($path);
+        \PHPUnit\Framework\Assert::assertIsInt($permissions);
         expect(umask())->toBe(0)
-            ->and(fileperms($path) & 0777)->toBe(0600);
+            ->and($permissions & 0777)->toBe(0600);
         $listener->close(false);
         $listener = UnixListener::bind($path, new UnixListenerOptions(removeStaleSocket: true, permissions: 0600));
         expect(umask())->toBe(0)

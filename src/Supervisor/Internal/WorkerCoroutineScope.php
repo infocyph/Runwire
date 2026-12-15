@@ -91,7 +91,9 @@ final class WorkerCoroutineScope
         $failure = ShutdownCoordinator::cleanup(
             null,
             $this->cancelGraceTimer(...),
-            fn() => $this->source->cancel(CancellationReason::WORKER_SHUTDOWN),
+            function (): void {
+                $this->source->cancel(CancellationReason::WORKER_SHUTDOWN);
+            },
             $this->scope->close(...),
         );
         if ($failure !== null) {
@@ -213,6 +215,7 @@ final class WorkerCoroutineScope
         $this->graceTimer = null;
     }
 
+    /** @throws \Throwable */
     private function taskFinished(): void
     {
         if ($this->activeTasks > 0) {

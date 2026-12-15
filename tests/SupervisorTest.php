@@ -2,14 +2,19 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 require_once __DIR__ . '/Support/ProcessFixture.php';
 
+use ArrayObject;
 use Infocyph\Runwire\Exception\SupervisorException;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Supervisor\RestartPolicy;
 use Infocyph\Runwire\Supervisor\Supervisor;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerGroup;
+use LogicException;
+use RuntimeException;
 
 it('starts multiple workers and reaps them during graceful shutdown', function (): void {
     $loop = new SelectLoop();
@@ -338,7 +343,7 @@ it('exports optional periodic supervisor memory observations and isolates export
     $loop = new SelectLoop();
     $supervisor = new Supervisor($loop);
     $samples = new ArrayObject();
-    $probe = new \Infocyph\Runwire\Runtime\ProcessTreeMemoryProbe(static fn(string $path): ?string => null);
+    $probe = new \Infocyph\Runwire\Runtime\ProcessTreeMemoryProbe(static fn(): ?string => null);
     $supervisor->group(WorkerGroup::callbacks(
         name: 'memory-export',
         count: 1,

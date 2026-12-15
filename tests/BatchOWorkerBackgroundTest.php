@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
+use ArrayObject;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Coroutine\Enum\TaskState;
 use Infocyph\Runwire\Coroutine\Internal\FiberScheduler;
@@ -13,6 +16,8 @@ use Infocyph\Runwire\Supervisor\Enum\ShutdownReason;
 use Infocyph\Runwire\Supervisor\Enum\WorkerRole;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use LogicException;
+use RuntimeException;
 
 /**
  * @return array{WorkerContext, resource}
