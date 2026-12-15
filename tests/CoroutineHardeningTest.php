@@ -967,3 +967,50 @@ it('preserves committed semaphore and mutex ownership when cancellation arrives 
     expect($runtime->activeTaskCount())->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('inherits the earliest caller and owner deadline even when grouping through a longer-lived outer scope', function (): void {
+    $runtime = new CoroutineRuntime();
+    $now = hrtime(true);
+    $early = RequestDeadline::afterSeconds(10.0, $now);
+    $late = RequestDeadline::afterSeconds(30.0, $now);
+    $result = $runtime->run(static function (CoroutineScope $outer) use ($early, $late): array {
+        return $outer->group(static function (CoroutineScope $inner) use ($outer, $early, $late): array {
+            $inherited = $outer->group(
+                static fn(CoroutineScope $group): ?int => $group->cancellation()->deadline()->monotonicNanoseconds,
+                deadline: $late,
+            );
+            $explicit = $inner->group(
+                static fn(CoroutineScope $group): ?int => $group->cancellation()->deadline()->monotonicNanoseconds,
+                deadline: $early,
+            );
+
+            return [$inherited, $explicit];
+        }, deadline: $early);
+    });
+    expect($result)->toBe([$early->monotonicNanoseconds, $early->monotonicNanoseconds])
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('rejects nested group admission after caller cancellation before starting any group work', function (): void {
+    $runtime = new CoroutineRuntime();
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $started = false;
+        $caller = $scope->spawn(static function () use ($scope, &$started): void {
+            try {
+                $scope->sleep(30.0);
+            } catch (CancelledException) {
+                expect(static function () use ($scope, &$started): void {
+                    $scope->group(static function () use (&$started): void {
+                        $started = true;
+                    });
+                })->toThrow(CancelledException::class);
+            }
+        });
+        $scope->yieldNow();
+        $caller->cancel(CancellationReason::HOST_CANCELLED);
+        $caller->await();
+        expect($started)->toBeFalse();
+    });
+    expect($runtime->activeTaskCount())->toBe(0)
+        ->and($runtime->diagnostics()->loopTimersActive)->toBe(0);
+});

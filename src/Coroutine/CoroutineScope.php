@@ -247,8 +247,8 @@ final class CoroutineScope
         TaskGroupFailureMode $failureMode = TaskGroupFailureMode::FAIL_FAST,
         ?RequestDeadline $deadline = null,
     ): mixed {
-        $this->assertOpen();
-        $source = $this->source->child($deadline);
+        $this->assertActiveTask();
+        $source = $this->source->childForCaller($this->scheduler->currentCancellation(), $deadline);
         $group = new self($this->scheduler, $source, $failureMode);
         $closure = $callback(...);
 

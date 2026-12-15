@@ -374,3 +374,10 @@ undo ownership transfer. The granted task can release the permit or lock
 through its normal finally cleanup. Tests cover cancelled middle waiters,
 post-grant cancellation, zero leaked ownership and actual accelerated
 Event execution; real Swoole-family qualification remains release evidence.
+
+Nested groups inherit the earliest absolute monotonic deadline among their
+owning scope, current caller and explicitly requested deadline. Grouping
+through a longer-lived outer scope cannot extend a caller's deadline.
+Already-cancelled callers are rejected before allocating a child source
+or scheduling group work; cancellation after admission still cancels and
+joins the group through the existing structured ownership path.
