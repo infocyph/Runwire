@@ -19,6 +19,7 @@ use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use LogicException;
 use OverflowException;
 use Throwable;
+use WeakReference;
 
 /**
  * Owns structured child tasks, cancellation, synchronization, and task-local state.
@@ -42,6 +43,9 @@ final class CoroutineScope
 
     /** @var list<Throwable> */
     private array $secondaryFailures = [];
+
+    /** @var WeakReference<self>|null */
+    private ?WeakReference $selfReference = null;
 
     /** @var array<int, Closure(): void> */
     private array $shutdownCallbacks = [];
@@ -859,12 +863,14 @@ final class CoroutineScope
      */
     private function spawnOwned(callable $callback, CancellationSource $source): Task
     {
+        $owner = $this->selfReference ??= WeakReference::create($this);
+
         try {
             $task = $this->scheduler->spawn(
                 $callback,
                 $source,
-                function (Task $task): void {
-                    $this->onTaskChange($task);
+                static function (Task $task) use ($owner): void {
+                    $owner->get()?->onTaskChange($task);
                 },
             );
         } catch (Throwable $error) {

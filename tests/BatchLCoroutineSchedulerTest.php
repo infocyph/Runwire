@@ -31,6 +31,7 @@ use Infocyph\Runwire\Runtime\RequestResetterInterface;
 use Infocyph\Runwire\RuntimeContext;
 use LogicException;
 use RuntimeException;
+use WeakReference;
 
 it('schedules tasks FIFO and yields without recursive Fiber resume', function (): void {
     $runtime = new CoroutineRuntime();
@@ -875,4 +876,46 @@ it('aggregates all unhandled child failures in spawn order rather than completio
     expect(array_map(static fn(\Throwable $error): string => $error->getMessage(), $failure->failures()))
         ->toBe(['first spawned', 'second spawned'])
         ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('does not retain a closed structured scope through a retained completed child task', function (): void {
+    $runtime = new CoroutineRuntime();
+    $reference = null;
+    $child = $runtime->run(static function (CoroutineScope $scope) use (&$reference): \Infocyph\Runwire\Coroutine\Task {
+        $reference = WeakReference::create($scope);
+        $task = $scope->spawn(static fn(): int => 42);
+        $task->await();
+
+        return $task;
+    });
+    gc_collect_cycles();
+    \PHPUnit\Framework\Assert::assertInstanceOf(WeakReference::class, $reference);
+    expect($reference->get())->toBeNull()
+        ->and($child->result())->toBe(42)
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('releases the attached completion consumer even when a completed task handle is retained', function (): void {
+    $loop = new SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $consumer = new ArrayObject(['calls' => 0]);
+    $reference = WeakReference::create($consumer);
+    $calls = 0;
+    $task = $runtime->attachRequest(
+        RequestContext::standalone('retired-completion-consumer'),
+        static fn(CoroutineScope $scope): int => $scope->cancellation()->subscriptionCount(),
+        static function (\Infocyph\Runwire\Coroutine\Task $completed) use ($consumer, &$calls): void {
+            expect($completed->isComplete())->toBeTrue();
+            $consumer['calls'] = 1;
+            ++$calls;
+        },
+    );
+    unset($consumer);
+    $loop->run();
+    gc_collect_cycles();
+
+    expect($reference->get())->toBeNull()
+        ->and($task->result())->toBeInt()
+        ->and($calls)->toBe(1)
+        ->and($runtime->diagnostics()->requestScopesActive)->toBe(0);
 });

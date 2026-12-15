@@ -81,6 +81,7 @@
     "Infocyph\\Runwire\\Control\\ControlServer",
     "Infocyph\\Runwire\\Coroutine\\Barrier",
     "Infocyph\\Runwire\\Coroutine\\Channel",
+    "Infocyph\\Runwire\\Coroutine\\CoroutineRuntime",
     "Infocyph\\Runwire\\Coroutine\\CoroutineScope",
     "Infocyph\\Runwire\\Coroutine\\Exception\\CoroutineDeadlockException",
     "Infocyph\\Runwire\\Coroutine\\Filesystem\\ScopedFileTransfer",

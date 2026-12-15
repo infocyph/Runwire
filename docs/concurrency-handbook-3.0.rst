@@ -389,3 +389,10 @@ failure is reported directly. Failure-check handle cancellation attempts all
 independent handles and retains rejected ones for explicit close retry.
 Shutdown callbacks and source disposal are not skipped by an earlier
 failure-check retirement error.
+
+Structured scope ownership is directional: active root/background owners keep
+the scope alive, while child task notifications share one weak owner reference
+per scope. A retained completed task does not keep its closed scope alive.
+Attached request completion consumes its observer before notification, releases
+its completion consumer, and retires scope accounting even if cleanup throws.
+Retained-task and exactly-once completion regressions cover these boundaries.
