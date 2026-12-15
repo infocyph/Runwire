@@ -313,7 +313,12 @@ final class RequestStreamProcessor
      */
     private function acceptData(Http2Stream $stream, Frame $frame): void
     {
-        [$data, $flowBytes, $protocolConsumed] = $this->dataPayload($frame);
+        $data = $frame->payload;
+        $flowBytes = strlen($data);
+        $protocolConsumed = 0;
+        if ($frame->hasFlag(0x8)) {
+            [$data, $flowBytes, $protocolConsumed] = $this->dataPayload($frame);
+        }
         $this->flow->consumeReceive($stream, $flowBytes);
         $dataBytes = strlen($data);
         if ($dataBytes > $this->limits->maxBodyBytes - $stream->receivedBodyBytes) {
@@ -530,9 +535,6 @@ final class RequestStreamProcessor
     private function dataPayload(Frame $frame): array
     {
         $length = strlen($frame->payload);
-        if (!$frame->hasFlag(0x8)) {
-            return [$frame->payload, $length, 0];
-        }
         if ($length === 0) {
             throw new ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Padded HTTP/2 DATA frame is missing pad length.');
         }

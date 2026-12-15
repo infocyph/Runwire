@@ -472,3 +472,10 @@ admission. GOAWAY permanently stops admission, settles refused streams,
 and retains accepted responses until the final live stream settles. The
 transport then retires rather than remaining an unborrowable socket.
 Automatic pooled H2 idle expiry remains a separate integration obligation.
+
+Inbound body dispatch reuses the bounded shared chunk queue. HTTP/1 fixed
+and chunked parsing advance directly by the bytes consumed instead of
+allocating a continuation for each fragment. HTTP/2 unpadded DATA uses its
+existing payload and scalar flow accounting; padded DATA retains explicit
+padding validation and receive credit. Neither path changes body or queue
+limits. Matched throughput and allocation qualification remain separate.

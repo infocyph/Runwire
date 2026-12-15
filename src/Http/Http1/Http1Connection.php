@@ -292,39 +292,37 @@ final class Http1Connection
     }
 
     /**
-     * @param callable(int): void $after
      * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
      * @throws \InvalidArgumentException
      */
-    private function consumeBodyBytes(int $remaining, callable $after): bool
+    private function consumeBodyBytes(int $remaining): int
     {
-        if ($this->input->availableBytes() === 0) {
-            return false;
+        $available = $this->input->availableBytes();
+        if ($available === 0) {
+            return 0;
         }
         $capacity = $this->discardBody || $this->body === null ? 65_536 : $this->body->transferCapacity();
         if ($capacity <= 0) {
             $this->bodyPressured = true;
             $this->syncReadPause();
 
-            return false;
+            return 0;
         }
 
-        $length = min($remaining, 65_536, $capacity, $this->input->availableBytes());
+        $length = min($remaining, 65_536, $capacity, $available);
         $chunk = $this->input->take($length);
         $bytes = strlen($chunk);
-        $this->bodyReceived += $bytes;
-        if ($this->bodyReceived > $this->limits->maxBodyBytes) {
+        if ($bytes > $this->limits->maxBodyBytes - $this->bodyReceived) {
             throw new ParseFailure(413, 'Request body exceeds configured limit.');
         }
+        $this->bodyReceived += $bytes;
         $this->lastBodyProgressAt = $this->loop->now();
 
         if (!$this->discardBody && $this->body !== null && !$this->body->push($chunk)) {
             $this->bodyPressured = true;
             $this->syncReadPause();
         }
-        $after($bytes);
-
-        return true;
+        return $bytes;
     }
 
     /**
@@ -356,7 +354,13 @@ final class Http1Connection
             return true;
         }
 
-        return $this->consumeBodyBytes($this->remainingChunk, $this->advanceChunk(...));
+        $bytes = $this->consumeBodyBytes($this->remainingChunk);
+        if ($bytes === 0) {
+            return false;
+        }
+        $this->advanceChunk($bytes);
+
+        return true;
     }
 
     /**
@@ -372,7 +376,13 @@ final class Http1Connection
             return true;
         }
 
-        return $this->consumeBodyBytes($this->remainingBody, $this->advanceFixedBody(...));
+        $bytes = $this->consumeBodyBytes($this->remainingBody);
+        if ($bytes === 0) {
+            return false;
+        }
+        $this->advanceFixedBody($bytes);
+
+        return true;
     }
 
     /**

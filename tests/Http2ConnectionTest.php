@@ -91,14 +91,14 @@ function runwireOwnedHttp2ConnectionTestCase02(): void
     expect($payloads[1])->toBe('12345')->and($payloads[3])->toBe('abcde');
 }
 
-it('replenishes request flow-control credit only after body consumption', function (): void {
-    runwireOwnedHttp2ConnectionTestCase03();
-});
+it('replenishes request flow-control credit only after body consumption', function (bool $padded): void {
+    runwireOwnedHttp2ConnectionTestCase03($padded);
+})->with([false, true]);
 
 /**
  * @throws \Throwable
  */
-function runwireOwnedHttp2ConnectionTestCase03(): void
+function runwireOwnedHttp2ConnectionTestCase03(bool $padded): void
 {
     $block = (new Encoder())->encode([
         [':method', 'POST'],
@@ -109,7 +109,7 @@ function runwireOwnedHttp2ConnectionTestCase03(): void
     ]);
     $wire = runwireH2ClientPrelude()
         . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $block))
-        . FrameWriter::encode(new Frame(FrameType::DATA->value, 0, 1, str_repeat('x', 16_000)))
+        . FrameWriter::encode(new Frame(FrameType::DATA->value, $padded ? 0x8 : 0, 1, $padded ? "\x02" . str_repeat('x', 16_000) . "\0\0" : str_repeat('x', 16_000)))
         . FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, 1, str_repeat('y', 16_000)));
 
     $seen = 0;

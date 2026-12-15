@@ -550,3 +550,32 @@ it('preserves ordered duplicate request trailers and refuses late security or fr
     expect(runwireHttpExchange($prefix . "Authorization: late\r\n\r\n", $handler))->toStartWith('HTTP/1.1 400')
         ->and($values)->toBe([['first', 'second']]);
 });
+
+it('preserves bounded incremental fixed and chunked upload progress across many parser turns', function (bool $chunked): void {
+    $payload = str_repeat("x\0y\xff", 8_192);
+    $wire = $chunked
+        ? "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n" . dechex(strlen($payload)) . "\r\n" . $payload . "\r\n0\r\n\r\n"
+        : "Content-Length: " . strlen($payload) . "\r\nConnection: close\r\n\r\n" . $payload;
+    $received = '';
+    $response = runwireHttpExchange(
+        "POST /body HTTP/1.1\r\nHost: x\r\n" . $wire,
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$received): void {
+            $request->body->onData(static function ($body) use (&$received): void {
+                expect($body->bufferedBytes())->toBeLessThanOrEqual(1_024);
+                $received .= $body->read();
+            });
+            $request->body->onEnd(static function () use ($writer): void {
+                $writer->end('ok');
+            });
+        },
+        new Http1Limits(
+            bodyLowWatermarkBytes: 128,
+            bodyHighWatermarkBytes: 512,
+            maxPendingBodyBytes: 1_024,
+            maxParserStepsPerTick: 2,
+        ),
+    );
+
+    expect($received)->toBe($payload)
+        ->and($response)->toEndWith("\r\n\r\nok");
+})->with([false, true]);
