@@ -20,6 +20,15 @@ use Throwable;
 trait ConnectionLifecycleOperationsTrait
 {
     /**
+     * Retry native timer retirement from a failed connection admission on this loop.
+     * @throws \Throwable
+     */
+    public static function recoverFailedAdmissions(LoopInterface $loop): void
+    {
+        ConnectionTimeouts::recoverFailedAdmissions($loop);
+    }
+
+    /**
      * Bind this established stream to one owner token and its earliest deadline.
      * @throws \LogicException
      * @throws \OverflowException
@@ -105,15 +114,6 @@ trait ConnectionLifecycleOperationsTrait
         }
 
         $this->preservePeerEof = true;
-    }
-
-    /**
-     * Retry native timer retirement from a failed connection admission on this loop.
-     * @throws \Throwable
-     */
-    public static function recoverFailedAdmissions(LoopInterface $loop): void
-    {
-        ConnectionTimeouts::recoverFailedAdmissions($loop);
     }
 
     /**

@@ -56,6 +56,31 @@ final class ConnectionTimeouts
     }
 
     /**
+     * Recover failed construction handles without retaining a failed connection.
+     * @throws \Throwable
+     */
+    public static function recoverFailedAdmissions(LoopInterface $loop): void
+    {
+        $retirements = self::$failedAdmissions;
+        if ($retirements === null) {
+            return;
+        }
+        $pending = $retirements[$loop] ?? [];
+        if ($pending === []) {
+            return;
+        }
+        $failure = ReadinessRegistration::cancel($loop, $pending);
+        if ($pending === []) {
+            unset($retirements[$loop]);
+        } else {
+            $retirements[$loop] = $pending;
+        }
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /**
      * Cancels all active connection timeout timers.
      * @throws \Throwable
      */
@@ -84,42 +109,24 @@ final class ConnectionTimeouts
     }
 
     /**
-     * Recover failed construction handles without retaining a failed connection.
-     * @throws \Throwable
-     */
-    public static function recoverFailedAdmissions(LoopInterface $loop): void
-    {
-        $pending = self::$failedAdmissions[$loop] ?? [];
-        if ($pending === []) {
-            return;
-        }
-        $failure = ReadinessRegistration::cancel($loop, $pending);
-        if ($pending === []) {
-            unset(self::$failedAdmissions[$loop]);
-        } else {
-            self::$failedAdmissions[$loop] = $pending;
-        }
-        if ($failure !== null) {
-            throw $failure;
-        }
-    }
-
-    /**
      * Transfer only rejected handles to the loop-scoped failed-admission owner.
      * New connection admission is fenced until recovery, preventing growth.
      */
     public function retireFailedAdmission(): void
     {
-        if (ConnectionCallbackDispatcher::retire(null, $this->cancel(...)) === null
-            || ConnectionCallbackDispatcher::retire(null, $this->cancel(...)) === null) {
-            return;
-        }
+        $this->cancelled = true;
+        $this->onTimeout = null;
         $pending = [];
         if ($this->idleTimer !== null) {
             $pending[] = $this->idleTimer;
         }
         if ($this->lifetimeTimer !== null) {
             $pending[] = $this->lifetimeTimer;
+        }
+        $this->idleTimer = $this->lifetimeTimer = null;
+        ReadinessRegistration::cancel($this->loop, $pending);
+        if ($pending !== []) {
+            ReadinessRegistration::cancel($this->loop, $pending);
         }
         if ($pending !== []) {
             self::$failedAdmissions ??= new WeakMap();
