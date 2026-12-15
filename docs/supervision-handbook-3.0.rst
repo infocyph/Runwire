@@ -478,3 +478,9 @@ retain their resource owner for a later explicit worker close; already
 closed connections retry only remaining native handles, without redispatching
 close notifications. A persistent unresolved owner is reported as a shutdown
 failure, not successful cleanup. Active pool leases remain caller-owned.
+
+The combined worker retirement regression exercises simultaneous periodic,
+connection and pool cancellation failures: independent resource owners
+continue cleanup, application callbacks settle once, and explicit close
+retries unresolved native handles. This development test does not replace
+independent platform and real-host shutdown qualification.
