@@ -119,6 +119,12 @@ def h1_cases(port, rng):
         "conflicting-framing": b"Transfer-Encoding: chunked\r\nContent-Length: 0\r\n",
         "duplicate-host": b"Host: other.test\r\n",
         "invalid-authority": b"",
+        "whitespace-before-colon": b"Content-Length : 0\r\n",
+        "obsolete-fold": b"Content-Length: 0\r\n 0\r\n",
+        "length-nul": b"Content-Length: 0\x00\r\n",
+        "length-vertical-tab": b"Content-Length: \x0b0\r\n",
+        "coding-semicolon": b"Transfer-Encoding: chunked;foo=bar\r\n",
+        "coding-leading-comma": b"Transfer-Encoding: ,chunked\r\n",
     }
     sentinel = valid[0]
     evidence = []
