@@ -432,3 +432,11 @@ remain within the handshake failure path. TLS 1.3 client-side handshake
 completion can precede a server rejection; server admission is the
 mutual-authentication boundary. Trusted, missing and independently
 untrusted client certificate regressions cover the native policy.
+
+FPM and FrankenPHP native response dispatch share one scoped PHP abort
+observation owner. The request context is supplied to the writer, PHP's
+ignore-user-abort flag is enabled only while the request runs and restored
+in all exits. Observed write/finish aborts cancel the affected request and
+allow normal lifecycle finalization. RoadRunner and Swoole-family writers
+retain their host write/end failure observation. No claim is made about
+immediate detection during unrelated computation or host buffering.

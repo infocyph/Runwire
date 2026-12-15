@@ -7,9 +7,11 @@ namespace Infocyph\Runwire\Runtime\Host;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
 use Infocyph\Runwire\RequestContext;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
+use Infocyph\Runwire\Runtime\RuntimeApplicationInterface;
 use RuntimeException;
 
 /**
@@ -51,6 +53,21 @@ final class NativePhpResponseWriterFactory
             strtoupper($method) === 'HEAD',
             $requestContext,
         );
+    }
+
+    /**
+     * Dispatch a native PHP host request with scoped transport-abort observation.
+     * @throws \Throwable
+     */
+    public function dispatch(RuntimeApplicationInterface $application, HttpRequest $request, int $maxBodyBytes): void
+    {
+        $previous = ignore_user_abort(true);
+        try {
+            $writer = $this->create($request->method, $maxBodyBytes, $request->context);
+            $application->handle($request, $writer, completeResponse: true);
+        } finally {
+            ignore_user_abort($previous !== 0);
+        }
     }
 
     /**

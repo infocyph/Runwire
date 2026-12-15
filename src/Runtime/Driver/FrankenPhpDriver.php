@@ -112,14 +112,7 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
             return;
         }
 
-        $previous = ignore_user_abort(true);
-
-        try {
-            $writer = new NativePhpResponseWriterFactory()->create($request->method, $this->options->maxResponseBytes, $request->context);
-            $application->handle($request, $writer, completeResponse: true);
-        } finally {
-            ignore_user_abort($previous !== 0);
-        }
+        new NativePhpResponseWriterFactory()->dispatch($application, $request, $this->options->maxResponseBytes);
     }
 
     private function mode(): FrankenPhpMode

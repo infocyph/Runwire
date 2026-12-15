@@ -191,6 +191,7 @@
     "Infocyph\\Runwire\\Runtime",
     "Infocyph\\Runwire\\RuntimeCapabilities",
     "Infocyph\\Runwire\\Runtime\\ApplicationLifecycle",
+    "Infocyph\\Runwire\\Runtime\\Driver\\FpmDriver",
     "Infocyph\\Runwire\\Runtime\\Driver\\FrankenPhpDriver",
     "Infocyph\\Runwire\\Runtime\\Driver\\RoadRunnerDriver",
     "Infocyph\\Runwire\\Runtime\\Driver\\SwooleDriver",

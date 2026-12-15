@@ -20,11 +20,13 @@ use Throwable;
  */
 final readonly class FpmDriver implements HostDriverInterface
 {
+    private int $maxResponseBytes;
+
     /** @var Closure(): HttpRequest */
     private Closure $requestFactory;
 
-    /** @var Closure(string): ResponseWriterInterface */
-    private Closure $writerFactory;
+    /** @var Closure(string): ResponseWriterInterface|null */
+    private ?Closure $writerFactory;
 
     /**
      * @param callable(): HttpRequest|null $requestFactory
@@ -36,13 +38,11 @@ final readonly class FpmDriver implements HostDriverInterface
         ?callable $writerFactory = null,
     ) {
         $hostRequestFactory = new HostRequestFactory();
-        $nativeWriterFactory = new NativePhpResponseWriterFactory();
+        $this->maxResponseBytes = $options->maxResponseBytes;
         $this->requestFactory = $requestFactory === null
             ? static fn(): HttpRequest => $hostRequestFactory->fromGlobals($options->maxRequestBodyBytes)
             : Closure::fromCallable($requestFactory);
-        $this->writerFactory = $writerFactory === null
-            ? static fn(string $method): ResponseWriterInterface => $nativeWriterFactory->create($method, $options->maxResponseBytes)
-            : Closure::fromCallable($writerFactory);
+        $this->writerFactory = $writerFactory === null ? null : Closure::fromCallable($writerFactory);
     }
 
     /**
@@ -58,7 +58,7 @@ final readonly class FpmDriver implements HostDriverInterface
         try {
             $application->start();
             $request = ($this->requestFactory)();
-            $application->handle($request, ($this->writerFactory)($request->method), completeResponse: true);
+            $this->handleRequest($application, $request);
         } catch (Throwable $error) {
             $failure = $error;
         }
@@ -71,4 +71,16 @@ final readonly class FpmDriver implements HostDriverInterface
      */
     #[\Override]
     public function stop(): void {}
+
+    /** @throws \Throwable */
+    private function handleRequest(RuntimeApplicationInterface $application, HttpRequest $request): void
+    {
+        if ($this->writerFactory !== null) {
+            $application->handle($request, ($this->writerFactory)($request->method), completeResponse: true);
+
+            return;
+        }
+
+        new NativePhpResponseWriterFactory()->dispatch($application, $request, $this->maxResponseBytes);
+    }
 }

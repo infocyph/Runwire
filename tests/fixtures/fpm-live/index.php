@@ -58,6 +58,7 @@ Runtime::create(new RuntimeOptions(driver: RuntimeDriver::FPM))->serve(
             'target' => $request->target,
             'pid' => getmypid(),
             'sequence' => $sequence,
+            'abort_observation_enabled' => ignore_user_abort() !== 0,
             'sapi' => PHP_SAPI,
             'file_roundtrip' => $readAndWrite,
             'file_closed' => $fileClosed,

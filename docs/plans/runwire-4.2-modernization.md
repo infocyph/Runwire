@@ -349,7 +349,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HST03 | P0 | FrankenPHP worker isolation and cancellation | Pending |
 | HST04 | P0 | RoadRunner streaming/backpressure qualification | Partial: RoadRunner final-chunk length validated before accounting and common overflow-safe length checks (P13-04/04a/05); sustained host streaming/backpressure open |
 | HST05 | P0 | Swoole/OpenSwoole reactor ownership audit | Partial: Swoole registration rollback and injected periodic timer rejection/retry regression (P12-04/05); real host matrix deferred |
-| HST06 | P1 | Hosted disconnect observation improvement | Partial: host HTTPS and socket endpoint normalization (P13-03/08); actual disconnect observation improvement and live qualification open |
+| HST06 | P1 | Hosted disconnect observation improvement | Supported host-adapter source implementation: FPM now shares FrankenPHP scoped native-PHP abort observation with request context and finally restoration; injected adapters retain their existing contract. RoadRunner and Swoole-family write/end failure cancellation retained, common finalized transport cancellation isolation. Existing host disconnect probes plus real FPM flag/control assertion; FPM disconnect and all real-host qualification remain pending. No proactive detection claim. |
 | HST07 | P0 | Cross-host header/cookie/trailer fidelity | Partial: RoadRunner case-variant header and empty query fidelity, initialized regression fixture (P13-06/07/07a); cross-host cookie/trailer qualification open |
 | HST08 | P1 | Host-native capabilities reuse | Pending |
 | HST09 | P0 | Cross-host persistent-worker resource tests | Pending |
