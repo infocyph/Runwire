@@ -76,8 +76,8 @@ jobs:
           mkdir -p benchmark-results
           python3 tests/interop/independent_http_framing.py | tee benchmark-results/independent-http-framing.json
           jq -e '.correctness_passed == true and .seed == 42016
-            and (.http1.negative_cases | length) == 10
-            and ([.http1.negative_cases[] | select(.runwire_rejects and .fragmented_trials == 3)] | length) == 10
+            and (.http1.negative_cases | length) == 16
+            and ([.http1.negative_cases[] | select(.runwire_rejects and .fragmented_trials == 3)] | length) == 16
             and (.http2.negative_cases | length) == 3
             and .http2.positive_controls == 4' benchmark-results/independent-http-framing.json >/dev/null
 
