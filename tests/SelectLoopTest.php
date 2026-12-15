@@ -562,3 +562,12 @@ it('compacts cancelled timer churn in deadline order without retaining cancelled
     $queue->consumeOneShot(321);
     expect($queue->count())->toBe(0);
 });
+
+it('rounds positive select wait durations upward without integer overflow or zero-time polling', function (): void {
+    expect(LoopTiming::selectTimeout(0))->toBe([0, 0])
+        ->and(LoopTiming::selectTimeout(1))->toBe([0, 1])
+        ->and(LoopTiming::selectTimeout(1_001))->toBe([0, 2])
+        ->and(LoopTiming::selectTimeout(999_999_999))->toBe([1, 0])
+        ->and(LoopTiming::selectTimeout(1_000_000_001))->toBe([1, 1])
+        ->and(LoopTiming::selectTimeout(PHP_INT_MAX))->toBe([9_223_372_036, 854_776]);
+});

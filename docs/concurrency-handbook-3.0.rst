@@ -336,3 +336,11 @@ entries are rebuilt bottom-up in linear time; a popped executing repeat
 is not reinserted until its normal rearm. Cancelled callbacks release their
 owner immediately, even before compaction. Final matched churn measurements
 remain required before claiming a performance improvement.
+
+Idle reactors retain no periodic watchdog. Select rounds positive remaining
+wait time up to native microseconds rather than polling at zero duration.
+Swoole schedules one deferred host resume only when its bridge becomes
+idle or is explicitly stopped; ongoing work does not enqueue redundant
+idle checks. The existing Event base owns its native blocking wait.
+Wakeup-count regressions cover the bridge; matched CPU and wakeup profiles
+remain final qualification requirements.

@@ -265,7 +265,6 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         $this->running = true;
         $this->stopRequested = false;
         $this->waitingCoroutineId = $coroutineId;
-        $this->scheduleIdleCheck();
 
         try {
             $this->reactor->suspendCoroutine();
@@ -489,7 +488,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      */
     private function scheduleIdleCheck(): void
     {
-        if (!$this->running || $this->idleCheckScheduled) {
+        if (!$this->running || $this->idleCheckScheduled || (!$this->stopRequested && $this->hasReferences())) {
             return;
         }
 

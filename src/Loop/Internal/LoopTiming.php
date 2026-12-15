@@ -22,4 +22,16 @@ final class LoopTiming
     {
         return $elapsed >= $threshold && $count < PHP_INT_MAX ? $count + 1 : $count;
     }
+
+    /**
+     * Round a positive nanosecond remainder up to native select precision.
+     * @return array{0:int,1:int}
+     */
+    public static function selectTimeout(int $remaining): array
+    {
+        $seconds = intdiv($remaining, 1_000_000_000);
+        $microseconds = intdiv(($remaining % 1_000_000_000) + 999, 1_000);
+
+        return [$seconds + intdiv($microseconds, 1_000_000), $microseconds % 1_000_000];
+    }
 }

@@ -93,3 +93,29 @@ it('reports observed host timer lateness and callback overruns without extra hos
         ->and($sample->timersActive)->toBe(0)
         ->and($sample->deferredBacklog)->toBe(0);
 });
+
+it('schedules a host idle wakeup only when the bridge becomes idle or explicitly stops', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $calls = 0;
+    $loop->run();
+    expect($reactor->deferCalls)->toBe(0);
+
+    for ($index = 0; $index < 4; ++$index) {
+        $loop->delay(1.0, static function () use (&$calls): void {
+            ++$calls;
+        });
+    }
+    $loop->run();
+    expect($calls)->toBe(4)
+        ->and($reactor->deferCalls)->toBe(1)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+
+    $loop->delay(1.0, $loop->stop(...));
+    $pending = $loop->delay(2.0, static function (): void {});
+    $loop->run();
+    expect($reactor->deferCalls)->toBe(2)
+        ->and($loop->diagnostics()->timersActive)->toBe(1)
+        ->and($loop->cancel($pending))->toBeTrue()
+        ->and($reactor->deferCalls)->toBe(2);
+});

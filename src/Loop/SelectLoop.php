@@ -25,8 +25,6 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
     private const int MAX_TIMERS_PER_TICK = 256;
 
-    private const int MICROS_PER_SECOND = 1_000_000;
-
     private readonly int $callbackOverrunNanoseconds;
 
     private readonly TimerQueue $timers;
@@ -566,13 +564,7 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
         $remaining = max(0, $deadline - MonotonicTime::nowNanoseconds());
 
-        return [
-            intdiv($remaining, MonotonicTime::NANOSECONDS_PER_SECOND),
-            min(
-                intdiv($remaining % MonotonicTime::NANOSECONDS_PER_SECOND, 1_000),
-                self::MICROS_PER_SECOND - 1,
-            ),
-        ];
+        return LoopTiming::selectTimeout($remaining);
     }
 
     private function sleepUntilNextTimer(): void
