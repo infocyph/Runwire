@@ -342,8 +342,8 @@ it('retires the DNS handle returned after cancellation reenters resolver admissi
         /** @var list<int> */
         public array $cancelled = [];
 
-        /** @var \Closure(list<string>, ?Throwable): void */
-        private \Closure $completion;
+        /** @var (\Closure(list<string>, ?Throwable): void)|null */
+        private ?\Closure $completion = null;
 
         public function __construct(private readonly CancellationSource $source) {}
 
@@ -351,7 +351,9 @@ it('retires the DNS handle returned after cancellation reenters resolver admissi
         public function cancel(int $id): bool
         {
             $this->cancelled[] = $id;
-            ($this->completion)([], new \Infocyph\Runwire\Exception\CancelledException(CancellationReason::SCOPE_FAILED));
+            $completion = $this->completion ?? throw new RuntimeException('DNS fixture has no active completion.');
+            $this->completion = null;
+            $completion([], new \Infocyph\Runwire\Exception\CancelledException(CancellationReason::SCOPE_FAILED));
 
             return true;
         }
@@ -367,8 +369,8 @@ it('retires the DNS handle returned after cancellation reenters resolver admissi
             expect($hostname)->toBe('localhost')
                 ->and($token)->toBe($this->source->token())
                 ->and($deadline)->toBeNull();
-            $this->source->cancel(CancellationReason::SCOPE_FAILED);
             $this->completion = \Closure::fromCallable($completion);
+            $this->source->cancel(CancellationReason::SCOPE_FAILED);
 
             return 17;
         }

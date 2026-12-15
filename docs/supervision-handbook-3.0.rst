@@ -471,3 +471,10 @@ Control-server shutdown revokes supervisor command authority before closing
 the listener and attempting every active connection retirement. One rejected
 reactor cancellation cannot preserve the listening pathname or skip another
 connection. Failed close ownership remains available for retry.
+
+Worker-owned outbound connections, dial attempts and pools revoke their
+logical admission before native retirement. Failed reactor cancellations
+retain their resource owner for a later explicit worker close; already
+closed connections retry only remaining native handles, without redispatching
+close notifications. A persistent unresolved owner is reported as a shutdown
+failure, not successful cleanup. Active pool leases remain caller-owned.

@@ -37,24 +37,19 @@ final class UnixListener
 
     private int $rejectedConnections = 0;
 
-    /** @var resource|null */
-    private mixed $stream;
-
     private bool $unlinkPending = false;
 
     /**
-     * @param resource $stream
+     * @param resource|null $stream
      * @param array{dev: int, ino: int} $socketIdentity
      */
     private function __construct(
-        mixed $stream,
+        private mixed $stream,
         private readonly string $path,
         private readonly UnixListenerOptions $options,
         private readonly ConnectionLimits $connectionLimits,
         private readonly array $socketIdentity,
-    ) {
-        $this->stream = $stream;
-    }
+    ) {}
 
     /**
      * Binds a Unix-domain listener at the supplied absolute socket path.

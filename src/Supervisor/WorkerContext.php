@@ -694,25 +694,12 @@ final class WorkerContext
     /** @throws \RuntimeException */
     private function closeOwnedNetworkResources(): void
     {
-        $connections = $this->ownedConnections;
-        $dialers = $this->ownedDialers;
-        $happyDialers = $this->ownedHappyDialers;
-        $pools = $this->ownedPools;
-        $this->ownedPools = [];
-        $this->ownedConnections = [];
-        $this->ownedDialers = [];
-        $this->ownedHappyDialers = [];
-
-        WorkerOwnedResourceCleanup::network($happyDialers, $dialers, $connections, $pools);
-        $this->ownedDialers = array_filter($dialers, static fn(Dialer $dialer): bool => $dialer->retirementPending());
-        $this->ownedHappyDialers = array_filter($happyDialers, static fn(HappyEyeballsDialer $dialer): bool => $dialer->retirementPending());
-        $this->ownedPools = array_filter($pools, static fn(BoundedConnectionPool $pool): bool => $pool->retirementPending());
-        if ($this->ownedDialers !== [] || $this->ownedHappyDialers !== []) {
-            throw new RuntimeException('Worker dialer retirement remains unresolved; retry close.');
-        }
-        if ($this->ownedPools !== []) {
-            throw new RuntimeException('Worker pool retirement remains unresolved; retry close.');
-        }
+        WorkerOwnedResourceCleanup::retireNetwork(
+            $this->ownedHappyDialers,
+            $this->ownedDialers,
+            $this->ownedConnections,
+            $this->ownedPools,
+        );
     }
 
     private function readControl(): ?ShutdownReason

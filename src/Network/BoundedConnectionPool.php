@@ -145,6 +145,7 @@ final class BoundedConnectionPool
     /**
      * Cancel a queued waiter exactly once; active leases use release().
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function cancel(int $id): bool
     {

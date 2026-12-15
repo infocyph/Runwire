@@ -7,7 +7,10 @@ namespace Infocyph\Runwire\Tests;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\BoundedConnectionPool;
+use Infocyph\Runwire\Network\Connection;
+use Infocyph\Runwire\Network\ConnectionLimits;
 use Infocyph\Runwire\Network\DialEndpoint;
+use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\PoolIsolationKey;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
@@ -80,5 +83,39 @@ it('settles every pool waiter despite persistent timer rejection and retries ret
         $reactor->rejectClearCount = 0;
         $worker->close();
         $pool->close();
+    }
+});
+
+it('retains established worker connection retirement until native timer cancellation succeeds', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $worker = new WorkerContext('connection-retirement', 0, 1, posix_getpid(), posix_getpid());
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$stream, $peer] = $pair;
+    $connection = new Connection($loop, $stream, new ConnectionLimits(lifetimeTimeoutSeconds: 30.0));
+    $notifications = 0;
+    $connection->onClose(static function () use (&$notifications): void {
+        ++$notifications;
+    });
+
+    try {
+        $worker->ownConnection($connection);
+        $reactor->rejectClearCount = 3;
+        expect($worker->close(...))->toThrow(RuntimeException::class, 'Worker connection retirement remains unresolved')
+            ->and($connection->state())->toBe(ConnectionState::CLOSED)
+            ->and(fread($peer, 1))->toBe('')
+            ->and($notifications)->toBe(1)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+
+        $worker->close();
+        expect($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($notifications)->toBe(1);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $worker->close();
+        $connection->abort();
+        fclose($peer);
     }
 });

@@ -262,7 +262,10 @@ final class IdleConnectionPool
         }
     }
 
-    /** Retired entries consume the same finite ownership quota as live idle entries. */
+    /**
+     * Retired entries consume the same finite ownership quota as live idle entries.
+     * @throws \Throwable
+     */
     private function makeRoom(): bool
     {
         while (count($this->entries) + count($this->retiringTimers + $this->retiringConnections) >= $this->maxIdle) {
