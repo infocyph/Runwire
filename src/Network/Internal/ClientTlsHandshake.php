@@ -76,15 +76,6 @@ final class ClientTlsHandshake
         $this->finish();
     }
 
-    /**
-     * Apply native stream configuration without assuming the optional extension succeeded.
-     * @param resource $stream
-     */
-    private static function configureContextOption(mixed $stream, string $key, mixed $value): bool
-    {
-        return stream_context_set_option($stream, 'ssl', $key, $value);
-    }
-
     /** Keep native TLS warnings and their certificate/path details inside the handshake. */
     private function attempt(): void
     {
@@ -136,12 +127,7 @@ final class ClientTlsHandshake
         }
 
         try {
-            $options = $this->policy->context();
-            foreach ($options as $key => $value) {
-                if (!self::configureContextOption($stream, $key, $value)) {
-                    throw new RuntimeException('Unable to configure verified outbound TLS stream.');
-                }
-            }
+            stream_context_set_options($stream, ['ssl' => $this->policy->context()]);
             if (!stream_set_blocking($stream, false)) {
                 throw new RuntimeException('TLS requires nonblocking stream mode.');
             }

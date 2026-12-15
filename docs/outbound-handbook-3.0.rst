@@ -616,3 +616,8 @@ Unpooled connections do not allocate identity entries. Raw negotiated
 proxy tunnels cannot be pooled before a separate verified origin transfer;
 first-time adopted socket provenance and explicit trust revisions remain
 caller responsibilities.
+
+Verified client TLS applies the complete SSL policy through PHP's native
+bulk stream-context setter. Peer and hostname verification, explicit trust,
+client identity, TLS versions and ALPN remain unchanged. The operation is
+still inside the existing failure boundary; no unverified socket is exposed.

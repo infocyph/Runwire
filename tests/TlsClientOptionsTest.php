@@ -143,3 +143,25 @@ it('rejects any malformed explicit mutual TLS trust setting even when the other 
             __FILE__, extraContext: ['cafile' => false, 'capath' => __DIR__], requireClientCertificate: true,
         ))->toThrow(InvalidArgumentException::class);
 });
+
+it('applies the entire verified TLS policy through the supported native bulk context setter', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$stream, $peer] = $pair;
+    try {
+        stream_context_set_options($stream, ['ssl' => [
+            'verify_peer' => false,
+            'verify_peer_name' => false,
+            'allow_self_signed' => true,
+        ]]);
+        $policy = new TlsClientOptions('example.com', alpnProtocols: ['http/1.1']);
+        $options = $policy->context();
+        stream_context_set_options($stream, ['ssl' => $options]);
+        $configured = stream_context_get_options($stream)['ssl'] ?? null;
+        expect($configured)->toBe($options);
+    } finally {
+        fclose($stream);
+        fclose($peer);
+    }
+});
