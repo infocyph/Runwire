@@ -57,6 +57,15 @@ final readonly class CommandValidator
         );
     }
 
+    private static function windowsExecutablePath(string $path): bool
+    {
+        $normalized = str_replace('\\', '/', $path);
+        $suffix = preg_match('~^[A-Za-z]:/~D', $normalized) === 1 ? substr($normalized, 2) : $normalized;
+
+        return !str_starts_with($normalized, '//?/') && !str_starts_with($normalized, '//./')
+            && !str_contains($suffix, ':') && str_ends_with(strtolower($normalized), '.exe');
+    }
+
     /**
      * @param list<string> $arguments
      * @return list<string>
@@ -233,7 +242,8 @@ final readonly class CommandValidator
         }
 
         $resolved = realpath($path);
-        if ($resolved === false || (PHP_OS_FAMILY === 'Windows' && !self::windowsExecutablePath($resolved))) {
+        if ($resolved === false
+            || (PHP_OS_FAMILY === 'Windows' && !self::windowsExecutablePath($resolved))) {
             return null;
         }
 
@@ -290,15 +300,6 @@ final readonly class CommandValidator
         if (str_contains($value, "\0") || strlen($value) > $this->policy->maxEnvironmentValueBytes) {
             throw new ProcessStartException('Environment variable exceeds policy.');
         }
-    }
-
-    private static function windowsExecutablePath(string $path): bool
-    {
-        $normalized = str_replace('\\', '/', $path);
-        $suffix = preg_match('~^[A-Za-z]:/~D', $normalized) === 1 ? substr($normalized, 2) : $normalized;
-
-        return !str_starts_with($normalized, '//?/') && !str_starts_with($normalized, '//./')
-            && !str_contains($suffix, ':') && str_ends_with(strtolower($normalized), '.exe');
     }
 
     private function validBasename(string $name): bool

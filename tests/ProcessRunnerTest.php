@@ -172,6 +172,15 @@ it('rejects unauthorized process inputs without including raw command data in di
 });
 
 it('rejects an executable search alias and cwd symlink escaping their granted roots', function (): void {
+    if (PHP_OS_FAMILY === 'Windows') {
+        $runner = processRunner(['allowedExecutables' => [PHP_BINARY]]);
+        expect(fn () => $runner->run(Command::executable(PHP_BINARY . ':alternate.exe')))
+            ->toThrow(ProcessStartException::class)
+            ->and(fn () => $runner->run(Command::executable(PHP_BINARY)->cwd(sys_get_temp_dir())))
+            ->toThrow(ProcessStartException::class, 'Working directory is outside allowed roots.');
+
+        return;
+    }
     $root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'runwire-command-' . bin2hex(random_bytes(8));
     $allowed = $root . DIRECTORY_SEPARATOR . 'allowed';
     $outside = $root . DIRECTORY_SEPARATOR . 'outside';
@@ -207,7 +216,7 @@ it('rejects an executable search alias and cwd symlink escaping their granted ro
         }
         rmdir($root);
     }
-})->skip(PHP_OS_FAMILY === 'Windows', 'POSIX symlink fixture; native Windows path rules are qualified separately.');
+});
 
 it('normalizes exit status and fails before spawn for invalid executable or oversized stdin', function (): void {
     $runner = processRunner(['maxStdinBytes' => 4]);
