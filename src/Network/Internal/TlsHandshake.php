@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\TlsOptions;
 use InvalidArgumentException;
+use Throwable;
 
 /**
  * Drives a non-blocking server-side TLS handshake on the event loop.
@@ -40,6 +41,7 @@ final class TlsHandshake
      * @param callable(resource, ?string): void $onSuccess
      * @param callable(): void $onFailure
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     public static function start(
         LoopInterface $loop,
@@ -61,23 +63,34 @@ final class TlsHandshake
             $successClosure,
             $failureClosure,
         );
-        $loop->defer(function () use ($handshake): void {
-            $handshake->begin();
-        });
+        try {
+            $loop->defer(function () use ($handshake): void {
+                $handshake->begin();
+            });
+        } catch (Throwable $error) {
+            fclose($stream);
+
+            throw $error;
+        }
 
         return $handshake;
     }
 
     /**
      * Cancels the handshake and triggers failure cleanup if it is still active.
+     * @throws \Throwable
      */
     public function cancel(): void
     {
         if (!$this->finished) {
             $this->fail();
+
+            return;
         }
+        $this->retireReadiness();
     }
 
+    /** @throws \Throwable */
     private function attempt(): void
     {
         $stream = $this->stream;
@@ -111,7 +124,15 @@ final class TlsHandshake
         if (is_array($crypto) && array_key_exists('alpn_protocol', $crypto)) {
             $protocol = $crypto['alpn_protocol'];
         }
-        $this->finish();
+        try {
+            $this->retireReadiness();
+        } catch (Throwable $error) {
+            $this->fail($error);
+
+            return;
+        }
+        $this->finished = true;
+        $this->stream = null;
         ($this->onSuccess)($stream, is_string($protocol) ? $protocol : null);
     }
 
@@ -130,33 +151,45 @@ final class TlsHandshake
             return;
         }
         $this->readiness = new TlsHandshakeReadiness($this->loop);
-        $this->readiness->start(
-            $stream,
-            $this->options->handshakeTimeoutSeconds,
-            fn() => $this->attempt(),
-            fn() => $this->fail(),
-            false,
-        );
+        try {
+            $this->readiness->start(
+                $stream,
+                $this->options->handshakeTimeoutSeconds,
+                fn() => $this->attempt(),
+                fn() => $this->fail(),
+                false,
+            );
+        } catch (Throwable $error) {
+            $this->fail($error);
+        }
     }
 
-    private function fail(): void
+    /** @throws \Throwable */
+    private function fail(?Throwable $primary = null): void
     {
         if ($this->finished) {
             return;
         }
+        $this->finished = true;
         $stream = $this->stream;
-        $this->finish();
+        $this->stream = null;
+        $failure = ConnectionCallbackDispatcher::retire($primary, $this->retireReadiness(...));
         if (is_resource($stream)) {
             fclose($stream);
         }
-        ($this->onFailure)();
+        if ($failure !== null) {
+            ConnectionCallbackDispatcher::retire($failure, $this->retireReadiness(...));
+        }
+        $failure = ConnectionCallbackDispatcher::retire($failure, $this->onFailure);
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
-    private function finish(): void
+    /** @throws \Throwable */
+    private function retireReadiness(): void
     {
-        $this->finished = true;
         $this->readiness?->close();
         $this->readiness = null;
-        $this->stream = null;
     }
 }

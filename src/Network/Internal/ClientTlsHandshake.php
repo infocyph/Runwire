@@ -67,7 +67,10 @@ final class ClientTlsHandshake
         return $self;
     }
 
-    /** Cancel readiness watchers without transferring or closing socket ownership. */
+    /**
+     * Cancel readiness watchers without transferring or closing socket ownership.
+     * @throws \Throwable
+     */
     public function cancel(): void
     {
         $this->finish();
@@ -133,7 +136,15 @@ final class ClientTlsHandshake
         if (is_array($crypto) && array_key_exists('alpn_protocol', $crypto)) {
             $alpn = $crypto['alpn_protocol'];
         }
-        $this->finish();
+        try {
+            $this->retireReadiness();
+        } catch (Throwable $error) {
+            $this->fail($error);
+
+            return;
+        }
+        $this->finished = true;
+        $this->stream = null;
         ($this->onSuccess)(is_string($alpn) ? $alpn : null);
     }
 
@@ -177,19 +188,28 @@ final class ClientTlsHandshake
             return;
         }
 
-        $this->finish();
-        ($this->onFailure)($error);
+        $this->finished = true;
+        $this->stream = null;
+        ConnectionCallbackDispatcher::retire($error, $this->retireReadiness(...));
+        try {
+            ($this->onFailure)($error);
+        } finally {
+            ConnectionCallbackDispatcher::retire($error, $this->retireReadiness(...));
+        }
     }
 
+    /** @throws \Throwable */
     private function finish(): void
     {
-        if ($this->finished) {
-            return;
-        }
-
         $this->finished = true;
+        $this->stream = null;
+        $this->retireReadiness();
+    }
+
+    /** @throws \Throwable */
+    private function retireReadiness(): void
+    {
         $this->readiness?->close();
         $this->readiness = null;
-        $this->stream = null;
     }
 }

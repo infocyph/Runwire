@@ -10,6 +10,7 @@ use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\DialAttemptPhase;
 use Infocyph\Runwire\Network\Internal\ClientTlsHandshake;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\DialAttemptLifecycle;
 use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
@@ -459,7 +460,7 @@ final class Dialer
     }
 
     /**
-     * @throws \LogicException
+     * @throws \Throwable
      */
     private function release(int $id, bool $handedOff = false, bool $cancelled = false): void
     {
@@ -469,15 +470,27 @@ final class Dialer
         }
         unset($this->pending[$id]);
 
-        try {
-            foreach ([$job['watcher'], $job['timer']] as $handle) {
-                if ($handle !== null) {
-                    $this->loop->cancel($handle);
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            function () use ($job): void {
+                if ($job['watcher'] !== null) {
+                    $this->loop->cancel($job['watcher']);
                 }
-            }
-            $job['subscription']?->unsubscribe();
-            $job['tls']?->cancel();
-        } finally {
+            },
+            function () use ($job): void {
+                if ($job['timer'] !== null) {
+                    $this->loop->cancel($job['timer']);
+                }
+            },
+            static function () use ($job): void {
+                $job['subscription']?->unsubscribe();
+            },
+            static function () use ($job): void {
+                $job['tls']?->cancel();
+            },
+        );
+
+        try {
             if (!$handedOff) {
                 if (self::isOpenResource($job['stream'])) {
                     fclose($job['stream']);
@@ -490,6 +503,10 @@ final class Dialer
                 ], true)) {
                     $job['state']->transition($cancelled ? DialAttemptPhase::CANCELLED : DialAttemptPhase::FAILED);
                 }
+            }
+        } finally {
+            if ($failure !== null) {
+                throw $failure;
             }
         }
     }

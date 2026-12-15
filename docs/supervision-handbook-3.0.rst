@@ -443,3 +443,8 @@ outbound descriptor reservations after the socket is closed, rather than
 leaking reservations behind a terminal connection state. The first failure
 remains observable, failed loop handles can be retried, and cancelled idle
 and lifetime callbacks cannot rearm or change the close reason.
+
+TLS readiness revokes callback authority before attempting independent watcher
+and deadline cancellation. A failed readiness retirement cannot publish a
+successful handshake; failure completion retains socket-close ownership and
+unresolved handles remain retryable. This applies to server and client TLS.
