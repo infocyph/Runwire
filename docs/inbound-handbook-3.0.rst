@@ -459,3 +459,10 @@ Conversion never reads arbitrary PSR streams. Header conversion is bounded
 at 100 fields and 65,536 bytes; repeated fields are preserved without
 appending duplicates to factory-generated headers. PSR-15 middleware
 remains host-owned and opt-in, with no mandatory PSR dependency.
+
+Native verified outbound TLS sockets carry the immutable configured trust
+fingerprint in addition to the verified peer name. A pool key rejects a
+socket with known mismatched TLS provenance, even when encryption and ALPN
+agree. Scope, proxy and trust-file revision identities still belong to the
+caller; externally adopted transports retain the caller's verification
+contract. No passphrase is retained in the provenance fingerprint.

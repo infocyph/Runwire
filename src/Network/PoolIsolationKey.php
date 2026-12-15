@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Network;
 
+use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use InvalidArgumentException;
 
 /**
@@ -16,6 +17,10 @@ use InvalidArgumentException;
 final readonly class PoolIsolationKey
 {
     private ?string $expectedAlpn;
+
+    private ?string $expectedPeer;
+
+    private ?string $expectedPolicy;
 
     private string $identity;
 
@@ -57,6 +62,8 @@ final readonly class PoolIsolationKey
         }
 
         $this->expectedAlpn = $negotiatedAlpn;
+        $this->expectedPeer = $tls?->peerName;
+        $this->expectedPolicy = $tls === null ? null : VerifiedOutboundTlsPeers::fingerprint($tls);
         $this->requiresTls = $tls !== null;
         $this->identity = hash('sha256', serialize([
             $endpoint->scheme,
@@ -82,13 +89,20 @@ final readonly class PoolIsolationKey
 
     /**
      * A necessary transport-role/ALPN guard before admitting an idle socket.
-     * This does not prove the original origin/CA/tenant: the verified dial owner
-     * must still present the exact matching policy and key.
+     * Native TLS provenance must agree with the requested peer and configuration.
+     * Adopted streams and tenant/trust-file revisions remain caller-owned.
      */
     public function acceptsTransport(Connection $connection): bool
     {
-        return $connection->isEncrypted() === $this->requiresTls
-            && ($this->expectedAlpn === null || $connection->negotiatedProtocol() === $this->expectedAlpn);
+        if ($connection->isEncrypted() !== $this->requiresTls
+            || ($this->expectedAlpn !== null && $connection->negotiatedProtocol() !== $this->expectedAlpn)) {
+            return false;
+        }
+        $peer = VerifiedOutboundTlsPeers::peerName($connection);
+        $policy = VerifiedOutboundTlsPeers::policyFingerprint($connection);
+
+        return ($peer === null || ($this->expectedPeer !== null && strcasecmp($peer, $this->expectedPeer) === 0))
+            && ($policy === null || ($this->expectedPolicy !== null && hash_equals($this->expectedPolicy, $policy)));
     }
 
     /** Compare two canonical pool isolation identities without disclosing policies. */

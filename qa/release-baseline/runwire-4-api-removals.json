@@ -171,6 +171,7 @@
     "Infocyph\\Runwire\\Network\\Internal\\VerifiedOutboundTlsPeers",
     "Infocyph\\Runwire\\Network\\Internal\\VerifiedTargetTlsUpgrade",
     "Infocyph\\Runwire\\Network\\OutboundAddressPolicy",
+    "Infocyph\\Runwire\\Network\\PoolIsolationKey",
     "Infocyph\\Runwire\\Network\\SocketCapabilityProbe",
     "Infocyph\\Runwire\\Network\\StreamRelay",
     "Infocyph\\Runwire\\Network\\TcpListener",

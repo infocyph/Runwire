@@ -55,3 +55,38 @@ it('rejects missing security and tenant boundaries rather than using unsafe defa
         ->and(fn() => new PoolIsolationKey($endpoint, 'tenant', proxy: $proxy))->toThrow(InvalidArgumentException::class)
         ->and(fn() => new PoolIsolationKey($endpoint, 'tenant', proxyPolicyIdentity: 'auth'))->toThrow(InvalidArgumentException::class);
 });
+
+it('rejects native TLS pool provenance mismatches even with the same encryption and ALPN', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $connection = new \Infocyph\Runwire\Network\Connection($loop, $socket, negotiatedProtocol: 'h2', encrypted: true);
+    $endpoint = DialEndpoint::parse('tcp://example.test:443');
+    $actual = new TlsClientOptions('example.test');
+    $same = new PoolIsolationKey($endpoint, 'tenant', new TlsClientOptions('EXAMPLE.test'), 'r1', 'h2');
+    $different = new PoolIsolationKey($endpoint, 'tenant', new TlsClientOptions('other.test'), 'r1', 'h2');
+    $trust = new TlsClientOptions('example.test', caFile: __FILE__);
+    $wrongTrust = new PoolIsolationKey($endpoint, 'tenant', $trust, 'r1', 'h2');
+    try {
+        \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::registerPolicy($connection, $actual);
+        expect($same->acceptsTransport($connection))->toBeTrue()
+            ->and($different->acceptsTransport($connection))->toBeFalse()
+            ->and($wrongTrust->acceptsTransport($connection))->toBeFalse();
+        expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::registerPolicy($connection, $trust))
+            ->toThrow(LogicException::class);
+        $pool = new \Infocyph\Runwire\Network\IdleConnectionPool($loop);
+        try {
+            expect($pool->store($wrongTrust, $connection))->toBeFalse()
+                ->and($pool->count())->toBe(0)
+                ->and($pool->take($same))->toBeNull();
+        } finally {
+            $pool->close();
+        }
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+    expect($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});

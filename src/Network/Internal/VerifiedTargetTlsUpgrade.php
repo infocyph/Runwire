@@ -154,7 +154,7 @@ final class VerifiedTargetTlsUpgrade
                 tcpNoDelayOverride: $tcpNoDelayOverride,
                 strictTlsPeerEof: true,
             );
-            VerifiedOutboundTlsPeers::register($encrypted, $policy->peerName);
+            VerifiedOutboundTlsPeers::registerPolicy($encrypted, $policy);
         } catch (Throwable $error) {
             self::failed($stream, $notify, $error);
 

@@ -411,7 +411,7 @@ final class Dialer
                 strictTlsPeerEof: $job['options']->tls !== null,
             );
             if ($job['options']->tls !== null) {
-                VerifiedOutboundTlsPeers::register($connection, $job['options']->tls->peerName);
+                VerifiedOutboundTlsPeers::registerPolicy($connection, $job['options']->tls);
             }
             $this->transferDescriptor($connection, $job['descriptor']);
         } catch (Throwable $error) {
