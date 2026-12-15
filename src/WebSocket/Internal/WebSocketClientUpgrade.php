@@ -11,22 +11,27 @@ use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialOptions;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use RuntimeException;
 use Throwable;
+use WeakReference;
 
 /** @internal Bounded HTTP/1 upgrade state; ownership transfers exactly once to WebSocketSession. */
 final class WebSocketClientUpgrade
 {
-    private readonly Closure $completion;
+    /** @var Closure(?WebSocketSession, ?Throwable): void|null */
+    private ?Closure $completion;
 
     private ?int $closeObserver = null;
 
     private string $head = '';
 
     private bool $settled = false;
+
+    private bool $started = false;
 
     private ?CancellationSubscription $subscription = null;
 
@@ -56,32 +61,16 @@ final class WebSocketClientUpgrade
      */
     public function start(): void
     {
-        $deadline = $this->dialOptions->deadline?->remainingSeconds();
-        $tokenDeadline = $this->dialOptions->cancellation?->deadline()->remainingSeconds();
-        $timeout = min($this->dialOptions->connectTimeoutSeconds, $deadline ?? INF, $tokenDeadline ?? INF);
-        if ($timeout <= 0) {
-            $this->fail(new RuntimeException('WebSocket upgrade deadline already expired.'));
-
+        if ($this->started || $this->settled) {
             return;
         }
-
-        $this->timer = $this->loop->delay($timeout, function (): void {
-            $this->fail(new RuntimeException('WebSocket upgrade timed out.'));
-        });
-        $this->closeObserver = $this->connection->registerCloseObserver(function (): void {
-            $this->fail(new RuntimeException('WebSocket peer closed before completing HTTP upgrade.'));
-        });
-        if ($this->isSettled()) {
-            return;
-        }
-        $this->subscription = $this->dialOptions->cancellation?->onCancel(function (CancellationToken $token): void {
-            $this->fail(new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
-        });
-        if ($this->settledAfterCancellationRegistration()) {
-            return;
-        }
+        $this->started = true;
 
         try {
+            $this->watchUpgrade();
+            if ($this->isSettled()) {
+                return;
+            }
             $this->connection->onEof(function (): void {
                 $this->fail(new RuntimeException('WebSocket peer ended its upgrade response.'));
             });
@@ -97,6 +86,9 @@ final class WebSocketClientUpgrade
                 $this->consume();
             });
         } catch (Throwable $error) {
+            if ($this->isSettled()) {
+                throw $error;
+            }
             $this->fail($error);
         }
     }
@@ -168,21 +160,28 @@ final class WebSocketClientUpgrade
             return;
         }
         $this->settled = true;
-        if ($this->timer !== null) {
-            $this->loop->cancel($this->timer);
-            $this->timer = null;
-        }
-        if ($this->closeObserver !== null) {
-            $this->connection->unregisterCloseObserver($this->closeObserver);
-            $this->closeObserver = null;
-        }
-        $this->subscription?->unsubscribe();
-        $this->subscription = null;
+        $completion = $this->completion;
+        $this->completion = null;
         $this->head = '';
-        if ($error !== null) {
-            $this->connection->abort();
+        $failure = ConnectionCallbackDispatcher::retire(
+            $error,
+            $this->retireTimer(...),
+            function (): void {
+                $this->subscription?->unsubscribe();
+                $this->subscription = null;
+            },
+            function (): void {
+                if ($this->closeObserver !== null) {
+                    $this->connection->unregisterCloseObserver($this->closeObserver);
+                    $this->closeObserver = null;
+                }
+            },
+        );
+        if ($failure !== null) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, $this->connection->abort(...));
+            $session = null;
         }
-        ($this->completion)($session, $error);
+        $completion?->__invoke($session, $failure);
     }
 
     private function isSettled(): bool
@@ -190,12 +189,59 @@ final class WebSocketClientUpgrade
         return $this->settled;
     }
 
-    /**
-     * onCancel may synchronously settle the upgrade while registering the
-     * callback, even though the earlier settled check succeeded.
-     */
-    private function settledAfterCancellationRegistration(): bool
+    /** @throws \Throwable */
+    private function retireTimer(): void
     {
-        return $this->isSettled();
+        $timer = $this->timer;
+        if ($timer === null) {
+            return;
+        }
+
+        try {
+            $this->loop->cancel($timer);
+        } catch (Throwable $failure) {
+            try {
+                $this->loop->cancel($timer);
+            } catch (Throwable) {
+                throw $failure;
+            }
+        }
+        $this->timer = null;
+    }
+
+    /** @throws \Throwable */
+    private function watchUpgrade(): void
+    {
+        $this->dialOptions->cancellation?->throwIfCancelled();
+        $deadline = $this->dialOptions->deadline?->remainingSeconds();
+        $tokenDeadline = $this->dialOptions->cancellation?->deadline()->remainingSeconds();
+        $timeout = min($this->dialOptions->connectTimeoutSeconds, $deadline ?? INF, $tokenDeadline ?? INF);
+        if ($timeout <= 0) {
+            throw new RuntimeException('WebSocket upgrade deadline already expired.');
+        }
+
+        $owner = WeakReference::create($this);
+        $this->timer = $this->loop->delay($timeout, static function () use ($owner): void {
+            $upgrade = $owner->get();
+            if ($upgrade instanceof self) {
+                $upgrade->timer = null;
+                $upgrade->fail(new RuntimeException('WebSocket upgrade timed out.'));
+            }
+        });
+        $this->closeObserver = $this->connection->registerCloseObserver(function (): void {
+            $this->fail(new RuntimeException('WebSocket peer closed before completing HTTP upgrade.'));
+        });
+        if ($this->isSettled()) {
+            return;
+        }
+
+        $subscription = $this->dialOptions->cancellation?->onCancel(function (CancellationToken $token): void {
+            $this->fail(new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
+        });
+        if ($this->isSettled()) {
+            $subscription?->unsubscribe();
+        } else {
+            $this->subscription = $subscription;
+        }
     }
 }

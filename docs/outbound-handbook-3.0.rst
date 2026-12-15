@@ -587,3 +587,14 @@ The response cap is not an idle timeout and is not configurable per
 request in the frozen 4.x constructor contract. Retry-After remains
 conservatively bounded by the supplied dial deadline as well as the
 logical deadline. No new polling timers or public signature changes.
+
+Outbound WebSocket upgrade ownership
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The outbound HTTP/1.1 upgrade accepts only credential-free ws/wss origins,
+verified WSS peer identity and HTTP/1.1 ALPN policy. A 101 response must not
+carry HTTP body framing or unsupported extensions. One upgrade owner settles
+once, revokes its completion consumer and retires timers, close observers and
+cancellation subscriptions independently. Admission or cleanup failure aborts
+the socket rather than publishing a partly transferred session. Native and
+independent peer qualification remain required before stable graduation.

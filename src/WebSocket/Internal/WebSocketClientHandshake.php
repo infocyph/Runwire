@@ -75,6 +75,9 @@ final readonly class WebSocketClientHandshake
         if (!hash_equals($expected, $headers['sec-websocket-accept'] ?? '')) {
             throw new RuntimeException('WebSocket Sec-WebSocket-Accept mismatches the client nonce.');
         }
+        if (isset($headers['content-length']) || isset($headers['transfer-encoding'])) {
+            throw new RuntimeException('WebSocket 101 response cannot declare HTTP body framing.');
+        }
         if (isset($headers['sec-websocket-extensions'])) {
             throw new RuntimeException('Unsupported WebSocket extension negotiated.');
         }
@@ -130,7 +133,7 @@ final readonly class WebSocketClientHandshake
         $host = is_array($parts) ? ($parts['host'] ?? null) : null;
         $scheme = is_array($parts) ? ($parts['scheme'] ?? null) : null;
         if (!is_array($parts) || !in_array($scheme, ['ws', 'wss'], true)
-            || !is_string($host) || isset($parts['user'])
+            || !is_string($host) || ($parts['port'] ?? 1) === 0 || isset($parts['user'])
             || isset($parts['pass']) || isset($parts['fragment'])) {
             throw new InvalidArgumentException('WebSocket URL must be a credential-free ws/wss origin.');
         }

@@ -96,3 +96,14 @@ it('round-trips the upgrade challenge with an independent real Unix socket peer'
         fclose($peer);
     }
 });
+
+it('rejects ambiguous HTTP body framing on a switching-protocol response', function (string $field): void {
+    $response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        . "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n" . $field . "\r\n\r\n";
+    expect(fn() => WebSocketClientHandshake::verify($response, 'dGhlIHNhbXBsZSBub25jZQ=='))
+        ->toThrow(RuntimeException::class, 'body framing');
+})->with(['Content-Length: 0', 'Content-Length: 10', 'Transfer-Encoding: chunked']);
+
+it('rejects port zero before building an outbound upgrade', function (): void {
+    expect(fn() => WebSocketClientHandshake::build('ws://example.test:0/chat'))->toThrow(InvalidArgumentException::class);
+});
