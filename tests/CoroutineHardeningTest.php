@@ -1021,7 +1021,6 @@ it('preserves the original coroutine failure and runs every independent shutdown
     $cleanup = new RuntimeException('secondary shutdown failure');
     $captured = null;
     $events = [];
-    $observed = null;
 
     try {
         $runtime->run(static function (CoroutineScope $scope) use ($original, $cleanup, &$captured, &$events): never {

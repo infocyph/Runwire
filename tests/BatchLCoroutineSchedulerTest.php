@@ -903,7 +903,7 @@ it('releases the attached completion consumer even when a completed task handle 
     $calls = 0;
     $task = $runtime->attachRequest(
         RequestContext::standalone('retired-completion-consumer'),
-        static fn(CoroutineScope $scope): int => $scope->cancellation()->subscriptionCount(),
+        static fn(): int => 42,
         static function (\Infocyph\Runwire\Coroutine\Task $completed) use ($consumer, &$calls): void {
             expect($completed->isComplete())->toBeTrue();
             $consumer['calls'] = 1;
@@ -915,7 +915,7 @@ it('releases the attached completion consumer even when a completed task handle 
     gc_collect_cycles();
 
     expect($reference->get())->toBeNull()
-        ->and($task->result())->toBeInt()
+        ->and($task->result())->toBe(42)
         ->and($calls)->toBe(1)
         ->and($runtime->diagnostics()->requestScopesActive)->toBe(0);
 });
