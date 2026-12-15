@@ -266,7 +266,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTC11 | P0 | Idle connection and GOAWAY retirement | Partial: H1 monotonic idle expiry, GOAWAY refusal settlement and unsent HPACK retirement (P06-04/P08-03/03a/06); independent qualification open |
 | HTC12 | P1 | Proxy integration lifecycle consolidation | Pending |
 | HTC13 | P0 | Redirect destination and credential isolation | Partial: case-sensitive replay, proxy credential isolation and raw H1 target whitespace rejection; destination differential qualification open; terminal malformed/ambiguous response does not initiate replay, hosted verification pending; request and dial controls composed for each new H1 attempt; destination and TLS policy retained |
-| HTC14 | P1 | Optional PSR interoperability completeness audit | Pending |
+| HTC14 | P1 | Optional PSR interoperability completeness audit | Supported metadata-only PSR-7/17 and host-owned PSR-15 source audit: fail closed for nonseekable/nonempty bodies and overridden targets, enforce header bounds, preserve repeated fields without factory duplicates; existing immutable middleware chain retained. Regression coverage added; exact-head QA pending. Arbitrary PSR body streaming remains explicitly unsupported on the reactor. |
 | HTC15 | P1 | Request upload backpressure | Partial: overflow-safe H1 read allowance and pre-accumulation upload validation (P08-04/09); full upload backpressure open |
 | HTC16 | P0 | Independent real-peer acceptance tests | Pending |
 

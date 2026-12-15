@@ -449,3 +449,13 @@ host-dependent means actual host behavior must be observed, not inferred
 from the edge protocol. All current hosted adapters have buffered request
 input; response streaming and disconnect detection are host-dependent.
 The existing capability-array schema and runtime ownership remain unchanged.
+
+Optional PSR metadata fidelity
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+PSR-7/17 conversion accepts only known-empty seekable request bodies and
+requires the origin-form request target to match the URI path and query.
+Conversion never reads arbitrary PSR streams. Header conversion is bounded
+at 100 fields and 65,536 bytes; repeated fields are preserved without
+appending duplicates to factory-generated headers. PSR-15 middleware
+remains host-owned and opt-in, with no mandatory PSR dependency.

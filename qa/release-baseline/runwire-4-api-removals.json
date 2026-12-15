@@ -139,6 +139,7 @@
     "Infocyph\\Runwire\\Http\\Internal\\RequestHeaderValidator",
     "Infocyph\\Runwire\\Http\\Internal\\ResponseSemantics",
     "Infocyph\\Runwire\\Http\\ResponseTransfer",
+    "Infocyph\\Runwire\\Interop\\Psr\\PsrMessageBridge",
     "Infocyph\\Runwire\\Loop\\EventLoop",
     "Infocyph\\Runwire\\Loop\\Internal\\NativeSwooleReactor",
     "Infocyph\\Runwire\\Loop\\Internal\\TimerQueue",

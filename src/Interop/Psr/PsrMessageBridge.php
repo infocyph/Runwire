@@ -10,6 +10,7 @@ use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Internal\PendingOutboundUri;
 use Infocyph\Runwire\Http\Enum\OutboundUriSource;
+use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\RequestDeadline;
 use InvalidArgumentException;
@@ -31,28 +32,22 @@ final readonly class PsrMessageBridge
      */
     public static function headers(MessageInterface $message): Headers
     {
-        $headers = $message->getHeaders();
-        $count = 0;
+        $fields = [];
         $bytes = 0;
-        foreach ($headers as $name => $values) {
-            $count += count($values);
-            foreach ($values as $value) {
-                $bytes += strlen((string) $name) + strlen($value) + 4;
-            }
-        }
-        if ($count > 100 || $bytes > 65_536) {
-            throw new InvalidArgumentException('PSR HTTP header count or size exceeded bounded Runwire limits.');
-        }
-
-        $normalized = [];
-        foreach ($headers as $name => $values) {
+        foreach ($message->getHeaders() as $name => $values) {
             if (!is_string($name)) {
                 throw new InvalidArgumentException('PSR header names must be strings.');
             }
-            $normalized[$name] = array_values($values);
+            foreach ($values as $value) {
+                $bytes += strlen($name) + strlen($value) + 4;
+                if (count($fields) >= 100 || $bytes > 65_536) {
+                    throw new InvalidArgumentException('PSR HTTP header count or size exceeded bounded Runwire limits.');
+                }
+                $fields[] = new HeaderField($name, $value);
+            }
         }
 
-        return Headers::fromArray($normalized);
+        return new Headers($fields);
     }
 
     /**
@@ -74,7 +69,8 @@ final readonly class PsrMessageBridge
         ?RequestDeadline $deadline = null,
         ?string $approvedUri = null,
     ): ClientRequest {
-        if ($request->getBody()->getSize() !== 0) {
+        $body = $request->getBody();
+        if (!$body->isSeekable() || $body->getSize() !== 0) {
             throw new RuntimeUnavailableException(
                 'PSR stream reads may block the reactor; only bodyless requests are adapted directly.',
             );
@@ -85,6 +81,8 @@ final readonly class PsrMessageBridge
                 'PSR outbound request URI must exactly match the supplied approved URI.',
             );
         }
+
+        self::assertRequestTarget($request, $requestUri);
 
         return new ClientRequest(
             $request->getMethod(),
@@ -109,8 +107,8 @@ final readonly class PsrMessageBridge
         }
 
         $message = $factory->createRequest($request->method, $request->uri);
-        foreach ($request->headers->fields() as $field) {
-            $message = $message->withAddedHeader($field->name, $field->value);
+        foreach (self::headerMap($request->headers) as $name => $values) {
+            $message = $message->withHeader($name, $values);
         }
 
         return $message;
@@ -126,10 +124,39 @@ final readonly class PsrMessageBridge
             throw new InvalidArgumentException('Invalid HTTP response status.');
         }
         $message = $factory->createResponse($status);
-        foreach ($headers->fields() as $field) {
-            $message = $message->withAddedHeader($field->name, $field->value);
+        foreach (self::headerMap($headers) as $name => $values) {
+            $message = $message->withHeader($name, $values);
         }
 
         return $message;
+    }
+
+    private static function assertRequestTarget(RequestInterface $request, string $uri): void
+    {
+        $parts = parse_url($uri);
+        if ($parts === false) {
+            throw new InvalidArgumentException('Invalid PSR outbound request URI.');
+        }
+        $target = $parts['path'] ?? '/';
+        if ($target === '') {
+            $target = '/';
+        }
+        if (isset($parts['query'])) {
+            $target .= '?' . $parts['query'];
+        }
+        if ($request->getRequestTarget() !== $target) {
+            throw new InvalidArgumentException('PSR request target must match the URI origin-form target.');
+        }
+    }
+
+    /** @return array<string, list<string>> */
+    private static function headerMap(Headers $headers): array
+    {
+        $map = [];
+        foreach ($headers->fields() as $field) {
+            $map[strtolower($field->name)][] = $field->value;
+        }
+
+        return $map;
     }
 }
