@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+W02 RUN12/RUN09 / OPS/TYPE/EXEC: preserve original retirement Throwable in supervisor fatal path (SupervisorException-only helper remains unchanged), fence old channel before EOF and buffered-message dispatch, preserve reload completion topology fence and retry signal bridge watcher after closing wake streams, restoring native handlers. Fault regression checks restored SIGCHLD and async setting, no remaining loop watcher. No unrelated reaper scan changes; hosted verification pending.
+
 W02 RUN12/RUN10 / OPS/SEC/EXEC: independent child readiness/kill timer teardown, closed lifecycle stream and partial-buffer release despite reactor failure, retained record-identity retry and exact record guards against PID reuse. Fatal exit retirement stops admission; force cleanup retains unreaped PID records rather than claiming they disappeared. Injected multiple cancellation rejection regression and handbook; exact-head CI and independent fault qualification pending.
 
 W02 mandatory QA / FLOW-02, STRUCT, TYPE, EXEC: exact 56f2b7b Security & Standards 49462150073 all nine lanes failed; sampled Pest, syntax, reference, comment, PHPCS and Deptrac passed. Reconcile dial socket retirement and TLS certificate validation complexity, listener out contract, cgroup integer narrowing, exception annotations, listener constructor promotion, import/statement ordering and fixture exhaustiveness. UDP client close independently retires deadline and socket. Four other mandatory workflows passed. No gate changes; exact-head verification pending.

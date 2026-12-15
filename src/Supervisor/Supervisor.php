@@ -664,7 +664,8 @@ final class Supervisor
         );
 
         if ($retirementFailure !== null) {
-            $this->fail($retirementFailure);
+            $this->failure ??= $retirementFailure;
+            $this->stop(reason: ShutdownReason::FATAL_RUNTIME_ERROR);
             $this->loop->stop();
 
             return;
@@ -718,7 +719,7 @@ final class Supervisor
     private function handleReadyStream(int $pid, mixed $stream): void
     {
         $record = $this->children[$pid] ?? null;
-        if ($record === null) {
+        if ($record === null || $record->readyStream !== $stream) {
             return;
         }
 
@@ -763,7 +764,7 @@ final class Supervisor
             $this->recycleNotificationActive = false;
         }
 
-        return !$this->stopping && !$this->reloadCoordinator->reloading()
+        return !$this->stopping && !$this->reloadCoordinator->busy()
             && ChildSet::canRecycle($record, $this->children, $record->pid);
     }
 

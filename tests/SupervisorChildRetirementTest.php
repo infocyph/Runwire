@@ -50,3 +50,22 @@ it('retires every child handle despite independent cancellation failures and ret
         fclose($peer);
     }
 });
+
+it('retires the signal wake channel and restores signal handlers despite rejected watcher deletion', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $bridge = new \Infocyph\Runwire\Supervisor\Internal\SignalBridge($loop);
+    $previous = pcntl_signal_get_handler(SIGCHLD);
+    $async = pcntl_async_signals();
+    $bridge->open(static function (): void {});
+    try {
+        $reactor->rejectDeleteIn = 1;
+        expect($bridge->close(...))->toThrow(RuntimeException::class)
+            ->and(pcntl_signal_get_handler(SIGCHLD))->toBe($previous)
+            ->and(pcntl_async_signals())->toBe($async)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+        $bridge->close();
+    } finally {
+        $bridge->close();
+    }
+});

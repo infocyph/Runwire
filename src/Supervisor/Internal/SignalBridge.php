@@ -48,6 +48,8 @@ final class SignalBridge
      */
     public function close(): void
     {
+        $this->consumer = null;
+        $this->pending = [];
         $failure = ShutdownCoordinator::cleanup(
             null,
             $this->restoreHandlers(...),
@@ -59,9 +61,14 @@ final class SignalBridge
             },
             $this->closeStreams(...),
         );
-        $this->pending = [];
-        $this->consumer = null;
         if ($failure !== null) {
+            ShutdownCoordinator::cleanup($failure, function (): void {
+                if ($this->watcherId !== null) {
+                    $this->loop->cancel($this->watcherId);
+                    $this->watcherId = null;
+                }
+            });
+
             throw $failure;
         }
     }

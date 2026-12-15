@@ -74,7 +74,7 @@ final class ReadinessChannel
         }
 
         $record->lifecycleBuffer .= $payload;
-        while (($newline = strpos($record->lifecycleBuffer, "\n")) !== false) {
+        while ($record->readyStream === $stream && ($newline = strpos($record->lifecycleBuffer, "\n")) !== false) {
             $message = substr($record->lifecycleBuffer, 0, $newline);
             $record->lifecycleBuffer = substr($record->lifecycleBuffer, $newline + 1);
             $onMessage($message);

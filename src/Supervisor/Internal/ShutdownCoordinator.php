@@ -12,10 +12,10 @@ use Throwable;
  */
 final class ShutdownCoordinator
 {
+    private ?float $deadline = null;
+
     /** @var array<int, ChildRecord> */
     private array $retiring = [];
-
-    private ?float $deadline = null;
 
     private ?int $timer = null;
 
