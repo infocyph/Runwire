@@ -2,6 +2,7 @@
 set -euo pipefail
 export RUNWIRE_AUTOLOAD="$PWD/vendor/autoload.php"
 probe="$PWD/qa/reference/host-resource-churn.py"
+framing_probe="$PWD/qa/reference/host-framing-probe.py"
 root="$(mktemp -d)"
 mkdir -p "$root/evidence"
 cd "$root"
@@ -195,3 +196,4 @@ if Path("evidence/disconnect-completed").read_text() != "complete\n":
 PY
 curl -fsS --max-time 5 http://127.0.0.1:18792/health >/dev/null
 python3 "$probe" 18792 /probe
+python3 "$framing_probe" 18792 /health

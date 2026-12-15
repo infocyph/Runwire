@@ -124,6 +124,7 @@ jobs:
 
           echo "Real FrankenPHP worker: persistent PID, sequential generation, fresh HTTP request context PASS"
           python3 qa/reference/host-header-fidelity.py "$port" /index.php
+          python3 qa/reference/host-framing-probe.py "$port" "/index.php?case=header-fidelity"
           python3 qa/reference/host-disconnect-probe.py "$port" /index.php
           python3 qa/reference/host-resource-churn.py "$port" /index.php
 
@@ -278,6 +279,7 @@ jobs:
           fi
           echo "Real RoadRunner persistent PHP ${{ matrix.php-version }} worker PASS"
           python3 qa/reference/host-header-fidelity.py "$port" /rr
+          python3 qa/reference/host-framing-probe.py "$port" "/rr?case=header-fidelity"
           python3 qa/reference/host-disconnect-probe.py "$port" /rr
           python3 qa/reference/host-resource-churn.py "$port" /rr
           kill -TERM "$rr_pid"
