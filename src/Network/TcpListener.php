@@ -388,20 +388,29 @@ final class TcpListener
             return;
         }
 
-        $connection = ConnectionFactory::accepted(
-            $loop,
-            $stream,
-            $this->connectionLimits,
-            $peer,
-            $local,
-            $protocol,
-            $this->tls !== null,
-            $this->bufferBudget,
-            tcpTransport: true,
-            tcpNoDelayOverride: array_key_exists('tcp_nodelay', $this->options->socketContext)
-                ? (bool) $this->options->socketContext['tcp_nodelay']
-                : null,
-        );
+        try {
+            $connection = ConnectionFactory::accepted(
+                $loop,
+                $stream,
+                $this->connectionLimits,
+                $peer,
+                $local,
+                $protocol,
+                $this->tls !== null,
+                $this->bufferBudget,
+                tcpTransport: true,
+                tcpNoDelayOverride: array_key_exists('tcp_nodelay', $this->options->socketContext)
+                    ? (bool) $this->options->socketContext['tcp_nodelay']
+                    : null,
+            );
+        } catch (Throwable $error) {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+            ++$this->rejectedConnections;
+
+            throw $error;
+        }
         $id = spl_object_id($connection);
         $this->connections[$id] = $connection;
         $connection->onClose(function (Connection $closed) use ($id): void {

@@ -360,3 +360,12 @@ no-delay defaults remain best effort. Isolated option success does not
 certify load distribution, platform-specific keepalive timing, kernel
 buffer sizing, or Unix socket filesystem permissions. No unsupported
 platform-specific options are emulated.
+
+Connection admission configures nonblocking mode before arming timers.
+If a later registration fails, previously admitted timers are cancelled
+independently and the timeout consumer is revoked before cleanup. Failed
+direct construction leaves the stream with its caller; native listeners
+close failed adoptions before propagating the original error. Permanent
+native cancellation rejection during failed construction remains a backend
+boundary: the inert one-shot timer may persist until its original due time,
+but it no longer retains or dispatches the failed connection.

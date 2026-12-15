@@ -457,14 +457,23 @@ final class UnixListener
      */
     private function activateConnection(LoopInterface $loop, mixed $client, mixed $peer, Closure $callback): void
     {
-        $connection = ConnectionFactory::accepted(
-            $loop,
-            $client,
-            $this->connectionLimits,
-            is_string($peer) && $peer !== '' ? $peer : null,
-            $this->path,
-            bufferBudget: $this->bufferBudget,
-        );
+        try {
+            $connection = ConnectionFactory::accepted(
+                $loop,
+                $client,
+                $this->connectionLimits,
+                is_string($peer) && $peer !== '' ? $peer : null,
+                $this->path,
+                bufferBudget: $this->bufferBudget,
+            );
+        } catch (Throwable $error) {
+            if (is_resource($client)) {
+                fclose($client);
+            }
+            ++$this->rejectedConnections;
+
+            throw $error;
+        }
         $id = spl_object_id($connection);
         $this->connections[$id] = $connection;
         $connection->onClose(function (Connection $closed) use ($id): void {

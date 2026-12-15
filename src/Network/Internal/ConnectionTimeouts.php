@@ -7,15 +7,13 @@ namespace Infocyph\Runwire\Network\Internal;
 use Closure;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\CloseReason;
+use Throwable;
 
 /**
  * Manages idle and lifetime timers for a network connection.
  */
 final class ConnectionTimeouts
 {
-    /** @var Closure(CloseReason): void */
-    private readonly Closure $onTimeout;
-
     private bool $cancelled = false;
 
     private ?int $idleTimer = null;
@@ -24,7 +22,13 @@ final class ConnectionTimeouts
 
     private ?int $lifetimeTimer = null;
 
-    /** @param callable(CloseReason): void $onTimeout */
+    /** @var (Closure(CloseReason): void)|null */
+    private ?Closure $onTimeout;
+
+    /**
+     * @param callable(CloseReason): void $onTimeout
+     * @throws \Throwable
+     */
     public function __construct(
         private readonly LoopInterface $loop,
         private readonly ?float $idleTimeoutSeconds,
@@ -34,8 +38,17 @@ final class ConnectionTimeouts
         $timeoutClosure = Closure::fromCallable($onTimeout);
         $this->onTimeout = $timeoutClosure;
         $this->lastActivityAt = $loop->now();
-        $this->armIdle($idleTimeoutSeconds);
-        $this->armLifetime($lifetimeTimeoutSeconds);
+
+        try {
+            $this->armIdle($idleTimeoutSeconds);
+            $this->armLifetime($lifetimeTimeoutSeconds);
+        } catch (Throwable $error) {
+            if (ConnectionCallbackDispatcher::retire(null, $this->cancel(...)) !== null) {
+                ConnectionCallbackDispatcher::retire($error, $this->cancel(...));
+            }
+
+            throw $error;
+        }
     }
 
     /**
@@ -45,6 +58,7 @@ final class ConnectionTimeouts
     public function cancel(): void
     {
         $this->cancelled = true;
+        $this->onTimeout = null;
         $failure = ConnectionCallbackDispatcher::retire(
             null,
             function (): void {
@@ -91,12 +105,16 @@ final class ConnectionTimeouts
 
             $remaining = $limit - ($this->loop->now() - $this->lastActivityAt);
             if ($remaining <= 0) {
-                ($this->onTimeout)(CloseReason::IDLE_TIMEOUT);
+                $this->onTimeout?->__invoke(CloseReason::IDLE_TIMEOUT);
 
                 return;
             }
 
-            $this->armIdle($remaining);
+            try {
+                $this->armIdle($remaining);
+            } catch (Throwable $error) {
+                $this->failRearm($error);
+            }
         });
     }
 
@@ -109,8 +127,21 @@ final class ConnectionTimeouts
         $this->lifetimeTimer = $this->loop->delay($seconds, function (): void {
             $this->lifetimeTimer = null;
             if (!$this->cancelled) {
-                ($this->onTimeout)(CloseReason::LIFETIME_TIMEOUT);
+                $this->onTimeout?->__invoke(CloseReason::LIFETIME_TIMEOUT);
             }
         });
+    }
+
+    /** @throws \Throwable */
+    private function failRearm(Throwable $error): never
+    {
+        $notify = $this->onTimeout;
+        $this->onTimeout = null;
+        $this->cancelled = true;
+        ConnectionCallbackDispatcher::retire($error, static function () use ($notify): void {
+            $notify?->__invoke(CloseReason::LOCAL_ABORT);
+        });
+
+        throw $error;
     }
 }

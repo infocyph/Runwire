@@ -98,6 +98,7 @@ final class Connection
      * @param resource|closed-resource $stream
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     public function __construct(
         private readonly LoopInterface $loop,
@@ -123,11 +124,22 @@ final class Connection
         $this->receiveBuffer = new ByteQueue($bufferBudget);
         $this->sendBuffer = new ByteQueue($bufferBudget);
         $this->callbackOwnership = new ConnectionCallbackOwnership();
-        $this->timeouts = self::createTimeouts($this);
         if (!stream_set_blocking($stream, false)) {
             throw new RuntimeException('Unable to configure connection stream as non-blocking.');
         }
-        $this->syncReadWatcher();
+        $this->timeouts = self::createTimeouts($this);
+
+        try {
+            $this->syncReadWatcher();
+        } catch (Throwable $error) {
+            $this->state = ConnectionState::CLOSED;
+            $this->stream = null;
+            if ($this->retireLoopResources() !== null) {
+                $this->retireLoopResources();
+            }
+
+            throw $error;
+        }
     }
 
     /**
@@ -551,6 +563,7 @@ final class Connection
         );
     }
 
+    /** @throws \Throwable */
     private static function createTimeouts(self $owner): ConnectionTimeouts
     {
         return new ConnectionTimeouts(
