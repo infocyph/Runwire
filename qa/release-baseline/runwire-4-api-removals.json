@@ -452,6 +452,7 @@
     "Infocyph\\Runwire\\Http\\Client\\Internal\\OutboundDial",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\RetryAfterPolicy",
     "Infocyph\\Runwire\\Http\\Client\\PooledHttp2Session",
+    "Infocyph\\Runwire\\Http\\Client\\PooledHttpDispatcher",
     "Infocyph\\Runwire\\Http\\Enum\\HttpFeatureSupport",
     "Infocyph\\Runwire\\Http\\Http2\\Internal\\ResponseHeaderEncoder",
     "Infocyph\\Runwire\\Http\\HttpTransportCapabilities",

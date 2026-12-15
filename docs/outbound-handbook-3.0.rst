@@ -454,7 +454,9 @@ Configure the origin, opaque scope, revisioned TLS policy, physical socket
 limit, peer-bounded stream capacity, waiter limit, idle TTL and queue wait
 budget. No per-request TLS override or adopted socket enters this owner.
 Use ``HttpOutboundDispatcher::pooled()`` for strict H2 requests without
-changing the published dispatcher constructor.
+changing the published dispatcher constructor. The factory returns a separate
+``PooledHttpDispatcher``; non-strict H2 requests keep the legacy dispatch
+path and do not implicitly use the H2 pool.
 The pool keeps FIFO admission, independently cancellable waiting requests,
 shared connection establishment, SETTINGS and GOAWAY-driven capacity,
 and idle retirement; callers must close the owner before dropping its loop.

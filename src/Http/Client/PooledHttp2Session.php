@@ -358,6 +358,7 @@ final class PooledHttp2Session
                     return;
                 }
                 $slot->connection = $connection;
+
                 try {
                     $this->startMux($id, $slot, $connection);
                 } catch (Throwable $failure) {

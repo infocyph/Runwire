@@ -21,8 +21,6 @@ use Throwable;
  */
 final readonly class HttpOutboundDispatcher
 {
-    private PooledHttp2Session $h2Pool;
-
     /** Bind the dispatcher to the owner loop and verified dialer. */
     public function __construct(
         private LoopInterface $loop,
@@ -31,13 +29,10 @@ final readonly class HttpOutboundDispatcher
         private ?Http2MultiplexConnection $h2Session = null,
     ) {}
 
-    /** Create an explicitly pooled dispatcher without changing the published constructor. */
-    public static function pooled(LoopInterface $loop, HappyEyeballsDialer $dialer, PooledHttp2Session $h2Pool, ?PooledHttp1Session $h1Session = null): self
+    /** Create a separate explicitly pooled dispatcher without altering the published readonly owner. */
+    public static function pooled(LoopInterface $loop, HappyEyeballsDialer $dialer, PooledHttp2Session $h2Pool, ?PooledHttp1Session $h1Session = null): PooledHttpDispatcher
     {
-        $dispatcher = new self($loop, $dialer, $h1Session);
-        $dispatcher->h2Pool = $h2Pool;
-
-        return $dispatcher;
+        return new PooledHttpDispatcher(new self($loop, $dialer, $h1Session), $h2Pool);
     }
 
     /**
@@ -56,14 +51,6 @@ final readonly class HttpOutboundDispatcher
         callable $completion,
         ?DialOptions $options = null,
     ): OutboundHttpHandle {
-        if (isset($this->h2Pool) && $request->protocol->preferred === ProtocolVersion::HTTP_2
-            && $request->protocol->allowedVersions === [ProtocolVersion::HTTP_2]) {
-            if ($options !== null) {
-                throw new InvalidArgumentException('An H2 pool requires fixed session policy.');
-            }
-
-            return $this->h2Pool->send($request, $onHeaders, $onBody, $completion);
-        }
         $source = $request->cancellation === null
             ? new CancellationSource($request->deadline)
             : CancellationSource::linked($request->cancellation, $request->deadline);

@@ -34,6 +34,7 @@ final class Http2PoolSlot
         }
     }
 
+    /** Whether an established empty slot needs its idle timer. */
     public function idle(): bool
     {
         return $this->timer === null && $this->mux !== null && !$this->mux->closed() && $this->mux->activeCount() === 0;
@@ -66,6 +67,7 @@ final class Http2PoolSlot
         }
     }
 
+    /** Whether the slot must finish retirement before releasing capacity. */
     public function retired(): bool
     {
         return $this->retiring || $this->mux?->closed() === true;

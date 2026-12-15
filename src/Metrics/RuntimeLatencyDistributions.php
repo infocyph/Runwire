@@ -22,6 +22,7 @@ final class RuntimeLatencyDistributions
     /** @var array<string,array{counts:list<int>,count:int,sum_ns:int}> */
     private array $series;
 
+    /** Allocate four fixed series only when explicitly enabled. */
     public function __construct()
     {
         $empty = ['counts' => array_fill(0, count(self::UPPER_BOUNDS_NS) + 1, 0), 'count' => 0, 'sum_ns' => 0];
@@ -67,13 +68,13 @@ final class RuntimeLatencyDistributions
         return count(self::UPPER_BOUNDS_NS);
     }
 
+    /** @param 'http1_request'|'http2_request'|'http1_connection'|'http2_connection' $key */
     private function record(string $key, int $nanoseconds): void
     {
         $nanoseconds = max(0, $nanoseconds);
         $bucket = self::bucket($nanoseconds);
-        $series = &$this->series[$key];
-        $series['counts'][$bucket] += min(1, PHP_INT_MAX - $series['counts'][$bucket]);
-        $series['count'] += min(1, PHP_INT_MAX - $series['count']);
-        $series['sum_ns'] += min($nanoseconds, PHP_INT_MAX - $series['sum_ns']);
+        $this->series[$key]['counts'][$bucket] += min(1, PHP_INT_MAX - $this->series[$key]['counts'][$bucket]);
+        $this->series[$key]['count'] += min(1, PHP_INT_MAX - $this->series[$key]['count']);
+        $this->series[$key]['sum_ns'] += min($nanoseconds, PHP_INT_MAX - $this->series[$key]['sum_ns']);
     }
 }

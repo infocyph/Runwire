@@ -351,6 +351,13 @@ final class Http2MultiplexConnection
         return $this->settled;
     }
 
+    private function notifyUnpressured(bool $pressured): void
+    {
+        if ($pressured && strlen($this->outgoing) <= 240_000) {
+            $this->capacityObserver?->__invoke();
+        }
+    }
+
     /**
      * Dispatch frames and emit connection-ready callback after validated SETTINGS.
      * @throws \Throwable
@@ -367,13 +374,6 @@ final class Http2MultiplexConnection
             if ($this->isSettled()) {
                 return;
             }
-        }
-    }
-
-    private function notifyUnpressured(bool $pressured): void
-    {
-        if ($pressured && strlen($this->outgoing) <= 240_000) {
-            $this->capacityObserver?->__invoke();
         }
     }
 
