@@ -301,3 +301,35 @@ it('returns connection credit for rejected DATA on closed streams without affect
         ->and($reset)->toBeTrue()
         ->and($sibling)->toBeTrue();
 })->with([true, false]);
+
+it('restores connection receive credit when only the stream window is exceeded', function (): void {
+    $wire = runwireH2ClientPrelude()
+        . runwireH2Headers(1, '/invalid', false)
+        . FrameWriter::encode(new Frame(FrameType::DATA->value, 0, 1, str_repeat('x', 4097)))
+        . runwireH2Headers(3, '/sibling');
+    [$response] = runwireH2Exchange(
+        $wire,
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            if ($request->target === '/sibling') {
+                $writer->end('ok');
+            }
+        },
+        new Http2Limits(maxPendingBodyBytesPerStream: 4096, bodyLowWatermarkBytes: 1024, bodyHighWatermarkBytes: 3072),
+    );
+
+    $credited = 0;
+    $reset = false;
+    $sibling = false;
+    foreach (runwireH2Frames($response) as $frame) {
+        if ($frame->knownType() === FrameType::WINDOW_UPDATE && $frame->streamId === 0) {
+            $increment = unpack('N', $frame->payload);
+            \PHPUnit\Framework\Assert::assertIsArray($increment);
+            \PHPUnit\Framework\Assert::assertIsInt($increment[1]);
+            $credited += $increment[1];
+        }
+        $reset = $reset || ($frame->knownType() === FrameType::RST_STREAM && $frame->streamId === 1 && $frame->payload === pack('N', ErrorCode::FLOW_CONTROL_ERROR->value));
+        $sibling = $sibling || ($frame->knownType() === FrameType::DATA && $frame->streamId === 3 && $frame->payload === 'ok');
+    }
+
+    expect($credited)->toBe(4097)->and($reset)->toBeTrue()->and($sibling)->toBeTrue();
+});

@@ -319,7 +319,13 @@ final class RequestStreamProcessor
         if ($frame->hasFlag(0x8)) {
             [$data, $flowBytes, $protocolConsumed] = $this->dataPayload($frame);
         }
-        $this->flow->consumeReceive($stream, $flowBytes);
+        try {
+            $this->flow->consumeReceive($stream, $flowBytes);
+        } catch (StreamError $error) {
+            $this->creditReceive(null, $flowBytes);
+
+            throw $error;
+        }
         $dataBytes = strlen($data);
         if ($dataBytes > $this->limits->maxBodyBytes - $stream->receivedBodyBytes) {
             $this->creditReceive(null, $flowBytes);
