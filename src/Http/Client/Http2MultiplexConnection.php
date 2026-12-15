@@ -45,6 +45,8 @@ final class Http2MultiplexConnection
 
     private bool $closing = false;
 
+    private ?int $consumeHandle = null;
+
     private string $outgoing = '';
 
     private bool $ownsCallbacks = false;
@@ -274,7 +276,7 @@ final class Http2MultiplexConnection
      */
     private function consume(): void
     {
-        if ($this->isSettled()) {
+        if ($this->isSettled() || $this->consumeHandle !== null) {
             return;
         }
 
@@ -292,9 +294,12 @@ final class Http2MultiplexConnection
                 }
             }
             $this->pump();
-            if ($this->connection->receivedBytes() > 0 || $this->frames->hasCompleteFrame()) {
-                $this->loop->defer(function (): void {
-                    $this->consume();
+            if (!$this->isSettled() && ($this->connection->receivedBytes() > 0 || $this->frames->hasCompleteFrame())) {
+                $this->consumeHandle = $this->loop->defer(function (int $handle): void {
+                    if ($this->consumeHandle === $handle) {
+                        $this->consumeHandle = null;
+                        $this->consume();
+                    }
                 });
             }
         } catch (Throwable $error) {
@@ -375,6 +380,29 @@ final class Http2MultiplexConnection
     }
 
     /** @throws \Throwable */
+    private function retireContinuations(): void
+    {
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            function (): void {
+                if ($this->consumeHandle !== null) {
+                    $this->loop->cancel($this->consumeHandle);
+                    $this->consumeHandle = null;
+                }
+            },
+            function (): void {
+                if ($this->pumpHandle !== null) {
+                    $this->loop->cancel($this->pumpHandle);
+                    $this->pumpHandle = null;
+                }
+            },
+        );
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /** @throws \Throwable */
     private function retireTransport(bool $first, ?Throwable $error): void
     {
         $failure = $first ? ConnectionCallbackDispatcher::retire(null, function () use ($error): void {
@@ -387,6 +415,7 @@ final class Http2MultiplexConnection
         }
         $failure = ConnectionCallbackDispatcher::retire(
             $failure,
+            $this->retireContinuations(...),
             function (): void {
                 if ($this->closeObserver !== null) {
                     $this->connection->unregisterCloseObserver($this->closeObserver);

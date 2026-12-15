@@ -9,6 +9,8 @@ use RuntimeException;
 /** @internal Shared bounded H2 transport writes and producer admission. */
 trait Http2ClientWritePumpTrait
 {
+    private ?int $pumpHandle = null;
+
     private bool $pumping = false;
 
     /**
@@ -32,7 +34,8 @@ trait Http2ClientWritePumpTrait
      */
     private function pumpTransport(): void
     {
-        if ($this->settled || $this->pumping || ($this->outgoing === '' && !$this->session->hasUploads())) {
+        if ($this->settled || $this->pumping || $this->pumpHandle !== null
+            || ($this->outgoing === '' && !$this->session->hasUploads())) {
             return;
         }
         $this->pumping = true;
@@ -43,9 +46,13 @@ trait Http2ClientWritePumpTrait
                     return;
                 }
             }
-            if (!$this->isSettled() && !$this->connection->isWritePressured()) {
-                $this->loop->defer(function (): void {
-                    $this->pump();
+            if (!$this->isSettled() && !$this->connection->isWritePressured()
+                && ($this->outgoing !== '' || $this->session->hasUploads())) {
+                $this->pumpHandle = $this->loop->defer(function (int $handle): void {
+                    if ($this->pumpHandle === $handle) {
+                        $this->pumpHandle = null;
+                        $this->pump();
+                    }
                 });
             }
         } finally {

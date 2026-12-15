@@ -464,3 +464,31 @@ it('preserves rejected H2 admission and retains failed native timer retirement f
         fclose($peer);
     }
 })->with([false, true]);
+
+it('coalesces bounded H2 read continuations and retires the exact pending handle on close', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket, negotiatedProtocol: 'h2', encrypted: true);
+    $owner = new Http2MultiplexConnection($loop, $connection, static function (): void {});
+    try {
+        $owner->start();
+        $extension = FrameWriter::encode(new Frame(0xfa, 0, 0));
+        fwrite($peer, FrameWriter::encode(FrameWriter::settings()) . str_repeat($extension, 257));
+        expect($reactor->fireReadable($socket))->toBeTrue()
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(1);
+        fwrite($peer, $extension);
+        expect($reactor->fireReadable($socket))->toBeTrue()
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(1);
+        $owner->close();
+        expect($loop->diagnostics()->deferredBacklog)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $owner->close();
+        $connection->abort();
+        fclose($peer);
+    }
+});
