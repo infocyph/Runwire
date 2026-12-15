@@ -306,3 +306,17 @@ are unchanged. Independent native peer qualification remains distinct.
 
 References: https://www.php.net/manual/en/function.stream-socket-enable-crypto.php
 and https://www.php.net/manual/en/function.stream-get-meta-data.php
+
+Opt-in adaptive transport chunks
+--------------------------------
+
+Fixed sizing remains the default. Explicit ``Connection::configureAdaptiveIo(true)``
+can be called on an accepted or dialed connection; disabling restores fixed
+sizing without changing queued bytes. When enabled, each
+connection owns separate read and write windows starting at up to 4096
+bytes and growing on full unconstrained operations. Short operations
+reduce the window; small capacity-constrained operations do not imply
+pressure or growth. The configured read chunk and write tick limits
+remain hard ceilings, as do per-tick budgets, buffer capacity, shared
+byte accounting and TLS/protocol boundaries. No default promotion is
+implied before comparative steady-state, transition and fairness evidence.

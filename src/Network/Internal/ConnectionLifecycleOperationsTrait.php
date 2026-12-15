@@ -43,6 +43,20 @@ trait ConnectionLifecycleOperationsTrait
     }
 
     /**
+     * Enable or reset optional per-connection adaptation without changing hard limits.
+     * @throws \LogicException
+     */
+    public function configureAdaptiveIo(bool $enabled): void
+    {
+        if ($this->state === ConnectionState::CLOSED) {
+            throw new LogicException('Closed connections cannot configure adaptive I/O.');
+        }
+
+        $this->readWindow = AdaptiveIoWindow::create($enabled, $this->limits->readChunkBytes);
+        $this->writeWindow = AdaptiveIoWindow::create($enabled, $this->limits->maxWriteBytesPerTick);
+    }
+
+    /**
      * Explicitly enable or disable native TCP keepalive on a live TCP connection.
      * Probe timing remains OS-owned; request and connection deadlines are unchanged.
      * @throws \LogicException

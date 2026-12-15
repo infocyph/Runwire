@@ -9,6 +9,7 @@ use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Enum\WriteState;
+use Infocyph\Runwire\Network\Internal\AdaptiveIoWindow;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\ByteQueue;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
@@ -72,6 +73,8 @@ final class Connection
 
     private ?int $readWatcher = null;
 
+    private ?AdaptiveIoWindow $readWindow = null;
+
     private int $rejectedWrites = 0;
 
     private ?ConnectionScopeOwnership $scopeOwnership = null;
@@ -88,6 +91,8 @@ final class Connection
     private bool $writeShutdownPending = false;
 
     private ?int $writeWatcher = null;
+
+    private ?AdaptiveIoWindow $writeWindow = null;
 
     /**
      * @param resource|closed-resource $stream
@@ -632,7 +637,10 @@ final class Connection
 
         $writtenThisTick = 0;
         while (!$this->sendBuffer->isEmpty() && $writtenThisTick < $this->limits->maxWriteBytesPerTick) {
-            $chunk = $this->sendBuffer->front($this->limits->maxWriteBytesPerTick - $writtenThisTick);
+            $chunk = $this->sendBuffer->front(min(
+                $this->writeWindow?->bytes() ?? $this->limits->maxWriteBytesPerTick,
+                $this->limits->maxWriteBytesPerTick - $writtenThisTick,
+            ));
             if ($chunk === '') {
                 break;
             }
@@ -643,6 +651,7 @@ final class Connection
 
                 return;
             }
+            $this->writeWindow?->observe(strlen($chunk), $written);
             if ($written === 0) {
                 break;
             }
@@ -727,7 +736,7 @@ final class Connection
             }
 
             $length = max(1, min(
-                $this->limits->readChunkBytes,
+                $this->readWindow?->bytes() ?? $this->limits->readChunkBytes,
                 $this->limits->maxReadBytesPerTick - $readThisTick,
                 $capacity,
             ));
@@ -737,6 +746,7 @@ final class Connection
 
                 return;
             }
+            $this->readWindow?->observe($length, strlen($chunk));
             if ($chunk === '') {
                 $sawEof = feof($stream);
 
@@ -832,7 +842,7 @@ final class Connection
 
             return new WriteResult(WriteState::CLOSED, 0);
         }
-        $attempt = max(0, min($length, $this->limits->maxWriteBytesPerTick));
+        $attempt = min($length, $this->writeWindow?->bytes() ?? $this->limits->maxWriteBytesPerTick);
         $written = StreamWriter::write($stream, $data, $attempt);
         if ($written === false) {
             $this->finalize(CloseReason::WRITE_ERROR);
@@ -840,6 +850,7 @@ final class Connection
             return new WriteResult(WriteState::CLOSED, 0);
         }
 
+        $this->writeWindow?->observe($attempt, $written);
         if ($written > 0) {
             $this->bytesWritten += $written;
             $this->timeouts->touch();
