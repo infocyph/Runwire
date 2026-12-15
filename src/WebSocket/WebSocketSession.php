@@ -106,14 +106,13 @@ final class WebSocketSession
                 return;
             }
 
-            $this->scheduleHeartbeat($this->options->heartbeatIntervalSeconds);
-
             $this->parser->append($initialBytes);
             if ($initialBytes !== '' || $connection->receivedBytes() > 0) {
                 $this->schedulePump();
             }
+            $this->scheduleHeartbeat($this->options->heartbeatIntervalSeconds);
         } catch (Throwable $error) {
-            $connection->abort(CloseReason::LOCAL_ABORT);
+            ConnectionCallbackDispatcher::retire($error, static fn() => $connection->abort(CloseReason::LOCAL_ABORT));
 
             throw $error;
         }

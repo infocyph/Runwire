@@ -166,10 +166,13 @@ it('aborts upgraded WebSocket transport when the host rejects initial deferred d
     $connection = new Connection($loop, $socket, new ConnectionLimits());
     try {
         $reactor->rejectNextDefer = true;
+        $reactor->rejectClearCount = 2;
         expect(fn() => new WebSocketSession($loop, $connection, initialBytes: 'x'))
             ->toThrow(\RuntimeException::class, 'Injected host defer rejection.');
         expect($connection->closeReason())->not->toBeNull()
+            ->and($reactor->rejectClearCount)->toBe(2)
             ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(0)
             ->and($loop->diagnostics()->readWatchers)->toBe(0);
     } finally {
         $connection->abort();
