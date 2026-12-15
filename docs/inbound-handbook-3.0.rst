@@ -288,3 +288,11 @@ version-independent validated network round trip:
 Do not use this echo example for Internet-exposed reflection services:
 validate sender permissions and add rate/size limits. Ordinary UDP
 packets are **not QUIC or HTTP/3**; no stream or TLS identity exists.
+
+HTTP/1 line-buffer scanning uses native substring search within existing
+queue chunks, including CRLF split across two chunks. It materializes only
+the completed line and consumes the delimiter separately. Exact-limit
+lines accept a trailing CR while waiting for LF; longer lines are still
+rejected with the applicable request/header/chunk limit status. Shared
+byte accounting, input bounds and parser step budgets remain unchanged.
+Comparative allocation and throughput qualification is separate.

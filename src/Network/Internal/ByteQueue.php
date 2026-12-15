@@ -121,6 +121,31 @@ final class ByteQueue
     }
 
     /**
+     * Find the first CRLF without joining chunks or consuming their budget.
+     * Offsets are relative to the logical queue head, including a split CRLF.
+     */
+    public function firstCrlfOffset(): ?int
+    {
+        $total = 0;
+        $offset = $this->headOffset;
+        $previousCr = false;
+        foreach ($this->chunks as $chunk) {
+            if ($previousCr && $chunk[$offset] === "\n") {
+                return $total - 1;
+            }
+            $position = strpos($chunk, "\r\n", $offset);
+            if ($position !== false) {
+                return $total + $position - $offset;
+            }
+            $total += strlen($chunk) - $offset;
+            $previousCr = str_ends_with($chunk, "\r");
+            $offset = 0;
+        }
+
+        return null;
+    }
+
+    /**
      * Return up to the requested bytes from the front without consuming them.
      */
     public function front(int $maxBytes): string

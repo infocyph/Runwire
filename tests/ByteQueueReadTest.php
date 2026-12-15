@@ -171,3 +171,21 @@ it('joins a fully requested chunk sequence without changing sparse-head order or
     $other->clear();
     expect($budget->used())->toBe(0);
 });
+
+it('finds CRLF across chunk boundaries and logical offsets without copying or consuming queued bytes', function (): void {
+    $budget = new ByteBudget(64);
+    $queue = new ByteQueue($budget);
+    $queue->append("old\r\nab\r");
+    $queue->append("\nnext");
+    $queue->append("\r");
+    $queue->append("\n");
+    expect($queue->firstCrlfOffset())->toBe(3)
+        ->and($budget->used())->toBe($queue->bytes());
+    $queue->discard(5);
+    expect($queue->firstCrlfOffset())->toBe(2)
+        ->and($queue->read(4))->toBe("ab\r\n");
+    expect($queue->firstCrlfOffset())->toBe(4)
+        ->and($queue->read(6))->toBe("next\r\n")
+        ->and($queue->firstCrlfOffset())->toBeNull()
+        ->and($budget->used())->toBe(0);
+});

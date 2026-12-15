@@ -449,3 +449,40 @@ it('preserves HEAD semantics and falls back when a coalesced write exceeds the s
     $connection->abort();
     fclose($client);
 });
+
+it('accepts an exact-limit request line with fragmented CRLF and rejects a longer line', function (bool $tooLong): void {
+    [$server, $client] = runwireHttpPair();
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $server);
+    $line = 'GET /boundary HTTP/1.1';
+    $requests = 0;
+    new Http1Connection(
+        $loop,
+        $connection,
+        new Http1Limits(maxRequestLineBytes: strlen($line)),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$requests): void {
+            expect($request->target)->toBe('/boundary');
+            ++$requests;
+            $writer->end('ok');
+        },
+    );
+
+    try {
+        fwrite($client, $line . ($tooLong ? 'X' : '') . "\r");
+        $loop->delay(0.01, $loop->stop(...));
+        $loop->run();
+        expect($requests)->toBe(0);
+        if (!$tooLong) {
+            fwrite($client, "\nHost: x\r\nConnection: close\r\n\r\n");
+        }
+        $loop->delay(0.1, $loop->stop(...));
+        $loop->run();
+        stream_set_blocking($client, false);
+        $response = stream_get_contents($client);
+        expect($requests)->toBe($tooLong ? 0 : 1)
+            ->and($response)->toStartWith($tooLong ? 'HTTP/1.1 414' : 'HTTP/1.1 200');
+    } finally {
+        $connection->abort();
+        fclose($client);
+    }
+})->with([false, true]);
