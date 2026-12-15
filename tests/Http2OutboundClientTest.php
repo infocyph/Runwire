@@ -159,7 +159,7 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
         $onBody = static function (string $chunk) use (&$body): void { $body .= $chunk; };
         if ($pooled) {
             $pool = new \Infocyph\Runwire\Http\Client\PooledHttp2Session($loop, $race, $origin, 'test-tenant', 'test-trust', $options, maxConnections: 1, maxStreams: 2, maxWaiting: 2, idleSeconds: 0.05);
-            $dispatcher = new \Infocyph\Runwire\Http\Client\HttpOutboundDispatcher($loop, $race, h2Pool: $pool);
+            $dispatcher = \Infocyph\Runwire\Http\Client\HttpOutboundDispatcher::pooled($loop, $race, $pool);
             expect(fn() => $dispatcher->send(new ClientRequest('GET', 'https://other.test/', protocol: $protocol), $onHeaders, $onBody, static function (): void {}))->toThrow(InvalidArgumentException::class);
             $done = static function (?Throwable $error) use (&$completed, &$failure, $loop): void {
                 ++$completed;

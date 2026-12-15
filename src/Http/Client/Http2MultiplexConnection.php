@@ -139,6 +139,7 @@ final class Http2MultiplexConnection
                     // Best effort only: preserve the protocol error and abort even if the peer is gone.
                 }
             }
+
             try {
                 $this->connection->abort();
             } finally {
@@ -369,6 +370,13 @@ final class Http2MultiplexConnection
         }
     }
 
+    private function notifyUnpressured(bool $pressured): void
+    {
+        if ($pressured && strlen($this->outgoing) <= 240_000) {
+            $this->capacityObserver?->__invoke();
+        }
+    }
+
     /**
      * @throws \Throwable
      */
@@ -378,7 +386,7 @@ final class Http2MultiplexConnection
             return;
         }
 
-        $pressured = $this->capacityObserver !== null && strlen($this->outgoing) > 240_000;
+        $pressured = strlen($this->outgoing) > 240_000;
 
         try {
             for ($count = 0; $count < 8 && $this->outgoing !== ''; ++$count) {
@@ -400,9 +408,7 @@ final class Http2MultiplexConnection
         } catch (Throwable $error) {
             $this->close($error);
         } finally {
-            if ($pressured && strlen($this->outgoing) <= 240_000) {
-                $this->capacityObserver?->__invoke();
-            }
+            $this->notifyUnpressured($pressured);
         }
     }
 

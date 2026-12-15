@@ -28,15 +28,9 @@ use Throwable;
 /** Explicit origin/tenant-scoped automatic H2 connection owner. */
 final class PooledHttp2Session
 {
-    private bool $closed = false;
-
-    private ?int $drainTimer = null;
-
     private readonly DialEndpoint $endpoint;
 
     private readonly PoolIsolationKey $key;
-
-    private int $nextId = 1;
 
     private readonly DialOptions $options;
 
@@ -44,6 +38,12 @@ final class PooledHttp2Session
     private readonly array $origin;
 
     private readonly int $ownerPid;
+
+    private bool $closed = false;
+
+    private ?int $drainTimer = null;
+
+    private int $nextId = 1;
 
     /** @var array<int,Http2PoolSlot> */
     private array $slots = [];
@@ -228,15 +228,6 @@ final class PooledHttp2Session
         }
     }
 
-    /** @throws \Throwable */
-    private function clearTimer(Http2PoolSlot $slot): void
-    {
-        if ($slot->timer !== null) {
-            $this->loop->cancel($slot->timer);
-            $slot->timer = null;
-        }
-    }
-
     private function complete(Http2PoolWaiter $waiter, ?Throwable $error): void
     {
         if ($waiter->handle->settled()) {
@@ -275,47 +266,62 @@ final class PooledHttp2Session
     {
         $connecting = false;
         foreach ($this->slots as $id => $slot) {
-            if ($this->closed) {
+            if ($this->isClosed()) {
                 return;
             }
-            $mux = $slot->mux;
-            if ($slot->retiring || $mux?->closed() === true) {
-                $failed = !$slot->ready && !$slot->retiring;
-                $this->retire($id);
-                if ($failed) {
-                    $this->rejectOldest(new RuntimeException('H2 connection closed before peer SETTINGS.'));
-                }
-
-                continue;
-            }
-            if (!$slot->ready || $mux === null) {
-                if ($this->waiting === []) {
-                    $this->retire($id);
-                } else {
-                    $connecting = true;
-                }
-
-                continue;
-            }
-            while ($this->waiting !== [] && $mux->availableStreamSlots() > 0 && !$this->closed) {
-                $this->clearTimer($slot);
-                $next = array_key_first($this->waiting);
-                if ($next === null) {
-                    break;
-                }
-                $this->admit($next, $mux);
-            }
-            if ($mux->activeCount() === 0 && $slot->timer === null && !$mux->closed() && !$this->closed) {
-                $slot->timer = $this->loop->delay($this->idleSeconds, function () use ($id, $slot): void {
-                    $slot->timer = null;
-                    $this->retire($id);
-                    $this->scheduleDrain();
-                });
-            }
+            $connecting = $this->drainSlot($id, $slot) || $connecting;
         }
-        if (!$this->closed && $this->waiting !== [] && !$connecting && count($this->slots) < $this->maxConnections) {
+        if (!$this->isClosed() && $this->waiting !== [] && !$connecting && count($this->slots) < $this->maxConnections) {
             $this->open();
         }
+    }
+
+    /** @throws \Throwable */
+    private function drainSlot(int $id, Http2PoolSlot $slot): bool
+    {
+        if ($slot->retired()) {
+            $failed = !$slot->ready && !$slot->retiring;
+            $this->retire($id);
+            if ($failed) {
+                $this->rejectOldest(new RuntimeException('H2 connection closed before peer SETTINGS.'));
+            }
+
+            return false;
+        }
+        $mux = $slot->mux;
+        if (!$slot->ready || $mux === null) {
+            if ($this->waiting === []) {
+                $this->retire($id);
+
+                return false;
+            }
+
+            return true;
+        }
+        $this->fill($slot, $mux);
+        if (!$this->isClosed() && $slot->idle()) {
+            $slot->timer = $this->loop->delay($this->idleSeconds, function () use ($id, $slot): void {
+                $slot->timer = null;
+                $this->retire($id);
+                $this->scheduleDrain();
+            });
+        }
+
+        return false;
+    }
+
+    /** @throws \Throwable */
+    private function fill(Http2PoolSlot $slot, Http2MultiplexConnection $mux): void
+    {
+        while (!$this->isClosed() && $mux->availableStreamSlots() > 0 && ($next = array_key_first($this->waiting)) !== null) {
+            $slot->clearTimer($this->loop);
+            $this->admit($next, $mux);
+        }
+    }
+
+    private function isClosed(): bool
+    {
+        return $this->closed;
     }
 
     /** @throws \Throwable */
@@ -399,28 +405,7 @@ final class PooledHttp2Session
         if ($slot === null) {
             return;
         }
-        $slot->retiring = true;
-        $failure = ConnectionCallbackDispatcher::retire(
-            null,
-            function () use ($slot): void {
-                $this->clearTimer($slot);
-            },
-            function () use ($slot): void {
-                if ($slot->dial !== null) {
-                    $this->dialer->cancel($slot->dial);
-                    $slot->dial = null;
-                }
-            },
-            static function () use ($slot): void {
-                $slot->mux?->close();
-            },
-            static function () use ($slot): void {
-                $slot->connection?->abort();
-            },
-        );
-        if ($failure !== null) {
-            throw $failure;
-        }
+        $slot->retire($this->loop, $this->dialer);
         unset($this->slots[$id]);
     }
 
@@ -449,7 +434,7 @@ final class PooledHttp2Session
         }
         $slot->mux = new Http2MultiplexConnection($this->loop, $connection, function () use ($id, $slot): void {
             if (($this->slots[$id] ?? null) === $slot && !$slot->retiring) {
-                $this->clearTimer($slot);
+                $slot->clearTimer($this->loop);
                 $slot->ready = true;
                 $this->scheduleDrain();
             }

@@ -21,14 +21,24 @@ use Throwable;
  */
 final readonly class HttpOutboundDispatcher
 {
+    private PooledHttp2Session $h2Pool;
+
     /** Bind the dispatcher to the owner loop and verified dialer. */
     public function __construct(
         private LoopInterface $loop,
         private HappyEyeballsDialer $dialer,
         private ?PooledHttp1Session $h1Session = null,
         private ?Http2MultiplexConnection $h2Session = null,
-        private ?PooledHttp2Session $h2Pool = null,
     ) {}
+
+    /** Create an explicitly pooled dispatcher without changing the published constructor. */
+    public static function pooled(LoopInterface $loop, HappyEyeballsDialer $dialer, PooledHttp2Session $h2Pool, ?PooledHttp1Session $h1Session = null): self
+    {
+        $dispatcher = new self($loop, $dialer, $h1Session);
+        $dispatcher->h2Pool = $h2Pool;
+
+        return $dispatcher;
+    }
 
     /**
      * Begin exactly one H1/H2 ALPN exchange; abort unused H1 sockets.
@@ -46,6 +56,14 @@ final readonly class HttpOutboundDispatcher
         callable $completion,
         ?DialOptions $options = null,
     ): OutboundHttpHandle {
+        if (isset($this->h2Pool) && $request->protocol->preferred === ProtocolVersion::HTTP_2
+            && $request->protocol->allowedVersions === [ProtocolVersion::HTTP_2]) {
+            if ($options !== null) {
+                throw new InvalidArgumentException('An H2 pool requires fixed session policy.');
+            }
+
+            return $this->h2Pool->send($request, $onHeaders, $onBody, $completion);
+        }
         $source = $request->cancellation === null
             ? new CancellationSource($request->deadline)
             : CancellationSource::linked($request->cancellation, $request->deadline);
@@ -92,15 +110,6 @@ final readonly class HttpOutboundDispatcher
         callable $completion,
         ?DialOptions $options,
     ): void {
-        if ($this->h2Pool !== null && $request->protocol->preferred === ProtocolVersion::HTTP_2
-            && $request->protocol->allowedVersions === [ProtocolVersion::HTTP_2]) {
-            if ($options !== null || $this->h2Session !== null) {
-                throw new InvalidArgumentException('An H2 pool requires exclusive fixed session policy.');
-            }
-            $this->h2Pool->send($request, $onHeaders, $onBody, self::settle($handle, $completion));
-
-            return;
-        }
         if ($this->h2Session !== null && $request->protocol->preferred === ProtocolVersion::HTTP_2
             && $request->protocol->allowedVersions === [ProtocolVersion::HTTP_2]) {
             if ($options !== null) {

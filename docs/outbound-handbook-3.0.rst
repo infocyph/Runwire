@@ -453,7 +453,8 @@ Scoped automatic HTTP/2 pooling
 Configure the origin, opaque scope, revisioned TLS policy, physical socket
 limit, peer-bounded stream capacity, waiter limit, idle TTL and queue wait
 budget. No per-request TLS override or adopted socket enters this owner.
-Pass it as ``h2Pool`` to ``HttpOutboundDispatcher`` for strict H2 requests.
+Use ``HttpOutboundDispatcher::pooled()`` for strict H2 requests without
+changing the published dispatcher constructor.
 The pool keeps FIFO admission, independently cancellable waiting requests,
 shared connection establishment, SETTINGS and GOAWAY-driven capacity,
 and idle retirement; callers must close the owner before dropping its loop.

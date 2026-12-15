@@ -104,7 +104,10 @@ it('rejects invalid fragmented text and releases retained bytes without deliveri
     ["\xE2", 'x'],
 ]);
 
-/** Encode a fixture frame in the peer's masking direction. */
+/**
+ * Encode a fixture frame in the peer's masking direction.
+ * @throws \InvalidArgumentException
+ */
 function runwireUtf8RoleFrame(bool $clientMode, int $opcode, string $payload, bool $fin): string
 {
     if ($opcode < 0 || $opcode > 15 || strlen($payload) > 125) {

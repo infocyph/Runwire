@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client\Internal;
 
 use Infocyph\Runwire\Http\Client\Http2MultiplexConnection;
+use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
+use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 
 /** @internal One physical H2 reservation, including the dial and peer SETTINGS phase. */
 final class Http2PoolSlot
@@ -21,4 +24,50 @@ final class Http2PoolSlot
     public bool $retiring = false;
 
     public ?int $timer = null;
+
+    /** @throws \Throwable */
+    public function clearTimer(LoopInterface $loop): void
+    {
+        if ($this->timer !== null) {
+            $loop->cancel($this->timer);
+            $this->timer = null;
+        }
+    }
+
+    public function idle(): bool
+    {
+        return $this->timer === null && $this->mux !== null && !$this->mux->closed() && $this->mux->activeCount() === 0;
+    }
+
+    /** @throws \Throwable */
+    public function retire(LoopInterface $loop, HappyEyeballsDialer $dialer): void
+    {
+        $this->retiring = true;
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            function () use ($loop): void {
+                $this->clearTimer($loop);
+            },
+            function () use ($dialer): void {
+                if ($this->dial !== null) {
+                    $dialer->cancel($this->dial);
+                    $this->dial = null;
+                }
+            },
+            function (): void {
+                $this->mux?->close();
+            },
+            function (): void {
+                $this->connection?->abort();
+            },
+        );
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    public function retired(): bool
+    {
+        return $this->retiring || $this->mux?->closed() === true;
+    }
 }
