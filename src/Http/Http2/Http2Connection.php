@@ -98,6 +98,14 @@ final class Http2Connection
         }
         $this->armSettingsAckTimer();
         $this->output->sendControl(FrameWriter::settings(PeerSettings::local($limits)));
+        $window = min($limits->initialReceiveWindow(), $connection->bufferBudget()?->limit() ?? PHP_INT_MAX);
+        foreach ($this->flow->creditReceive(null, $window - 65_535) as $frame) {
+            if (!$this->output->sendControl($frame)->accepted()) {
+                $connection->abort();
+
+                break;
+            }
+        }
     }
 
     /**

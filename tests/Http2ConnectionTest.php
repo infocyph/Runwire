@@ -625,3 +625,29 @@ it('drains accepted HTTP/2 requests after peer GOAWAY and refuses later streams'
         fclose($client);
     }
 });
+
+it('advertises larger configured HTTP/2 receive capacity without changing the default window', function (): void {
+    $limits = new Http2Limits(maxPendingBodyBytesPerStream: 131_072);
+    $wire = runwireH2ClientPrelude() . runwireH2Headers(1, '/large-upload', false);
+    for ($index = 0; $index < 5; ++$index) {
+        $wire .= FrameWriter::encode(new Frame(FrameType::DATA->value, $index === 4 ? 0x1 : 0, 1, str_repeat('x', 16_000)));
+    }
+    $received = 0;
+    [$response] = runwireH2Exchange($wire, static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$received): void {
+        $request->body->onEnd(static function () use ($request, $writer, &$received): void {
+            $received = strlen($request->body->read());
+            $writer->end('ok');
+        });
+    }, $limits);
+    $frames = runwireH2Frames($response);
+    expect($frames)->not->toBeEmpty();
+    $settings = new \Infocyph\Runwire\Http\Http2\PeerSettings();
+    $settings->apply($frames[0]->payload);
+    expect($settings->initialWindowSize)->toBe(131_072)
+        ->and($frames[1]->knownType())->toBe(FrameType::WINDOW_UPDATE)
+        ->and($frames[1]->streamId)->toBe(0)
+        ->and($frames[1]->payload)->toBe(pack('N', 65_537))
+        ->and($received)->toBe(80_000)
+        ->and(new Http2Limits()->initialReceiveWindow())->toBe(65_535)
+        ->and(new Http2Limits(maxPendingBodyBytesPerStream: 4_096, bodyLowWatermarkBytes: 1_024, bodyHighWatermarkBytes: 3_072)->initialReceiveWindow())->toBe(4_096);
+});

@@ -92,7 +92,7 @@ final readonly class Http2Limits
      */
     public function initialReceiveWindow(): int
     {
-        return min(65_535, $this->maxPendingBodyBytesPerStream);
+        return min(0x7FFF_FFFF, $this->maxPendingBodyBytesPerStream);
     }
 
     /**

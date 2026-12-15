@@ -70,7 +70,16 @@ HTTP/2 server and streaming
 HTTP/2 multiplexes request streams over a connection; do not equate
 one socket with one request. The server owns one HPACK decode context
 and stream registry per connection. Flow-control updates must follow
-real byte consumption rather than speculative acceptance. Independent
+real byte consumption rather than speculative acceptance, except for the
+initial protocol window grant. The default stream and connection receive
+windows remain 65,535 bytes. Explicitly increasing
+``Http2Limits::maxPendingBodyBytesPerStream`` advertises the configured
+stream capacity (capped at the HTTP/2 31-bit limit) and grants an initial
+connection window up to that capacity, capped by the configured shared
+worker budget when present. This is not a memory reservation; the existing
+actual queued-byte and body-size limits continue to apply. Smaller stream
+buffers reduce the stream window without attempting to reduce HTTP/2's
+mandatory initial connection window. Independent
 RST_STREAM and GOAWAY handling should not corrupt sibling streams.
 
 Graceful drain sends GOAWAY with a last accepted stream ID, stops new
