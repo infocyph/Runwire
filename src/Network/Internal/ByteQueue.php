@@ -19,9 +19,9 @@ final class ByteQueue
     /** @var array<int, string> */
     private array $chunks = [];
 
-    private int $crlfScannedBytes = 0;
-
     private int $crlfScanIndex = 0;
+
+    private int $crlfScannedBytes = 0;
 
     private int $head = 0;
 
@@ -138,7 +138,7 @@ final class ByteQueue
         $total = $resuming ? $this->crlfScannedBytes : 0;
         $offset = $resuming ? 0 : $this->headOffset;
         $previousCr = $resuming && str_ends_with($this->chunks[$index - 1], "\r");
-        for (; isset($this->chunks[$index]); ++$index) {
+        while (isset($this->chunks[$index])) {
             $chunk = $this->chunks[$index];
             if ($previousCr && $chunk[$offset] === "\n") {
                 return $total - 1;
@@ -150,6 +150,7 @@ final class ByteQueue
             $total += strlen($chunk) - $offset;
             $previousCr = str_ends_with($chunk, "\r");
             $offset = 0;
+            ++$index;
         }
         $this->crlfScanIndex = $index;
         $this->crlfScannedBytes = $total;
