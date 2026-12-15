@@ -314,3 +314,24 @@ it('rejects a queued lease past its absolute deadline before granting a later te
         $pool->close();
     }
 });
+
+it('allocates H1 wait instrumentation only at an enabled first lease', function (bool $enabled): void {
+    $loop = new SelectLoop();
+    $pool = new BoundedConnectionPool($loop, enableMetrics: true);
+    $collector = new \ReflectionProperty($pool, 'waitMetrics');
+    expect($pool->metrics()['enabled'])->toBeTrue()
+        ->and($collector->getValue($pool))->toBeNull();
+    if (!$enabled) {
+        $pool->disableMetrics();
+    }
+    $key = new PoolIsolationKey(DialEndpoint::parse('tcp://example.test:80'), 'scope');
+    try {
+        $lease = $pool->acquire($key, static function (): void {});
+        expect($collector->getValue($pool) !== null)->toBe($enabled)
+            ->and($pool->metrics()['enabled'])->toBe($enabled)
+            ->and($pool->metrics()['acquisitions'])->toBe($enabled ? 1 : 0);
+        $pool->release($lease);
+    } finally {
+        $pool->close();
+    }
+})->with([false, true]);

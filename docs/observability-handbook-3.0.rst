@@ -82,6 +82,20 @@ For example, a native 120-second harness recorded low loop jitter
 and successful HTTP local-client p99 separately. Those measurements
 are staging diagnostics, not general production performance promises.
 
+Optional instrumentation cost
+-----------------------------
+
+Disabled H1/H2 pool instrumentation does not allocate a wait collector,
+read an additional timing clock, or mutate instrumentation counters.
+H1 allocates its optional collector on first enabled admission; the
+manager disables unused metrics before that point. Trace scopes allocate
+Fiber storage only for an actual Fiber context, and an empty scope returns
+the original callable closure. The optional latency and on-demand pressure
+views likewise do not allocate samples or perform additional clock reads
+when unused. Mandatory protocol, ownership, lifecycle and resource counters
+remain active; they are not debug instrumentation and must not be removed.
+Matched disabled-overhead measurements are a separate release gate.
+
 Optional duration distributions
 -------------------------------
 

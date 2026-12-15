@@ -32,6 +32,8 @@ final class BoundedConnectionPool
 
     private bool $closed = false;
 
+    private bool $collectMetrics;
+
     private bool $dispatching = false;
 
     /** @var array<string, int> */
@@ -61,7 +63,7 @@ final class BoundedConnectionPool
     /** @var array<int, array{key:PoolIsolationKey, callback:Closure, timer:int, expires:float, started:?int}> */
     private array $waiting = [];
 
-    private ?PoolWaitMetrics $waitMetrics;
+    private ?PoolWaitMetrics $waitMetrics = null;
 
     /**
      * Bound simultaneous active ownership, waiters and idle retention.
@@ -88,7 +90,7 @@ final class BoundedConnectionPool
         }
         $this->ownerPid = $pid;
         $this->idle = new IdleConnectionPool($loop, $maxIdle, $idleTtlSeconds);
-        $this->waitMetrics = $this->enableMetrics ? new PoolWaitMetrics() : null;
+        $this->collectMetrics = $this->enableMetrics;
     }
 
     /**
@@ -107,7 +109,8 @@ final class BoundedConnectionPool
             throw new InvalidArgumentException('Pool is closed or waiter deadline/identity is invalid.');
         }
         $id = $this->nextId++;
-        if ($this->waitMetrics !== null) {
+        if ($this->collectMetrics) {
+            $this->waitMetrics ??= new PoolWaitMetrics();
             ++$this->metricCounts['acquisitions'];
         }
         $callback = Closure::fromCallable($ready);
@@ -207,9 +210,7 @@ final class BoundedConnectionPool
         if ($this->closed || $this->nextId !== 1) {
             throw new LogicException('Metrics must be configured before pool admission.');
         }
-        if ($this->enableMetrics) {
-            $this->waitMetrics = null;
-        }
+        $this->collectMetrics = false;
     }
 
     /**
@@ -234,7 +235,7 @@ final class BoundedConnectionPool
         $this->assertProcessOwner();
 
         return [
-            'enabled' => $this->waitMetrics !== null,
+            'enabled' => $this->collectMetrics,
             ...$this->metricCounts,
             ...($this->waitMetrics?->snapshot() ?? ['wait_samples' => 0, 'wait_total_ns' => 0, 'wait_max_ns' => 0]),
             'active' => count($this->active),
