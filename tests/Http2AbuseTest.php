@@ -224,3 +224,31 @@ it('limits repeated valid priority and GOAWAY control frames', function (FrameTy
     'priority' => [FrameType::PRIORITY, 1, "\x00\x00\x00\x00\x10"],
     'goaway' => [FrameType::GOAWAY, 0, "\x00\x00\x00\x00\x00\x00\x00\x00"],
 ]);
+
+it('accounts discarded inbound DATA after an early HTTP/2 response', function (string $data, int $length, int $limit, ?int $error): void {
+    $block = (new Encoder())->encode([
+        [':method', 'POST'],
+        [':scheme', 'https'],
+        [':authority', 'example.test'],
+        [':path', '/early'],
+        ['content-length', (string) $length],
+    ]);
+    $wire = runwireH2ClientPrelude()
+        . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $block))
+        . FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, 1, $data));
+
+    expect(runwireH2ResetError(
+        $wire,
+        1,
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            expect($request->target)->toBe('/early');
+            $writer->end('early');
+        },
+        new Http2Limits(maxBodyBytes: $limit),
+    ))->toBe($error);
+})->with([
+    'matching length' => ['abc', 3, 8, null],
+    'short body' => ['ab', 3, 8, ErrorCode::PROTOCOL_ERROR->value],
+    'long body' => ['abcd', 3, 8, ErrorCode::PROTOCOL_ERROR->value],
+    'over body limit' => ['abcdefghi', 3, 8, ErrorCode::CANCEL->value],
+]);

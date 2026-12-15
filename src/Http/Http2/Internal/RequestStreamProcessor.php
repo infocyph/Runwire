@@ -290,11 +290,6 @@ final class RequestStreamProcessor
     private function acceptBodyData(Http2Stream $stream, string $data, int $flowBytes, int $protocolConsumed): void
     {
         $dataBytes = strlen($data);
-        if ($dataBytes > $this->limits->maxBodyBytes - $stream->receivedBodyBytes) {
-            $this->creditReceive(null, $flowBytes);
-
-            throw new StreamError($stream->id, ErrorCode::CANCEL, 'HTTP/2 request body exceeds configured limit.');
-        }
         if ($dataBytes > $stream->body->capacity()) {
             $this->creditReceive(null, $flowBytes);
 
@@ -302,7 +297,6 @@ final class RequestStreamProcessor
         }
         if ($data !== '') {
             $stream->body->push($data);
-            $stream->receivedBodyBytes += $dataBytes;
         }
         if ($protocolConsumed > 0) {
             $this->creditReceive($stream, $protocolConsumed);
@@ -320,6 +314,13 @@ final class RequestStreamProcessor
     {
         [$data, $flowBytes, $protocolConsumed] = $this->dataPayload($frame);
         $this->flow->consumeReceive($stream, $flowBytes);
+        $dataBytes = strlen($data);
+        if ($dataBytes > $this->limits->maxBodyBytes - $stream->receivedBodyBytes) {
+            $this->creditReceive(null, $flowBytes);
+
+            throw new StreamError($stream->id, ErrorCode::CANCEL, 'HTTP/2 request body exceeds configured limit.');
+        }
+        $stream->receivedBodyBytes += $dataBytes;
         if ($data !== '') {
             $this->touch($stream);
         }

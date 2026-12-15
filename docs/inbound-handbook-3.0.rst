@@ -339,3 +339,8 @@ The HTTP/2 control work budget also charges PRIORITY and GOAWAY frames.
 Only WINDOW_UPDATE may use bounded credit earned by accepted outbound DATA,
 including compact one-shot responses. Other control traffic cannot spend
 that credit.
+
+HTTP/2 early final responses stop delivery to the application, not inbound
+framing validation. Discarded DATA continues to count against the body
+limit and declared Content-Length; padding is excluded from content length.
+Flow credit remains accounted for on discarded payloads.
