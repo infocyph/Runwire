@@ -365,7 +365,9 @@ Connection admission configures nonblocking mode before arming timers.
 If a later registration fails, previously admitted timers are cancelled
 independently and the timeout consumer is revoked before cleanup. Failed
 direct construction leaves the stream with its caller; native listeners
-close failed adoptions before propagating the original error. Permanent
-native cancellation rejection during failed construction remains a backend
-boundary: the inert one-shot timer may persist until its original due time,
-but it no longer retains or dispatches the failed connection.
+close failed adoptions before propagating the original error. Persistent native cancellation rejection retains only inert timer IDs in a
+weak loop-keyed retirement owner. New connection admission retries those
+handles before registering any new resources. A host may explicitly call
+``Connection::recoverFailedAdmissions($loop)`` after restoring native
+cancellation capability. No retry polling or failed connection consumer is
+retained; permanent host rejection still requires host recovery.

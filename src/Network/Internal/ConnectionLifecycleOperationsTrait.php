@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Network\Internal;
 use Closure;
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Loop\Internal\SelectPoll;
+use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Enum\WriteState;
@@ -104,6 +105,15 @@ trait ConnectionLifecycleOperationsTrait
         }
 
         $this->preservePeerEof = true;
+    }
+
+    /**
+     * Retry native timer retirement from a failed connection admission on this loop.
+     * @throws \Throwable
+     */
+    public static function recoverFailedAdmissions(LoopInterface $loop): void
+    {
+        ConnectionTimeouts::recoverFailedAdmissions($loop);
     }
 
     /**
@@ -244,9 +254,7 @@ trait ConnectionLifecycleOperationsTrait
         } catch (Throwable $error) {
             $this->state = ConnectionState::CLOSED;
             $this->stream = null;
-            if ($this->retireLoopResources() !== null) {
-                $this->retireLoopResources();
-            }
+            $this->timeouts->retireFailedAdmission();
 
             throw $error;
         }

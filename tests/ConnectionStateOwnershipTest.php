@@ -141,3 +141,36 @@ it('rolls back earlier connection timers if subsequent timer or watcher admissio
         fclose($peer);
     }
 })->with([false, true]);
+
+it('fences new connection admission after persistent native timer cleanup rejection until explicit loop recovery', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$stream, $peer] = $pair;
+    $limits = new ConnectionLimits(idleTimeoutSeconds: 30.0, lifetimeTimeoutSeconds: 60.0);
+
+    try {
+        $reactor->rejectAfterIn = 2;
+        $reactor->rejectClearCount = 10;
+        expect(fn() => new Connection($loop, $stream, $limits))->toThrow(RuntimeException::class, 'Injected host timer rejection.');
+        expect($loop->diagnostics()->timersActive)->toBe(1)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+        expect(fn() => new Connection($loop, $stream))->toThrow(RuntimeException::class, 'Swoole/OpenSwoole failed to clear an active Runwire timer.');
+        expect($loop->diagnostics()->timersActive)->toBe(1)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+
+        $reactor->rejectClearCount = 0;
+        Connection::recoverFailedAdmissions($loop);
+        expect($loop->diagnostics()->timersActive)->toBe(0);
+        $connection = new Connection($loop, $stream, $limits);
+        $connection->abort();
+        expect($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        Connection::recoverFailedAdmissions($loop);
+        \Infocyph\Runwire\Tests\Support\closeSocket($stream);
+        fclose($peer);
+    }
+});

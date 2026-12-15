@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Network\Internal;
 
 use Closure;
+use Infocyph\Runwire\Loop\Internal\ReadinessRegistration;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Throwable;
+use WeakMap;
 
 /**
  * Manages idle and lifetime timers for a network connection.
  */
 final class ConnectionTimeouts
 {
+    /** @var WeakMap<LoopInterface, list<int>>|null */
+    private static ?WeakMap $failedAdmissions = null;
+
     private bool $cancelled = false;
 
     private ?int $idleTimer = null;
@@ -35,6 +40,7 @@ final class ConnectionTimeouts
         ?float $lifetimeTimeoutSeconds,
         callable $onTimeout,
     ) {
+        self::recoverFailedAdmissions($loop);
         $timeoutClosure = Closure::fromCallable($onTimeout);
         $this->onTimeout = $timeoutClosure;
         $this->lastActivityAt = $loop->now();
@@ -43,9 +49,7 @@ final class ConnectionTimeouts
             $this->armIdle($idleTimeoutSeconds);
             $this->armLifetime($lifetimeTimeoutSeconds);
         } catch (Throwable $error) {
-            if (ConnectionCallbackDispatcher::retire(null, $this->cancel(...)) !== null) {
-                ConnectionCallbackDispatcher::retire($error, $this->cancel(...));
-            }
+            $this->retireFailedAdmission();
 
             throw $error;
         }
@@ -76,6 +80,50 @@ final class ConnectionTimeouts
         );
         if ($failure !== null) {
             throw $failure;
+        }
+    }
+
+    /**
+     * Recover failed construction handles without retaining a failed connection.
+     * @throws \Throwable
+     */
+    public static function recoverFailedAdmissions(LoopInterface $loop): void
+    {
+        $pending = self::$failedAdmissions[$loop] ?? [];
+        if ($pending === []) {
+            return;
+        }
+        $failure = ReadinessRegistration::cancel($loop, $pending);
+        if ($pending === []) {
+            unset(self::$failedAdmissions[$loop]);
+        } else {
+            self::$failedAdmissions[$loop] = $pending;
+        }
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /**
+     * Transfer only rejected handles to the loop-scoped failed-admission owner.
+     * New connection admission is fenced until recovery, preventing growth.
+     */
+    public function retireFailedAdmission(): void
+    {
+        if (ConnectionCallbackDispatcher::retire(null, $this->cancel(...)) === null
+            || ConnectionCallbackDispatcher::retire(null, $this->cancel(...)) === null) {
+            return;
+        }
+        $pending = [];
+        if ($this->idleTimer !== null) {
+            $pending[] = $this->idleTimer;
+        }
+        if ($this->lifetimeTimer !== null) {
+            $pending[] = $this->lifetimeTimer;
+        }
+        if ($pending !== []) {
+            self::$failedAdmissions ??= new WeakMap();
+            self::$failedAdmissions[$this->loop] = $pending;
         }
     }
 
