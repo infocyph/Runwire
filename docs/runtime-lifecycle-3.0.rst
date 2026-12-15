@@ -318,3 +318,8 @@ verified original-target TLS upgrade, rather than the old cleartext connection
 object. The reservation stays occupied during negotiation and transfers to the
 new encrypted connection, or is released after a failed negotiation closes the
 socket. A rejected old-connection retirement closes the detached stream.
+
+Native topology startup rollback and shutdown preserve the first runtime
+failure while retiring all bound listeners in reverse order. Runtime stop
+attempts all active owners even if a host drain hook fails; portable native
+stop attempts all attached handles before reporting a shutdown failure.

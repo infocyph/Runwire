@@ -79,6 +79,7 @@ final class PortableNativeRuntime
      * Request graceful or forced shutdown of the portable runtime.
      * @throws \OverflowException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     public function stop(bool $force = false): void
     {
@@ -186,13 +187,18 @@ final class PortableNativeRuntime
         return $timeout;
     }
 
+    /** @throws \Throwable */
     private function forceStop(SelectLoop $loop): void
     {
         $this->stopping = true;
+        $failures = [];
         foreach ($this->handles as $handle) {
-            $handle->stop(true);
+            ApplicationShutdown::collect($failures, static function () use ($handle): void {
+                $handle->stop(true);
+            });
         }
         $loop->stop();
+        ApplicationShutdown::resolve(null, $failures);
     }
 
     /**
@@ -268,6 +274,7 @@ final class PortableNativeRuntime
     /**
      * @throws \OverflowException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     private function stopGracefully(SelectLoop $loop): void
     {
@@ -276,8 +283,13 @@ final class PortableNativeRuntime
         }
 
         $this->stopping = true;
+        $failures = [];
         foreach ($this->handles as $handle) {
-            $handle->stop();
+            ApplicationShutdown::collect($failures, $handle->stop(...));
+        }
+        if ($failures !== []) {
+            $loop->stop();
+            ApplicationShutdown::resolve(null, $failures);
         }
         if ($this->allDrained()) {
             $loop->stop();

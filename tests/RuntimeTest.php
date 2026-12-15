@@ -101,3 +101,25 @@ it('serves through a prefork native worker and shuts down cleanly', function ():
         ->and(pcntl_wifexited($status))->toBeTrue()
         ->and(pcntl_wexitstatus($status))->toBe(0);
 });
+
+it('rolls back every earlier native listener when a later topology bind fails', function (): void {
+    $occupied = \Infocyph\Runwire\Network\TcpListener::bind('127.0.0.1:0');
+    $path = sys_get_temp_dir() . '/runwire-bind-rollback-' . bin2hex(random_bytes(6)) . '.sock';
+    $runtime = Runtime::create(new RuntimeOptions(driver: RuntimeDriver::NATIVE));
+    $runtime->listen(\Infocyph\Runwire\StreamServer::unix(
+        $path,
+        static fn(): \Infocyph\Runwire\Protocol\LineCodec => new \Infocyph\Runwire\Protocol\LineCodec(),
+        static function (): void {},
+    ));
+    $runtime->listen(Server::http($occupied->address(), static function (): void {}));
+    try {
+        expect($runtime->run(...))->toThrow(\Infocyph\Runwire\Exception\ListenerException::class);
+        clearstatcache(true, $path);
+        expect(file_exists($path))->toBeFalse();
+    } finally {
+        $occupied->close();
+        if (file_exists($path)) {
+            unlink($path);
+        }
+    }
+});

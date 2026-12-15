@@ -20,6 +20,7 @@ use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\HostDriverFactory;
 use Infocyph\Runwire\Runtime\Host\HostDriverInterface;
 use Infocyph\Runwire\Runtime\Host\RuntimeApplication;
+use Infocyph\Runwire\Runtime\Internal\ApplicationShutdown;
 use Infocyph\Runwire\Runtime\Internal\BoundDatagramServer;
 use Infocyph\Runwire\Runtime\Internal\BoundServer;
 use Infocyph\Runwire\Runtime\Internal\BoundStreamServer;
@@ -42,6 +43,7 @@ use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerGroup;
 use InvalidArgumentException;
 use LogicException;
+use Throwable;
 
 /**
  * Configures and runs native or host-owned Runwire application runtimes.
@@ -228,6 +230,8 @@ final class Runtime
 
         $bound = $this->bindServers(NativeDescriptorBudget::resolve($this->descriptorReserve, $this->servers, $selection->capabilities->ownsWorkerPool));
 
+        $failure = null;
+
         try {
             if ($selection->capabilities->ownsWorkerPool) {
                 $this->supervisor = $this->buildSupervisor($bound);
@@ -236,13 +240,14 @@ final class Runtime
                 $this->portableRuntime = new PortableNativeRuntime($bound, $selection, $this->options);
                 $this->portableRuntime->run();
             }
+        } catch (Throwable $error) {
+            $failure = $error;
         } finally {
-            foreach ($bound as $target) {
-                self::closeBound($target, true);
-            }
             $this->portableRuntime = null;
             $this->supervisor = null;
         }
+
+        ApplicationShutdown::resolve($failure, self::retireBound($bound, true));
     }
 
     /**
@@ -299,13 +304,27 @@ final class Runtime
 
     /**
      * Requests host or native runtime shutdown.
+     * @throws \Throwable
      */
     public function stop(bool $force = false): void
     {
-        $this->hostApplication?->drain();
-        $this->hostDriver?->stop();
-        $this->portableRuntime?->stop($force);
-        $this->supervisor?->stop($force);
+        $failures = [];
+        ApplicationShutdown::collect(
+            $failures,
+            function (): void {
+                $this->hostApplication?->drain();
+            },
+            function (): void {
+                $this->hostDriver?->stop();
+            },
+            function () use ($force): void {
+                $this->portableRuntime?->stop($force);
+            },
+            function () use ($force): void {
+                $this->supervisor?->stop($force);
+            },
+        );
+        ApplicationShutdown::resolve(null, $failures);
     }
 
     /**
@@ -356,6 +375,22 @@ final class Runtime
         };
 
         return $prefix . ':' . $server->name;
+    }
+
+    /**
+     * @param array<string, BoundServer|BoundStreamServer|BoundDatagramServer> $bound
+     * @return list<Throwable>
+     */
+    private static function retireBound(array $bound, bool $master): array
+    {
+        $failures = [];
+        foreach (array_reverse($bound) as $target) {
+            ApplicationShutdown::collect($failures, static function () use ($target, $master): void {
+                self::closeBound($target, $master);
+            });
+        }
+
+        return $failures;
     }
 
     /**
@@ -447,10 +482,8 @@ final class Runtime
             }
 
             return $bound;
-        } catch (\Throwable $error) {
-            foreach ($bound as $target) {
-                self::closeBound($target, true);
-            }
+        } catch (Throwable $error) {
+            ApplicationShutdown::resolve($error, self::retireBound($bound, true));
 
             throw $error;
         }
@@ -633,15 +666,14 @@ final class Runtime
 
     /**
      * @param array<string, BoundServer|BoundStreamServer|BoundDatagramServer> $bound
-     * @throws \LogicException
+     * @throws \Throwable
      */
     private function runNativeWorker(WorkerContext $context, array $bound, BoundServer|BoundStreamServer|BoundDatagramServer $target): void
     {
-        foreach ($bound as $candidate) {
-            if ($candidate !== $target) {
-                self::closeBound($candidate, false);
-            }
-        }
+        ApplicationShutdown::resolve(null, self::retireBound(
+            array_filter($bound, static fn(BoundServer|BoundStreamServer|BoundDatagramServer $candidate): bool => $candidate !== $target),
+            false,
+        ));
         match (true) {
             $target instanceof BoundServer => NativeHttpWorker::run(
                 $context,
