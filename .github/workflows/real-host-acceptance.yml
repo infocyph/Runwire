@@ -400,3 +400,45 @@ jobs:
           ' "$tmp/request-1.json" "$tmp/request-2.json" "$tmp/request-3.json"
           echo "Real PHP-FPM request-scope isolation PASS"
 
+          # FastCGI exposes host metadata, not raw inbound HTTP framing.
+          for method in POST HEAD; do
+            payload=""
+            if [ "$method" = POST ]; then payload="fidelity-body"; fi
+            printf '%s' "$payload" | env -i \
+              PATH="$PATH" \
+              REQUEST_METHOD="$method" \
+              REQUEST_URI="/index.php?case=fidelity" \
+              QUERY_STRING="case=fidelity" \
+              SCRIPT_FILENAME="/runwire/tests/fixtures/fpm-live/index.php" \
+              SCRIPT_NAME="/index.php" \
+              DOCUMENT_ROOT="/runwire/tests/fixtures/fpm-live" \
+              SERVER_PROTOCOL="HTTP/1.1" \
+              SERVER_NAME=localhost \
+              SERVER_PORT=80 \
+              REMOTE_ADDR=127.0.0.1 \
+              CONTENT_TYPE=application/octet-stream \
+              CONTENT_LENGTH="${#payload}" \
+              HTTP_COOKIE="session=a+b; literal=%2F" \
+              cgi-fcgi -bind -connect "127.0.0.1:$port" >"$tmp/fidelity-$method.raw"
+          done
+          python3 - "$tmp" <<'PY'
+          import pathlib
+          import sys
+
+          for method in ("POST", "HEAD"):
+              raw = (pathlib.Path(sys.argv[1]) / f"fidelity-{method}.raw").read_bytes()
+              separator = b"\r\n\r\n" if b"\r\n\r\n" in raw else b"\n\n"
+              head, body = raw.split(separator, 1)
+              fields = {}
+              for line in head.splitlines():
+                  name, value = line.split(b":", 1)
+                  fields.setdefault(name.lower(), []).append(value.strip())
+              assert fields[b"status"][0].startswith(b"201 "), fields
+              assert fields[b"content-length"] == [b"13"], fields
+              assert fields[b"x-request-method"] == [method.encode()], fields
+              assert fields[b"x-cookie-observed"] == [b"session=a+b; literal=%2F"], fields
+              assert fields[b"set-cookie"] == [b"first=one; Path=/", b"second=two; Path=/"], fields
+              assert body == (b"fidelity-body" if method == "POST" else b""), body
+          PY
+          echo "Real PHP-FPM POST body, HEAD suppression, status, raw host cookie and repeated Set-Cookie PASS"
+

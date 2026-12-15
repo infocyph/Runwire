@@ -267,3 +267,11 @@ A duplicate or retired callback cannot dispatch another request or increment
 recycle accounting. A callback failure contained by the host is still
 reported to the driver before it can reuse the application. Native request
 cancellation remains cooperative at transport activity and checkpoints.
+
+Native PHP dispatch owns the output stream independently of the application
+response callback, closes it even when application handling fails before
+normal response completion, and restores the prior user-abort policy.
+Only the exact HEAD method suppresses response content at the Runwire layer.
+The FastCGI qualification asserts host-exposed POST body, status, length,
+HEAD suppression and ordered repeated Set-Cookie fields without pretending
+that PHP-FPM exposes raw request framing or inbound trailers.

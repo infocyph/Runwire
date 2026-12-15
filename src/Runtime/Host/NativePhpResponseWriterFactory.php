@@ -26,11 +26,61 @@ final class NativePhpResponseWriterFactory
      */
     public function create(string $method, int $maxBodyBytes, ?RequestContext $requestContext = null): CallbackResponseWriter
     {
+        $output = self::openOutput();
+
+        try {
+            return $this->writer($output, $method, $maxBodyBytes, $requestContext);
+        } catch (\Throwable $error) {
+            fclose($output);
+
+            throw $error;
+        }
+    }
+
+    /**
+     * Dispatch a native PHP host request with scoped transport-abort observation.
+     * @throws \Throwable
+     */
+    public function dispatch(RuntimeApplicationInterface $application, HttpRequest $request, int $maxBodyBytes): void
+    {
+        $previous = ignore_user_abort(true);
+        $output = null;
+
+        try {
+            $output = self::openOutput();
+            $writer = $this->writer($output, $request->method, $maxBodyBytes, $request->context);
+            $application->handle($request, $writer, completeResponse: true);
+        } finally {
+            try {
+                if (is_resource($output)) {
+                    fclose($output);
+                }
+            } finally {
+                ignore_user_abort($previous !== 0);
+            }
+        }
+    }
+
+    /**
+     * @return resource
+     * @throws \RuntimeException
+     */
+    private static function openOutput(): mixed
+    {
         $output = fopen('php://output', 'wb');
         if (!is_resource($output)) {
             throw new RuntimeException('Unable to open the host response output stream.');
         }
 
+        return $output;
+    }
+
+    /**
+     * @param resource $output
+     * @throws \InvalidArgumentException
+     */
+    private function writer(mixed $output, string $method, int $maxBodyBytes, ?RequestContext $requestContext): CallbackResponseWriter
+    {
         $observeAbort = $requestContext !== null;
 
         return new CallbackResponseWriter(
@@ -50,25 +100,9 @@ final class NativePhpResponseWriterFactory
                 }
             },
             $maxBodyBytes,
-            strtoupper($method) === 'HEAD',
+            $method === 'HEAD',
             $requestContext,
         );
-    }
-
-    /**
-     * Dispatch a native PHP host request with scoped transport-abort observation.
-     * @throws \Throwable
-     */
-    public function dispatch(RuntimeApplicationInterface $application, HttpRequest $request, int $maxBodyBytes): void
-    {
-        $previous = ignore_user_abort(true);
-
-        try {
-            $writer = $this->create($request->method, $maxBodyBytes, $request->context);
-            $application->handle($request, $writer, completeResponse: true);
-        } finally {
-            ignore_user_abort($previous !== 0);
-        }
     }
 
     /**

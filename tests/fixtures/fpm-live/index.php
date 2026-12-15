@@ -15,6 +15,19 @@ $sequence = 0;
 Runtime::create(new RuntimeOptions(driver: RuntimeDriver::FPM))->serve(
     static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$sequence): void {
         ++$sequence;
+        if ($request->target === '/index.php?case=fidelity') {
+            $body = $request->method === 'HEAD' ? 'fidelity-body' : $request->body->read();
+            $writer->start(201, Headers::fromArray([
+                'content-type' => 'application/octet-stream',
+                'content-length' => (string) strlen($body),
+                'x-request-method' => $request->method,
+                'x-cookie-observed' => $request->headers->first('cookie') ?? '',
+                'set-cookie' => ['first=one; Path=/', 'second=two; Path=/'],
+            ]));
+            $writer->end($body);
+
+            return;
+        }
         $temp = tempnam(sys_get_temp_dir(), 'runwire-fpm-');
         if (!is_string($temp)) {
             throw new RuntimeException('FPM request could not create a temporary file.');
