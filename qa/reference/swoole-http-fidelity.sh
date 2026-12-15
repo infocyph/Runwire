@@ -69,6 +69,8 @@ $handler = static function (HttpRequest $request, ResponseWriterInterface $write
     $writer->start($status, Headers::fromArray([
         'content-type' => 'application/json',
         'content-length' => (string) strlen($payload),
+        'set-cookie' => ['first=one; Path=/', 'second=two; Path=/'],
+        'x-runwire-repeat' => ['one', 'two'],
     ]));
     $writer->end($payload);
 };
@@ -101,6 +103,7 @@ for endpoint in accept reject forbidden custom redirect empty; do
         -H 'Cookie: probe_session=a%2Bb; duplicate=1; duplicate=2; empty=' \
         -H 'Origin: https://example.test' \
         -H 'X-CSRF-Token: synthetic-token' \
+        -D "evidence/$endpoint.headers" \
         -o "evidence/$endpoint.json" \
         -w '%{http_code}\n' \
         "http://127.0.0.1:18792/$endpoint" > "evidence/$endpoint.status"
@@ -122,6 +125,14 @@ for name, status in expected.items():
         if body != "":
             failures.append("empty: unexpected response body")
         continue
+    if name != "missing":
+        fields = {}
+        for line in Path(f"evidence/{name}.headers").read_text().splitlines():
+            if ":" in line:
+                field, value = line.split(":", 1)
+                fields.setdefault(field.lower(), []).append(value.strip())
+        if fields.get("set-cookie") != ["first=one; Path=/", "second=two; Path=/"] or fields.get("x-runwire-repeat") != ["one", "two"]:
+            failures.append(f"{name}: repeated response headers lost: {fields!r}")
     data = json.loads(body)
     print(name, actual, data)
     wanted = {"method": "POST", "cookie": None if name == "missing" else "probe_session=a%2Bb; duplicate=1; duplicate=2; empty=",

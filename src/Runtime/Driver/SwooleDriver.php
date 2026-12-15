@@ -160,25 +160,34 @@ final class SwooleDriver implements HostDriverInterface
 
     /**
      * @param array<string, mixed> $headers
-     * @return array<string, string>
+     * @return array<string, string|list<string>>
      */
     private static function headers(array $headers): array
     {
         $normalized = [];
+        $cookies = [];
         foreach ($headers as $name => $value) {
             if ($name === '') {
                 continue;
             }
-            $name = strtolower($name);
             if (is_string($value) || is_int($value) || is_float($value)) {
-                $normalized[$name] = (string) $value;
-            } elseif ($name === 'cookie' && is_array($value) && $value !== [] && array_is_list($value)) {
-                // HTTP/2 permits Cookie field splitting. Preserve the raw values in wire order.
-                $fields = array_filter($value, is_string(...));
-                if (count($fields) === count($value)) {
-                    $normalized[$name] = implode('; ', $fields);
-                }
+                $fields = [(string) $value];
+            } elseif (is_array($value) && $value !== [] && array_is_list($value)
+                && count(array_filter($value, is_string(...))) === count($value)) {
+                $fields = array_values(array_filter($value, is_string(...)));
+            } else {
+                continue;
             }
+
+            if (strcasecmp($name, 'cookie') === 0) {
+                $cookies = array_merge($cookies, $fields);
+            } else {
+                // Headers validates and normalizes names, preserving exposed case variants.
+                $normalized[$name] = $fields;
+            }
+        }
+        if ($cookies !== []) {
+            $normalized['cookie'] = implode('; ', $cookies);
         }
 
         return $normalized;
@@ -430,8 +439,12 @@ final class SwooleDriver implements HostDriverInterface
                 if ($status($code, ResponseSemantics::reasonPhrase($code)) === false) {
                     throw new RuntimeException('Swoole/OpenSwoole rejected the HTTP response status.');
                 }
+                $fields = [];
                 foreach ($headers->fields() as $field) {
-                    if ($header($field->name, $field->value) === false) {
+                    $fields[$field->name][] = $field->value;
+                }
+                foreach ($fields as $name => $values) {
+                    if ($header($name, count($values) === 1 ? $values[0] : $values) === false) {
                         throw new RuntimeException('Swoole/OpenSwoole rejected an HTTP response header.');
                     }
                 }
@@ -447,7 +460,7 @@ final class SwooleDriver implements HostDriverInterface
                 }
             },
             $this->options->maxResponseBytes,
-            strtoupper($request->method) === 'HEAD',
+            $request->method === 'HEAD',
             $request->context,
         );
     }

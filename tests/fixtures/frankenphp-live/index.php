@@ -38,6 +38,17 @@ Runtime::create(new RuntimeOptions(
         if ($disconnectProbe->handle($request, $writer)) {
             return;
         }
+        if (str_ends_with($request->target, '?case=header-fidelity')) {
+            $writer->start(200, Headers::fromArray([
+                'content-length' => '2',
+                'set-cookie' => ['first=one; Path=/', 'second=two; Path=/'],
+                'x-runwire-repeat' => ['one', 'two'],
+                'x-cookie-observed' => $request->headers->first('cookie') ?? '',
+            ]));
+            $writer->end('ok');
+
+            return;
+        }
         ++$handled;
         $fresh = !$request->context->completed() && !$request->context->cancelled()
             && !$request->context->hasAttribute('host-fixture');

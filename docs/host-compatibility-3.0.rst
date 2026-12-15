@@ -275,3 +275,13 @@ Only the exact HEAD method suppresses response content at the Runwire layer.
 The FastCGI qualification asserts host-exposed POST body, status, length,
 HEAD suppression and ordered repeated Set-Cookie fields without pretending
 that PHP-FPM exposes raw request framing or inbound trailers.
+
+Hosted header fidelity uses only the metadata actually provided by the host.
+Swoole-family request adapters retain exposed list-valued fields and case
+variants; raw Cookie fragments are joined with a semicolon, never reconstructed
+from decoded maps. Response fields with the same name are passed as one native
+array-valued header operation so the extension emits individual values rather
+than overwriting earlier values. RoadRunner and native PHP already preserve
+repeated response values. Hosted trailer capability remains explicitly absent;
+raw fields consumed by a host cannot be recovered. Real-host probes assert
+ordered repeated Set-Cookie and ordinary fields plus exposed raw cookie bytes.
