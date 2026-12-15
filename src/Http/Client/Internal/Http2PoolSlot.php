@@ -27,6 +27,8 @@ final class Http2PoolSlot
 
     public bool $retiring = false;
 
+    public bool $retiringNow = false;
+
     public ?int $timer = null;
 
     /** @throws \Throwable */

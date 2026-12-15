@@ -17,7 +17,7 @@ use Throwable;
 /** @internal Request deadline, cancellation and upload-ready ownership for multiplexed exchanges. */
 trait Http2ClientRequestOwnershipTrait
 {
-    /** @var array<int, array{timer:?int, subscription:?CancellationSubscription,wakeup:?ClientUploadWakeup}> */
+    /** @var array<int, array{timer:?int, subscription:?CancellationSubscription,wakeup:?ClientUploadWakeup,retiring:bool}> */
     private array $requestWatchers = [];
 
     /** @throws \Throwable */
@@ -44,7 +44,8 @@ trait Http2ClientRequestOwnershipTrait
      */
     private function cancelRequest(int $streamId, Throwable $error): void
     {
-        if ($this->settled || !isset($this->requestWatchers[$streamId])) {
+        if ($this->settled || !isset($this->requestWatchers[$streamId])
+            || $this->requestWatchers[$streamId]['retiring']) {
             return;
         }
 
@@ -66,6 +67,7 @@ trait Http2ClientRequestOwnershipTrait
         if ($watchers === null) {
             return;
         }
+        $this->requestWatchers[$streamId]['retiring'] = true;
         $watchers['subscription']?->unsubscribe();
         $this->requestWatchers[$streamId]['subscription'] = null;
         $this->requestWatchers[$streamId]['wakeup'] = null;
@@ -92,7 +94,7 @@ trait Http2ClientRequestOwnershipTrait
     /**
      * Register ownership before changing shared HPACK or stream state.
      *
-     * @return array{timer:int,subscription:?CancellationSubscription,wakeup:?ClientUploadWakeup}
+     * @return array{timer:int,subscription:?CancellationSubscription,wakeup:?ClientUploadWakeup,retiring:bool}
      * @throws \Throwable
      */
     private function watchAdmission(ClientRequest $request, float $seconds, int &$streamId): array
@@ -114,6 +116,6 @@ trait Http2ClientRequestOwnershipTrait
             throw $error;
         }
 
-        return ['timer' => $timer, 'subscription' => $subscription, 'wakeup' => null];
+        return ['timer' => $timer, 'subscription' => $subscription, 'wakeup' => null, 'retiring' => false];
     }
 }

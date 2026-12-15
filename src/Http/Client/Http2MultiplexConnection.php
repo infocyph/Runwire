@@ -43,6 +43,8 @@ final class Http2MultiplexConnection
 
     private ?int $closeObserver = null;
 
+    private bool $closing = false;
+
     private string $outgoing = '';
 
     private bool $ownsCallbacks = false;
@@ -113,52 +115,24 @@ final class Http2MultiplexConnection
      */
     public function close(?Throwable $error = null): void
     {
-        if ($this->isSettled()) {
+        if ($this->closing) {
             return;
         }
+        $first = !$this->settled;
         $this->settled = true;
+        $this->closing = true;
 
-        $failure = ConnectionCallbackDispatcher::retire(null, function () use ($error): void {
-            $this->session->close($error);
-        });
-        foreach (array_keys($this->requestWatchers) as $streamId) {
-            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($streamId): void {
-                $this->releaseRequest($streamId);
-            });
+        try {
+            $this->retireTransport($first, $error);
+        } finally {
+            $this->closing = false;
         }
-        $failure = ConnectionCallbackDispatcher::retire(
-            $failure,
-            function (): void {
-                if ($this->closeObserver !== null) {
-                    $this->connection->unregisterCloseObserver($this->closeObserver);
-                    $this->closeObserver = null;
-                }
-            },
-            function (): void {
-                if ($this->ownsCallbacks) {
-                    $this->connection->releaseCallbacks($this);
-                    $this->ownsCallbacks = false;
-                }
-            },
-        );
-        if ($error instanceof ConnectionError && $this->outgoing === '' && $this->connection->pendingWriteBytes() === 0) {
-            try {
-                $this->connection->write(FrameWriter::encode(FrameWriter::goAway(0, $error->errorCode)));
-            } catch (Throwable) {
-                // Best effort only: preserve the protocol error and abort even if the peer is gone.
-            }
-        }
+    }
 
-        $observer = $this->capacityObserver;
-        $this->capacityObserver = null;
-        $this->outgoing = '';
-        $failure = ConnectionCallbackDispatcher::retire($failure, $this->connection->abort(...));
-        if ($observer !== null) {
-            $failure = ConnectionCallbackDispatcher::retire($failure, $observer);
-        }
-        if ($failure !== null) {
-            throw $failure;
-        }
+    /** Whether a terminal native cleanup is currently executing. */
+    public function closing(): bool
+    {
+        return $this->closing;
     }
 
     /** Return whether the protocol owner has retired. */
@@ -398,6 +372,52 @@ final class Http2MultiplexConnection
     {
         if (!$this->settled && $this->session->retiring() && $this->session->activeCount() === 0) {
             $this->close();
+        }
+    }
+
+    /** @throws \Throwable */
+    private function retireTransport(bool $first, ?Throwable $error): void
+    {
+        $failure = $first ? ConnectionCallbackDispatcher::retire(null, function () use ($error): void {
+            $this->session->close($error);
+        }) : null;
+        foreach (array_keys($this->requestWatchers) as $streamId) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($streamId): void {
+                $this->releaseRequest($streamId);
+            });
+        }
+        $failure = ConnectionCallbackDispatcher::retire(
+            $failure,
+            function (): void {
+                if ($this->closeObserver !== null) {
+                    $this->connection->unregisterCloseObserver($this->closeObserver);
+                    $this->closeObserver = null;
+                }
+            },
+            function (): void {
+                if ($this->ownsCallbacks) {
+                    $this->connection->releaseCallbacks($this);
+                    $this->ownsCallbacks = false;
+                }
+            },
+        );
+        if ($first && $error instanceof ConnectionError && $this->outgoing === '' && $this->connection->pendingWriteBytes() === 0) {
+            try {
+                $this->connection->write(FrameWriter::encode(FrameWriter::goAway(0, $error->errorCode)));
+            } catch (Throwable) {
+                // Best effort only: preserve the protocol error and abort even if the peer is gone.
+            }
+        }
+
+        $observer = $this->capacityObserver;
+        $this->capacityObserver = null;
+        $this->outgoing = '';
+        $failure = ConnectionCallbackDispatcher::retire($failure, $this->connection->abort(...));
+        if ($observer !== null) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, $observer);
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 }

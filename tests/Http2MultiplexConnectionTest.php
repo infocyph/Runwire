@@ -376,7 +376,7 @@ it('drains accepted H2 responses after GOAWAY and retires the transport without 
         ->and($loop->diagnostics()->readWatchers)->toBe(0);
 });
 
-it('settles all H2 requests and aborts the socket when a native request timer deletion initially fails', function (): void {
+it('settles all H2 requests and retries persistent native request timer retirement', function (bool $persistent): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     \PHPUnit\Framework\Assert::assertIsArray($pair);
     \PHPUnit\Framework\Assert::assertCount(2, $pair);
@@ -401,7 +401,15 @@ it('settles all H2 requests and aborts the socket when a native request timer de
                 },
             );
         }
-        $reactor->rejectClearCount = 1;
+        $reactor->rejectClearCount = $persistent ? 20 : 1;
+        if ($persistent) {
+            expect(fn() => $owner->close(new RuntimeException('test retirement')))->toThrow(RuntimeException::class)
+                ->and($completed)->toHaveCount(2)
+                ->and($owner->activeCount())->toBe(0)
+                ->and($owner->closed())->toBeTrue()
+                ->and($loop->diagnostics()->timersActive)->toBeGreaterThan(0);
+            $reactor->rejectClearCount = 0;
+        }
         $owner->close(new RuntimeException('test retirement'));
         expect($completed)->toHaveCount(2)
             ->and($owner->activeCount())->toBe(0)
@@ -414,4 +422,4 @@ it('settles all H2 requests and aborts the socket when a native request timer de
         $connection->abort();
         fclose($peer);
     }
-});
+})->with([false, true]);

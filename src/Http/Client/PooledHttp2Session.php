@@ -391,10 +391,19 @@ final class PooledHttp2Session
     private function retire(int $id): void
     {
         $slot = $this->slots[$id] ?? null;
-        if ($slot === null) {
+        if ($slot === null || $slot->retiringNow) {
             return;
         }
-        $slot->retire($this->loop, $this->dialer);
+        if ($slot->mux?->closing() === true) {
+            throw new RuntimeException('HTTP pool slot retirement is already in progress.');
+        }
+        $slot->retiringNow = true;
+
+        try {
+            $slot->retire($this->loop, $this->dialer);
+        } finally {
+            $slot->retiringNow = false;
+        }
         unset($this->slots[$id]);
         if ($this->partition !== null) {
             $this->capacity?->release($this->partition);
