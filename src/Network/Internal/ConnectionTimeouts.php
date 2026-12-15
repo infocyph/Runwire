@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Network\Internal;
 use Closure;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\CloseReason;
+use Throwable;
 
 /**
  * Manages idle and lifetime timers for a network connection.
@@ -15,6 +16,8 @@ final class ConnectionTimeouts
 {
     /** @var Closure(CloseReason): void */
     private readonly Closure $onTimeout;
+
+    private bool $cancelled = false;
 
     private ?int $idleTimer = null;
 
@@ -38,16 +41,29 @@ final class ConnectionTimeouts
 
     /**
      * Cancels all active connection timeout timers.
+     * @throws \Throwable
      */
     public function cancel(): void
     {
-        foreach ([$this->idleTimer, $this->lifetimeTimer] as $handle) {
-            if ($handle !== null) {
-                $this->loop->cancel($handle);
-            }
+        $this->cancelled = true;
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            function (): void {
+                if ($this->idleTimer !== null) {
+                    $this->loop->cancel($this->idleTimer);
+                    $this->idleTimer = null;
+                }
+            },
+            function (): void {
+                if ($this->lifetimeTimer !== null) {
+                    $this->loop->cancel($this->lifetimeTimer);
+                    $this->lifetimeTimer = null;
+                }
+            },
+        );
+        if ($failure !== null) {
+            throw $failure;
         }
-        $this->idleTimer = null;
-        $this->lifetimeTimer = null;
     }
 
     /**
@@ -66,6 +82,9 @@ final class ConnectionTimeouts
 
         $this->idleTimer = $this->loop->delay($delay, function (): void {
             $this->idleTimer = null;
+            if ($this->cancelled) {
+                return;
+            }
             $limit = $this->idleTimeoutSeconds;
             if ($limit === null) {
                 return;
@@ -90,7 +109,9 @@ final class ConnectionTimeouts
 
         $this->lifetimeTimer = $this->loop->delay($seconds, function (): void {
             $this->lifetimeTimer = null;
-            ($this->onTimeout)(CloseReason::LIFETIME_TIMEOUT);
+            if (!$this->cancelled) {
+                ($this->onTimeout)(CloseReason::LIFETIME_TIMEOUT);
+            }
         });
     }
 }

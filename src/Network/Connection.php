@@ -130,6 +130,11 @@ final class Connection
     public function abort(CloseReason $reason = CloseReason::LOCAL_ABORT): void
     {
         if ($this->state === ConnectionState::CLOSED) {
+            $failure = $this->retireLoopResources();
+            if ($failure !== null) {
+                throw $failure;
+            }
+
             return;
         }
 
@@ -582,14 +587,7 @@ final class Connection
 
         $this->state = ConnectionState::CLOSED;
         $this->closeReason = $reason;
-        $this->scopeOwnership?->dispose();
-        $this->scopeOwnership = null;
-        $readWatcher = $this->readWatcher;
-        $writeWatcher = $this->writeWatcher;
-        $this->cancelWatcher($readWatcher);
-        $this->cancelWatcher($writeWatcher);
-        $this->readWatcher = $this->writeWatcher = null;
-        $this->timeouts->cancel();
+        $failure = $this->retireLoopResources();
 
         $stream = $this->stream;
         $this->stream = null;
@@ -601,9 +599,40 @@ final class Connection
         $this->writeShutdownCallback = null;
         $this->writeShutdownPending = false;
 
+        // Closing the native stream makes a rejected watcher inert. Retry
+        // retirement without withholding close notification or descriptor release.
+        if ($failure !== null) {
+            $this->retireLoopResources();
+        }
         $callbacks = $this->closeCallbacks;
         $this->closeCallbacks = [];
-        ConnectionCallbackDispatcher::dispatch(array_values($callbacks), $this, $reason);
+        $failure = ConnectionCallbackDispatcher::retire(
+            $failure,
+            fn() => ConnectionCallbackDispatcher::dispatch(array_values($callbacks), $this, $reason),
+        );
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    private function retireLoopResources(): ?Throwable
+    {
+        return ConnectionCallbackDispatcher::retire(
+            null,
+            function (): void {
+                $this->scopeOwnership?->dispose();
+                $this->scopeOwnership = null;
+            },
+            function (): void {
+                $this->cancelWatcher($this->readWatcher);
+                $this->readWatcher = null;
+            },
+            function (): void {
+                $this->cancelWatcher($this->writeWatcher);
+                $this->writeWatcher = null;
+            },
+            $this->timeouts->cancel(...),
+        );
     }
 
     /**

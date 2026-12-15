@@ -116,3 +116,32 @@ it('shares descriptor reservations across real dials and established connection 
         fclose($listener);
     }
 });
+
+it('retires the established descriptor and notifies observers despite reactor cancellation failure', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$stream, $peer] = $pair;
+    $budget = new \Infocyph\Runwire\Network\OutboundDescriptorBudget(1, 1, static fn(): array => ['limit' => 20, 'open' => 5]);
+    $budget->refresh();
+    $reservation = $budget->acquire();
+    $connection = new \Infocyph\Runwire\Network\Connection($loop, $stream);
+    $connection->onClose(static function () use ($budget, $reservation): void {
+        $budget->release($reservation);
+    });
+
+    try {
+        $reactor->rejectDeleteIn = 1;
+        expect($connection->abort(...))->toThrow(RuntimeException::class)
+            ->and(is_resource($stream))->toBeFalse()
+            ->and($budget->activeCount())->toBe(0)
+            ->and($budget->available())->toBe(1)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+        $connection->abort();
+        expect($budget->available())->toBe(1);
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});

@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+W02 RUN05/RUN12 / CORE/OPS/EXEC: established connection retirement independently attempts owner, watchers and timers, closes the actual native socket before close notification, preserves first failure and retries retained handles. Timeout cancellation fences obsolete callbacks and supports independent retry; scope timer retirement can retry. Descriptor release regression injects reactor cancellation rejection and checks real socket closure, exact reservation recovery, and watcher retirement. Listener-internal cancellation and remaining full fault qualification open; exact-head CI pending.
+
 W02 RUN01/RUN12 / CORE/OPS/EXEC: HTTP attachment startup rollback includes stop watcher; framed stream/datagram startup rollback and attachment close share their resource teardown; independent cleanup and retained stop handle retry preserve primary errors. Real native listener plus injected reactor rejection regression and handbook. Listener-internal cancellation failure handling and independent full fault qualification remain open; hosted verification pending.
 
 W02 RUN01/RUN12 / CORE/OPS/EXEC: share native loop/attachment failure resolution across HTTP, stream and datagram; portable runtime attempts every handle/context teardown independently and enforces single use after cleanup. Attachment close remains retryable after a failed callback. Regression preserves exact primary and secondary failures and verifies single-use runtime. Native attachment rollback/independent inner resource cleanup reviewed next; hosted verification pending.

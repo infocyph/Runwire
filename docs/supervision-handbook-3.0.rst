@@ -436,3 +436,10 @@ shutdown failure resolution. Portable native shutdown attempts all attached
 workers and contexts in reverse order. A rejected stop watcher cancellation
 does not skip listener and application cleanup; a retained attachment handle
 can retry unfinished cancellation without repeating application shutdown.
+
+Established connection retirement closes the native stream and notifies close
+observers even when cancellation of a reactor handle fails. This releases
+outbound descriptor reservations after the socket is closed, rather than
+leaking reservations behind a terminal connection state. The first failure
+remains observable, failed loop handles can be retried, and cancelled idle
+and lifetime callbacks cannot rearm or change the close reason.

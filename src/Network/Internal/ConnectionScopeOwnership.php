@@ -92,7 +92,7 @@ final class ConnectionScopeOwnership
     /** Release the owner observer and deadline handle on all close paths. */
     public function dispose(): void
     {
-        if ($this->disposed) {
+        if ($this->disposed && $this->deadlineTimer === null) {
             return;
         }
 
