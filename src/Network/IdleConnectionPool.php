@@ -68,14 +68,7 @@ final class IdleConnectionPool
                 $this->discard($id);
             });
         }
-        foreach ($this->retiringTimers as $id => $timer) {
-            $error = $this->retireTimer($id, $timer);
-            $failure ??= $error;
-        }
-        foreach ($this->retiringConnections as $id => $connection) {
-            $error = $this->retireConnection($id, $connection);
-            $failure ??= $error;
-        }
+        $failure = ConnectionCallbackDispatcher::retire($failure, $this->recoverRetirement(...));
         if ($failure !== null) {
             throw $failure;
         }
@@ -90,6 +83,27 @@ final class IdleConnectionPool
         $this->assertProcessOwner();
 
         return count($this->entries);
+    }
+
+    /**
+     * Retry rejected native ownership without closing live idle entries.
+     * @throws \Throwable
+     */
+    public function recoverRetirement(): void
+    {
+        $this->assertProcessOwner();
+        $failure = null;
+        foreach ($this->retiringTimers as $id => $timer) {
+            $error = $this->retireTimer($id, $timer);
+            $failure ??= $error;
+        }
+        foreach ($this->retiringConnections as $id => $connection) {
+            $error = $this->retireConnection($id, $connection);
+            $failure ??= $error;
+        }
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**

@@ -51,6 +51,9 @@ final class BoundedConnectionPool
 
     private int $nextId = 1;
 
+    /** @var array<int, Connection> */
+    private array $retiringConnections = [];
+
     /** @var array<int, int> */
     private array $retiringTimers = [];
 
@@ -104,7 +107,7 @@ final class BoundedConnectionPool
             ++$this->metricCounts['acquisitions'];
         }
         $callback = Closure::fromCallable($ready);
-        if (!$this->dispatching && count($this->active) < $this->maxActive && $this->waiting === []) {
+        if (!$this->dispatching && $this->hasActiveCapacity() && $this->waiting === []) {
             $this->grant($id, $key, $callback);
 
             return $id;
@@ -179,11 +182,11 @@ final class BoundedConnectionPool
                 $this->rejectWaiter($id, new RuntimeException('Connection pool closed.'));
             });
         }
-        foreach ($this->retiringTimers as $id => $timer) {
-            $failure = $this->retireTimer($id, $timer);
-            $firstError ??= $failure;
-        }
-        $firstError = ConnectionCallbackDispatcher::retire($firstError, $this->idle->close(...));
+        $firstError = ConnectionCallbackDispatcher::retire(
+            $firstError,
+            $this->recoverRetirement(...),
+            $this->idle->close(...),
+        );
         if ($firstError !== null) {
             throw $firstError;
         }
@@ -220,6 +223,28 @@ final class BoundedConnectionPool
     }
 
     /**
+     * Retry rejected native retirement and resume FIFO admission without polling.
+     * @throws \Throwable
+     */
+    public function recoverRetirement(): void
+    {
+        $this->assertProcessOwner();
+        $failure = null;
+        foreach ($this->retiringTimers as $id => $timer) {
+            $error = $this->retireTimer($id, $timer);
+            $failure ??= $error;
+        }
+        foreach ($this->retiringConnections as $id => $connection) {
+            $error = $this->retireConnection($id, $connection);
+            $failure ??= $error;
+        }
+        $failure = ConnectionCallbackDispatcher::retire($failure, $this->idle->recoverRetirement(...), $this->dispatch(...));
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /**
      * Retire a lease; unhealthy, foreign or closed-pool sockets are aborted.
      * @throws \LogicException
      * @throws \Throwable
@@ -239,9 +264,9 @@ final class BoundedConnectionPool
         }
         $failure = ConnectionCallbackDispatcher::retire(
             null,
-            function () use ($key, $connection): void {
+            function () use ($id, $key, $connection): void {
                 if ($connection !== null) {
-                    $this->retainReleasedConnection($key, $connection);
+                    $this->retainReleasedConnection($id, $key, $connection);
                 }
             },
             $this->dispatch(...),
@@ -261,7 +286,7 @@ final class BoundedConnectionPool
     {
         $this->assertProcessOwner();
 
-        return $this->retiringTimers !== [] || $this->idle->retirementPending();
+        return $this->retiringConnections !== [] || $this->retiringTimers !== [] || $this->idle->retirementPending();
     }
 
     /**
@@ -298,7 +323,7 @@ final class BoundedConnectionPool
         $firstError = null;
 
         try {
-            while (!$this->closed && count($this->active) < $this->maxActive && $this->waiting !== []) {
+            while (!$this->closed && $this->hasActiveCapacity() && $this->waiting !== []) {
                 try {
                     $this->grantNext();
                 } catch (Throwable $error) {
@@ -336,15 +361,14 @@ final class BoundedConnectionPool
         try {
             $callback($id, $connection, null);
         } catch (Throwable $error) {
-            ConnectionCallbackDispatcher::retire(
-                $error,
-                static function () use ($connection): void {
-                    $connection?->abort();
-                },
-                function () use ($id): void {
+            if (isset($this->active[$id])) {
+                if ($connection !== null) {
+                    $this->retireConnection($id, $connection);
+                }
+                ConnectionCallbackDispatcher::retire($error, function () use ($id): void {
                     $this->release($id);
-                },
-            );
+                });
+            }
 
             throw $error;
         }
@@ -383,6 +407,11 @@ final class BoundedConnectionPool
         $this->grant($id, $entry['key'], $entry['callback']);
     }
 
+    private function hasActiveCapacity(): bool
+    {
+        return count($this->active) + count($this->retiringConnections) < $this->maxActive;
+    }
+
     /** @throws \Throwable */
     private function rejectWaiter(int $id, RuntimeException $error): void
     {
@@ -404,17 +433,39 @@ final class BoundedConnectionPool
      * Preserve socket ownership and bounded opt-in accounting after lease retirement.
      * @throws \Throwable
      */
-    private function retainReleasedConnection(PoolIsolationKey $key, Connection $connection): void
+    private function retainReleasedConnection(int $id, PoolIsolationKey $key, Connection $connection): void
     {
-        if ($this->closed) {
-            $connection->abort();
+        $this->retiringConnections[$id] = $connection;
 
-            return;
+        try {
+            if ($this->closed) {
+                $connection->abort();
+            } else {
+                $retained = $this->idle->store($key, $connection);
+                if ($this->enableMetrics) {
+                    ++$this->metricCounts[$retained ? 'idle_retained' : 'idle_rejected'];
+                }
+            }
+            unset($this->retiringConnections[$id]);
+        } catch (Throwable $error) {
+            $this->retireConnection($id, $connection);
+
+            throw $error;
         }
+    }
 
-        $retained = $this->idle->store($key, $connection);
-        if ($this->enableMetrics) {
-            ++$this->metricCounts[$retained ? 'idle_retained' : 'idle_rejected'];
+    /** Keep a failed admitted socket retirement within its original active quota. */
+    private function retireConnection(int $id, Connection $connection): ?Throwable
+    {
+        try {
+            $connection->abort();
+            unset($this->retiringConnections[$id]);
+
+            return null;
+        } catch (Throwable $error) {
+            $this->retiringConnections[$id] = $connection;
+
+            return $error;
         }
     }
 

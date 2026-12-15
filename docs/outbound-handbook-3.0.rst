@@ -426,3 +426,10 @@ is discarded rather than reused even when the loop has not dispatched its
 read event. TLS control traffic may conservatively cause a reuse miss;
 select descriptor limits also cause safe misses rather than unsafe reuse.
 This does not eliminate the race with traffic arriving after the probe.
+
+A released admitted lease whose socket retirement fails still occupies
+its original active capacity until retirement succeeds. Both pool types
+expose explicit recoverRetirement() for retained native handles without
+closing healthy idle entries. The active pool resumes FIFO admission after
+recovery. Invalid unadmitted sockets do not acquire pool quota; if their
+abort throws, their submitting caller must retain cleanup ownership.

@@ -310,3 +310,39 @@ it('rejects a queued lease past its absolute deadline before granting a later te
         $pool->close();
     }
 });
+
+it('keeps rejected admitted socket retirement within active capacity and resumes FIFO after explicit recovery', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $pool = new BoundedConnectionPool($loop, maxActive: 1, maxWaiting: 2);
+    $key = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-pool-retire.sock'), 'worker');
+    [$stream, $peer] = runwireBoundedConnectionPoolTestSocketPair();
+    $connection = new Connection($loop, $stream, new \Infocyph\Runwire\Network\ConnectionLimits(idleTimeoutSeconds: 30.0));
+    $connection->onData(static function (): void {});
+    $granted = [];
+
+    try {
+        $lease = $pool->acquire($key, static function (): void {});
+        $waiting = $pool->acquire($key, static function (int $id, ?Connection $socket, ?Throwable $error) use (&$granted): void {
+            expect($socket)->toBeNull()->and($error)->toBeNull();
+            $granted[] = $id;
+        });
+        $reactor->rejectClearCount = 10;
+        expect(fn() => $pool->release($lease, $connection))->toThrow(RuntimeException::class);
+        expect($pool->retirementPending())->toBeTrue()
+            ->and($connection->state())->toBe(ConnectionState::CLOSED)
+            ->and($pool->waitingCount())->toBe(1)
+            ->and($granted)->toBe([]);
+        $reactor->rejectClearCount = 0;
+        $pool->recoverRetirement();
+        expect($pool->retirementPending())->toBeFalse()
+            ->and($granted)->toBe([$waiting])
+            ->and($pool->release($waiting))->toBeTrue()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $pool->close();
+        $connection->abort();
+        fclose($peer);
+    }
+});
