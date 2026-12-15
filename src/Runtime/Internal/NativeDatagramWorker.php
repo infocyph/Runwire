@@ -36,10 +36,14 @@ final class NativeDatagramWorker
             }
 
             $context->consumeStopWake();
-            $bound->listener->close();
             $drained = true;
-            if ($ownsLoop) {
-                $loop->stop();
+
+            try {
+                $bound->listener->close();
+            } finally {
+                if ($ownsLoop) {
+                    $loop->stop();
+                }
             }
         };
 
@@ -76,8 +80,9 @@ final class NativeDatagramWorker
                 $context->requestStop();
             },
             forceStop: static function () use ($context, $stop): void {
-                $context->requestStop();
-                $stop();
+                $failures = [];
+                ApplicationShutdown::collect($failures, $context->requestStop(...), $stop);
+                ApplicationShutdown::resolve(null, $failures);
             },
             close: $close,
             drained: static function () use (&$drained): bool {

@@ -164,10 +164,21 @@ final class NativeHttpWorker
                 $state,
                 $sampler,
             ): void {
-                $context->requestStop();
-                self::beginDrain($drainApplication, $context, $bound, $loop, $sessions, $connections, $state);
-                self::forceClose($connections, $loop, $state);
-                $sampler->sample(true);
+                $failures = [];
+                ApplicationShutdown::collect(
+                    $failures,
+                    $context->requestStop(...),
+                    static function () use ($drainApplication, $context, $bound, $loop, &$sessions, &$connections, $state): void {
+                        self::beginDrain($drainApplication, $context, $bound, $loop, $sessions, $connections, $state);
+                    },
+                    static function () use (&$connections, $loop, $state): void {
+                        self::forceClose($connections, $loop, $state);
+                    },
+                    static function () use ($sampler): void {
+                        $sampler->sample(true);
+                    },
+                );
+                ApplicationShutdown::resolve(null, $failures);
             },
             close: static function () use (
                 $loop,

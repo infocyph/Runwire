@@ -89,12 +89,17 @@ final class NativeStreamWorker
                 $context->requestStop();
             },
             forceStop: static function () use ($context, $bound, $loop, &$sessions, $state): void {
-                $context->requestStop();
-                self::beginDrain($context, $bound, $loop, $sessions, $state);
-                foreach ($sessions as $session) {
-                    $session->abort();
-                }
+                $failures = [];
+                ApplicationShutdown::collect(
+                    $failures,
+                    $context->requestStop(...),
+                    static function () use ($context, $bound, $loop, &$sessions, $state): void {
+                        self::beginDrain($context, $bound, $loop, $sessions, $state);
+                    },
+                );
+                self::retireSessions($sessions, $failures);
                 $state->stopLoopIfStopping($loop);
+                ApplicationShutdown::resolve(null, $failures);
             },
             close: $close,
             drained: static function () use (&$sessions, $state): bool {
@@ -139,9 +144,17 @@ final class NativeStreamWorker
         }
 
         $state->stop();
-        self::closeWorkerListener($bound);
+        $failures = [];
+        ApplicationShutdown::collect($failures, static function () use ($bound): void {
+            self::closeWorkerListener($bound);
+        });
         foreach ($sessions as $session) {
-            $session->closeGracefully();
+            ApplicationShutdown::collect($failures, $session->closeGracefully(...));
+        }
+        if ($failures !== []) {
+            self::retireSessions($sessions, $failures);
+            $state->stopLoopIfStopping($loop);
+            ApplicationShutdown::resolve(null, $failures);
         }
         if ($sessions === []) {
             $state->stopLoopIfStopping($loop);

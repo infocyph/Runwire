@@ -450,3 +450,52 @@ it('revokes and retries the owned native recycle deadline without dispatching st
         $state->cancelGrace($loop);
     }
 });
+
+it('retires native listeners even when forced stop encounters unresolved executor retirement', function (string $transport): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $worker = new WorkerContext('force-stop', 0, 1, nativeCompletionPid(), 0);
+    $executor = new \Infocyph\Runwire\Executor\ProcessExecutor($loop, 1, 1);
+
+    if ($transport === 'udp') {
+        $server = \Infocyph\Runwire\DatagramServer::udp('127.0.0.1:0', static function (): void {});
+        $listener = \Infocyph\Runwire\Network\DatagramListener::bind($server->address);
+        $handle = \Infocyph\Runwire\Runtime\Internal\NativeDatagramWorker::attach(
+            $loop, $worker, new \Infocyph\Runwire\Runtime\Internal\BoundDatagramServer($server, $listener),
+        );
+    } elseif ($transport === 'tcp') {
+        $server = \Infocyph\Runwire\StreamServer::tcp('127.0.0.1:0', static fn() => new \Infocyph\Runwire\Protocol\RawCodec(), static function (): void {});
+        $listener = \Infocyph\Runwire\Network\TcpListener::bind($server->address);
+        $handle = \Infocyph\Runwire\Runtime\Internal\NativeStreamWorker::attach(
+            $loop, $worker, new \Infocyph\Runwire\Runtime\Internal\BoundStreamServer($server, $listener),
+        );
+    } else {
+        $server = \Infocyph\Runwire\Server::http('127.0.0.1:0', static function (): void {});
+        $listener = \Infocyph\Runwire\Network\TcpListener::bind($server->address);
+        $handle = NativeHttpWorker::attach(
+            $loop, $worker, new \Infocyph\Runwire\Runtime\Internal\BoundServer($server, $listener),
+            RuntimeContext::standalone(), new \Infocyph\Runwire\Runtime\RequestExecutionPolicy(),
+            new ApplicationLifecycleHooks(),
+        );
+    }
+
+    try {
+        $worker->ownExecutor($executor);
+        $executor->submit(
+            'sleep', ['milliseconds' => 1], static function (): void {},
+            deadline: \Infocyph\Runwire\RequestDeadline::afterSeconds(60.0, hrtime(true)),
+        );
+        $reactor->rejectClearCount = 2;
+        expect(fn() => $handle->stop(true))->toThrow(\Infocyph\Runwire\Exception\ApplicationShutdownException::class)
+            ->and($worker->stopping())->toBeTrue()
+            ->and($listener->isClosed())->toBeTrue()
+            ->and($handle->drained())->toBeTrue();
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $handle->close();
+        $worker->close();
+        $executor->close();
+    }
+    expect($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+})->with(['http', 'tcp', 'udp']);
