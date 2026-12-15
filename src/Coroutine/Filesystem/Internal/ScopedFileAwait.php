@@ -34,7 +34,7 @@ final readonly class ScopedFileAwait
      */
     public function wait(callable $dispatch, ?callable $releaseAbandoned = null): mixed
     {
-        $this->scope->cancellation()->throwIfCancelled();
+        $this->scope->assertActiveTask();
         $deferred = $this->scope->deferred();
         $future = $deferred->future();
         $jobId = $dispatch(static function (mixed $value, ?Throwable $error) use ($deferred): void {

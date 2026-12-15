@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+FS05: reject scoped filesystem work before admission when called outside the owning active scheduler task or when that task is already cancelled. Shared scope preflight reuses existing task cancellation and scope lifecycle owner, no extra scheduler yield. Real reactor callback regression proves zero submitted mutations, then successful in-task read. No new externally required feature; additive internal helper only. Exact-head CI pending.
+
 FS03/09/10: consolidate path read/write and existing persistent/copy regular descriptor acquisition, including actual post-open fstat kind checks and common bounded read range semantics. Validate numeric/data bounds before opening; retain per-job descriptor close, restricted root guard and explicit hostile concurrent mutation boundary. Real IPC parity test covers zero-length, past EOF and binary partial range in both path and persistent modes. Four existing worker fingerprints refreshed. Exact-head verification and independent filesystem qualification pending.
 
 FS05/08: complete authenticated journal-only cleanup after stage rename or prior removal. Verify receipt and lock before removing the journal even when stage is absent; false remains an unknown publication outcome, never a destination mutation. Real IPC regression covers both publication and abandoned-stage removal followed by repeat recovery. Existing forged/busy/inode mismatch rejection preserved. Four authorized worker fingerprints refreshed only, no dependency or sanitizer scope change. Exact-head verification pending; pre-receipt proof gap remains open.

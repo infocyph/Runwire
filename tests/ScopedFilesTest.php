@@ -465,3 +465,30 @@ it('releases a reserved descriptor if scope cleanup registration cannot be acqui
         unlink($path);
     }
 });
+
+it('rejects scoped filesystem operations from reactor callbacks before admitting work', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-scope-preflight-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'unchanged');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($loop, $executor, $path): void {
+            $scope->registerShutdown($executor->close(...));
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            $checked = $scope->deferred();
+            $loop->defer(static function () use ($files, $path, $executor, $checked): void {
+                expect(fn() => $files->write($path, 'changed'))->toThrow(\LogicException::class, 'active Runwire task')
+                    ->and($executor->diagnostics()['submitted'])->toBe(0);
+                $checked->resolve(null);
+            });
+            $checked->future()->await();
+            expect($files->read($path, 9))->toBe('unchanged');
+        });
+        expect($executor->diagnostics()['submitted'])->toBe(1)
+            ->and(file_get_contents($path))->toBe('unchanged');
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});

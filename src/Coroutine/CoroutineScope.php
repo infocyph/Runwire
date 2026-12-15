@@ -54,6 +54,18 @@ final class CoroutineScope
     ) {}
 
     /**
+     * Validate scope and current task cancellation before acquiring external resources.
+     * @internal
+     * @throws \Throwable
+     */
+    public function assertActiveTask(): void
+    {
+        $this->assertOpen();
+        $this->source->token()->throwIfCancelled();
+        $this->scheduler->currentCancellation()->throwIfCancelled();
+    }
+
+    /**
      * Await borrowed futures in input order without taking cancellation ownership.
      *
      * @param array<int, Future> $futures

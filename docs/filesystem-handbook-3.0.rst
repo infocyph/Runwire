@@ -129,7 +129,10 @@ Both use a 64 MiB maximum range; reads default to 16 KiB chunks and allow
 up to 1 MiB per chunk. Zero-byte reads and empty zero-byte writes are
 no-ops. The same absolute deadline is used for every file job; producer
 and consumer application code remains cooperative and must not block the
-reactor. The facade does not close its borrowed executor.
+reactor. The facade does not close its borrowed executor. All awaited file jobs
+require an active scheduler task and check both scope and current-task
+cancellation before admission; reactor callbacks cannot dispatch through
+a scoped facade.
 
 For direct file-to-file transfer, prefer ``ScopedFiles::copy`` in a
 coroutine or ``AsyncFileSystem::copy`` with a completion callback,
