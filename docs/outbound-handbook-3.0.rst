@@ -628,8 +628,28 @@ end-to-end credentials remain eligible unless nominated as hop-specific;
 explicitly authorized cross-origin redirects retain only the existing
 non-sensitive allowlist, minus any nominated names.
 
-Direct PooledHttp1Session retains its existing metric-enabled default; pass
-``enableMetrics: false`` to avoid optional timing and counter collection.
+Direct PooledHttp1Session retains its existing metric-enabled default; use
+``PooledHttp1Session::withoutMetrics()`` to avoid optional timing and counter collection.
 The session manager's private H1 partitions disable unused optional metrics,
 matching its H2 partitions. Current occupancy and admission limits are not
 optional instrumentation and remain available and enforced.
+
+WebSocket incremental messages
+------------------------------
+
+For messages larger than one frame, register ``onMessageChunk(callable)``
+prior to delivery instead of ``onMessage()``. Streaming mode is fixed for the
+session; subsequent whole-message registration does not replace it. The callback receives the
+session, raw bytes, binary flag and final flag. Chunks before final are
+provisional (text code points may span chunks); only a final callback
+confirms that the entire message passed validation. Discard provisional
+consumer state on close or protocol failure. The configured frame and
+message ceilings still apply; the session does not assemble the full
+streamed message in memory.
+
+Use ``sendMessageFragment($bytes, $binary, $final)`` for incremental output.
+The message type must stay fixed until final. Retry the same fragment if
+the returned write result is rejected; wait for drain when pressured.
+Do not interleave a second data message; ping/pong and close remain allowed.
+Close the connection to abandon a partially transmitted message. No new
+compression or extended CONNECT capability is implied.

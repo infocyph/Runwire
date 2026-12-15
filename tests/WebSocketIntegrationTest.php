@@ -389,3 +389,71 @@ it('declines permessage-deflate and rejects RSV1 data without negotiated compres
         ->and($received)->toBe(0)
         ->and(runwireWsUnpackInt('nvalue', substr($close['payload'], 0, 2)))->toBe(1002);
 });
+
+it('streams fragmented UTF-8 messages with provisional chunks and interleaved ping', function (): void {
+    $chunks = [];
+    $wire = runwireWsExchange(
+        runwireWsHandshake('', runwireWsClientFrame(0x1, "\xE2", false)
+            . runwireWsClientFrame(0x9, 'ping')
+            . runwireWsClientFrame(0x0, "\x82\xAC", true)),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$chunks): void {
+            $session = WebSocketUpgrade::accept($request, $writer);
+            \PHPUnit\Framework\Assert::assertInstanceOf(WebSocketSession::class, $session);
+            $session->onMessageChunk(static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$chunks): void {
+                $chunks[] = [$bytes, $binary, $final];
+                $owner->sendMessageFragment($bytes, $binary, $final);
+            });
+        },
+    );
+    expect($chunks)->toBe([["\xE2", false, false], ["\x82\xAC", false, true]])
+        ->and(runwireWsParseServerWire($wire)['frames'])->toBe([
+            ['opcode' => 0x1, 'payload' => "\xE2"],
+            ['opcode' => 0xA, 'payload' => 'ping'],
+            ['opcode' => 0x0, 'payload' => "\x82\xAC"],
+        ]);
+});
+
+it('never commits a streamed text message with invalid final UTF-8', function (): void {
+    $finals = [];
+    $wire = runwireWsExchange(
+        runwireWsHandshake('', runwireWsClientFrame(0x1, "\xE2", false)
+            . runwireWsClientFrame(0x0, 'x')),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$finals): void {
+            $session = WebSocketUpgrade::accept($request, $writer);
+            \PHPUnit\Framework\Assert::assertInstanceOf(WebSocketSession::class, $session);
+            $session->onMessageChunk(
+                static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$finals): void {
+                    $finals[] = [$owner->isClosed(), $bytes, $binary, $final];
+                },
+            );
+        },
+    );
+    expect($finals)->toBe([[false, "\xE2", false, false]]);
+    $frames = runwireWsParseServerWire($wire)['frames'];
+    expect($frames[0]['opcode'])->toBe(0x8)
+        ->and(substr($frames[0]['payload'], 0, 2))->toBe(pack('n', 1007));
+});
+
+it('enforces the whole streamed message limit before emitting an excessive final chunk', function (): void {
+    $chunks = [];
+    $wire = runwireWsExchange(
+        runwireWsHandshake('', runwireWsClientFrame(0x2, str_repeat('a', 16), false)
+            . runwireWsClientFrame(0x0, str_repeat('b', 16), false)
+            . runwireWsClientFrame(0x0, 'c')),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$chunks): void {
+            $session = WebSocketUpgrade::accept($request, $writer, options: new WebSocketOptions(
+                maxFramePayloadBytes: 16,
+                maxMessageBytes: 32,
+                maxBufferedBytes: 128,
+            ));
+            \PHPUnit\Framework\Assert::assertInstanceOf(WebSocketSession::class, $session);
+            $session->onMessageChunk(static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$chunks): void {
+                $chunks[] = [$owner->isClosed(), strlen($bytes), $binary, $final];
+            });
+        },
+    );
+    expect($chunks)->toBe([[false, 16, true, false], [false, 16, true, false]]);
+    $frames = runwireWsParseServerWire($wire)['frames'];
+    expect($frames[0]['opcode'])->toBe(0x8)
+        ->and(substr($frames[0]['payload'], 0, 2))->toBe(pack('n', 1009));
+});

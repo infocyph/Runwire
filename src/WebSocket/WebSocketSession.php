@@ -12,13 +12,14 @@ use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\WriteResult;
-use Infocyph\Runwire\WebSocket\Internal\WebSocketFrame;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrameParser;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketHeartbeatTrait;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketMessageStreamTrait;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketReceiveTrait;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketWireCodec;
 use InvalidArgumentException;
+use LogicException;
 use OverflowException;
 use Throwable;
 
@@ -28,6 +29,7 @@ use Throwable;
 final class WebSocketSession
 {
     use WebSocketHeartbeatTrait;
+    use WebSocketMessageStreamTrait;
     use WebSocketReceiveTrait;
 
     private const int MAX_DRAIN_OBSERVERS = 16;
@@ -59,15 +61,6 @@ final class WebSocketSession
 
     /** @var list<Closure(self): void> */
     private array $drainCallbacks = [];
-
-    private int $fragmentBudgetBytes = 0;
-
-    private string $fragmentBuffer = '';
-
-    private ?int $fragmentOpcode = null;
-
-    /** @var Closure(self, WebSocketMessage): void|null */
-    private ?Closure $messageCallback = null;
 
     private bool $peerCloseReceived = false;
 
@@ -225,14 +218,34 @@ final class WebSocketSession
 
     /**
      * Register the message consumer for fully reassembled text and binary messages.
+     * After opting into streaming, the chunk consumer remains the sole owner.
      *
      * @param callable(self, WebSocketMessage): void $callback
      */
     public function onMessage(callable $callback): self
     {
-        if (!$this->closed) {
+        if (!$this->closed && $this->chunkCallback === null) {
             $this->messageCallback = $callback(...);
         }
+
+        return $this;
+    }
+
+    /**
+     * Receive bounded provisional message chunks; final=true commits whole-message validity.
+     * The consumer must discard uncommitted chunks on close. Register before any message.
+     * @param callable(self, string, bool, bool):void $callback Session, bytes, binary, final.
+     * @throws \LogicException
+     */
+    public function onMessageChunk(callable $callback): self
+    {
+        if ($this->closed) {
+            return $this;
+        }
+        if ($this->messageCallback !== null || $this->fragmentOpcode !== null || $this->chunkCallback !== null) {
+            throw new LogicException('WebSocket chunk consumers must be selected before message delivery.');
+        }
+        $this->chunkCallback = $callback(...);
 
         return $this;
     }
@@ -255,6 +268,7 @@ final class WebSocketSession
     /**
      * Send one bounded binary message.
      * @throws \InvalidArgumentException
+     * @throws \LogicException
      * @throws \OverflowException
      * @throws \Throwable
      */
@@ -266,8 +280,22 @@ final class WebSocketSession
     }
 
     /**
+     * Send one incremental fragment. Retry the same fragment after write rejection.
+     * A final accepted fragment commits the message; close to abandon an unfinished message.
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     * @throws \OverflowException
+     * @throws \Throwable
+     */
+    public function sendMessageFragment(string $payload, bool $binary, bool $final): WriteResult
+    {
+        return $this->writeMessageFragment($payload, $binary, $final);
+    }
+
+    /**
      * Send one bounded UTF-8 text message.
      * @throws \InvalidArgumentException
+     * @throws \LogicException
      * @throws \OverflowException
      * @throws \Throwable
      */
@@ -294,23 +322,6 @@ final class WebSocketSession
     private static function retainOptions(WebSocketOptions $options): WebSocketOptions
     {
         return $options;
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
-     */
-    private function appendFragment(string $payload): void
-    {
-        $length = strlen($payload);
-        if (strlen($this->fragmentBuffer) + $length > $this->options->maxMessageBytes) {
-            throw new WebSocketProtocolException(1009, 'Fragmented WebSocket message exceeds the configured ceiling.');
-        }
-        if ($this->budget !== null && !$this->budget->reserve($length)) {
-            throw new WebSocketProtocolException(1009, 'WebSocket worker byte budget is exhausted by fragmented input.');
-        }
-
-        $this->fragmentBudgetBytes += $length;
-        $this->fragmentBuffer .= $payload;
     }
 
     /**
@@ -344,39 +355,6 @@ final class WebSocketSession
         }
     }
 
-    private function clearFragment(): void
-    {
-        if ($this->fragmentBudgetBytes > 0) {
-            $this->budget?->release($this->fragmentBudgetBytes);
-        }
-        $this->fragmentBudgetBytes = 0;
-        $this->fragmentBuffer = '';
-        $this->fragmentOpcode = null;
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
-     * @throws \Throwable
-     */
-    private function deliver(int $opcode, string $payload): void
-    {
-        if ($opcode === 0x1 && !WebSocketWireCodec::validUtf8($payload)) {
-            throw new WebSocketProtocolException(1007, 'WebSocket text message contains invalid UTF-8.');
-        }
-        if (strlen($payload) > $this->options->maxMessageBytes) {
-            throw new WebSocketProtocolException(1009, 'WebSocket message exceeds the configured ceiling.');
-        }
-        if ($this->messageCallback === null) {
-            throw new WebSocketProtocolException(1008, 'WebSocket message arrived before a message handler was registered.');
-        }
-
-        try {
-            ($this->messageCallback)($this, new WebSocketMessage($payload, $opcode === 0x2));
-        } catch (Throwable) {
-            $this->protocolFailure(1011, 'message handler failed');
-        }
-    }
-
     /** @throws \Throwable */
     private function finishClosed(): void
     {
@@ -389,6 +367,10 @@ final class WebSocketSession
         $callback = $this->closeCallback;
         $this->closeCallback = null;
         $this->messageCallback = null;
+        $this->chunkCallback = null;
+        $this->outboundOpcode = null;
+        $this->outboundBytes = 0;
+        $this->outboundTail = '';
         $this->drainCallbacks = [];
         $failure = ConnectionCallbackDispatcher::retire(
             null,
@@ -419,47 +401,6 @@ final class WebSocketSession
         if ($failure !== null) {
             throw $failure;
         }
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
-     * @throws \Throwable
-     */
-    private function handleContinuation(WebSocketFrame $frame): void
-    {
-        if ($this->fragmentOpcode === null) {
-            throw new WebSocketProtocolException(1002, 'Unexpected WebSocket continuation frame.');
-        }
-
-        $opcode = $this->fragmentOpcode;
-        $this->appendFragment($frame->payload);
-        if (!$frame->fin) {
-            return;
-        }
-
-        $payload = $this->fragmentBuffer;
-        $this->clearFragment();
-        $this->deliver($opcode, $payload);
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
-     * @throws \Throwable
-     */
-    private function handleDataFrame(WebSocketFrame $frame): void
-    {
-        if ($this->fragmentOpcode !== null) {
-            throw new WebSocketProtocolException(1002, 'New WebSocket data frame arrived during fragmentation.');
-        }
-
-        if ($frame->fin) {
-            $this->deliver($frame->opcode, $frame->payload);
-
-            return;
-        }
-
-        $this->fragmentOpcode = $frame->opcode;
-        $this->appendFragment($frame->payload);
     }
 
     private function handleEof(): void
@@ -561,6 +502,7 @@ final class WebSocketSession
     }
 
     /**
+     * @throws \LogicException
      * @throws \OverflowException
      * @throws \Throwable
      */
@@ -568,6 +510,10 @@ final class WebSocketSession
     {
         if ($this->closed || $this->closing) {
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
+        }
+
+        if ($opcode < 0x8 && $this->outboundOpcode !== null) {
+            throw new LogicException('Finish the fragmented WebSocket message before starting another.');
         }
 
         return $this->sendFrame($opcode, $payload, false);
@@ -631,15 +577,15 @@ final class WebSocketSession
      * @throws \OverflowException
      * @throws \Throwable
      */
-    private function sendFrame(int $opcode, string $payload, bool $allowClosing): WriteResult
+    private function sendFrame(int $opcode, string $payload, bool $allowClosing, bool $final = true): WriteResult
     {
         if ($this->closed || (!$allowClosing && $this->closing)) {
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
         }
 
         $wire = $this->clientMode
-            ? WebSocketWireCodec::clientFrame($opcode, $payload)
-            : WebSocketWireCodec::frame($opcode, $payload);
+            ? WebSocketWireCodec::clientFrame($opcode, $payload, $final)
+            : ($final ? WebSocketWireCodec::frame($opcode, $payload) : WebSocketWireCodec::serverFragment($opcode, $payload, false));
         $result = $this->connection->write($wire);
         if ($result->pressured()) {
             $this->connection->pauseReads();

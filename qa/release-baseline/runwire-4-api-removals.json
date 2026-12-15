@@ -510,6 +510,8 @@
     "Infocyph\\Runwire\\Supervisor\\Internal\\SupervisorResources",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerWatchdog",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketHeartbeatTrait",
-    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketReceiveTrait"
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketMessageStreamTrait",
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketReceiveTrait",
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketUtf8Stream"
   ]
 }

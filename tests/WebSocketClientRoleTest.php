@@ -94,3 +94,33 @@ it('aborts a WebSocket close handshake when its deadline cannot be registered', 
         fclose($peer);
     }
 });
+
+it('keeps client streaming fragments masked and prevents invalid interleaving', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    stream_set_blocking($peer, false);
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $socket);
+    $session = new WebSocketSession($loop, $connection, clientMode: true);
+
+    try {
+        expect($session->sendMessageFragment('first', true, false)->accepted())->toBeTrue();
+        expect(fn() => $session->sendText('interleaved'))->toThrow(\LogicException::class);
+        expect(fn() => $session->sendMessageFragment('wrong', false, true))->toThrow(\LogicException::class);
+        expect($session->sendMessageFragment('last', true, true)->accepted())->toBeTrue();
+        expect($session->sendMessageFragment('', false, true)->accepted())->toBeTrue();
+        $wire = stream_get_contents($peer);
+        \PHPUnit\Framework\Assert::assertIsString($wire);
+        $parser = new WebSocketFrameParser(new WebSocketOptions());
+        $parser->append($wire);
+        $frames = $parser->parse(3);
+        expect($frames)->toHaveCount(3)
+            ->and([$frames[0]->opcode, $frames[0]->fin, $frames[0]->payload])->toBe([0x2, false, 'first'])
+            ->and([$frames[1]->opcode, $frames[1]->fin, $frames[1]->payload])->toBe([0x0, true, 'last'])
+            ->and([$frames[2]->opcode, $frames[2]->fin, $frames[2]->payload])->toBe([0x1, true, '']);
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});
