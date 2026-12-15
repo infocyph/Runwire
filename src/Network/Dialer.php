@@ -47,6 +47,9 @@ final class Dialer
      */
     private array $pending = [];
 
+    /** @var array<int, array{watcher:?int,timer:?int,tls:?ClientTlsHandshake}> */
+    private array $retiring = [];
+
     /**
      * Create a loop-bound outgoing connector with a strict pending socket limit.
      * @throws \InvalidArgumentException
@@ -86,9 +89,6 @@ final class Dialer
     public function close(): void
     {
         $this->assertProcessOwner();
-        if ($this->closed) {
-            return;
-        }
         $this->closed = true;
         $error = null;
         foreach (array_keys($this->pending) as $id) {
@@ -97,6 +97,10 @@ final class Dialer
             } catch (Throwable $failure) {
                 $error ??= $failure;
             }
+        }
+        foreach (array_keys($this->retiring) as $id) {
+            $failure = $this->retireHandles($id);
+            $error ??= $failure;
         }
         if ($error !== null) {
             throw $error;
@@ -122,7 +126,7 @@ final class Dialer
         if ($this->closed) {
             throw new LogicException('Dialer is closed.');
         }
-        if (count($this->pending) >= $this->maxPending) {
+        if (count($this->pending) + count($this->retiring) >= $this->maxPending) {
             throw new OverflowException('Concurrent dial capacity exhausted.');
         }
         $endpoint = is_string($endpoint) ? DialEndpoint::parse($endpoint) : $endpoint;
@@ -184,6 +188,17 @@ final class Dialer
         $this->assertProcessOwner();
 
         return count($this->pending);
+    }
+
+    /**
+     * Report unresolved reactor retirement independently of settled socket counts.
+     * @throws \LogicException
+     */
+    public function retirementPending(): bool
+    {
+        $this->assertProcessOwner();
+
+        return $this->retiring !== [];
     }
 
     /**
@@ -473,25 +488,13 @@ final class Dialer
         }
         unset($this->pending[$id]);
 
-        $failure = ConnectionCallbackDispatcher::retire(
-            null,
-            function () use ($job): void {
-                if ($job['watcher'] !== null) {
-                    $this->loop->cancel($job['watcher']);
-                }
-            },
-            function () use ($job): void {
-                if ($job['timer'] !== null) {
-                    $this->loop->cancel($job['timer']);
-                }
-            },
-            static function () use ($job): void {
-                $job['subscription']?->unsubscribe();
-            },
-            static function () use ($job): void {
-                $job['tls']?->cancel();
-            },
-        );
+        $this->retiring[$id] = [
+            'watcher' => $job['watcher'],
+            'timer' => $job['timer'],
+            'tls' => $job['tls'],
+        ];
+        $failure = $this->retireHandles($id);
+        $job['subscription']?->unsubscribe();
 
         if (!$handedOff) {
             $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($job, $cancelled): void {
@@ -499,6 +502,8 @@ final class Dialer
             });
         }
         if ($failure !== null) {
+            $this->retireHandles($id);
+
             throw $failure;
         }
     }
@@ -512,6 +517,42 @@ final class Dialer
         if ($descriptor !== null) {
             $this->descriptorBudget?->release($descriptor);
         }
+    }
+
+    /** Retain only failed reactor handles for bounded explicit close retry. */
+    private function retireHandles(int $id): ?Throwable
+    {
+        $handles = $this->retiring[$id] ?? null;
+        if ($handles === null) {
+            return null;
+        }
+
+        $failure = null;
+        foreach (['watcher', 'timer'] as $key) {
+            $handle = $handles[$key];
+            if ($handle !== null) {
+                try {
+                    $this->loop->cancel($handle);
+                    $handles[$key] = null;
+                } catch (Throwable $error) {
+                    $failure ??= $error;
+                }
+            }
+        }
+        try {
+            $handles['tls']?->cancel();
+            $handles['tls'] = null;
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
+
+        if ($failure === null) {
+            unset($this->retiring[$id]);
+        } else {
+            $this->retiring[$id] = $handles;
+        }
+
+        return $failure;
     }
 
     /**

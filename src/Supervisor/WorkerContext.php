@@ -689,6 +689,7 @@ final class WorkerContext
         WorkerOwnedResourceCleanup::retireExecutors($executors, $this->ownedExecutors);
     }
 
+    /** @throws \RuntimeException */
     private function closeOwnedNetworkResources(): void
     {
         $connections = $this->ownedConnections;
@@ -701,6 +702,10 @@ final class WorkerContext
         $this->ownedHappyDialers = [];
 
         WorkerOwnedResourceCleanup::network($happyDialers, $dialers, $connections, $pools);
+        $this->ownedDialers = array_filter($dialers, static fn(Dialer $dialer): bool => $dialer->retirementPending());
+        if ($this->ownedDialers !== []) {
+            throw new RuntimeException('Worker dialer retirement remains unresolved; retry close.');
+        }
     }
 
     private function readControl(): ?ShutdownReason
