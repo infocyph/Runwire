@@ -174,6 +174,14 @@ parent start identity matches before and after its child enumeration. Unknown or
 descendants, reparenting before discovery, and PID identity races cannot be
 universally controlled by portable PHP. Do not treat this as sandboxing.
 Interactive input preserves terminal ownership rather than isolating a group.
+Native PTY feasibility: PHP's optional openpty-backed proc_open descriptor
+allocates one shared terminal, duplicates its master descriptors and does
+not establish a controlling session or expose terminal resizing and job
+control. Treating these duplex descriptors as independent stdin/stdout/stderr
+pipes would misrepresent EOF, output separation and terminal ownership.
+Runwire does not expose a PTY contract; inherited terminal I/O remains the
+supported explicit alternative. No external shell, helper, FFI or new
+extension is introduced to emulate the missing terminal semantics.
 
 Windows PHP 8.4 supports only inherited or null standard descriptors.
 PHP 8.5 and newer provide read-only pipe readiness polling; Runwire uses
