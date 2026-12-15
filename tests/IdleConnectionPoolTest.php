@@ -14,6 +14,7 @@ use Infocyph\Runwire\Network\IdleConnectionPool;
 use Infocyph\Runwire\Network\PoolIsolationKey;
 use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 use RuntimeException;
+use Throwable;
 
 
 it('never reuses a stream under a different tenant scope and closes overflow victims', function (): void {

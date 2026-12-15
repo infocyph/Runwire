@@ -404,9 +404,7 @@ final class TcpListener
                     : null,
             );
         } catch (Throwable $error) {
-            if (is_resource($stream)) {
-                fclose($stream);
-            }
+            fclose($stream);
             ++$this->rejectedConnections;
 
             throw $error;

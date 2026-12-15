@@ -234,6 +234,25 @@ trait ConnectionLifecycleOperationsTrait
     }
 
     /**
+     * Preserve caller stream ownership and independently retire timers on admission failure.
+     * @throws \Throwable
+     */
+    private function admitReadWatcher(): void
+    {
+        try {
+            $this->syncReadWatcher();
+        } catch (Throwable $error) {
+            $this->state = ConnectionState::CLOSED;
+            $this->stream = null;
+            if ($this->retireLoopResources() !== null) {
+                $this->retireLoopResources();
+            }
+
+            throw $error;
+        }
+    }
+
+    /**
      * @throws \Throwable
      */
     private function beginDrain(CloseReason $reason): void

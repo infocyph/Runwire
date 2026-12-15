@@ -129,17 +129,7 @@ final class Connection
         }
         $this->timeouts = self::createTimeouts($this);
 
-        try {
-            $this->syncReadWatcher();
-        } catch (Throwable $error) {
-            $this->state = ConnectionState::CLOSED;
-            $this->stream = null;
-            if ($this->retireLoopResources() !== null) {
-                $this->retireLoopResources();
-            }
-
-            throw $error;
-        }
+        $this->admitReadWatcher();
     }
 
     /**
