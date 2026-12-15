@@ -70,3 +70,50 @@ it('refuses to replace a live Unix-domain socket when stale cleanup is enabled',
         $owner->close();
     }
 });
+
+it('preserves a replacement endpoint and rejects symlink stale cleanup', function (): void {
+    $path = sys_get_temp_dir() . '/runwire-' . bin2hex(random_bytes(6)) . '.sock';
+    $moved = $path . '.old';
+    $listener = UnixListener::bind($path);
+
+    try {
+        expect(rename($path, $moved))->toBeTrue()
+            ->and(symlink($moved, $path))->toBeTrue();
+        expect(fn() => UnixListener::bind($path, new UnixListenerOptions(removeStaleSocket: true)))
+            ->toThrow(ListenerException::class);
+        $listener->close();
+        expect(is_link($path))->toBeTrue()
+            ->and(file_exists($moved))->toBeTrue();
+    } finally {
+        $listener->close();
+        if (is_link($path)) {
+            unlink($path);
+        }
+        if (file_exists($moved)) {
+            unlink($moved);
+        }
+    }
+});
+
+it('restores caller umask and safely reclaims an unchanged refused socket', function (): void {
+    $path = sys_get_temp_dir() . '/runwire-' . bin2hex(random_bytes(6)) . '.sock';
+    $mask = umask(0);
+    $listener = null;
+
+    try {
+        $listener = UnixListener::bind($path, new UnixListenerOptions(permissions: 0600));
+        clearstatcache(true, $path);
+        expect(umask())->toBe(0)
+            ->and(fileperms($path) & 0777)->toBe(0600);
+        $listener->close(false);
+        $listener = UnixListener::bind($path, new UnixListenerOptions(removeStaleSocket: true, permissions: 0600));
+        expect(umask())->toBe(0)
+            ->and(file_exists($path))->toBeTrue();
+    } finally {
+        umask($mask);
+        $listener?->close();
+        if (file_exists($path)) {
+            unlink($path);
+        }
+    }
+});

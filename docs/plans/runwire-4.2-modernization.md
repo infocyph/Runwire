@@ -325,7 +325,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | RUN12 | P0 | Shutdown dependency ordering | Partial: periodic timer ownership and exception contracts through native/background attachment (P12-04a/04b); dependency-order fault matrix open |
 | RUN13 | P1 | Optional watchdog and reactor heartbeat | Pending |
 | RUN14 | P1 | Worker diagnostics sampling overhead | Pending |
-| RUN15 | P0 | Control-socket authorization and lifecycle audit | Partial: control socket admission rollback/retry regression verified by six QA lanes at 44cb5ce; exception annotation corrected P12-12a; authorization/path lifecycle audit remains |
+| RUN15 | P0 | Control-socket authorization and lifecycle audit | Implemented supported filesystem authorization/path hardening: pre-bind permission restriction with restored umask, non-following device/inode ownership, confirmed-refused stale cleanup, identity-checked failure/close cleanup and real socket regressions; existing bounded control protocol and runtime-ID semantics retained. Requires trusted single-binder directory; no atomic hostile-directory guarantee. Exact-head and independent control/fork qualification pending. |
 | RUN16 | P1 | Startup and warmup resource optimization | Pending |
 
 ### Host-runtime interoperability (P13)
@@ -450,6 +450,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+W02 RUN15 / SEC/OPS/CORE/EXEC: close control endpoint permission publication and stale-path ownership gaps in existing UnixListener. Restrict initial socket mode before bind, restore umask, verify device/inode and socket kind without following symlinks, reject ambiguous connection failure, preserve replaced entries on cleanup. Real Unix socket regressions and operator trust-boundary documentation; existing control protocol, dependencies and public declarations unchanged. Exact-head hosted verification pending; independent adversarial/fork qualification remains required.
 
 W02 OBS07 / CORE/OBS/OPS/EXEC: predecessor 47219d5 passed all five active development workflows, including Security & Standards 49454704509; independent qualification skipped. Add one opt-in periodic supervisor memory exporter using the existing bounded periodic registry and explicit tree observation, null on unavailable data, isolated saturating failure count, shutdown cleanup, live supervisor regression and documentation. Canonical OBS07 supported implementation reconciled; exact-head and overhead qualification pending. No dependency or existing signature changes.
 

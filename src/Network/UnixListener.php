@@ -15,7 +15,8 @@ use Throwable;
  */
 final class UnixListener
 {
-    private readonly ?int $socketInode;
+    /** @var array{dev:int,ino:int} */
+    private readonly array $socketIdentity;
 
     private int $acceptedConnections = 0;
 
@@ -41,16 +42,19 @@ final class UnixListener
     /** @var resource|null */
     private mixed $stream;
 
-    /** @param resource $stream */
+    /**
+     * @param resource $stream
+     * @param array{dev:int,ino:int} $identity
+     */
     private function __construct(
         mixed $stream,
         private readonly string $path,
         private readonly UnixListenerOptions $options,
         private readonly ConnectionLimits $connectionLimits,
+        array $identity,
     ) {
         $this->stream = $stream;
-        $inode = fileinode($path);
-        $this->socketInode = is_int($inode) ? $inode : null;
+        $this->socketIdentity = $identity;
     }
 
     /**
@@ -68,9 +72,15 @@ final class UnixListener
         self::validatePath($path);
         self::preparePath($path, $options);
         $stream = self::openListener($path, $options);
-        self::configureListener($stream, $path, $options);
+        $identity = self::socketIdentity($path);
+        if ($identity === null) {
+            fclose($stream);
 
-        return new self($stream, $path, $options, $connectionLimits);
+            throw new ListenerException('Unable to verify bound Unix socket identity.');
+        }
+        self::configureListener($stream, $path, $options, $identity);
+
+        return new self($stream, $path, $options, $connectionLimits, $identity);
     }
 
     /**
@@ -239,27 +249,45 @@ final class UnixListener
 
     /**
      * @param resource $stream
+     * @param array{dev:int,ino:int} $identity
      * @throws \Infocyph\Runwire\Exception\ListenerException
      */
-    private static function configureListener(mixed $stream, string $path, UnixListenerOptions $options): void
+    private static function configureListener(mixed $stream, string $path, UnixListenerOptions $options, array $identity): void
     {
         if (!stream_set_blocking($stream, false)) {
-            self::discardListener($stream, $path);
+            self::discardListener($stream, $path, $identity);
 
             throw new ListenerException(sprintf('Unable to make Unix listener "%s" non-blocking.', $path));
         }
-        if ($options->permissions !== null && !chmod($path, $options->permissions)) {
-            self::discardListener($stream, $path);
+        if ($options->permissions !== null && (self::socketIdentity($path) !== $identity || !chmod($path, $options->permissions))) {
+            self::discardListener($stream, $path, $identity);
 
             throw new ListenerException(sprintf('Unable to set Unix socket permissions on "%s".', $path));
         }
     }
 
-    /** @param resource $stream */
-    private static function discardListener(mixed $stream, string $path): void
+    private static function connectionRefused(int $errno): bool
+    {
+        if (defined('SOCKET_ECONNREFUSED')) {
+            return $errno === constant('SOCKET_ECONNREFUSED');
+        }
+
+        return $errno === match (PHP_OS_FAMILY) {
+            'Linux' => 111,
+            'Darwin', 'BSD' => 61,
+            'Windows' => 10061,
+            default => null,
+        };
+    }
+
+    /**
+     * @param resource $stream
+     * @param array{dev:int,ino:int} $identity
+     */
+    private static function discardListener(mixed $stream, string $path, array $identity): void
     {
         fclose($stream);
-        if (file_exists($path)) {
+        if (self::socketIdentity($path) === $identity) {
             unlink($path);
         }
     }
@@ -284,13 +312,24 @@ final class UnixListener
         ]);
         $errno = 0;
         $error = '';
-        $stream = stream_socket_server(
-            'unix://' . $path,
-            $errno,
-            $error,
-            STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,
-            $context,
-        );
+        $mask = umask();
+        if ($options->permissions !== null) {
+            umask($mask | (0o777 & ~$options->permissions));
+        }
+
+        try {
+            $stream = stream_socket_server(
+                'unix://' . $path,
+                $errno,
+                $error,
+                STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,
+                $context,
+            );
+        } finally {
+            if ($options->permissions !== null) {
+                umask($mask);
+            }
+        }
         if (!is_resource($stream)) {
             throw new ListenerException(sprintf(
                 'Unable to bind Unix listener "%s": %s (%d).',
@@ -308,13 +347,15 @@ final class UnixListener
      */
     private static function preparePath(string $path, UnixListenerOptions $options): void
     {
+        clearstatcache(true, $path);
         if (!file_exists($path) && !is_link($path)) {
             return;
         }
         if (!$options->removeStaleSocket) {
             throw new ListenerException(sprintf('Unix socket path already exists: %s', $path));
         }
-        if (filetype($path) !== 'socket') {
+        $identity = self::socketIdentity($path);
+        if ($identity === null) {
             throw new ListenerException(sprintf('Refusing to remove non-socket Unix path: %s', $path));
         }
 
@@ -339,9 +380,26 @@ final class UnixListener
             throw new ListenerException(sprintf('Refusing to replace live Unix socket path: %s', $path));
         }
 
+        if (!self::connectionRefused($errno) || self::socketIdentity($path) !== $identity) {
+            throw new ListenerException(sprintf('Unable to establish stale Unix socket ownership: %s', $path));
+        }
         if (!unlink($path)) {
             throw new ListenerException(sprintf('Unable to remove existing Unix socket path: %s', $path));
         }
+    }
+
+    /** @return array{dev:int,ino:int}|null */
+    private static function socketIdentity(string $path): ?array
+    {
+        clearstatcache(true, $path);
+        if (!file_exists($path) && !is_link($path)) {
+            return null;
+        }
+        $entry = lstat($path);
+
+        return $entry !== false && ($entry['mode'] & 0170000) === 0140000
+            ? ['dev' => $entry['dev'], 'ino' => $entry['ino']]
+            : null;
     }
 
     /**
@@ -454,11 +512,10 @@ final class UnixListener
 
     private function unlinkOwnedPath(): void
     {
-        if (!$this->options->unlinkOnClose || !file_exists($this->path)) {
+        if (!$this->options->unlinkOnClose) {
             return;
         }
-        $inode = fileinode($this->path);
-        if ($this->socketInode !== null && $inode === $this->socketInode) {
+        if (self::socketIdentity($this->path) === $this->socketIdentity) {
             unlink($this->path);
         }
     }

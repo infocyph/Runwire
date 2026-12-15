@@ -365,3 +365,18 @@ sampling window. Confirm PID/generation reaping and client-level
 response completion during forced failure. On FPM/RoadRunner/
 FrankenPHP, configure autoscale in the host's process manager
 instead. See :doc:`production-operations-3.0`.
+
+Control socket ownership
+------------------------
+
+The control endpoint relies on Unix filesystem permissions; a runtime ID
+prevents stale-instance commands but is not a secret or authentication
+token. Deploy it in an operator-owned, non-hostile directory with one
+binder per path. Configured permissions constrain the socket's initial
+bind mode before the exact mode is applied, and the caller's umask is
+restored. Stale cleanup accepts only a refused connection and an
+unchanged socket device/inode; symlinks, ordinary files and ambiguous
+connection failures are rejected. Cleanup never intentionally removes a
+different entry. This is not an atomic dirfd-based defense against an
+attacker concurrently replacing directory entries; restrict directory
+write permissions and serialize binders.
