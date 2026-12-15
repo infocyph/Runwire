@@ -20,6 +20,8 @@ use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\WriteState;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -120,19 +122,17 @@ final class Http2Connection
 
         $this->draining = true;
         $this->requests->setDraining(true);
-        $this->output->sendControl(FrameWriter::goAway($this->requests->lastAcceptedStreamId(), ErrorCode::NO_ERROR));
-        $this->finishDrainIfReady();
-        if ($this->isClosedState()) {
-            return;
-        }
-
-        $this->drainTimer = $this->loop->delay($this->limits->drainTimeoutSeconds, function (): void {
-            $this->drainTimer = null;
-            if (!$this->closed) {
-                $this->closed = true;
-                $this->connection->abort(CloseReason::LOCAL_ABORT);
+        try {
+            $this->armDrainTimer();
+            if (!$this->output->sendControl(FrameWriter::goAway($this->requests->lastAcceptedStreamId(), ErrorCode::NO_ERROR))->accepted()) {
+                throw new RuntimeException('HTTP/2 GOAWAY could not be admitted.');
             }
-        });
+            $this->finishDrainIfReady();
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, $this->connection->abort(...));
+
+            throw $error;
+        }
     }
 
     /** @internal Reports an accepted header block awaiting request dispatch. */
@@ -200,6 +200,17 @@ final class Http2Connection
         $this->settingsAcked = true;
         $this->cancelTimer($this->settingsAckTimer);
         $this->settingsAckTimer = null;
+    }
+
+    private function armDrainTimer(): void
+    {
+        $this->drainTimer = $this->loop->delay($this->limits->drainTimeoutSeconds, function (): void {
+            $this->drainTimer = null;
+            if (!$this->closed) {
+                $this->closed = true;
+                $this->connection->abort(CloseReason::LOCAL_ABORT);
+            }
+        });
     }
 
     private function armSettingsAckTimer(): void
@@ -291,7 +302,7 @@ final class Http2Connection
         }
 
         $result = $this->output->sendControl(FrameWriter::goAway(
-            $this->requests->lastClientStreamId(),
+            $this->requests->lastAcceptedStreamId(),
             $code,
             substr($message, 0, 128),
         ));
@@ -334,6 +345,7 @@ final class Http2Connection
 
     /**
      * @throws \Infocyph\Runwire\Http\Http2\Internal\ConnectionError
+     * @throws \Throwable
      */
     private function handleGoAway(Frame $frame): void
     {
@@ -343,6 +355,7 @@ final class Http2Connection
         if (strlen($frame->payload) < 8) {
             throw new ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'HTTP/2 GOAWAY payload must contain at least eight bytes.');
         }
+        $this->drain();
     }
 
     /**
@@ -505,11 +518,6 @@ final class Http2Connection
         $this->flow->updateStreamSend($stream, $increment);
         $this->requests->touch($stream);
         $this->output->flush();
-    }
-
-    private function isClosedState(): bool
-    {
-        return $this->closed;
     }
 
     /**

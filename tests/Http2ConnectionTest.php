@@ -580,3 +580,48 @@ it('automatically acknowledges supported HTTP/2 upload expectations and rejects 
     'unsupported' => ['unsupported', 417, 0],
     'ambiguous' => ['100-continue, 100-continue', 417, 0],
 ]);
+
+it('drains accepted HTTP/2 requests after peer GOAWAY and refuses later streams', function (): void {
+    [$server, $client] = runwireHttp2ConnectionTestSocketPair();
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $server);
+    $requests = [];
+    try {
+        new Http2Connection($loop, $connection, new Http2Limits(), static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$requests, $loop): void {
+            $requests[] = $request->target;
+            $loop->defer(static function () use ($writer): void {
+                $writer->end('accepted');
+            });
+        });
+        fwrite($client, runwireH2ClientPrelude()
+            . runwireH2Headers(1, '/accepted')
+            . FrameWriter::encode(FrameWriter::goAway(0, ErrorCode::NO_ERROR))
+            . runwireH2Headers(3, '/refused'));
+        $loop->delay(0.1, $loop->stop(...));
+        $loop->run();
+        stream_set_blocking($client, false);
+        $wire = stream_get_contents($client);
+        \PHPUnit\Framework\Assert::assertIsString($wire);
+        $boundary = null;
+        $refused = null;
+        $body = '';
+        foreach (runwireH2Frames($wire) as $frame) {
+            if ($frame->knownType() === FrameType::GOAWAY) {
+                $boundary = runwireH2ConnectionInteger(substr($frame->payload, 0, 4));
+            }
+            if ($frame->knownType() === FrameType::RST_STREAM && $frame->streamId === 3) {
+                $refused = runwireH2ConnectionInteger($frame->payload);
+            }
+            if ($frame->knownType() === FrameType::DATA && $frame->streamId === 1) {
+                $body .= $frame->payload;
+            }
+        }
+        expect($requests)->toBe(['/accepted'])
+            ->and($boundary)->toBe(1)
+            ->and($refused)->toBe(ErrorCode::REFUSED_STREAM->value)
+            ->and($body)->toBe('accepted');
+    } finally {
+        $connection->abort();
+        fclose($client);
+    }
+});

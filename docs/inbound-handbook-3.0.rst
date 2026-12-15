@@ -479,3 +479,10 @@ allocating a continuation for each fragment. HTTP/2 unpadded DATA uses its
 existing payload and scalar flow accounting; padded DATA retains explicit
 padding validation and receive credit. Neither path changes body or queue
 limits. Matched throughput and allocation qualification remain separate.
+
+HTTP/2 graceful drain admission is fenced before GOAWAY is emitted. The
+mandatory drain deadline is installed before announcing the boundary, and
+failure to install the deadline or admit GOAWAY aborts the transport. Peer
+GOAWAY also initiates bounded draining; accepted streams may complete, later
+streams are refused, and subsequent error GOAWAY cannot increase the original
+accepted stream boundary.

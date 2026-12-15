@@ -85,3 +85,30 @@ it('retires the idle deadline when an asynchronously ended HTTP/2 response close
         fclose($client);
     }
 });
+
+it('fails closed when the mandatory graceful drain deadline cannot be registered', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    Assert::assertIsArray($pair);
+    Assert::assertCount(2, $pair);
+    [$server, $client] = $pair;
+    $connection = new Connection($loop, $server);
+
+    try {
+        $http = new Http2Connection($loop, $connection, new Http2Limits(), static function (): void {});
+        fwrite($client, runwireH2ClientPrelude() . FrameWriter::encode(new Frame(FrameType::SETTINGS->value, 0x1, 0)) . runwireH2Headers(1, '/active'));
+        expect($reactor->fireReadable($server))->toBeTrue()
+            ->and($http->activeStreams())->toBe(1);
+        $reactor->rejectNextAfter = true;
+        expect($http->drain(...))->toThrow(\RuntimeException::class, 'Injected host timer rejection')
+            ->and($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED)
+            ->and($http->activeStreams())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+    } finally {
+        $connection->abort();
+        fclose($client);
+    }
+});

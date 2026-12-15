@@ -217,7 +217,8 @@ it('rejects raw whitespace and control characters in HTTP/2 request targets and 
 });
 
 it('limits repeated valid priority and GOAWAY control frames', function (FrameType $type, int $stream, string $payload): void {
-    $wire = runwireH2ClientPrelude() . str_repeat(FrameWriter::encode(new Frame($type->value, 0, $stream, $payload)), 4);
+    // Keep one accepted request active so the first valid peer GOAWAY does not close the idle connection.
+    $wire = runwireH2ClientPrelude() . runwireH2Headers(1) . str_repeat(FrameWriter::encode(new Frame($type->value, 0, $stream, $payload)), 4);
     expect(runwireH2GoAwayError($wire, new Http2Limits(maxControlFramesPerSecond: 2)))
         ->toBe(ErrorCode::ENHANCE_YOUR_CALM->value);
 })->with([

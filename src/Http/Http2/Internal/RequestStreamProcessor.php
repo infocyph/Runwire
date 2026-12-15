@@ -223,7 +223,7 @@ final class RequestStreamProcessor
     /** Return the boundary including an accepted unfinished header block. */
     public function lastAcceptedStreamId(): int
     {
-        return max($this->lastClientStreamId, $this->pendingHeaders->streamId ?? 0);
+        return $this->drainBoundary ?? max($this->lastClientStreamId, $this->pendingHeaders->streamId ?? 0);
     }
 
     /**
