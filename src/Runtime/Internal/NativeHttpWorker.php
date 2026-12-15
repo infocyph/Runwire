@@ -178,8 +178,9 @@ final class NativeHttpWorker
                 $context,
                 $sampler,
                 &$shutdown,
+                $state,
             ): void {
-                self::closeWorker($loop, $stopWatcher, $bound, $connections, $application, $context, $sampler, $shutdown);
+                self::closeWorker($loop, $stopWatcher, $bound, $connections, $application, $context, $sampler, $shutdown, $state);
             },
             drained: static function () use (&$sessions, $state): bool {
                 return $state->isStopping() && $sessions === [];
@@ -292,8 +293,12 @@ final class NativeHttpWorker
             $http1Sampler?->remove($connection);
             unset($sessions[$id], $connections[$id]);
             $sampler->sample();
-            if ($sessions === []) {
-                $state->stopLoopIfStopping($loop);
+            if ($sessions === [] && $state->isStopping()) {
+                try {
+                    $state->cancelGrace($loop);
+                } finally {
+                    $state->stopLoopIfStopping($loop);
+                }
             }
         });
     }
@@ -320,15 +325,22 @@ final class NativeHttpWorker
         }
 
         $state->stop();
-        $bound->listener->close();
-        $drainApplication();
+        $failures = [];
+        ApplicationShutdown::collect($failures, $bound->listener->close(...), $drainApplication);
         foreach ($sessions as $session) {
-            $session->drain();
+            ApplicationShutdown::collect($failures, $session->drain(...));
+        }
+        if ($failures !== []) {
+            ApplicationShutdown::collect($failures, static function () use ($connections, $loop, $state): void {
+                self::forceClose($connections, $loop, $state);
+            });
+            ApplicationShutdown::resolve(null, $failures);
         }
         if ($sessions === []) {
             $state->stopLoopIfStopping($loop);
         } elseif ($context->recycling()) {
-            $loop->delay(
+            $state->scheduleGrace(
+                $loop,
                 $context->recyclePolicy->gracefulTimeoutSeconds,
                 static function () use (&$connections, $loop, $state): void {
                     self::forceClose($connections, $loop, $state);
@@ -351,8 +363,12 @@ final class NativeHttpWorker
         WorkerContext $context,
         WorkerDiagnosticsSampler $sampler,
         bool &$shutdown,
+        WorkerStopState $state,
     ): void {
         $failures = [];
+        ApplicationShutdown::collect($failures, static function () use ($state, $loop): void {
+            $state->cancelGrace($loop);
+        });
         ApplicationShutdown::collect($failures, static function () use ($loop, &$stopWatcher): void {
             NativeWorkerHandle::cancelWatcher($loop, $stopWatcher);
         });
@@ -436,10 +452,14 @@ final class NativeHttpWorker
      */
     private static function forceClose(array $connections, LoopInterface $loop, WorkerStopState $state): void
     {
+        $failures = [];
         foreach ($connections as $connection) {
-            $connection->abort(CloseReason::LOCAL_ABORT);
+            ApplicationShutdown::collect($failures, static function () use ($connection): void {
+                $connection->abort(CloseReason::LOCAL_ABORT);
+            });
         }
         $state->stopLoopIfStopping($loop);
+        ApplicationShutdown::resolve(null, $failures);
     }
 
     /**

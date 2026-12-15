@@ -333,3 +333,8 @@ drain or shutdown hooks for resources that were never initialized. Both
 pre-boot and post-boot shutdown reject subsequent explicit startup; repeated
 shutdown remains idempotent. This protects factory-failure and stale-owner
 paths across host and native lifetimes.
+
+Native HTTP recycle grace deadlines are attachment-owned and cancelled when
+the last connection drains or the attachment closes. Cancellation revokes
+callback authority first and retains rejected handles for retry. Drain failure
+attempts remaining sessions and forces cleanup rather than abandoning them.

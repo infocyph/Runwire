@@ -192,6 +192,7 @@
     "Infocyph\\Runwire\\Runtime\\Internal\\SystemResourceProbe",
     "Infocyph\\Runwire\\Runtime\\Internal\\WorkerDiagnosticsSampler",
     "Infocyph\\Runwire\\Runtime\\Internal\\WorkerRecycleState",
+    "Infocyph\\Runwire\\Runtime\\Internal\\WorkerStopState",
     "Infocyph\\Runwire\\Runtime\\RuntimeCapabilityResolver",
     "Infocyph\\Runwire\\Runtime\\RuntimeEnvironment",
     "Infocyph\\Runwire\\Runtime\\RuntimeEnvironmentProbe",

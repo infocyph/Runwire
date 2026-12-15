@@ -427,3 +427,26 @@ it('completes native HTTP application and listener shutdown despite a rejected s
         $worker->close();
     }
 });
+
+it('revokes and retries the owned native recycle deadline without dispatching stale force-close', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $state = new \Infocyph\Runwire\Runtime\Internal\WorkerStopState(false);
+    $calls = 0;
+    $state->stop();
+    $state->scheduleGrace($loop, 1.0, static function () use (&$calls): void {
+        ++$calls;
+    });
+    try {
+        $reactor->rejectClearCount = 1;
+        expect(fn() => $state->cancelGrace($loop))->toThrow(RuntimeException::class)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $state->cancelGrace($loop);
+        $state->scheduleGrace($loop, 1.0, static function () use (&$calls): void {
+            ++$calls;
+        });
+        expect($loop->diagnostics()->timersActive)->toBe(0)->and($calls)->toBe(0);
+    } finally {
+        $state->cancelGrace($loop);
+    }
+});

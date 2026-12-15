@@ -11,6 +11,10 @@ use Infocyph\Runwire\Loop\LoopInterface;
  */
 final class WorkerStopState
 {
+    private bool $graceCancelled = false;
+
+    private ?int $graceTimer = null;
+
     private bool $stopping = false;
 
     /**
@@ -21,11 +25,45 @@ final class WorkerStopState
     ) {}
 
     /**
+     * Revoke the grace callback before retiring its timer.
+     * @throws \Throwable
+     */
+    public function cancelGrace(LoopInterface $loop): void
+    {
+        $this->graceCancelled = true;
+        if ($this->graceTimer !== null) {
+            $loop->cancel($this->graceTimer);
+            $this->graceTimer = null;
+        }
+    }
+
+    /**
      * Reports whether worker shutdown has started.
      */
     public function isStopping(): bool
     {
         return $this->stopping;
+    }
+
+    /**
+     * Own at most one grace deadline for an already-stopping attachment.
+     * @param callable(): void $expire
+     * @throws \Throwable
+     */
+    public function scheduleGrace(LoopInterface $loop, float $seconds, callable $expire): void
+    {
+        if ($this->graceCancelled || $this->graceTimer !== null || !$this->stopping) {
+            return;
+        }
+        $this->graceTimer = $loop->delay($seconds, function (int $timer) use ($expire): void {
+            if ($this->graceTimer !== $timer) {
+                return;
+            }
+            $this->graceTimer = null;
+            if (!$this->graceCancelled) {
+                $expire();
+            }
+        });
     }
 
     /**
