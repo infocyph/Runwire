@@ -102,6 +102,35 @@ it('does not consume additional producer bytes while the shared H2 connection wi
     $session->close();
 });
 
+it('rotates simultaneously writable H2 producers and preserves sibling credit after cancellation', function (): void {
+    $session = new Http2ClientMultiplexSession();
+    $session->start();
+    $session->receive(FrameWriter::settings([PeerSettings::INITIAL_WINDOW_SIZE => 16_384]));
+    $noop = static function (): void {};
+    $first = new Http2UploadProbe(str_repeat('a', 24_576));
+    $second = new Http2UploadProbe(str_repeat('b', 24_576));
+    foreach ([$first, $second] as $body) {
+        $session->request(new ClientRequest('POST', 'https://example.test/upload', body: $body), $noop, $noop, $noop);
+    }
+    $parser = new FrameParser();
+    for ($i = 0; $i < 4; ++$i) {
+        $frame = $parser->push($session->nextUpload())[0];
+        expect($frame->knownType())->toBe(FrameType::DATA)
+            ->and($frame->streamId)->toBe($i % 2 === 0 ? 1 : 3)
+            ->and(strlen($frame->payload))->toBe(8_192);
+    }
+    expect($session->nextUpload())->toBe('')
+        ->and($first->reads)->toBe(2)
+        ->and($second->reads)->toBe(2);
+    $session->cancel(1);
+    $session->receive(FrameWriter::windowUpdate(3, 8_192));
+    $frame = $parser->push($session->nextUpload())[0];
+    expect($frame->streamId)->toBe(3)
+        ->and($frame->payload)->toBe(str_repeat('b', 8_192))
+        ->and($first->reads)->toBe(2);
+    $session->close();
+});
+
 it('wakes a paused connected H2 upload and releases its source observer on close', function (): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     Assert::assertIsArray($pair);
