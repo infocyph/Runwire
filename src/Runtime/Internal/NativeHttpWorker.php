@@ -94,6 +94,7 @@ final class NativeHttpWorker
                     $http1Sampler,
                     $state,
                     $runtimeContext,
+                    $requestExecution,
                     $sampler,
                 ): void {
                     $connectionLimit = LoopFactory::connectionLimit($loop);
@@ -117,6 +118,7 @@ final class NativeHttpWorker
                         $state,
                         $runtimeContext->metrics,
                         $sampler,
+                        $requestExecution,
                     );
                     $connection->onClose($drainApplication);
                 },
@@ -256,6 +258,7 @@ final class NativeHttpWorker
         WorkerStopState $state,
         RuntimeMetrics $metrics,
         WorkerDiagnosticsSampler $sampler,
+        RequestExecutionPolicy $requestExecution,
     ): void {
         if ($state->isStopping()) {
             $connection->closeGracefully();
@@ -283,6 +286,7 @@ final class NativeHttpWorker
             return;
         }
 
+        $session->configureUploadDeadline($requestExecution);
         $metrics->connectionOpened($session->version);
         $id = spl_object_id($connection);
         $sessions[$id] = $session;

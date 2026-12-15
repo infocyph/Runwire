@@ -207,3 +207,15 @@ out-of-order response, 131072-byte flow-window, and authenticated RST modes.
 It tests stream-local fairness and cancellation, not the final multi-hour
 release performance and leak certification. A new exact-source QA run is
 required to validate protocol security beyond basic interoperability.
+
+Native request upload deadline
+------------------------------
+
+When ``RequestExecutionPolicy::maxExecutionSeconds`` is configured, the native
+HTTP/1 and HTTP/2 request body also has an absolute upload ceiling beginning at
+validated header admission. Body progress cannot renew this ceiling. HTTP/1
+uses its existing 408 failure path and HTTP/2 cancels only the affected stream;
+other HTTP/2 streams retain their own independent lifetimes. The ceiling is
+retired at the end of the request upload and does not constrain a subsequent
+response. With the default null setting the existing idle/size protections
+remain unchanged. Host-owned ingress deadlines remain the host's responsibility.

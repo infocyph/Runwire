@@ -22,6 +22,7 @@ use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Http\Internal\ValidatedRequestHead;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
+use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
 use Throwable;
 
 /**
@@ -42,6 +43,8 @@ final class RequestStreamProcessor
     private readonly Closure $streamRemoved;
 
     private readonly RequestHeaderValidator $validator;
+
+    private ?float $uploadTimeoutSeconds = null;
 
     private ?int $drainBoundary = null;
 
@@ -119,6 +122,12 @@ final class RequestStreamProcessor
             return;
         }
         $this->remove($stream);
+    }
+
+    /** @internal Configure the native upload ceiling before request admission. */
+    public function configureUploadDeadline(RequestExecutionPolicy $policy): void
+    {
+        $this->uploadTimeoutSeconds = $policy->maxExecutionSeconds;
     }
 
     /**
@@ -273,7 +282,11 @@ final class RequestStreamProcessor
     {
         $this->cancelTimer($stream->idleTimer);
         $streamId = $stream->id;
-        $stream->idleTimer = $this->loop->delay($this->limits->streamIdleTimeoutSeconds, function () use ($streamId): void {
+        $delay = $this->limits->streamIdleTimeoutSeconds;
+        if ($stream->uploadDeadlineAt !== null) {
+            $delay = min($delay, max(0.0, $stream->uploadDeadlineAt - $this->loop->now()));
+        }
+        $stream->idleTimer = $this->loop->delay($delay, function () use ($streamId): void {
             $stream = $this->stream($streamId);
             if ($stream !== null) {
                 ($this->streamFailure)(new StreamError($streamId, ErrorCode::CANCEL, 'HTTP/2 stream idle timeout.'));
@@ -328,6 +341,11 @@ final class RequestStreamProcessor
             throw $error;
         }
         $dataBytes = strlen($data);
+        if ($stream->uploadExpired($this->loop)) {
+            $this->creditReceive(null, $flowBytes);
+
+            throw new StreamError($stream->id, ErrorCode::CANCEL, 'HTTP/2 request upload deadline exceeded.');
+        }
         if ($dataBytes > $this->limits->maxBodyBytes - $stream->receivedBodyBytes) {
             $this->creditReceive(null, $flowBytes);
 
@@ -479,6 +497,9 @@ final class RequestStreamProcessor
         } catch (HeaderValidationException $error) {
             throw new StreamError($pending->streamId, ErrorCode::PROTOCOL_ERROR, $error->getMessage());
         }
+        if ($stream->uploadExpired($this->loop)) {
+            throw new StreamError($stream->id, ErrorCode::CANCEL, 'HTTP/2 request upload deadline exceeded.');
+        }
         $stream->trailersReceived = true;
         $this->finishRemote($stream, $trailers);
     }
@@ -578,6 +599,7 @@ final class RequestStreamProcessor
             $stream->body->finish($trailers);
         }
         $stream->remoteEnd();
+        $stream->uploadDeadlineAt = null;
         $this->touch($stream);
         $this->cleanupIfClosed($stream);
     }
@@ -628,6 +650,9 @@ final class RequestStreamProcessor
 
         $stream = $this->createStream($pending->streamId, $head->contentLength);
         $stream->open($pending->endStream);
+        if (!$pending->endStream && $this->uploadTimeoutSeconds !== null) {
+            $stream->uploadDeadlineAt = $this->loop->now() + $this->uploadTimeoutSeconds;
+        }
         $this->streams[$stream->id] = $stream;
         $this->touch($stream);
         $this->requestRotationIfPending();

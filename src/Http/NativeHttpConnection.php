@@ -13,6 +13,7 @@ use Infocyph\Runwire\Http\Http2\Http2Limits;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
+use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
 
 /**
  * Attaches a negotiated native stream connection to HTTP/1.1 or HTTP/2 handling.
@@ -110,6 +111,12 @@ final readonly class NativeHttpConnection
         }
 
         return $result;
+    }
+
+    /** @internal Configure the native upload ceiling before request admission. */
+    public function configureUploadDeadline(RequestExecutionPolicy $policy): void
+    {
+        $this->protocol->configureUploadDeadline($policy);
     }
 
     /**

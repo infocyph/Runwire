@@ -22,6 +22,7 @@ use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
+use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
 use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Throwable;
@@ -106,6 +107,10 @@ final class Http1Connection
     /** @var list<HeaderField> */
     private array $trailerFields = [];
 
+    private float $uploadDeadlineAt = INF;
+
+    private float $uploadTimeoutSeconds = INF;
+
     private bool $waitingResponse = false;
 
     private ?WebSocketUpgradeOwner $webSocketOwner = null;
@@ -161,6 +166,12 @@ final class Http1Connection
                 'pressured_request_bodies' => (int) $this->bodyPressured,
             ],
         };
+    }
+
+    /** @internal Configure the native upload ceiling before request admission. */
+    public function configureUploadDeadline(RequestExecutionPolicy $policy): void
+    {
+        $this->uploadTimeoutSeconds = $policy->maxExecutionSeconds ?? INF;
     }
 
     /**
@@ -236,12 +247,21 @@ final class Http1Connection
     private function armBodyTimer(): void
     {
         $this->lastBodyProgressAt = $this->loop->now();
-        $this->scheduleBodyTimer($this->limits->bodyIdleTimeoutSeconds);
+        $this->uploadDeadlineAt = $this->lastBodyProgressAt + $this->uploadTimeoutSeconds;
+        $this->scheduleBodyTimer(min($this->limits->bodyIdleTimeoutSeconds, $this->uploadTimeoutSeconds));
     }
 
     private function armHeaderTimer(): void
     {
         $this->headerTimer ??= $this->loop->delay($this->limits->headerTimeoutSeconds, $this->handleHeaderTimeout(...));
+    }
+
+    /** @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure */
+    private function assertUploadDeadline(float $now): void
+    {
+        if ($now >= $this->uploadDeadlineAt) {
+            throw new ParseFailure(408, 'HTTP/1 request upload deadline exceeded.');
+        }
     }
 
     private function cancelPump(): void
@@ -268,8 +288,11 @@ final class Http1Connection
             return;
         }
 
-        $remaining = $this->limits->bodyIdleTimeoutSeconds
-            - ($this->loop->now() - $this->lastBodyProgressAt);
+        $now = $this->loop->now();
+        $remaining = min(
+            $this->limits->bodyIdleTimeoutSeconds - ($now - $this->lastBodyProgressAt),
+            $this->uploadDeadlineAt - $now,
+        );
         if ($remaining <= 0) {
             $this->fail(408);
 
@@ -299,22 +322,17 @@ final class Http1Connection
 
     private function configureRequestBody(RequestHead $head, StreamingRequestBody $body): void
     {
-        if ($head->chunked) {
-            $this->state = ParserState::CHUNK_SIZE;
-            $this->armBodyTimer();
-
-            return;
-        }
-        if ($head->contentLength > 0) {
-            $this->remainingBody = $head->contentLength;
-            $this->state = ParserState::FIXED_BODY;
-            $this->armBodyTimer();
+        $state = $head->bodyState();
+        if ($state === ParserState::WAIT_RESPONSE) {
+            $body->finish();
+            $this->state = $state;
 
             return;
         }
 
-        $body->finish();
-        $this->state = ParserState::WAIT_RESPONSE;
+        $this->remainingBody = $head->contentLength;
+        $this->state = $state;
+        $this->armBodyTimer();
     }
 
     /**
@@ -347,8 +365,10 @@ final class Http1Connection
         if ($bytes > $this->limits->maxBodyBytes - $this->bodyReceived) {
             throw new ParseFailure(413, 'Request body exceeds configured limit.');
         }
+        $now = $this->loop->now();
+        $this->assertUploadDeadline($now);
         $this->bodyReceived += $bytes;
-        $this->lastBodyProgressAt = $this->loop->now();
+        $this->lastBodyProgressAt = $now;
 
         if (!$this->discardBody && $this->body !== null && !$this->body->push($chunk)) {
             $this->bodyPressured = true;
@@ -693,6 +713,7 @@ final class Http1Connection
             return false;
         }
         if ($line === '') {
+            $this->assertUploadDeadline($this->loop->now());
             $this->finishBody(new Headers($this->trailerFields));
 
             return true;
@@ -810,7 +831,7 @@ final class Http1Connection
      */
     private function sendContinueIfNeeded(RequestHead $head, Http1ResponseWriter $writer): void
     {
-        if (!$head->expectContinue || (!$head->chunked && $head->contentLength === 0)) {
+        if (!$head->expectsContinue()) {
             return;
         }
         $result = $writer->informational(100);

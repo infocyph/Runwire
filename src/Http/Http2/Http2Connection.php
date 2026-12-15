@@ -21,6 +21,7 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
 use RuntimeException;
 use Throwable;
 
@@ -145,6 +146,12 @@ final class Http2Connection
         }
 
         return $sample;
+    }
+
+    /** @internal Configure the native upload ceiling before request admission. */
+    public function configureUploadDeadline(RequestExecutionPolicy $policy): void
+    {
+        $this->requests->configureUploadDeadline($policy);
     }
 
     /**
