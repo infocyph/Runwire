@@ -14,6 +14,7 @@ use Infocyph\Runwire\Http\Http2\Http2Connection;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
 use Infocyph\Runwire\Http\Http2\PeerSettings;
 use Infocyph\Runwire\Http\Internal\AuthorityValidator;
+use Infocyph\Runwire\Http\Internal\TrailerFieldPolicy;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -81,6 +82,12 @@ final class Http2ClientHandshake
         return $this->peerGoAwayLastStreamId;
     }
 
+    /** Current peer stream send-window baseline. */
+    public function peerInitialWindow(): int
+    {
+        return $this->peerSettings->initialWindowSize;
+    }
+
     /** Maximum concurrent stream slots advertised by the peer; null means unspecified. */
     public function peerMaxConcurrentStreams(): ?int
     {
@@ -130,28 +137,11 @@ final class Http2ClientHandshake
         string $path,
         ?Headers $headers = null,
     ): string {
-        if (!$this->receivedSettings || $this->closed
-            || $streamId < 1 || $streamId > 0x7FFF_FFFF
-            || $streamId % 2 === 0 || $streamId <= $this->lastIssuedStreamId
-            || !in_array($method, ['GET', 'HEAD'], true)
-            || $scheme !== 'https' || $authority === '' || $path === ''
-            || !str_starts_with($path, '/')
-            || str_contains($authority, '@') || str_contains($authority, '/')
-            || preg_match('/[\\x00-\\x20\\x7F]/', $authority . $path) === 1) {
+        if (!in_array($method, ['GET', 'HEAD'], true)) {
             throw new RuntimeException('HTTP/2 request must be a valid bodyless HTTPS request on a verified connection.');
         }
 
-        $block = $this->encoder->encode($this->requestHeaders($method, $scheme, $authority, $path, $headers));
-        if (strlen($block) > min($this->peerSettings->maxFrameSize, 16_384)) {
-            // The encoder has advanced without publishing this block. Drain
-            // accepted responses, but never issue another request on this encoder.
-            $this->closed = true;
-
-            throw new RuntimeException('HTTP/2 request HEADERS exceeds the supported single-frame bound.');
-        }
-        $this->lastIssuedStreamId = $streamId;
-
-        return FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x5, $streamId, $block));
+        return $this->encodeRequest($streamId, $method, $scheme, $authority, $path, $headers, false);
     }
 
     /** Whether GOAWAY or an unpublished HPACK block permanently retired admission. */
@@ -174,6 +164,76 @@ final class Http2ClientHandshake
 
         return Http2Connection::CLIENT_PREFACE
             . FrameWriter::encode(FrameWriter::settings([PeerSettings::ENABLE_PUSH => 0]));
+    }
+
+    /**
+     * End an upload with DATA or trailing HEADERS using the same HPACK owner.
+     * @throws \Throwable
+     */
+    public function uploadEnd(int $stream, ?Headers $trailers): string
+    {
+        $fields = $trailers?->fields() ?? [];
+        if ($fields === []) {
+            return FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, $stream, ''));
+        }
+        $list = [];
+        $size = 0;
+        foreach ($fields as $field) {
+            $size += strlen($field->name) + strlen($field->value) + 32;
+            if (count($list) >= 100 || $size > 8_192 || !TrailerFieldPolicy::allows($field->name)) {
+                throw new InvalidArgumentException('HTTP/2 upload trailer limit or field policy violated.');
+            }
+            $list[] = [$field->name, $field->value];
+        }
+
+        try {
+            return FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x5, $stream, $this->encoder->encode($list)));
+        } catch (\Throwable) {
+            throw new ConnectionError(ErrorCode::INTERNAL_ERROR, 'Unable to publish HTTP/2 upload trailers after HPACK advancement.');
+        }
+    }
+
+    /**
+     * Open a streaming upload without END_STREAM on the initial HEADERS.
+     * @throws \RuntimeException
+     * @throws \InvalidArgumentException
+     */
+    public function uploadRequestOnStream(int $streamId, string $method, string $scheme, string $authority, string $path, Headers $headers): string
+    {
+        if ($method === 'CONNECT' || preg_match("/^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/D", $method) !== 1) {
+            throw new InvalidArgumentException('Unsupported HTTP/2 upload method.');
+        }
+
+        return $this->encodeRequest($streamId, $method, $scheme, $authority, $path, $headers, true);
+    }
+
+    /**
+     * @throws \RuntimeException
+     * @throws \InvalidArgumentException
+     */
+    private function encodeRequest(int $streamId, string $method, string $scheme, string $authority, string $path, ?Headers $headers, bool $upload): string
+    {
+        if (!$this->receivedSettings || $this->closed
+            || $streamId < 1 || $streamId > 0x7FFF_FFFF
+            || $streamId % 2 === 0 || $streamId <= $this->lastIssuedStreamId
+            || $scheme !== 'https' || $authority === '' || $path === ''
+            || !str_starts_with($path, '/')
+            || str_contains($authority, '@') || str_contains($authority, '/')
+            || preg_match('/[\\x00-\\x20\\x7F]/', $authority . $path) === 1) {
+            throw new RuntimeException('HTTP/2 request must be a valid bodyless HTTPS request on a verified connection.');
+        }
+
+        $block = $this->encoder->encode($this->requestHeaders($method, $scheme, $authority, $path, $headers, $upload));
+        if (strlen($block) > min($this->peerSettings->maxFrameSize, 16_384)) {
+            // The encoder has advanced without publishing this block. Drain
+            // accepted responses, but never issue another request on this encoder.
+            $this->closed = true;
+
+            throw new RuntimeException('HTTP/2 request HEADERS exceeds the supported single-frame bound.');
+        }
+        $this->lastIssuedStreamId = $streamId;
+
+        return FrameWriter::encode(new Frame(FrameType::HEADERS->value, $upload ? 0x4 : 0x5, $streamId, $block));
     }
 
     /**
@@ -221,7 +281,7 @@ final class Http2ClientHandshake
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
      */
-    private function requestHeaders(string $method, string $scheme, string $authority, string $path, ?Headers $headers): array
+    private function requestHeaders(string $method, string $scheme, string $authority, string $path, ?Headers $headers, bool $upload): array
     {
         $fields = [
             [':method', $method],
@@ -244,6 +304,9 @@ final class Http2ClientHandshake
                 'transfer-encoding', 'upgrade', 'te',
             ], true)) {
                 throw new RuntimeException('HTTP/2 request has forbidden connection-specific headers.');
+            }
+            if ($field->name === 'content-length' && $upload) {
+                throw new InvalidArgumentException('HTTP/2 streaming upload framing is owned by the serializer.');
             }
             if ($field->name === 'content-length' && trim($field->value) !== '0') {
                 throw new InvalidArgumentException('Nonzero Content-Length cannot be used without an upload body.');
@@ -306,7 +369,7 @@ final class Http2ClientHandshake
             throw new RuntimeException('HTTP/2 connection WINDOW_UPDATE increment cannot be zero.');
         }
 
-        // H2 HEAD/GET bootstrap has no outbound body to consume credit yet.
+        // The session-scoped upload owner applies validated connection credit.
         return '';
     }
 }

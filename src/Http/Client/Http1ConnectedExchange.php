@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\Internal\ClientExchangeDeadline;
+use Infocyph\Runwire\Http\Client\Internal\ClientUploadWakeup;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Loop\LoopInterface;
@@ -43,6 +44,8 @@ final class Http1ConnectedExchange
 
     private bool $ownsCallbacks = false;
 
+    private bool $pumping = false;
+
     private bool $settled = false;
 
     private bool $started = false;
@@ -50,6 +53,8 @@ final class Http1ConnectedExchange
     private ?CancellationSubscription $subscription = null;
 
     private ?int $timer = null;
+
+    private ?ClientUploadWakeup $uploadWakeup = null;
 
     /**
      * @param callable(int, \Infocyph\Runwire\Http\Headers):void $onHeaders
@@ -145,6 +150,7 @@ final class Http1ConnectedExchange
                 });
             });
             $this->armDeadline();
+            $this->attachUploadWakeup();
             $this->pump();
         } catch (Throwable $error) {
             $this->finish($error);
@@ -166,6 +172,16 @@ final class Http1ConnectedExchange
         $this->subscription = $token?->onCancel(function () use ($token): void {
             $this->finish(new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
         });
+    }
+
+    private function attachUploadWakeup(): void
+    {
+        if ($this->settled || !$this->request->body instanceof ClientBodyReadyInterface) {
+            return;
+        }
+        $owner = new ClientUploadWakeup($this->resumeUpload(...));
+        $this->uploadWakeup = $owner;
+        $owner->start($this->request->body);
     }
 
     /**
@@ -231,6 +247,14 @@ final class Http1ConnectedExchange
             return;
         }
         $this->settled = true;
+        $wakeup = $this->uploadWakeup;
+        $this->uploadWakeup = null;
+
+        try {
+            $wakeup?->close();
+        } catch (Throwable $failure) {
+            $error ??= $failure;
+        }
         $this->subscription?->unsubscribe();
         $this->subscription = null;
         if ($this->timer !== null) {
@@ -265,9 +289,10 @@ final class Http1ConnectedExchange
      */
     private function pump(): void
     {
-        if ($this->settled || $this->writer->done()) {
+        if ($this->settled || $this->pumping || $this->writer->done()) {
             return;
         }
+        $this->pumping = true;
 
         try {
             for ($frames = 0; $frames < 8; ++$frames) {
@@ -284,6 +309,8 @@ final class Http1ConnectedExchange
             }
         } catch (Throwable $error) {
             $this->finish($error);
+        } finally {
+            $this->pumping = false;
         }
     }
 

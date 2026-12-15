@@ -181,7 +181,7 @@ final class PooledHttp2Session
     }
 
     /**
-     * Admit an independently cancellable bodyless GET/HEAD in FIFO order.
+     * Admit an independently cancellable request in FIFO order.
      * @param callable(int,\Infocyph\Runwire\Http\Headers):void $onHeaders
      * @param callable(string):void $onBody
      * @param callable(?Throwable):void $completion
@@ -195,8 +195,9 @@ final class PooledHttp2Session
         }
         if (ClientRedirectRetryPolicy::origin($request->uriForSend()) !== $this->origin
             || $request->protocol->negotiate('h2', true) !== ProtocolVersion::HTTP_2
-            || $request->body !== null || !in_array($request->method, ['GET', 'HEAD'], true)) {
-            throw new InvalidArgumentException('H2 pool requires an authorized same-origin bodyless GET or HEAD.');
+            || ($request->body === null && !in_array($request->method, ['GET', 'HEAD'], true))
+            || $request->method === 'CONNECT') {
+            throw new InvalidArgumentException('H2 pool requires an authorized same-origin request and supported method.');
         }
         if (count($this->waiting) + count($this->retiringWaits) >= $this->maxWaiting || $this->nextId === PHP_INT_MAX) {
             $this->poolMetrics?->waiterOverflow();

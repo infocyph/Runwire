@@ -653,3 +653,24 @@ the returned write result is rejected; wait for drain when pressured.
 Do not interleave a second data message; ping/pong and close remain allowed.
 Close the connection to abandon a partially transmitted message. No new
 compression or extended CONNECT capability is implied.
+
+HTTP/2 incremental uploads
+--------------------------
+
+The existing ``ClientBodySourceInterface`` works with verified H2 one-shot,
+negotiated and fixed-origin pooled transports. A source supplies at most the
+requested number of bytes and reports EOF before trailers become available.
+Streaming framing is serializer-owned: do not supply Content-Length or
+Transfer-Encoding. The current upload ceiling is 16 MiB per request; H2
+reads no more than 8 KiB at once, and only within peer connection and stream
+credit. Trailing fields must satisfy the shared trailer policy and the H2
+8 KiB/100-field bound. An early final response or cancellation retires upload
+production; replay remains disabled for streaming bodies.
+
+For temporarily starved producers, implement ``ClientBodyReadyInterface``.
+Its subscription signals when bytes or EOF become available and returns an
+idempotent nonthrowing unsubscribe callback. Both H1 and H2 transport owners
+revoke the consumer on termination. Already connected exchanges also expose
+``resumeUpload()``; an H2 multiplexer can resume a specific stream. No
+producer should poll or block the reactor. Independent H2 upload and sustained
+backpressure qualification remain release requirements.

@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Closure;
-use Infocyph\Runwire\CancellationSubscription;
-use Infocyph\Runwire\CancellationToken;
-use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\Internal\ClientExchangeDeadline;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientMultiplexSession;
+use Infocyph\Runwire\Http\Client\Internal\Http2ClientRequestOwnershipTrait;
+use Infocyph\Runwire\Http\Client\Internal\Http2ClientWritePumpTrait;
 use Infocyph\Runwire\Http\Http2\FrameParser;
 use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
@@ -18,7 +17,6 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
-use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -31,6 +29,9 @@ use Throwable;
  */
 final class Http2MultiplexConnection
 {
+    use Http2ClientRequestOwnershipTrait;
+    use Http2ClientWritePumpTrait;
+
     private readonly FrameParser $frames;
 
     private readonly Closure $readyCallback;
@@ -47,9 +48,6 @@ final class Http2MultiplexConnection
     private bool $ownsCallbacks = false;
 
     private bool $readyNotified = false;
-
-    /** @var array<int, array{timer:?int, subscription:?CancellationSubscription}> */
-    private array $requestWatchers = [];
 
     private bool $settled = false;
 
@@ -240,9 +238,22 @@ final class Http2MultiplexConnection
 
             throw $error;
         }
+        $this->attachUploadWakeup($streamId, $request);
         $this->pump();
 
         return $streamId;
+    }
+
+    /**
+     * Resume temporarily starved upload production without polling.
+     * @throws \Throwable
+     */
+    public function resumeUpload(?int $stream = null): void
+    {
+        if ($this->started && !$this->settled) {
+            $this->session->resumeUpload($stream);
+            $this->pump();
+        }
     }
 
     /**
@@ -282,27 +293,6 @@ final class Http2MultiplexConnection
             $this->pump();
         } catch (Throwable $error) {
             $this->close($error);
-        }
-    }
-
-    /**
-     * Settle a timed-out or token-cancelled stream without abandoning its siblings.
-     * @throws \Throwable
-     */
-    private function cancelRequest(int $streamId, Throwable $error): void
-    {
-        if ($this->settled || !isset($this->requestWatchers[$streamId])) {
-            return;
-        }
-
-        try {
-            $this->queue($this->session->cancel($streamId, $error));
-            $this->retireDrained();
-            $this->pump();
-        } catch (Throwable $failure) {
-            $this->close($failure);
-        } finally {
-            $this->capacityObserver?->__invoke();
         }
     }
 
@@ -372,34 +362,13 @@ final class Http2MultiplexConnection
         }
     }
 
-    /**
-     * @throws \Throwable
-     */
+    /** @throws \Throwable */
     private function pump(): void
     {
-        if ($this->settled || $this->outgoing === '') {
-            return;
-        }
-
         $pressured = strlen($this->outgoing) > 240_000;
 
         try {
-            for ($count = 0; $count < 8 && $this->outgoing !== ''; ++$count) {
-                $available = $this->connection->availableWriteBytes();
-                if ($available <= 0) {
-                    return;
-                }
-                $chunk = substr($this->outgoing, 0, min(8_192, $available));
-                if (!$this->connection->write($chunk)->accepted()) {
-                    throw new RuntimeException('HTTP/2 multiplex write budget exhausted.');
-                }
-                $this->outgoing = substr($this->outgoing, strlen($chunk));
-            }
-            if ($this->outgoing !== '' && !$this->connection->isWritePressured()) {
-                $this->loop->defer(function (): void {
-                    $this->pump();
-                });
-            }
+            $this->pumpTransport();
         } catch (Throwable $error) {
             $this->close($error);
         } finally {
@@ -421,29 +390,6 @@ final class Http2MultiplexConnection
         $this->outgoing .= $bytes;
     }
 
-    /** @throws \Throwable */
-    private function releaseRequest(int $streamId): void
-    {
-        $watchers = $this->requestWatchers[$streamId] ?? null;
-        if ($watchers === null) {
-            return;
-        }
-        $watchers['subscription']?->unsubscribe();
-        $this->requestWatchers[$streamId]['subscription'] = null;
-        if ($watchers['timer'] !== null) {
-            try {
-                $this->loop->cancel($watchers['timer']);
-            } catch (Throwable $failure) {
-                try {
-                    $this->loop->cancel($watchers['timer']);
-                } catch (Throwable) {
-                    throw $failure;
-                }
-            }
-        }
-        unset($this->requestWatchers[$streamId]);
-    }
-
     /**
      * Retire a GOAWAY/draining connection after its last accepted response settles.
      * @throws \Throwable
@@ -453,33 +399,5 @@ final class Http2MultiplexConnection
         if (!$this->settled && $this->session->retiring() && $this->session->activeCount() === 0) {
             $this->close();
         }
-    }
-
-    /**
-     * Register ownership before changing shared HPACK or stream state.
-     *
-     * @return array{timer:int,subscription:?CancellationSubscription}
-     * @throws \Throwable
-     */
-    private function watchAdmission(ClientRequest $request, float $seconds, int &$streamId): array
-    {
-        $timer = $this->loop->delay($seconds, function () use (&$streamId): void {
-            $this->cancelRequest($streamId, new RuntimeException('HTTP/2 request deadline expired.'));
-        });
-        $subscription = null;
-
-        try {
-            $subscription = $request->cancellation?->onCancel(function (CancellationToken $cancelled) use (&$streamId): void {
-                $this->cancelRequest($streamId, new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
-            });
-            $request->cancellation?->throwIfCancelled();
-        } catch (Throwable $error) {
-            $subscription?->unsubscribe();
-            $this->loop->cancel($timer);
-
-            throw $error;
-        }
-
-        return ['timer' => $timer, 'subscription' => $subscription];
     }
 }

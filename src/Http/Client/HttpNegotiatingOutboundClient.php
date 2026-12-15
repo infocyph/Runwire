@@ -175,7 +175,6 @@ final readonly class HttpNegotiatingOutboundClient
 
     /**
      * Validate a complete ALPN offer against original peer identity before DNS.
-     * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
      * @throws \InvalidArgumentException
      */
     private static function verifiedOptions(
@@ -184,9 +183,6 @@ final readonly class HttpNegotiatingOutboundClient
         string $peer,
     ): DialOptions {
         $offered = self::offeredProtocols($request->protocol);
-        if ($request->body !== null && in_array('h2', $offered, true)) {
-            throw new RuntimeUnavailableException('Streaming request bodies require an explicitly selected HTTP/1.1 client.');
-        }
         $tls = $options->tls ?? new TlsClientOptions($peer, alpnProtocols: $offered);
         if (strcasecmp($tls->peerName, $peer) !== 0 || $tls->alpnProtocols !== $offered) {
             throw new InvalidArgumentException('Negotiating HTTP TLS must preserve the original peer and exact offered ALPN policy.');

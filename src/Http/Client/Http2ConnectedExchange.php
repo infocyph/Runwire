@@ -8,7 +8,9 @@ use Closure;
 use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\Internal\ClientExchangeDeadline;
+use Infocyph\Runwire\Http\Client\Internal\ClientUploadWakeup;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientSession;
+use Infocyph\Runwire\Http\Client\Internal\Http2ClientWritePumpTrait;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Http2\FrameParser;
 use Infocyph\Runwire\Http\Http2\FrameWriter;
@@ -28,6 +30,8 @@ use Throwable;
  */
 final class Http2ConnectedExchange
 {
+    use Http2ClientWritePumpTrait;
+
     private readonly Closure $completion;
 
     private readonly FrameParser $frames;
@@ -47,6 +51,8 @@ final class Http2ConnectedExchange
     private ?CancellationSubscription $subscription = null;
 
     private ?int $timer = null;
+
+    private ?ClientUploadWakeup $uploadWakeup = null;
 
     /**
      * @param callable(int,\Infocyph\Runwire\Http\Headers):void $onHeaders
@@ -85,6 +91,18 @@ final class Http2ConnectedExchange
     }
 
     /**
+     * Resume temporarily starved upload production without polling.
+     * @throws \Throwable
+     */
+    public function resumeUpload(): void
+    {
+        if ($this->started && !$this->settled) {
+            $this->session->resumeUpload();
+            $this->pump();
+        }
+    }
+
+    /**
      * Bind to one open H2 socket and emit the protocol client preface.
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
@@ -120,6 +138,7 @@ final class Http2ConnectedExchange
                 $this->finish(new RuntimeException('HTTP/2 connection closed during response.'));
             });
             $this->armDeadline();
+            $this->attachUploadWakeup();
             $this->pump();
         } catch (Throwable $error) {
             $this->finish($error);
@@ -141,6 +160,16 @@ final class Http2ConnectedExchange
         $this->subscription = $token?->onCancel(function () use ($token): void {
             $this->finish(new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
         });
+    }
+
+    private function attachUploadWakeup(): void
+    {
+        if ($this->settled || !$this->request->body instanceof ClientBodyReadyInterface) {
+            return;
+        }
+        $owner = new ClientUploadWakeup($this->resumeUpload(...));
+        $this->uploadWakeup = $owner;
+        $owner->start($this->request->body);
     }
 
     /**
@@ -186,6 +215,15 @@ final class Http2ConnectedExchange
             return;
         }
         $this->settled = true;
+        $this->session->abortUpload();
+        $wakeup = $this->uploadWakeup;
+        $this->uploadWakeup = null;
+
+        try {
+            $wakeup?->close();
+        } catch (Throwable $failure) {
+            $error ??= $failure;
+        }
         $this->subscription?->unsubscribe();
         $this->subscription = null;
         if ($this->timer !== null) {
@@ -240,33 +278,11 @@ final class Http2ConnectedExchange
         return false;
     }
 
-    /**
-     * @throws \LogicException
-     * @throws \Throwable
-     */
+    /** @throws \Throwable */
     private function pump(): void
     {
-        if ($this->settled || $this->outgoing === '') {
-            return;
-        }
-
         try {
-            for ($chunks = 0; $chunks < 8 && $this->outgoing !== ''; ++$chunks) {
-                $available = $this->connection->availableWriteBytes();
-                if ($available <= 0) {
-                    return;
-                }
-                $part = substr($this->outgoing, 0, min(8_192, $available));
-                if (!$this->connection->write($part)->accepted()) {
-                    throw new RuntimeException('HTTP/2 outbound socket exceeded its write budget.');
-                }
-                $this->outgoing = substr($this->outgoing, strlen($part));
-            }
-            if ($this->outgoing !== '' && !$this->connection->isWritePressured()) {
-                $this->loop->defer(function (): void {
-                    $this->pump();
-                });
-            }
+            $this->pumpTransport();
         } catch (Throwable $error) {
             $this->finish($error);
         }
