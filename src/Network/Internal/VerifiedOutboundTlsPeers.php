@@ -42,7 +42,7 @@ final class VerifiedOutboundTlsPeers
         $port = self::port($connection);
         if (!is_string($host) || strcasecmp($peer, trim($host, '[]')) !== 0
             || ($port !== null && ($parts['port'] ?? 443) !== $port)) {
-            throw new InvalidArgumentException('Outbound HTTPS origin differs from the authenticated TLS authority.');
+            throw new InvalidArgumentException('Outbound HTTPS origin differs from the authenticated TLS peer or destination port.');
         }
     }
 

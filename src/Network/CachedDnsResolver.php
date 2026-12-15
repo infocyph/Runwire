@@ -184,6 +184,7 @@ final class CachedDnsResolver implements DnsResolverInterface
         if ($addresses === [] || count($addresses) > 16) {
             return false;
         }
+
         return array_all($addresses, static fn(string $address): bool => filter_var($address, FILTER_VALIDATE_IP) !== false);
     }
 
