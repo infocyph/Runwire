@@ -321,6 +321,7 @@ final class Http2ClientMultiplexSession
             if ($streamId <= $lastAccepted) {
                 continue;
             }
+
             try {
                 $this->finish($streamId, $error ?? new RuntimeException($message));
             } catch (Throwable $failure) {
