@@ -423,3 +423,44 @@ it('settles all H2 requests and retries persistent native request timer retireme
         fclose($peer);
     }
 })->with([false, true]);
+
+it('preserves rejected H2 admission and retains failed native timer retirement for retry', function (bool $persistent): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket, negotiatedProtocol: 'h2', encrypted: true);
+    VerifiedOutboundTlsPeers::register($connection, 'example.test');
+    $source = new CancellationSource();
+    $owner = new Http2MultiplexConnection($loop, $connection, static function (): void {});
+    try {
+        $owner->start();
+        fwrite($peer, FrameWriter::encode(FrameWriter::settings()));
+        expect($reactor->fireReadable($socket))->toBeTrue();
+        $reactor->rejectClearCount = $persistent ? 20 : 1;
+        expect(fn() => $owner->request(
+            new ClientRequest('POST', 'https://example.test/rejected', cancellation: $source->token()),
+            static function (): void {},
+            static function (): void {},
+            static function (): void { throw new RuntimeException('Rejected request must not complete.'); },
+        ))->toThrow(\InvalidArgumentException::class, 'HTTP/2 multiplex request requires a verified bodyless HTTPS origin.')
+            ->and($source->token()->subscriptionCount())->toBe(0)
+            ->and($owner->activeCount())->toBe(0)
+            ->and($owner->closed())->toBe($persistent);
+        if ($persistent) {
+            expect($loop->diagnostics()->timersActive)->toBeGreaterThan(0);
+        } else {
+            expect($loop->diagnostics()->timersActive)->toBe(0);
+        }
+        $reactor->rejectClearCount = 0;
+        $owner->close();
+        expect($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $owner->close();
+        $connection->abort();
+        fclose($peer);
+    }
+})->with([false, true]);

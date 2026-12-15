@@ -92,6 +92,21 @@ trait Http2ClientRequestOwnershipTrait
     }
 
     /**
+     * Retain failed pre-stream retirement in the same owner as admitted streams.
+     * Stream zero is reserved and cannot collide with a published request.
+     * @param array{timer:int,subscription:?CancellationSubscription,wakeup:?ClientUploadWakeup,retiring:bool} $watchers
+     */
+    private function rollbackAdmission(array $watchers, Throwable $error): void
+    {
+        $this->requestWatchers[0] = $watchers;
+        try {
+            $this->releaseRequest(0);
+        } catch (Throwable) {
+            ConnectionCallbackDispatcher::retire($error, fn() => $this->close($error));
+        }
+    }
+
+    /**
      * Register ownership before changing shared HPACK or stream state.
      *
      * @return array{timer:int,subscription:?CancellationSubscription,wakeup:?ClientUploadWakeup,retiring:bool}
@@ -110,8 +125,7 @@ trait Http2ClientRequestOwnershipTrait
             });
             $request->cancellation?->throwIfCancelled();
         } catch (Throwable $error) {
-            $subscription?->unsubscribe();
-            $this->loop->cancel($timer);
+            $this->rollbackAdmission(['timer' => $timer, 'subscription' => $subscription, 'wakeup' => null, 'retiring' => false], $error);
 
             throw $error;
         }

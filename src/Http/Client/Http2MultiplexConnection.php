@@ -194,9 +194,8 @@ final class Http2MultiplexConnection
                 },
             );
         } catch (Throwable $error) {
-            $watchers['subscription']?->unsubscribe();
-            $this->loop->cancel($watchers['timer']);
-            $this->retireDrained();
+            $this->rollbackAdmission($watchers, $error);
+            ConnectionCallbackDispatcher::retire($error, $this->retireDrained(...));
 
             throw $error;
         }
