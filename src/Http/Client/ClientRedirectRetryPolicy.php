@@ -109,10 +109,18 @@ final readonly class ClientRedirectRetryPolicy
     private static function headersForRedirect(Headers $headers, bool $sameOrigin): Headers
     {
         $allowedCrossOrigin = ['accept', 'accept-encoding', 'accept-language', 'user-agent'];
-        $drop = ['host', 'content-length', 'transfer-encoding', 'connection', 'proxy-authorization'];
+        $drop = array_fill_keys([
+            'host', 'content-length', 'transfer-encoding', 'connection', 'proxy-authorization',
+            'proxy-authenticate', 'proxy-connection', 'keep-alive', 'te', 'trailer', 'upgrade',
+        ], true);
+        foreach ($headers->all('connection') as $value) {
+            foreach (explode(',', $value) as $name) {
+                $drop[strtolower(trim($name, " \t"))] = true;
+            }
+        }
         $fields = [];
         foreach ($headers->fields() as $field) {
-            if (in_array($field->name, $drop, true)
+            if (isset($drop[$field->name])
                 || (!$sameOrigin && !in_array($field->name, $allowedCrossOrigin, true))) {
                 continue;
             }

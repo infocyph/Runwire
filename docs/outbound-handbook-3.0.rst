@@ -621,3 +621,9 @@ Verified client TLS applies the complete SSL policy through PHP's native
 bulk stream-context setter. Peer and hostname verification, explicit trust,
 client identity, TLS versions and ALPN remain unchanged. The operation is
 still inside the existing failure boundary; no unverified socket is exposed.
+
+Every redirect removes hop-specific request fields, including fields named
+by any Connection header, before replay through H1 or H2. Same-origin
+end-to-end credentials remain eligible unless nominated as hop-specific;
+explicitly authorized cross-origin redirects retain only the existing
+non-sensitive allowlist, minus any nominated names.

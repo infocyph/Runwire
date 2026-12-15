@@ -173,3 +173,33 @@ it('never treats case-variant extension methods as safe replay methods', functio
             ->and(fn() => $policy->redirect($request, '/next', 0))->toThrow(RuntimeException::class, 'Unsafe');
     }
 });
+
+it('removes all hop-specific fields and connection-nominated headers on every redirect', function (string $location, bool $sameOrigin): void {
+    $policy = new ClientRedirectRetryPolicy(allowCrossOrigin: true);
+    $request = new ClientRequest(
+        'GET',
+        'https://one.example/start',
+        Headers::fromArray([
+            'connection' => ['keep-alive, X-Hop', 'ACCEPT'],
+            'x-hop' => 'private-hop',
+            'accept' => 'application/json',
+            'keep-alive' => 'timeout=5',
+            'proxy-connection' => 'keep-alive',
+            'proxy-authenticate' => 'Basic realm=proxy',
+            'te' => 'trailers',
+            'trailer' => 'x-trailer',
+            'upgrade' => 'websocket',
+            'authorization' => 'Bearer same-origin',
+            'user-agent' => 'runwire-test',
+        ]),
+    );
+    $next = $policy->redirect($request, $location, 0);
+    foreach (['connection', 'x-hop', 'accept', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'te', 'trailer', 'upgrade'] as $field) {
+        expect($next->headers->has($field))->toBeFalse();
+    }
+    expect($next->headers->has('authorization'))->toBe($sameOrigin)
+        ->and($next->headers->first('user-agent'))->toBe('runwire-test');
+})->with([
+    ['/next', true],
+    ['https://two.example/next', false],
+]);
