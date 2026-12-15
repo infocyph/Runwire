@@ -269,3 +269,32 @@ it('enforces control work budget across deferred parser turns', function (): voi
     expect(runwireH2GoAwayError($wire, new Http2Limits(maxFramesPerTurn: 1, maxControlFramesPerSecond: 2)))
         ->toBe(ErrorCode::ENHANCE_YOUR_CALM->value);
 });
+
+it('returns connection credit for rejected DATA on closed streams without affecting siblings', function (bool $retainStream): void {
+    $wire = runwireH2ClientPrelude() . runwireH2Headers(1, '/closed')
+        . FrameWriter::encode(new Frame(FrameType::DATA->value, 0, 1, str_repeat('x', 16_384)))
+        . runwireH2Headers(3, '/sibling');
+    $seen = [];
+    [$response] = runwireH2Exchange($wire, static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$seen, $retainStream): void {
+        $seen[] = $request->target;
+        if (!$retainStream || $request->target === '/sibling') {
+            $writer->end('ok');
+        }
+    });
+
+    $credited = 0;
+    $reset = false;
+    $sibling = false;
+    foreach (runwireH2Frames($response) as $frame) {
+        if ($frame->knownType() === FrameType::WINDOW_UPDATE && $frame->streamId === 0) {
+            $increment = unpack('N', $frame->payload);
+            $credited += is_array($increment) ? (int) $increment[1] : 0;
+        }
+        $reset = $reset || ($frame->knownType() === FrameType::RST_STREAM && $frame->streamId === 1);
+        $sibling = $sibling || ($frame->knownType() === FrameType::DATA && $frame->streamId === 3 && $frame->payload === 'ok');
+    }
+    expect($seen)->toBe(['/closed', '/sibling'])
+        ->and($credited)->toBe(16_384)
+        ->and($reset)->toBeTrue()
+        ->and($sibling)->toBeTrue();
+})->with([true, false]);

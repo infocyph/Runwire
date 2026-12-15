@@ -171,7 +171,7 @@ final class RequestStreamProcessor
             return;
         }
         if (!$stream->remoteOpen()) {
-            $this->flow->consumeConnectionReceive(strlen($frame->payload));
+            $this->discardClosedData($frame);
 
             throw new StreamError($stream->id, ErrorCode::STREAM_CLOSED, 'DATA received after remote stream closure.');
         }
@@ -524,6 +524,16 @@ final class RequestStreamProcessor
     }
 
     /**
+     * @throws \Throwable
+     */
+    private function discardClosedData(Frame $frame): void
+    {
+        $bytes = strlen($frame->payload);
+        $this->flow->consumeConnectionReceive($bytes);
+        $this->creditReceive(null, $bytes);
+    }
+
+    /**
      * @throws \OverflowException
      */
     private function dispatch(Http2Stream $stream, ValidatedRequestHead $head, \Infocyph\Runwire\Http\Http2\Http2ResponseWriter $writer): void
@@ -577,7 +587,7 @@ final class RequestStreamProcessor
         if ($frame->streamId > $this->lastClientStreamId) {
             throw new ConnectionError(ErrorCode::PROTOCOL_ERROR, 'DATA received for an idle stream.');
         }
-        $this->flow->consumeConnectionReceive(strlen($frame->payload));
+        $this->discardClosedData($frame);
 
         throw new StreamError($frame->streamId, ErrorCode::STREAM_CLOSED, 'DATA received for a closed stream.');
     }

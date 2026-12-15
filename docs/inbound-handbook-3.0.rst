@@ -349,3 +349,8 @@ HTTP/2 deferred parser turns use the same connection-error boundary as
 read-ready turns. Malformed frames and exhausted control budgets reached
 after a parser yield generate the same GOAWAY error, rather than throwing
 through the reactor. A continuation checks its own handle before running.
+
+HTTP/2 DATA rejected after remote closure still debits the connection
+receive window, but its discarded bytes are immediately credited back to
+that connection only. Closed streams cannot permanently consume receive
+credit needed by sibling streams.
