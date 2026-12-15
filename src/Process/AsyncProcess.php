@@ -62,11 +62,14 @@ final class AsyncProcess
     public function await(CoroutineScope $scope): ProcessResult
     {
         $this->assertOwner();
+        if (!$scope->usesLoop($this->loop)) {
+            throw new LogicException('Asynchronous process requires its owning loop.');
+        }
         if ($this->isComplete()) {
             return $this->result();
         }
-        if (!$scope->usesLoop($this->loop) || $this->awaiter !== null) {
-            throw new LogicException('Asynchronous process requires its owning loop and at most one pending coroutine waiter.');
+        if ($this->awaiter !== null) {
+            throw new LogicException('Asynchronous process supports at most one pending coroutine waiter.');
         }
         $deferred = $scope->deferred();
         $this->awaiter = $deferred;

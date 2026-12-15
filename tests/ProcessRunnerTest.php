@@ -1043,3 +1043,67 @@ it('retains and reaps asynchronously acquired children if post-spawn initializat
     expect(ProcessHandle::detachedCount())->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('enforces the independent handle owning loop before and after completion', function (): void {
+    $owner = new \Infocyph\Runwire\Loop\SelectLoop();
+    $foreign = new \Infocyph\Runwire\Coroutine\CoroutineRuntime(new \Infocyph\Runwire\Loop\SelectLoop());
+    $handle = processRunner()->startAsync($owner, Command::executable(PHP_BINARY, ['-r', 'echo "owned";']));
+    try {
+        $foreign->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($handle): void {
+            expect(fn() => $handle->await($scope))->toThrow(LogicException::class, 'owning loop');
+        });
+        $owner->run();
+        $foreign->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($handle): void {
+            expect(fn() => $handle->await($scope))->toThrow(LogicException::class, 'owning loop');
+        });
+        expect($handle->result()->stdout)->toBe('owned');
+    } finally {
+        $handle->close();
+    }
+});
+
+it('preserves binary full-duplex streaming and independent byte ceilings across both async drivers', function (bool $independent): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $runner = processRunner();
+    $input = str_repeat("abc\0def", 32_768);
+    $source = fopen('php://temp', 'w+b');
+    \PHPUnit\Framework\Assert::assertIsResource($source);
+    fwrite($source, $input);
+    rewind($source);
+    $script = <<<'PHP'
+fwrite(STDERR, str_repeat('e', 131072));
+while (!feof(STDIN)) {
+    $chunk = fread(STDIN, 4096);
+    if ($chunk === false) { exit(2); }
+    echo $chunk;
+}
+PHP;
+    $command = Command::executable(PHP_BINARY, ['-r', $script])->stdin($source)
+        ->output(IoMode::CAPTURE_AND_STREAM, IoMode::CAPTURE)->timeout(5.0)
+        ->maxOutputBytes(400_000);
+    $received = '';
+    $consumer = static function (string $chunk) use (&$received): void {
+        $received .= $chunk;
+    };
+    $control = new ProcessControl(streamLimitBytes: 250_000);
+
+    try {
+        if ($independent) {
+            $handle = $runner->startAsync($loop, $command, $consumer, control: $control);
+            $loop->run();
+            $result = $handle->result();
+        } else {
+            $result = $runtime->run(static fn(\Infocyph\Runwire\Coroutine\CoroutineScope $scope): ProcessResult => $runner->runInScope($scope, $command, $consumer, control: $control));
+        }
+        expect($result->successful())->toBeTrue()
+            ->and($result->stdout)->toBe($input)
+            ->and($result->stderr)->toBe(str_repeat('e', 131_072))
+            ->and($received)->toBe($input)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        fclose($source);
+    }
+})->with([false, true]);

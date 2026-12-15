@@ -71,7 +71,9 @@ reservations, live handles and unresolved detached children. Drive the
 owning loop to completion, use ``onComplete()`` for one pending terminal
 observer, and read ``result()`` only after completion. ``await($scope)``
 waits cooperatively on the same owning loop with one pending coroutine
-waiter; cancelling that waiter does not cancel the independent process. ``cancel()`` requests
+waiter; cancelling that waiter does not cancel the independent process.
+The owning-loop requirement also applies to already completed handles;
+use result() to inspect a terminal handle without coroutine waiting. ``cancel()`` requests
 normal bounded escalation and retains the terminal result. ``close()``
 explicitly abandons the invocation, force-terminates and detaches outstanding
 native ownership without waiting; its result throws rather than claiming
