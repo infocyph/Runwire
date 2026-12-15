@@ -20,7 +20,7 @@ import h11
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import ConnectionTerminated, DataReceived, ResponseReceived, StreamEnded
-from hyperframe.frame import Frame, HeadersFrame, PingFrame, ContinuationFrame
+from hyperframe.frame import Frame, HeadersFrame, PingFrame, ContinuationFrame, SettingsFrame, WindowUpdateFrame
 
 ROOT = Path(__file__).resolve().parents[2]
 SEED = 42016
@@ -232,9 +232,22 @@ def h2_cases(port, cert, rng):
     continuation.data = b"\x82"
     ping = PingFrame(0)
     ping.opaque_data = b"12345678"
+    invalid_window = SettingsFrame(0)
+    invalid_window.settings[4] = 0x80000000
+    invalid_frame_size = SettingsFrame(0)
+    invalid_frame_size.settings[5] = 16383
+    zero_credit = WindowUpdateFrame(0)
+    zero_credit.window_increment = 0
+    unfinished_headers = HeadersFrame(1)
+    unfinished_headers.data = b"\x82"
     cases = [
         ("invalid-hpack-integer", bad_hpack.serialize(), 9),
         ("unexpected-continuation", continuation.serialize(), 1),
+        ("interrupted-headers", unfinished_headers.serialize() + ping.serialize(), 1),
+        ("oversized-frame-declaration", bytes.fromhex("004001000000000001"), 6),
+        ("invalid-initial-window", invalid_window.serialize(), 3),
+        ("invalid-max-frame-size", invalid_frame_size.serialize(), 1),
+        ("zero-connection-credit", zero_credit.serialize(), 1),
         ("control-flood", ping.serialize() * 1500, 11),
     ]
     evidence = []

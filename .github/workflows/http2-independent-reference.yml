@@ -78,8 +78,8 @@ jobs:
           jq -e '.correctness_passed == true and .seed == 42016
             and (.http1.negative_cases | length) == 16
             and ([.http1.negative_cases[] | select(.runwire_rejects and .fragmented_trials == 3)] | length) == 16
-            and (.http2.negative_cases | length) == 3
-            and .http2.positive_controls == 4' benchmark-results/independent-http-framing.json >/dev/null
+            and (.http2.negative_cases | length) == 8
+            and .http2.positive_controls == 9' benchmark-results/independent-http-framing.json >/dev/null
 
       - uses: actions/upload-artifact@v7
         if: always()
