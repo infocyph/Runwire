@@ -84,3 +84,62 @@ it('aborts a relay on its monotonic deadline without leaving reactor timers', fu
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('retires both relay endpoints when native deadline cancellation fails and retries the retained timer', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $leftPair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    $rightPair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($leftPair);
+    \PHPUnit\Framework\Assert::assertIsArray($rightPair);
+    [$leftSocket, $leftPeer] = $leftPair;
+    [$rightSocket, $rightPeer] = $rightPair;
+    $left = new Connection($loop, $leftSocket);
+    $right = new Connection($loop, $rightSocket);
+    $relay = new StreamRelay($loop, $left, $right, deadline: RequestDeadline::afterSeconds(30.0, hrtime(true)));
+    $closed = \Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED;
+
+    try {
+        $relay->start();
+        $reactor->rejectClearCount = 1;
+        expect($relay->close(...))->toThrow(\RuntimeException::class)
+            ->and($relay->isClosed())->toBeTrue()
+            ->and($left->state())->toBe($closed)
+            ->and($right->state())->toBe($closed)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $relay->close();
+        expect($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $relay->close();
+        fclose($leftPeer);
+        fclose($rightPeer);
+    }
+});
+
+it('aborts both relay endpoints when initial lifecycle timer admission is rejected', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $leftPair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    $rightPair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($leftPair);
+    \PHPUnit\Framework\Assert::assertIsArray($rightPair);
+    [$leftSocket, $leftPeer] = $leftPair;
+    [$rightSocket, $rightPeer] = $rightPair;
+    $left = new Connection($loop, $leftSocket);
+    $right = new Connection($loop, $rightSocket);
+    $relay = new StreamRelay($loop, $left, $right, deadline: RequestDeadline::afterSeconds(30.0, hrtime(true)));
+
+    try {
+        $reactor->rejectNextAfter = true;
+        expect($relay->start(...))->toThrow(\RuntimeException::class, 'Injected host timer rejection.')
+            ->and($relay->isClosed())->toBeTrue()
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $relay->close();
+        fclose($leftPeer);
+        fclose($rightPeer);
+    }
+});

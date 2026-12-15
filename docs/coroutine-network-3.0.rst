@@ -193,3 +193,12 @@ never changes the socket's request owner.
 A host-managed event loop survives an individual request. Standalone
 loop shutdown waits for owned watchers/timers to settle. This lifecycle
 diagram is development documentation, not a performance certification.
+
+Relay failure ownership
+-----------------------
+
+A failed relay deadline registration or retirement does not prevent
+independent closure of either endpoint. Explicit close retries unresolved
+native handles without redispatching terminal connection observers. The
+initial admission failure remains primary; raw half-close remains restricted
+to cleartext transports.

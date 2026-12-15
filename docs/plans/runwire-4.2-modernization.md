@@ -219,7 +219,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | NET04 | P0 | Connection-level and worker-level budget coordination | Partial: shared ByteBudget regression and queued-byte aggregation; global coordination open |
 | NET05 | P1 | Pool fairness across isolation keys | FIFO grant failure dispatch made iterative; cross-key stress qualification open |
 | NET06 | P0 | Pool exhaustion and stale-socket qualification | Partial: iterative FIFO grants and hard idle expiry at borrow (P06-03/04); stale-socket/exhaustion matrix open |
-| NET07 | P0 | Native half-close semantics audit | Pending |
+| NET07 | P0 | Native half-close semantics audit | Partial: existing local cleartext half-close, reverse-direction relay reply after FIN, cancellation and TLS raw FIN rejection regressions reviewed. Relay independently retires deadline and both endpoints, retries rejected handles and preserves admission failure. Two fault regressions added; bounded forwarding defer ownership and independent native qualification remain open. |
 | NET08 | P1 | TLS shutdown and close-notify qualification | Pending |
 | NET09 | P1 | TCP keepalive configuration audit | Pending |
 | NET10 | P1 | Socket tuning and native capability detection | Pending |
@@ -462,6 +462,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+NET07/NET01 / CORE/MEM/OPS: existing real cleartext half-close and reverse-direction FIN tests retained; source review found relay deadline cancellation prevented both endpoints from closing and lifecycle admission failure escaped rollback. Reuse independent connection retirement dispatcher, guard reentrant close, retain failed deadline and retry endpoint ownership, preserve initiating admission exception. Two host fault regressions and network handbook updated. Candidate partial; pending exact-head QA, bounded forwarding defer ownership review and independent native TCP/Unix/TLS qualification. W03 remains active; this independent P0 defect is not wave closure.
 
 W03 EVT10/COR06/COR09 / CORE/TYPE/MEM/OPS: distinguish initial task admission from already committed ready work. Preserve initial native defer rejection; a committed wake gets one bounded one-shot timer fallback, retains the existing ready owner when both registrations reject, and provides additive explicit CoroutineRuntime::recoverPendingWork without host-loop takeover. Standalone drive retries ready work on quiescence before classifying deadlock. Two deterministic host fault regressions and handbook updated. Exact-head verification and permanent native host recovery boundary remain open; no phase closure claim.
 

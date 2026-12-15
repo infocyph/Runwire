@@ -8,6 +8,7 @@ use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\RequestDeadline;
 use InvalidArgumentException;
 use Throwable;
@@ -23,6 +24,8 @@ use Throwable;
 final class StreamRelay
 {
     private bool $closed = false;
+
+    private bool $closing = false;
 
     private ?int $deadlineTimer = null;
 
@@ -67,18 +70,34 @@ final class StreamRelay
      */
     public function close(): void
     {
-        if ($this->closed) {
+        if ($this->closing) {
             return;
         }
         $this->closed = true;
-        $this->subscription?->unsubscribe();
-        $this->subscription = null;
-        if ($this->deadlineTimer !== null) {
-            $this->loop->cancel($this->deadlineTimer);
-            $this->deadlineTimer = null;
+        $this->closing = true;
+
+        try {
+            $failure = ConnectionCallbackDispatcher::retire(
+                null,
+                function (): void {
+                    $this->subscription?->unsubscribe();
+                    $this->subscription = null;
+                },
+                function (): void {
+                    if ($this->deadlineTimer !== null) {
+                        $this->loop->cancel($this->deadlineTimer);
+                        $this->deadlineTimer = null;
+                    }
+                },
+                $this->left->abort(...),
+                $this->right->abort(...),
+            );
+        } finally {
+            $this->closing = false;
         }
-        $this->left->abort();
-        $this->right->abort();
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /** Whether both relay directions have been terminated. */
@@ -98,11 +117,11 @@ final class StreamRelay
             throw new InvalidArgumentException('Stream relay can only be started once while open.');
         }
         $this->started = true;
-        if (!$this->armLifecycle()) {
-            return;
-        }
 
         try {
+            if (!$this->armLifecycle()) {
+                return;
+            }
             if (!$this->left->isEncrypted() && !$this->right->isEncrypted()) {
                 $this->left->preservePeerEof();
                 $this->right->preservePeerEof();
@@ -138,9 +157,11 @@ final class StreamRelay
                 $this->close();
             });
         } catch (Throwable $error) {
-            $this->close();
-
-            throw $error;
+            try {
+                $this->close();
+            } finally {
+                throw $error;
+            }
         }
     }
 
