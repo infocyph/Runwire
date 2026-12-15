@@ -253,6 +253,7 @@
     "Infocyph\\Runwire\\Supervisor\\WorkerContext",
     "Infocyph\\Runwire\\Supervisor\\WorkerGroup",
     "Infocyph\\Runwire\\SwooleOptions",
+    "Infocyph\\Runwire\\Tracing\\TraceScope",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketClientHandshake",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketClientUpgrade",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketWireCodec",
