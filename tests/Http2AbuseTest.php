@@ -215,3 +215,12 @@ it('rejects raw whitespace and control characters in HTTP/2 request targets and 
         [':method', 'connect'], [':scheme', 'https'], [':authority', 'x'], [':path', '/custom'],
     ])->method)->toBe('connect');
 });
+
+it('limits repeated valid priority and GOAWAY control frames', function (FrameType $type, int $stream, string $payload): void {
+    $wire = runwireH2ClientPrelude() . str_repeat(FrameWriter::encode(new Frame($type->value, 0, $stream, $payload)), 4);
+    expect(runwireH2GoAwayError($wire, new Http2Limits(maxControlFramesPerSecond: 2)))
+        ->toBe(ErrorCode::ENHANCE_YOUR_CALM->value);
+})->with([
+    'priority' => [FrameType::PRIORITY, 1, "\x00\x00\x00\x00\x10"],
+    'goaway' => [FrameType::GOAWAY, 0, "\x00\x00\x00\x00\x00\x00\x00\x00"],
+]);

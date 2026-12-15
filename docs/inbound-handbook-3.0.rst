@@ -334,3 +334,8 @@ HTTP/2 empty DATA and padding-only DATA do not refresh the stream idle
 deadline. Actual request body bytes and completion remain progress events;
 padding still participates in normal flow-credit accounting. This prevents
 nonproductive uploads from indefinitely retaining an idle stream.
+
+The HTTP/2 control work budget also charges PRIORITY and GOAWAY frames.
+Only WINDOW_UPDATE may use bounded credit earned by accepted outbound DATA,
+including compact one-shot responses. Other control traffic cannot spend
+that credit.

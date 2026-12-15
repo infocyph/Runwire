@@ -241,7 +241,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | HTS07 | P0 | HTTP/2 stream scheduling fairness | Supported native source implementation reconciled: existing round-robin DATA scheduler now resumes exhausted flush budget via one identity-fenced deferred handle, avoids rearming on zero-progress flow-credit stalls, cancels on cleanup; regression verifies full 32,769/16,384-byte sibling responses with single-frame turns and flow-window stall. Exact-head, independent-peer and measured fairness qualification pending.; aa7c0e4 source audit and Pest passed, PHPStan 87/80 scheduler complexity and PHPCS unused test parameter addressed by extracting bounded header encoding owner and consuming the unused parameter. Fresh verification pending. |
 | HTS08 | P1 | HPACK allocation and decoding optimization | Partial: HPACK table-size and sensitive representation, cursor and literal bounds (P07-02/03); allocation profile pending |
 | HTS09 | P1 | HTTP/2 flow-control window tuning | Pending |
-| HTS10 | P0 | HTTP/2 control-frame abuse resistance | Partial: P07-05 regression implemented; broader acceptance and CI pending |
+| HTS10 | P0 | HTTP/2 control-frame abuse resistance | Partial: P07-05 bounded control budget and earned WINDOW_UPDATE allowance; PRIORITY and GOAWAY now share the non-exempt ceiling, compact one-shot DATA earns the same credit as queued DATA. Unit and real-wire flood regressions; exact-head and independent abuse qualification pending. |
 | HTS11 | P0 | GOAWAY and graceful drain qualification | Partial: P08-03 regression implemented; broader acceptance and CI pending |
 | HTS12 | P1 | Informational response fidelity | Pending |
 | HTS13 | P1 | Request/response trailer fidelity audit | Pending |

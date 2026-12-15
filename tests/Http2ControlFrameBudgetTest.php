@@ -46,3 +46,11 @@ it('caps outbound credit even for the maximum platform byte count', function ():
     }
     expect(fn() => $budget->consume(FrameType::WINDOW_UPDATE))->toThrow(ConnectionError::class);
 });
+
+it('charges priority and GOAWAY work independently of earned DATA credit', function (FrameType $type): void {
+    $budget = new ControlFrameBudget(new SelectLoop(), 2);
+    $budget->creditOutboundData(65_535);
+    $budget->consume($type);
+    $budget->consume($type);
+    expect(fn() => $budget->consume($type))->toThrow(ConnectionError::class);
+})->with([FrameType::PRIORITY, FrameType::GOAWAY]);

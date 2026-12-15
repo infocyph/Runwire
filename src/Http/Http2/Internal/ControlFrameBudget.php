@@ -38,6 +38,8 @@ final class ControlFrameBudget
         if ($type === null || !in_array($type, [
             FrameType::SETTINGS,
             FrameType::PING,
+            FrameType::PRIORITY,
+            FrameType::GOAWAY,
             FrameType::RST_STREAM,
             FrameType::WINDOW_UPDATE,
         ], true)) {

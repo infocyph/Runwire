@@ -289,6 +289,7 @@ final class ResponseScheduler
     ): WriteResult {
         if ($dataBytes > 0) {
             $this->flow->consumeSend($stream, $dataBytes);
+            ($this->outboundDataCredit)?->__invoke($dataBytes);
         }
         if ($result->pressured()) {
             $this->transportPressured = true;
