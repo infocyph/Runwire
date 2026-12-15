@@ -78,10 +78,16 @@ it('retains executor retirement ownership on failed timer registration and close
     $executor = new ProcessExecutor($loop, 1, 2);
     $retiring = new ReflectionProperty(ProcessExecutor::class, 'retiringProcesses');
     $seen = [];
+    $drained = false;
     try {
-        $job = $executor->submit('sleep', ['milliseconds' => 500], static function (mixed $value, ?Throwable $error) use (&$seen): void {
+        $completion = static function (mixed $value, ?Throwable $error) use (&$seen): void {
             expect($value)->toBeNull();
             $seen[] = $error;
+        };
+        $job = $executor->submit('sleep', ['milliseconds' => 500], $completion);
+        $executor->submit('sleep', ['milliseconds' => 1], $completion);
+        $executor->onDrained(static function () use (&$drained): void {
+            $drained = true;
         });
         $loop->defer(static function () use ($executor, $job, $retiring): void {
             expect($executor->cancel($job))->toBeTrue()
@@ -89,11 +95,17 @@ it('retains executor retirement ownership on failed timer registration and close
                 ->and(fn() => $executor->submit('sleep', ['milliseconds' => 1], static function (): void {}))->toThrow(LogicException::class);
         });
         $loop->run();
-        expect($seen)->toHaveCount(1)
+        expect($seen)->toHaveCount(2)
             ->and($seen[0])->toBeInstanceOf(RuntimeException::class)
-            ->and($retiring->getValue($executor))->toHaveCount(1);
+            ->and($seen[1])->toBeInstanceOf(RuntimeException::class)
+            ->and($retiring->getValue($executor))->toHaveCount(1)
+            ->and($executor->resourceSnapshot()['jobs'])->toBe(0)
+            ->and($executor->resourceSnapshot()['retainedPacketBytes'])->toBe(0)
+            ->and($drained)->toBeFalse();
         $executor->close();
-        expect($retiring->getValue($executor))->toBe([])
+        $loop->run();
+        expect($drained)->toBeTrue()
+            ->and($retiring->getValue($executor))->toBe([])
             ->and($native->diagnostics()->timersActive)->toBe(0)
             ->and($native->diagnostics()->readWatchers)->toBe(0)
             ->and($native->diagnostics()->writeWatchers)->toBe(0);
