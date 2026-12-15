@@ -120,6 +120,28 @@ No tenant, URI or credential labels are exported. Disabled timing does
 not read a separate clock or allocate a timing collector. Queue counts
 and lifetime samples describe admission, not successful HTTP responses.
 
+OpenTelemetry semantic mapping
+------------------------------
+
+``RuntimeTelemetryView::scalars()`` and ``histograms()`` are on-demand
+external-producer views, not an OTLP exporter or an SDK. They use seconds
+for durations, ``By`` for byte measures, explicit counter/gauge kinds and
+fixed ``network.protocol.version`` attributes for worker-local histograms.
+The OpenTelemetry HTTP conventions require attributes this aggregate does
+not retain (including method and conditional error classification), so
+names remain in the ``runwire.*`` namespace rather than impersonating
+``http.server.request.duration``. Requests admitted are not successful
+completions. Counts and histograms describe cumulative worker-local state;
+never add cumulative observations repeatedly to a synchronous counter.
+Histogram counts are noncumulative per bucket; the overflow bucket has
+no explicit upper bound. Saturated series are omitted because a clamped
+sum/count is not exact. Disabled collection returns null. An external
+producer supplies resource identity, worker generation, temporality and
+Unix-epoch observation timestamps; the runtime's monotonic timestamp is
+not a Unix timestamp. No SDK, wire format or automatic export is added.
+See https://opentelemetry.io/docs/specs/otel/metrics/data-model/ and
+https://opentelemetry.io/docs/specs/semconv/http/http-metrics/.
+
 Structured logging
 ------------------
 

@@ -469,6 +469,7 @@
     "Infocyph\\Runwire\\Loop\\Internal\\SelectPoll",
     "Infocyph\\Runwire\\Metrics\\Internal\\RuntimeLatencySeries",
     "Infocyph\\Runwire\\Metrics\\RuntimeLatencyDistributions",
+    "Infocyph\\Runwire\\Metrics\\RuntimeTelemetryView",
     "Infocyph\\Runwire\\Network\\Internal\\AdaptiveIoWindow",
     "Infocyph\\Runwire\\Network\\Internal\\AlpnProtocols",
     "Infocyph\\Runwire\\Network\\Internal\\ConnectionReadOperationsTrait",
