@@ -122,7 +122,7 @@ final class Supervisor
         $this->workerLifecycleCoordinator = self::createWorkerLifecycleCoordinator($this);
         $this->autoscaler = new SupervisorAutoscaler(
             $this->loop,
-            fn(): bool => $this->stopping || $this->reloadCoordinator->reloading(),
+            fn(): bool => $this->stopping || $this->reloadCoordinator->busy(),
             fn(string $name): WorkerGroup => $this->groups[$name],
             function (WorkerGroup $group): void {
                 $this->groups[$group->name] = $group;
@@ -268,7 +268,7 @@ final class Supervisor
         if ($slot < 0 || $slot >= $definition->count) {
             throw new LogicException(sprintf('Worker slot %d is outside group "%s".', $slot, $group));
         }
-        if (!$this->running || $this->stopping || $this->reloadCoordinator->reloading() || $this->recycleNotificationActive) {
+        if (!$this->running || $this->stopping || $this->reloadCoordinator->busy() || $this->recycleNotificationActive) {
             return false;
         }
 

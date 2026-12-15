@@ -421,3 +421,9 @@ jitter (at least three heartbeat intervals); a blocked reactor or blocked
 lifecycle channel can trigger a forced termination. This is not a request
 deadline, hard real-time guarantee or hosted-runtime watchdog. The existing
 restart budget remains authoritative.
+
+A reload owns topology changes until its synchronous completion notification
+returns. Status still reports the completed generation as not reloading during
+that notification, but nested reload requests are coalesced and recycle/scale
+admission is fenced. Shutdown during a readiness/completion notification revokes
+queued reload authority; an interrupted pump cannot announce stale completion.

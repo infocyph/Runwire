@@ -27,12 +27,16 @@ final class ReloadCoordinator
 
     private bool $generationReady = false;
 
+    private bool $notifyingCompletion = false;
+
     /** @var list<array{0: string, 1: int}> */
     private array $pending = [];
 
     private bool $queued = false;
 
     private bool $reloading = false;
+
+    private bool $stopped = false;
 
     /**
      * @param Closure(WorkerGroup, int, int, int, ?int, bool, bool, ?float): void $spawnWorker
@@ -110,6 +114,12 @@ final class ReloadCoordinator
         return isset($this->active[$key]);
     }
 
+    /** Whether a reload or its synchronous completion notification owns topology changes. */
+    public function busy(): bool
+    {
+        return $this->reloading || $this->notifyingCompletion;
+    }
+
     /**
      * @param array<string, WorkerGroup> $groups
      * @param array<string, array<int, int>> $currentSlots
@@ -122,7 +132,7 @@ final class ReloadCoordinator
         }
 
         $this->pump($groups, $currentSlots, $children);
-        if ($this->pending !== [] || $this->active !== []) {
+        if (!$this->reloading || $this->pending !== [] || $this->active !== []) {
             return;
         }
         if (!ChildSet::reloadComplete($groups, $currentSlots, $children, $this->generation)) {
@@ -130,13 +140,17 @@ final class ReloadCoordinator
         }
 
         $this->reloading = false;
-        $this->checkGenerationReadiness($groups, $currentSlots, $children);
-        ($this->emit)(new SupervisorEvent(
-            SupervisorEventType::RELOAD_COMPLETED,
-            ($this->now)(),
-            generation: $this->generation,
-        ));
-        if ($this->queued) {
+        $this->notifyingCompletion = true;
+
+        try {
+            $this->checkGenerationReadiness($groups, $currentSlots, $children);
+            if (!$this->stopped) {
+                $this->emitCompletion();
+            }
+        } finally {
+            $this->notifyingCompletion = false;
+        }
+        if ($this->queued && !$this->stopped) {
             $this->queued = false;
             $this->begin($groups, $currentSlots, $children);
         }
@@ -264,10 +278,10 @@ final class ReloadCoordinator
         array $currentSlots,
         array $children,
     ): void {
-        if (!$running || $stopping) {
+        if (!$running || $stopping || $this->stopped) {
             return;
         }
-        if ($this->reloading) {
+        if ($this->busy()) {
             $this->queued = true;
 
             return;
@@ -281,6 +295,7 @@ final class ReloadCoordinator
      */
     public function resetForStop(): void
     {
+        $this->stopped = true;
         $this->active = [];
         $this->pending = [];
         $this->queued = false;
@@ -301,11 +316,14 @@ final class ReloadCoordinator
     {
         $slots = ChildSet::slots($groups, reloadableOnly: true);
         if ($slots === []) {
-            ($this->emit)(new SupervisorEvent(
-                SupervisorEventType::RELOAD_COMPLETED,
-                ($this->now)(),
-                generation: $this->generation,
-            ));
+            $this->notifyingCompletion = true;
+
+            try {
+                $this->emitCompletion();
+            } finally {
+                $this->notifyingCompletion = false;
+                $this->queued = false;
+            }
 
             return;
         }
@@ -325,6 +343,15 @@ final class ReloadCoordinator
             generation: $this->generation,
         ));
         $this->pump($groups, $currentSlots, $children);
+    }
+
+    private function emitCompletion(): void
+    {
+        ($this->emit)(new SupervisorEvent(
+            SupervisorEventType::RELOAD_COMPLETED,
+            ($this->now)(),
+            generation: $this->generation,
+        ));
     }
 
     /**

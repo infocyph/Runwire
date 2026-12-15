@@ -246,3 +246,50 @@ it('aborts a failed rollout while preserving healthy old capacity', function ():
         ->and($snapshot->restartReasonCounts['restart_budget_exhausted'])->toBe(1)
         ->and($reloadFailedEvents)->toBe(1);
 });
+
+it('coalesces synchronous generation and completion observer reload requests without overlapping rollouts', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop, new ReloadPolicy(maxSurge: 1));
+    $started = [];
+    $completed = [];
+    $recycle = [];
+    $supervisor->group(WorkerGroup::callbacks(
+        'reentrant-reload', 1,
+        static function (WorkerContext $context): void {
+            while (!$context->stopping()) {
+                usleep(1_000);
+            }
+        },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $safety = $loop->delay(3.0, static fn() => $supervisor->stop(true));
+    $supervisor->onEvent(static function (SupervisorEvent $event) use ($supervisor, $loop, $safety, &$started, &$completed, &$recycle): void {
+        if ($event->type === SupervisorEventType::GENERATION_READY && $event->generation === 1) {
+            $loop->defer(static fn() => $supervisor->reload());
+        }
+        if ($event->type === SupervisorEventType::GENERATION_READY && $event->generation === 2) {
+            $supervisor->reload();
+        }
+        if ($event->type === SupervisorEventType::RELOAD_STARTED) {
+            $started[] = $event->generation;
+        }
+        if ($event->type === SupervisorEventType::RELOAD_COMPLETED) {
+            $completed[] = $event->generation;
+            if ($event->generation === 2) {
+                $recycle[] = $supervisor->recycle('reentrant-reload', 0);
+                $supervisor->reload();
+            }
+            if ($event->generation === 3) {
+                $loop->cancel($safety);
+                $supervisor->stop();
+            }
+        }
+    });
+    $supervisor->run();
+
+    expect($started)->toBe([2, 3])
+        ->and($completed)->toBe([2, 3])
+        ->and($recycle)->toBe([false])
+        ->and($supervisor->status()->workers)->toBe([])
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
