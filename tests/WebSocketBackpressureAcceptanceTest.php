@@ -11,7 +11,7 @@ use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 
 
-it('bounds outgoing WebSocket messages behind a stalled peer and resumes under drain pressure', function (): void {
+it('bounds outgoing WebSocket messages behind a stalled peer and resumes under drain pressure', function (bool $abortOnDrain): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     \PHPUnit\Framework\Assert::assertIsArray($pair);
     expect($pair)->toHaveCount(2);
@@ -35,6 +35,7 @@ it('bounds outgoing WebSocket messages behind a stalled peer and resumes under d
     $pressured = false;
     $rejected = false;
     $drained = false;
+    $secondDrained = false;
     $wire = '';
     $watcher = null;
     $stop = null;
@@ -53,8 +54,14 @@ it('bounds outgoing WebSocket messages behind a stalled peer and resumes under d
             ->and($rejected)->toBeTrue()
             ->and($connection->pendingWriteBytes())->toBeLessThanOrEqual(4_096);
 
-        $session->onDrain(static function (WebSocketSession $owner) use (&$drained): void {
+        $session->onDrain(static function (WebSocketSession $owner) use (&$drained, $abortOnDrain, $connection): void {
             $drained = !$owner->isClosed();
+            if ($abortOnDrain) {
+                $connection->abort();
+            }
+        });
+        $session->onDrain(static function () use (&$secondDrained): void {
+            $secondDrained = true;
         });
         $watcher = $loop->onReadable($peer, static function ($stream) use (&$wire): void {
             while (($part = fread($stream, 65_536)) !== false && $part !== '') {
@@ -67,6 +74,7 @@ it('bounds outgoing WebSocket messages behind a stalled peer and resumes under d
         $loop->run();
 
         expect($drained)->toBeTrue()
+            ->and($secondDrained)->toBe(!$abortOnDrain)
             ->and(strlen($wire))->toBeGreaterThan(0)
             ->and($connection->pendingWriteBytes())->toBeLessThanOrEqual(4_096);
     } finally {
@@ -83,7 +91,7 @@ it('bounds outgoing WebSocket messages behind a stalled peer and resumes under d
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
-});
+})->with([false, true]);
 
 it('terminates a WebSocket whose close frame exceeds the transport budget', function (): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);

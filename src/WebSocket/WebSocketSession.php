@@ -459,13 +459,13 @@ final class WebSocketSession
 
         $this->connection->resumeReads();
         $this->schedulePump();
-        if ($this->drainCallbacks === []) {
-            return;
-        }
+        $remaining = count($this->drainCallbacks);
+        while ($remaining-- > 0 && !$this->closed && !$this->connection->isWritePressured()) {
+            $callback = array_shift($this->drainCallbacks);
+            if ($callback === null) {
+                return;
+            }
 
-        $callbacks = $this->drainCallbacks;
-        $this->drainCallbacks = [];
-        foreach ($callbacks as $callback) {
             try {
                 $callback($this);
             } catch (Throwable) {
