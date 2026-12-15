@@ -494,7 +494,7 @@ implementation exists. This evaluation is not a maintainer-approved
 unsupported disposition or a compression throughput claim.
 
 WebSocket compression feasibility
---------------------------------
+---------------------------------
 
 RFC 7692 (https://www.rfc-editor.org/rfc/rfc7692.html) permits negotiation
 of permessage-deflate and context/window restrictions. The current

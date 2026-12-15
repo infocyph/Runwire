@@ -9,10 +9,10 @@ use Infocyph\Runwire\Metrics\RuntimeLatencyDistributions;
 /** @internal One bounded, saturating latency series, allocated only on opt-in. */
 final class RuntimeLatencySeries
 {
+    private int $count = 0;
+
     /** @var array<int, int> */
     private array $counts;
-
-    private int $count = 0;
 
     private int $sum = 0;
 

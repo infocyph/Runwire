@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Network;
 
 use Closure;
-use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\PoolWaitMetrics;
@@ -126,7 +125,7 @@ final class BoundedConnectionPool
         }
 
         $expires = $this->loop->now() + $waitSeconds;
-        $started = $this->enableMetrics ? MonotonicTime::nowNanoseconds() : null;
+        $started = $this->waitMetrics?->start();
         $timer = $this->loop->delay($waitSeconds, function () use ($id): void {
             if ($this->enableMetrics && isset($this->waiting[$id])) {
                 ++$this->metricCounts['waiter_timeouts'];
@@ -393,9 +392,7 @@ final class BoundedConnectionPool
             return;
         }
         unset($this->waiting[$id]);
-        if ($entry['started'] !== null) {
-            $this->waitMetrics?->observe($entry['started']);
-        }
+        $this->waitMetrics?->observe($entry['started']);
         $failure = $this->retireTimer($id, $entry['timer']);
         if ($failure !== null) {
             ConnectionCallbackDispatcher::retire($failure, static function () use ($entry, $id, $failure): void {
@@ -423,9 +420,7 @@ final class BoundedConnectionPool
             return;
         }
         unset($this->waiting[$id]);
-        if ($entry['started'] !== null) {
-            $this->waitMetrics?->observe($entry['started']);
-        }
+        $this->waitMetrics?->observe($entry['started']);
         $failure = $this->retireTimer($id, $entry['timer']);
         $failure = ConnectionCallbackDispatcher::retire($failure, static function () use ($entry, $id, $error): void {
             ($entry['callback'])($id, null, $error);
