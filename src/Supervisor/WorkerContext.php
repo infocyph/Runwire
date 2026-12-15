@@ -22,6 +22,7 @@ use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
 use Infocyph\Runwire\Supervisor\Enum\ShutdownReason;
 use Infocyph\Runwire\Supervisor\Enum\WorkerRole;
 use Infocyph\Runwire\Supervisor\Internal\PeriodicTaskRegistry;
+use Infocyph\Runwire\Supervisor\Internal\ReadinessChannel;
 use Infocyph\Runwire\Supervisor\Internal\WorkerActivitySignals;
 use Infocyph\Runwire\Supervisor\Internal\WorkerCoroutineScope;
 use Infocyph\Runwire\Supervisor\Internal\WorkerOwnedResourceCleanup;
@@ -49,6 +50,8 @@ final class WorkerContext
     private ?LoopInterface $controlLoop = null;
 
     private ?int $controlWatcher = null;
+
+    private bool $discardingLifecycleFrame = false;
 
     private string $lifecycleBuffer = '';
 
@@ -232,6 +235,9 @@ final class WorkerContext
                 $failure ??= $error;
             }
         }
+
+        $this->lifecycleBuffer = '';
+        $this->discardingLifecycleFrame = false;
 
         // The owned stream property is readonly; close a local handle without reassigning it.
         $readyStream = $this->readyStream;
@@ -483,7 +489,7 @@ final class WorkerContext
      */
     public function reportDeadlineExceeded(string $requestId): void
     {
-        if ($requestId === '' || strlen($requestId) > 128) {
+        if ($requestId === '' || strlen($requestId) > 128 || preg_match('/[\x00-\x1F\x7F]/', $requestId) === 1) {
             return;
         }
 
@@ -703,17 +709,14 @@ final class WorkerContext
             return null;
         }
 
-        $observed = null;
-        do {
-            $chunk = fread($this->readyStream, 1_024);
-            if (is_string($chunk) && $chunk !== '') {
-                $this->lifecycleBuffer .= $chunk;
-            }
-        } while (is_string($chunk) && $chunk !== '');
+        $chunk = fread($this->readyStream, 8_192);
+        if (!is_string($chunk) || $chunk === '') {
+            return null;
+        }
 
-        while (($newline = strpos($this->lifecycleBuffer, "\n")) !== false) {
-            $message = substr($this->lifecycleBuffer, 0, $newline);
-            $this->lifecycleBuffer = substr($this->lifecycleBuffer, $newline + 1);
+        ReadinessChannel::append($this->lifecycleBuffer, $this->discardingLifecycleFrame, $chunk);
+        $observed = null;
+        while (($message = ReadinessChannel::next($this->lifecycleBuffer, $this->discardingLifecycleFrame)) !== null) {
             if (!str_starts_with($message, 'S:')) {
                 continue;
             }

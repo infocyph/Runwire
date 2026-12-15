@@ -148,6 +148,27 @@ it('retains immediate busy and idle state when a worker has no attached loop', f
     }
 });
 
+it('bounds worker control reads and rejects oversized frame suffixes and diagnostic delimiters', function (): void {
+    [$parent, $child] = runwireWorkerContextTestSocketPair();
+    $context = new WorkerContext('bounded-control', 0, 1, posix_getpid(), posix_getppid(), $child);
+    stream_set_blocking($parent, false);
+
+    try {
+        expect(fwrite($parent, str_repeat('x', 6_145)))->toBe(6_145);
+        expect($context->shutdownReason())->toBe(ShutdownReason::SUPERVISOR_STOP);
+        $suffix = "S:manual_recycle\nS:deployment_reload\n";
+        expect(fwrite($parent, $suffix))->toBe(strlen($suffix));
+        expect($context->shutdownReason())->toBe(ShutdownReason::DEPLOYMENT_RELOAD);
+
+        $context->reportDeadlineExceeded("request\nR\n");
+        $context->reportDeadlineExceeded('safe-request');
+        expect(stream_get_contents($parent))->toBe("D:safe-request\n");
+    } finally {
+        $context->close();
+        fclose($parent);
+    }
+});
+
 /**
  * @return array{resource, resource}
  * @throws \RuntimeException

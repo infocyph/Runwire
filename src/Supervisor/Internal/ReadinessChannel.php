@@ -13,6 +13,21 @@ final class ReadinessChannel
 {
     private const int MAX_MESSAGE_BYTES = 6_144;
 
+    /** Append a bounded read chunk, discarding an oversized frame until its delimiter. */
+    public static function append(string &$buffer, bool &$discarding, string $payload): void
+    {
+        if ($discarding) {
+            $newline = strpos($payload, "\n");
+            if ($newline === false) {
+                return;
+            }
+            $payload = substr($payload, $newline + 1);
+            $discarding = false;
+        }
+
+        $buffer .= $payload;
+    }
+
     /**
      * Close a worker readiness channel and cancel its watcher and timeout.
      * @throws \Throwable
@@ -60,6 +75,24 @@ final class ReadinessChannel
         }
     }
 
+    /** Take one valid frame, or retain only a bounded unfinished frame. */
+    public static function next(string &$buffer, bool &$discarding): ?string
+    {
+        while (($newline = strpos($buffer, "\n")) !== false) {
+            $message = substr($buffer, 0, $newline);
+            $buffer = substr($buffer, $newline + 1);
+            if ($newline <= self::MAX_MESSAGE_BYTES) {
+                return $message;
+            }
+        }
+        if (strlen($buffer) > self::MAX_MESSAGE_BYTES) {
+            $buffer = '';
+            $discarding = true;
+        }
+
+        return null;
+    }
+
     /**
      * Decode bounded parent lifecycle stream chunks without retaining partial lines across generations.
      *
@@ -76,26 +109,9 @@ final class ReadinessChannel
             return;
         }
 
-        if ($record->discardingLifecycleFrame) {
-            $newline = strpos($payload, "\n");
-            if ($newline === false) {
-                return;
-            }
-            $payload = substr($payload, $newline + 1);
-            $record->discardingLifecycleFrame = false;
-        }
-
-        $record->lifecycleBuffer .= $payload;
-        while ($record->readyStream === $stream && ($newline = strpos($record->lifecycleBuffer, "\n")) !== false) {
-            $message = substr($record->lifecycleBuffer, 0, $newline);
-            $record->lifecycleBuffer = substr($record->lifecycleBuffer, $newline + 1);
-            if ($newline <= self::MAX_MESSAGE_BYTES) {
-                $onMessage($message);
-            }
-        }
-        if (strlen($record->lifecycleBuffer) > self::MAX_MESSAGE_BYTES) {
-            $record->lifecycleBuffer = '';
-            $record->discardingLifecycleFrame = true;
+        self::append($record->lifecycleBuffer, $record->discardingLifecycleFrame, $payload);
+        while ($record->readyStream === $stream && ($message = self::next($record->lifecycleBuffer, $record->discardingLifecycleFrame)) !== null) {
+            $onMessage($message);
         }
     }
 
