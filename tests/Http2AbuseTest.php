@@ -375,3 +375,14 @@ it('rejects excess declared H2 request bytes without waiting for END_STREAM', fu
         . FrameWriter::encode(new Frame(FrameType::DATA->value, 0, 1, 'abc'));
     expect(runwireH2ResetError($wire, 1, static function (): void {}))->toBe(ErrorCode::PROTOCOL_ERROR->value);
 });
+
+it('rejects an oversized declared H2 upload before application stream admission', function (): void {
+    $block = (new Encoder())->encode([
+        [':method', 'POST'], [':scheme', 'https'], [':authority', 'example.test'], [':path', '/too-large'],
+        ['content-length', '9'],
+    ]);
+    $wire = runwireH2ClientPrelude() . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $block));
+    expect(runwireH2ResetError($wire, 1, static function (): void {
+        throw new LogicException('Oversized declared upload must not dispatch.');
+    }, new Http2Limits(maxBodyBytes: 8)))->toBe(ErrorCode::CANCEL->value);
+});

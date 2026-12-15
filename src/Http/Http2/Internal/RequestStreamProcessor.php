@@ -401,6 +401,13 @@ final class RequestStreamProcessor
         if ($pending->endStream && ($contentLength ?? 0) !== 0) {
             throw new StreamError($pending->streamId, ErrorCode::PROTOCOL_ERROR, 'HTTP/2 END_STREAM conflicts with non-zero Content-Length.');
         }
+        if ($contentLength !== null && $contentLength > $this->limits->maxBodyBytes) {
+            if ($rotationDue) {
+                ($this->rotationRequested)();
+            }
+
+            throw new StreamError($pending->streamId, ErrorCode::CANCEL, 'HTTP/2 request body exceeds configured limit.');
+        }
 
         $this->rotationPending = $rotationDue;
 
