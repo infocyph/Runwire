@@ -181,6 +181,7 @@
     "Infocyph\\Runwire\\Runtime\\Internal\\PortableNativeRuntime",
     "Infocyph\\Runwire\\Runtime\\Internal\\RequestFinalizer",
     "Infocyph\\Runwire\\Runtime\\Internal\\SystemResourceProbe",
+    "Infocyph\\Runwire\\Runtime\\Internal\\WorkerDiagnosticsSampler",
     "Infocyph\\Runwire\\Runtime\\Internal\\WorkerRecycleState",
     "Infocyph\\Runwire\\Runtime\\RuntimeCapabilityResolver",
     "Infocyph\\Runwire\\Runtime\\RuntimeEnvironment",

@@ -324,6 +324,12 @@ final class WorkerContext
         return $this->periodicTasks->register($name, $intervalSeconds, $callback);
     }
 
+    /** Return whether the worker has an open supervisor diagnostics channel. */
+    public function hasMetricsReceiver(): bool
+    {
+        return is_resource($this->readyStream);
+    }
+
     /**
      * Report the worker as unhealthy to the supervisor.
      * @throws \RuntimeException
@@ -475,6 +481,9 @@ final class WorkerContext
      */
     public function reportMetrics(RuntimeMetricsSnapshot $snapshot): void
     {
+        if (!$this->hasMetricsReceiver()) {
+            return;
+        }
         $json = json_encode($snapshot->toArray(), JSON_UNESCAPED_SLASHES);
         if (!is_string($json)) {
             return;

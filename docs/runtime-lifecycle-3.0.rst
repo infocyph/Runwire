@@ -268,3 +268,9 @@ each HTTP protocol within an admission owner. HTTP/1 rejection retains
 Connection: close; HTTP/2 never emits that connection-specific field.
 Retry-After and exact rejection accounting are unchanged. Header construction
 is lazy and adds no allocation to successful admission.
+
+Worker diagnostics retain the existing event-driven monotonic reporting cadence
+and forced startup/shutdown samples. Portable or closed workers without an
+open supervisor channel still update local loop/queue metrics, but no longer
+allocate an IPC snapshot or serialize a report that cannot be delivered.
+The actual supervised reporting overhead remains subject to frozen profiling.

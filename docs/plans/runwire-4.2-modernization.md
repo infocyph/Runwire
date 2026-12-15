@@ -324,7 +324,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | RUN11 | P0 | Request-reset and persistent-state isolation | Implemented shared admitted observer rollback, resetter isolation, late GC/completion failure aggregation, admission/context release and unhealthy reuse fencing with exactly-once failure accounting; host-specific persistent-state qualification remains |
 | RUN12 | P0 | Shutdown dependency ordering | Partial: periodic timer ownership and exception contracts through native/background attachment; background grace registration fails closed, independent scope cleanup and retained timer retry; supervisor stop attempts independent admission/child cleanup and bounded reap fallback, restart cancellation retry and stale callback fencing; executor watcher-cancellation retirement and retry fencing plus worker-owned unresolved executor retry implemented; full independent dependency-order fault qualification remains open |
 | RUN13 | P1 | Optional watchdog and reactor heartbeat | Pending |
-| RUN14 | P1 | Worker diagnostics sampling overhead | Pending |
+| RUN14 | P1 | Worker diagnostics sampling overhead | Implemented supported event-driven cadence and receiver-aware snapshot/serialization avoidance; local loop/queue accounting retained, forced reports and supervised cadence regressions added. Frozen overhead profiling pending; no throughput claim |
 | RUN15 | P0 | Control-socket authorization and lifecycle audit | Implemented supported filesystem authorization/path hardening: pre-bind permission restriction with restored umask, non-following device/inode ownership, confirmed-refused stale cleanup, identity-checked failure/close cleanup and real socket regressions; existing bounded control protocol and runtime-ID semantics retained. Requires trusted single-binder directory; no atomic hostile-directory guarantee. Exact-head and independent control/fork qualification pending. |
 | RUN16 | P1 | Startup and warmup resource optimization | Pending |
 
@@ -450,6 +450,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+W02 RUN14 / OBS/PERF/EXEC: keep existing monotonic reporting cadence, force reports and local metrics, avoid snapshot/serialization work when no supervisor channel exists; test portable and native socket-pair paths. Additive channel availability query, reviewed source inventory, no dependency or policy default change. Measured diagnostic overhead qualification pending.
 
 W02 RUN08 / REQUEST/PERF/CORE/EXEC: reuse immutable validated per-protocol overload feedback only on rejection and classify streams once per admitted request. Shared native/host lifecycle preserves 503, Retry-After, HTTP/1 close, HTTP/2 field restrictions and exact rejection accounting. Regression repeats rejection and resumes admission; no new successful-path allocation or public declaration, measured overload throughput still pending.
 
