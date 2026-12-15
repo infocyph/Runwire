@@ -221,7 +221,7 @@ final class ByteQueue
             $offset = 0;
         }
 
-        return count($parts) === 1 ? $parts[0] : implode('', $parts);
+        return implode('', $parts);
     }
 
     /**
