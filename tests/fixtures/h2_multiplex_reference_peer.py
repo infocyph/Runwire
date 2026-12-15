@@ -11,8 +11,9 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import PingAckReceived, RequestReceived, StreamReset
 from hyperframe.frame import GoAwayFrame
+from h2_upload_reference import verify_upload
 
-modes = ("default", "flow", "cancel", "slow", "ping", "deadline", "head", "reset", "goaway")
+modes = ("default", "flow", "cancel", "slow", "ping", "deadline", "head", "reset", "goaway", "upload")
 if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in modes):
     raise SystemExit("Expected certificate, private key, and optional reference mode")
 mode = sys.argv[3] if len(sys.argv) == 4 else "default"
@@ -40,6 +41,11 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         # Preserve the independent peer's default SETTINGS (including ENABLE_PUSH=0).
         connection.initiate_connection()
         stream.sendall(connection.data_to_send())
+
+        if mode == "upload":
+            verify_upload(stream, connection, multiplex=True)
+            time.sleep(0.25)
+            sys.exit(0)
 
         requests = {}
         reset_seen = False

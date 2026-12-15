@@ -20,10 +20,15 @@ use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
 use Infocyph\Runwire\Network\TlsClientOptions;
+use Infocyph\Runwire\Tests\Support\ReferenceUploadSource;
 use PHPUnit\Framework\Assert;
+
+require_once __DIR__ . '/Support/ReferenceUploadSource.php';
 
 foreach ([
     'strict H2 only' => 'strict-h2',
+    'strict H2 upload with flow-credit replenishment and trailers' => 'upload-strict',
+    'negotiated H2 upload with flow-credit replenishment and trailers' => 'upload-auto',
     'verified H2 with explicit H1 fallback permission' => 'auto-h2',
     'verified H1 fallback when TLS peer cannot negotiate H2' => 'fallback-h1',
     'strict H2 rejects H1-only peer without publishing request' => 'reject-h1',
@@ -40,7 +45,8 @@ foreach ([
     'ACK as first server frame' => 'first-ack',
 ] as $scenario => $mode) {
     it('interoperates over real verified TLS h2 with strict and explicitly negotiated client ALPN: ' . $scenario, function () use ($mode): void {
-        $auto = !in_array($mode, ['strict-h2', 'push-one-strict'], true);
+        $auto = !in_array($mode, ['strict-h2', 'push-one-strict', 'upload-strict'], true);
+        $upload = str_starts_with($mode, 'upload-');
         $expectedError = match ($mode) {
             'push-one-strict', 'push-one-auto', 'wrong-stream', 'first-ack' => ErrorCode::PROTOCOL_ERROR,
             'malformed-settings' => ErrorCode::FRAME_SIZE_ERROR,
@@ -103,7 +109,7 @@ foreach ([
             $peerCommand = ['python3', '-u', $script, $cert, $keyFile];
             if ($fallbackH1 || $rejectH1) {
                 $peerCommand[] = $rejectH1 ? 'deny' : ($mode === 'informational-h1' ? $mode : 'http1');
-            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2', 'redirect-h2', 'retry-h2', 'sni-h2'], true)) {
+            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2', 'redirect-h2', 'retry-h2', 'sni-h2', 'upload-strict', 'upload-auto'], true)) {
                 $peerCommand[] = $mode;
             }
             $process = proc_open(
@@ -142,8 +148,9 @@ foreach ([
             );
             $host = $mode === 'sni-h2' ? 'localhost' : '127.0.0.1';
             $request = new ClientRequest(
-                'GET',
+                $upload ? 'POST' : 'GET',
                 'https://' . $host . ':' . $port . ($mode === 'redirect-h2' ? '/redirect' : '/independent'),
+                body: $upload ? new ReferenceUploadSource() : null,
                 protocol: $policy,
                 deadline: $mode === 'retry-h2' ? \Infocyph\Runwire\RequestDeadline::afterSeconds(4.0, hrtime(true)) : null,
             );

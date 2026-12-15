@@ -15,6 +15,7 @@ import time
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import RequestReceived
+from h2_upload_reference import verify_upload
 
 negative_modes = {
     "push-one-strict": (struct.pack("!HI", 2, 1), 0, 0, 1),
@@ -23,7 +24,7 @@ negative_modes = {
     "wrong-stream": (b"", 0, 1, 1),
     "first-ack": (b"", 1, 0, 1),
 }
-modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", "redirect-h2", "retry-h2", "sni-h2", *negative_modes}
+modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", "redirect-h2", "retry-h2", "sni-h2", "upload-strict", "upload-auto", *negative_modes}
 if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in modes):
     raise SystemExit("Expected certificate, private key and optional reference mode")
 mode = sys.argv[3] if len(sys.argv) == 4 else "default"
@@ -140,6 +141,14 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
             if stream.selected_alpn_protocol() != "h2":
                 raise RuntimeError("Negative SETTINGS requires H2 ALPN")
             verify_rejected_settings(stream)
+        elif mode in ("upload-strict", "upload-auto"):
+            if stream.selected_alpn_protocol() != "h2":
+                raise RuntimeError("Upload requires verified H2 ALPN")
+            connection = H2Connection(H2Configuration(client_side=False, header_encoding="utf-8"))
+            connection.initiate_connection()
+            stream.sendall(connection.data_to_send())
+            verify_upload(stream, connection)
+            time.sleep(0.25)
         elif http1_mode:
             if stream.selected_alpn_protocol() != "http/1.1":
                 raise RuntimeError("Independent fallback peer requires explicit TLS ALPN http/1.1")

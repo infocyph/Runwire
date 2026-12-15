@@ -11,10 +11,14 @@ use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\TlsClientOptions;
 use Infocyph\Runwire\RequestDeadline;
+use Infocyph\Runwire\Tests\Support\ReferenceUploadSource;
 use PHPUnit\Framework\Assert;
+
+require_once __DIR__ . '/Support/ReferenceUploadSource.php';
 
 foreach ([
     'reversed independent responses' => 'default',
+    'flow-controlled upload with independent GET sibling' => 'upload',
     'large flow-control windows and sibling fairness' => 'flow',
     'authenticated RST cancel with continuing sibling' => 'cancel',
     'slow H2 stream does not starve live sibling' => 'slow',
@@ -147,10 +151,12 @@ foreach ([
                             ++$state->ready;
                             $firstStreamId = 0;
                             foreach (['one', 'two'] as $path) {
+                                $upload = $mode === 'upload' && $path === 'one';
                                 $streamId = $transport->request(
                                     new ClientRequest(
-                                        $mode === 'head' && $path === 'one' ? 'HEAD' : 'GET',
+                                        $upload ? 'POST' : ($mode === 'head' && $path === 'one' ? 'HEAD' : 'GET'),
                                         'https://127.0.0.1:' . $port . '/multiplex/' . $path,
+                                        body: $upload ? new ReferenceUploadSource() : null,
                                         deadline: $mode === 'deadline' && $path === 'one'
                                             ? RequestDeadline::afterSeconds(0.5, hrtime(true))
                                             : null,
