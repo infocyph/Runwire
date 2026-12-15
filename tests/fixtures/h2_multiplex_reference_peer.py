@@ -13,7 +13,7 @@ from h2.events import PingAckReceived, RequestReceived, StreamReset
 from hyperframe.frame import GoAwayFrame
 from h2_upload_reference import verify_upload
 
-modes = ("default", "flow", "cancel", "slow", "ping", "deadline", "head", "reset", "goaway", "upload")
+modes = ("default", "flow", "cancel", "slow", "ping", "deadline", "head", "reset", "goaway", "upload", "managed-fixed-h2", "managed-h2", "managed-h1", "managed-upload", "managed-policy-h2", "managed-policy-h1")
 if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in modes):
     raise SystemExit("Expected certificate, private key, and optional reference mode")
 mode = sys.argv[3] if len(sys.argv) == 4 else "default"
@@ -23,8 +23,79 @@ slow_mode = mode == "slow"
 
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.minimum_version = ssl.TLSVersion.TLSv1_2
-context.set_alpn_protocols(["h2"])
+context.set_alpn_protocols(["http/1.1"] if mode.endswith("-h1") else ["h2"])
 context.load_cert_chain(sys.argv[1], sys.argv[2])
+
+def managed_response(index, path, authorization):
+    if path != ("/multiplex/one" if index == 0 else "/multiplex/two"):
+        raise RuntimeError("Pooled policy request path mismatch")
+    if authorization != "Reference test":
+        raise RuntimeError("Same-origin credential lost during policy attempt")
+    if index == 0:
+        return 302, [("location", "/multiplex/two")], b"hidden-redirect"
+    if index == 1:
+        return 503, [("retry-after", "0")], b"hidden-retry"
+    return 200, [], b"reference-final"
+
+
+def managed_h1(stream, policy_mode):
+    import h11
+
+    conn = h11.Connection(h11.SERVER)
+    expected = 3 if policy_mode else 2
+    for index in range(expected):
+        request = None
+        while True:
+            event = conn.next_event()
+            if event is h11.NEED_DATA:
+                packet = stream.recv(65536)
+                if not packet:
+                    raise RuntimeError("Pooled H1 socket closed before reuse")
+                conn.receive_data(packet)
+                continue
+            if isinstance(event, h11.Request):
+                request = event
+            elif isinstance(event, h11.EndOfMessage):
+                break
+            else:
+                raise RuntimeError("Unexpected H1 reference event")
+        if request is None or request.method != b"GET":
+            raise RuntimeError("Missing H1 GET request")
+        path = request.target.decode("ascii")
+        if policy_mode:
+            authorization = dict(request.headers).get(b"authorization", b"").decode("ascii")
+            status, headers, body = managed_response(index, path, authorization)
+        else:
+            if path != ("/multiplex/one" if index == 0 else "/multiplex/two"):
+                raise RuntimeError("Pooled H1 request order mismatch")
+            status, headers = 200, []
+            body = b"hyper-h2-first" if index == 0 else b"hyper-h2-second"
+        headers.append(("content-length", str(len(body))))
+        stream.sendall(conn.send(h11.Response(status_code=status, headers=headers))
+                       + conn.send(h11.Data(data=body)) + conn.send(h11.EndOfMessage()))
+        conn.start_next_cycle()
+
+
+def managed_h2_policy(stream, connection):
+    count = 0
+    while count < 3:
+        packet = stream.recv(65536)
+        if not packet:
+            raise RuntimeError("Pooled H2 socket closed before policy completion")
+        for event in connection.receive_data(packet):
+            if isinstance(event, RequestReceived):
+                fields = dict(event.headers)
+                if event.stream_id != 1 + 2 * count or fields.get(":method") != "GET":
+                    raise RuntimeError("Unexpected H2 pooled policy stream")
+                status, headers, body = managed_response(count, fields.get(":path"),
+                                                        fields.get("authorization"))
+                connection.send_headers(event.stream_id, [(":status", str(status)), *headers])
+                connection.send_data(event.stream_id, body, end_stream=True)
+                count += 1
+        pending = connection.data_to_send()
+        if pending:
+            stream.sendall(pending)
+
 
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -35,6 +106,12 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
     raw, _ = server.accept()
     with context.wrap_socket(raw, server_side=True) as stream:
         stream.settimeout(8)
+        if mode.endswith("-h1"):
+            if stream.selected_alpn_protocol() != "http/1.1":
+                raise RuntimeError("Independent peer requires actual H1 ALPN fallback")
+            managed_h1(stream, mode == "managed-policy-h1")
+            time.sleep(0.25)
+            sys.exit(0)
         if stream.selected_alpn_protocol() != "h2":
             raise RuntimeError("Independent peer requires negotiated TLS h2")
         connection = H2Connection(H2Configuration(client_side=False, header_encoding="utf-8"))
@@ -42,7 +119,12 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         connection.initiate_connection()
         stream.sendall(connection.data_to_send())
 
-        if mode == "upload":
+        if mode == "managed-policy-h2":
+            managed_h2_policy(stream, connection)
+            time.sleep(0.25)
+            sys.exit(0)
+
+        if mode in ("upload", "managed-upload"):
             verify_upload(stream, connection, multiplex=True)
             time.sleep(0.25)
             sys.exit(0)
