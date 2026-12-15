@@ -118,6 +118,8 @@ jobs:
             and .[0].sequence >= 2
             and .[1].sequence == .[0].sequence + 1
             and .[2].sequence == .[1].sequence + 1
+            and all(.[]; .fresh_context == true and (.request_id | type) == "string" and .prior_cleanup == (.sequence - 1))
+            and ([.[].request_id] | unique | length) == 3
           ' "$out/request-1.json" "$out/request-2.json" "$out/request-3.json"
 
           echo "Real FrankenPHP worker: persistent PID, sequential generation, fresh HTTP request context PASS"

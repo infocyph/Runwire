@@ -261,3 +261,9 @@ Swoole/OpenSwoole interoperability workflow.
 **Limitations:** host compatibility is not proof of background-process permissions. Compare actual extension
 availability, response semantics and worker ownership per host
 rather than copying a native deployment recipe into FPM.
+
+Each FrankenPHP worker turn admits at most one synchronous host callback.
+A duplicate or retired callback cannot dispatch another request or increment
+recycle accounting. A callback failure contained by the host is still
+reported to the driver before it can reuse the application. Native request
+cancellation remains cooperative at transport activity and checkpoints.

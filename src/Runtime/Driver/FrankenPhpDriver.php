@@ -17,6 +17,7 @@ use Infocyph\Runwire\Runtime\Internal\ApplicationShutdown;
 use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
 use Infocyph\Runwire\Runtime\RuntimeApplicationInterface;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
+use LogicException;
 use Throwable;
 
 /**
@@ -141,18 +142,53 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
         }
 
         $recycle = new WorkerRecycleState($this->recyclePolicy);
-        while (true) {
-            $recycleRequested = false;
-            $keepRunning = ($this->workerRequestHandler)(function () use ($application, $recycle, &$recycleRequested): void {
+        while ($this->runWorkerTurn($application, $recycle, $this->workerRequestHandler)) {
+            // The host owns blocking request admission.
+        }
+    }
+
+    /**
+     * @param Closure(callable): bool $handler
+     * @throws \Throwable
+     */
+    private function runWorkerTurn(RuntimeApplicationInterface $application, WorkerRecycleState $recycle, Closure $handler): bool
+    {
+        $owner = $application;
+        $failure = null;
+        $active = true;
+        $recycleRequested = false;
+
+        try {
+            $keepRunning = $handler(function () use (&$owner, &$failure, &$active, &$recycleRequested, $recycle): void {
+                $current = $owner;
+                $owner = null;
+
                 try {
-                    $this->handleCurrentRequest($application);
+                    if ($current === null) {
+                        throw new LogicException('FrankenPHP request callback is no longer owned by this host turn.');
+                    }
+                    $this->handleCurrentRequest($current);
+                } catch (Throwable $error) {
+                    if ($active) {
+                        $failure ??= $error;
+                    }
+
+                    throw $error;
                 } finally {
-                    $recycleRequested = $recycle->recordRequestCompleted();
+                    if ($current !== null) {
+                        $recycleRequested = $recycle->recordRequestCompleted();
+                    }
                 }
             });
-            if ($recycleRequested || !$keepRunning || !$application->healthy()) {
-                return;
+            if ($failure !== null) {
+                throw $failure;
             }
+
+            return $keepRunning && !$recycleRequested && $application->healthy();
+        } finally {
+            $active = false;
+            $owner = null;
+            $failure = null;
         }
     }
 }

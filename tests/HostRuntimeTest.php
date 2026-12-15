@@ -442,3 +442,70 @@ it('does not attach out-of-range socket ports to host peer or local addresses', 
     expect($request->peerAddress)->toBe('2001:db8::1')
         ->and($request->localAddress)->toBe('127.0.0.1:65535');
 });
+
+it('rejects duplicate FrankenPHP host admission even when the host contains the callback error', function (): void {
+    $cleaned = 0;
+    $shutdown = 0;
+    $chunks = [];
+    $application = new RuntimeApplication(
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            $writer->end($request->target);
+        },
+        static function () use (&$cleaned): void {
+            ++$cleaned;
+        },
+        static function () use (&$shutdown): void {
+            ++$shutdown;
+        },
+    );
+    $driver = new FrankenPhpDriver(
+        new FrankenPhpOptions(mode: FrankenPhpMode::WORKER),
+        static fn(): HttpRequest => hostRuntimeRequest('/owned'),
+        static function (string $method) use (&$chunks): ResponseWriterInterface {
+            expect($method)->toBe('GET');
+
+            return hostRuntimeWriter($chunks);
+        },
+        static function (callable $handler): bool {
+            $handler();
+            expect($handler)->toThrow(LogicException::class, 'no longer owned');
+
+            return true;
+        },
+    );
+
+    expect(fn() => $driver->run($application))->toThrow(LogicException::class, 'no longer owned')
+        ->and($cleaned)->toBe(1)
+        ->and($shutdown)->toBe(1)
+        ->and($chunks)->toBe(['/owned']);
+});
+
+it('rejects a stale FrankenPHP callback from a retired host turn without touching the next request', function (): void {
+    $chunks = [];
+    $prior = null;
+    $application = new RuntimeApplication(static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+        $writer->end($request->target);
+    });
+    $driver = new FrankenPhpDriver(
+        new FrankenPhpOptions(mode: FrankenPhpMode::WORKER),
+        static fn(): HttpRequest => hostRuntimeRequest('/fresh'),
+        static function (string $method) use (&$chunks): ResponseWriterInterface {
+            expect($method)->toBe('GET');
+
+            return hostRuntimeWriter($chunks);
+        },
+        static function (callable $handler) use (&$prior): bool {
+            if ($prior !== null) {
+                expect($prior)->toThrow(LogicException::class, 'no longer owned');
+            }
+            $prior = Closure::fromCallable($handler);
+            $handler();
+
+            return true;
+        },
+        recyclePolicy: new WorkerRecyclePolicy(maxRequests: 2),
+    );
+
+    $driver->run($application);
+    expect($chunks)->toBe(['/fresh', '/fresh']);
+});

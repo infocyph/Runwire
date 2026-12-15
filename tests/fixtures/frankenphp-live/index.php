@@ -29,25 +29,35 @@ $disconnectProbe = new HostDisconnectProbe(true);
 // Intentionally one real FrankenPHP worker: a fresh PHP request process would
 // reset this counter to one, making lost persistent-worker ownership visible.
 $handled = 0;
+$cleaned = 0;
 Runtime::create(new RuntimeOptions(
     driver: RuntimeDriver::FRANKENPHP,
     frankenPhp: new FrankenPhpOptions(mode: FrankenPhpMode::WORKER),
 ))->serve(
-    static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled, $disconnectProbe): void {
+    static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled, &$cleaned, $disconnectProbe): void {
         if ($disconnectProbe->handle($request, $writer)) {
             return;
         }
         ++$handled;
+        $fresh = !$request->context->completed() && !$request->context->cancelled()
+            && !$request->context->hasAttribute('host-fixture');
+        $request->context->setAttribute('host-fixture', $handled);
         $payload = json_encode([
             'method' => $request->method,
             'target' => $request->target,
             'pid' => getmypid(),
             'sequence' => $handled,
+            'request_id' => $request->context->requestId,
+            'fresh_context' => $fresh,
+            'prior_cleanup' => $cleaned,
         ], JSON_THROW_ON_ERROR);
         $writer->start(200, Headers::fromArray([
             'content-type' => 'application/json',
             'content-length' => (string) strlen($payload),
         ]));
         $writer->end($payload);
+    },
+    static function () use (&$cleaned): void {
+        ++$cleaned;
     },
 );
