@@ -44,9 +44,8 @@ trait WebSocketHeartbeatTrait
 
     private function retireHeartbeat(): void
     {
-        $handle = $this->heartbeatTimer;
+        $this->cancelTimer($this->heartbeatTimer);
         $this->heartbeatTimer = null;
-        $this->cancelTimer($handle);
     }
 
     /**

@@ -210,3 +210,37 @@ it('does not send periodic pings while valid inbound traffic is recent', functio
         fclose($peer);
     }
 });
+
+it('releases WebSocket callbacks and queued pump when native heartbeat retirement is transiently rejected', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket);
+    $calls = 0;
+    $session = new WebSocketSession($loop, $connection, initialBytes: 'x');
+    $marker = new \stdClass();
+    $reference = \WeakReference::create($marker);
+    $session->onMessage(static function () use ($marker): void {
+        $marker->called = true;
+    });
+    $session->onClose(static function () use (&$calls): void {
+        ++$calls;
+    });
+    unset($marker);
+
+    try {
+        $reactor->rejectClearCount = 1;
+        $connection->abort();
+        expect($session->isClosed())->toBeTrue()
+            ->and($calls)->toBe(1)
+            ->and($reference->get())->toBeNull()
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});

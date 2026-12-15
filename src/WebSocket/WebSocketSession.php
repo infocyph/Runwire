@@ -10,6 +10,7 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\WriteResult;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrame;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrameParser;
@@ -68,7 +69,7 @@ final class WebSocketSession
 
     private bool $peerCloseReceived = false;
 
-    private bool $pumpScheduled = false;
+    private ?int $pumpHandle = null;
 
     /**
      * @internal WebSocket sessions are created by the HTTP/1 upgrade owner.
@@ -325,10 +326,21 @@ final class WebSocketSession
         }
     }
 
+    /** @throws \Throwable */
     private function cancelTimer(?int $timer): void
     {
-        if ($timer !== null) {
+        if ($timer === null) {
+            return;
+        }
+
+        try {
             $this->loop->cancel($timer);
+        } catch (Throwable $failure) {
+            try {
+                $this->loop->cancel($timer);
+            } catch (Throwable) {
+                throw $failure;
+            }
         }
     }
 
@@ -390,11 +402,24 @@ final class WebSocketSession
 
         $this->closed = true;
         $this->closing = true;
-        $this->retireHeartbeat();
-        $this->cancelTimer($this->closeTimer);
-        $this->closeTimer = null;
-        $this->clearFragment();
-        $this->parser->discardBuffered();
+        $callback = $this->closeCallback;
+        $this->closeCallback = null;
+        $this->messageCallback = null;
+        $this->drainCallbacks = [];
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            $this->retireHeartbeat(...),
+            function (): void {
+                $this->cancelTimer($this->closeTimer);
+                $this->closeTimer = null;
+            },
+            function (): void {
+                $this->cancelTimer($this->pumpHandle);
+                $this->pumpHandle = null;
+            },
+            $this->clearFragment(...),
+            $this->parser->discardBuffered(...),
+        );
 
         try {
             $this->connection->releaseCallbacks($this);
@@ -402,15 +427,13 @@ final class WebSocketSession
             // Connection teardown owns callback release if the transport already discarded them.
         }
 
-        $callback = $this->closeCallback;
-        $this->closeCallback = null;
-        $this->messageCallback = null;
-        $this->drainCallbacks = [];
-
         try {
             $callback?->__invoke($this, $this->closeCode, $this->closeReason);
         } catch (Throwable) {
             // Close observers are isolated from transport teardown.
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -559,7 +582,7 @@ final class WebSocketSession
      */
     private function pump(): void
     {
-        $this->pumpScheduled = false;
+        $this->pumpHandle = null;
         if ($this->closed) {
             return;
         }
@@ -603,14 +626,15 @@ final class WebSocketSession
 
     private function schedulePump(): void
     {
-        if ($this->closed || $this->pumpScheduled) {
+        if ($this->closed || $this->pumpHandle !== null) {
             return;
         }
 
-        $this->loop->defer(function (): void {
-            $this->pump();
+        $this->pumpHandle = $this->loop->defer(function (int $handle): void {
+            if ($this->pumpHandle === $handle) {
+                $this->pump();
+            }
         });
-        $this->pumpScheduled = true;
     }
 
     /**
@@ -656,7 +680,11 @@ final class WebSocketSession
         try {
             $this->closeTimer ??= $this->loop->delay(
                 $this->options->closeTimeoutSeconds,
-                function (): void {
+                function (int $handle): void {
+                    if ($this->closeTimer !== $handle) {
+                        return;
+                    }
+                    $this->closeTimer = null;
                     if (!$this->closed) {
                         $this->connection->abort(CloseReason::LOCAL_ABORT);
                     }
