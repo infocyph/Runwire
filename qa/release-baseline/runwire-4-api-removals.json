@@ -410,6 +410,7 @@
     "Infocyph\\Runwire\\Http\\Client\\Internal\\OutboundDial",
     "Infocyph\\Runwire\\Loop\\Internal\\ReadinessRegistration",
     "Infocyph\\Runwire\\Network\\Internal\\TransientTransportException",
+    "Infocyph\\Runwire\\Network\\OutboundDescriptorBudget",
     "Infocyph\\Runwire\\Process\\AsyncProcess",
     "Infocyph\\Runwire\\Process\\Internal\\DetachedProcessReaper",
     "Infocyph\\Runwire\\Process\\Internal\\ProcessExecution",

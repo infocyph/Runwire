@@ -38,3 +38,71 @@ it('rejects native descriptor budgeting on host-owned serve and retains the disa
     expect(fn() => $runtime->serve(static function (): void {}))->toThrow(LogicException::class, 'descriptor budgeting')
         ->and(NativeDescriptorBudget::resolve(null, [], false))->toBe(PHP_INT_MAX);
 });
+
+it('reconciles shared outbound descriptor capacity without probing each acquisition', function (): void {
+    $samples = new \ArrayObject(['value' => ['limit' => 10, 'open' => 6], 'reads' => 0]);
+    $budget = new \Infocyph\Runwire\Network\OutboundDescriptorBudget(3, 2, static function () use ($samples): ?array {
+        $samples['reads']++;
+
+        return $samples['value'];
+    });
+    expect($budget->available())->toBeNull()
+        ->and(fn() => $budget->acquire())->toThrow(\OverflowException::class)
+        ->and($budget->refresh())->toBeTrue()
+        ->and($budget->available())->toBe(2);
+    $first = $budget->acquire();
+    $second = $budget->acquire();
+    expect($budget->activeCount())->toBe(2)
+        ->and(fn() => $budget->acquire())->toThrow(\OverflowException::class)
+        ->and($samples['reads'])->toBe(1);
+    $samples['value'] = ['limit' => 10, 'open' => 9];
+    expect($budget->refresh())->toBeTrue()->and($budget->available())->toBe(0);
+    $samples['value'] = null;
+    expect($budget->refresh())->toBeFalse();
+    $budget->release($first);
+    $budget->release($first);
+    expect($budget->activeCount())->toBe(1)->and($budget->available())->toBeNull();
+    $budget->release($second);
+    $samples['value'] = ['limit' => 10, 'open' => 2];
+    expect($budget->refresh())->toBeTrue()->and($budget->available())->toBe(3);
+});
+
+it('shares descriptor reservations across real dials and established connection lifetime', function (): void {
+    $listener = stream_socket_server('tcp://127.0.0.1:0', $code, $message);
+    \PHPUnit\Framework\Assert::assertIsResource($listener);
+    $address = stream_socket_get_name($listener, false);
+    \PHPUnit\Framework\Assert::assertIsString($address);
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $budget = new \Infocyph\Runwire\Network\OutboundDescriptorBudget(1, 1, static fn(): array => ['limit' => 20, 'open' => 5]);
+    $budget->refresh();
+    $first = (new \Infocyph\Runwire\Network\Dialer($loop))->withDescriptorBudget($budget);
+    $second = (new \Infocyph\Runwire\Network\Dialer($loop))->withDescriptorBudget($budget);
+    $connections = [];
+    try {
+        $first->connect('tcp://' . $address, static function (?\Infocyph\Runwire\Network\Connection $connection, ?\Throwable $failure) use (&$connections, $loop): void {
+            expect($failure)->toBeNull();
+            \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Network\Connection::class, $connection);
+            $connections[] = $connection;
+            $loop->stop();
+        });
+        expect($budget->activeCount())->toBe(1)
+            ->and(fn() => $second->connect('tcp://' . $address, static function (): void {}))->toThrow(\OverflowException::class);
+        $loop->run();
+        expect($first->pendingCount())->toBe(0)
+            ->and($budget->activeCount())->toBe(1)
+            ->and(fn() => $second->connect('tcp://' . $address, static function (): void {}))->toThrow(\OverflowException::class);
+        $connections[0]->abort();
+        expect($budget->available())->toBe(1);
+        $id = $second->connect('tcp://' . $address, static function (): void {});
+        expect($second->cancel($id))->toBeTrue()
+            ->and($budget->activeCount())->toBe(0)
+            ->and($budget->available())->toBe(1);
+    } finally {
+        foreach ($connections as $connection) {
+            $connection->abort();
+        }
+        $first->close();
+        $second->close();
+        fclose($listener);
+    }
+});

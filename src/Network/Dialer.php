@@ -32,6 +32,8 @@ final class Dialer
 
     private bool $closed = false;
 
+    private ?OutboundDescriptorBudget $descriptorBudget = null;
+
     private int $nextId = 1;
 
     /**
@@ -39,7 +41,7 @@ final class Dialer
      *   stream:resource, state:DialAttemptLifecycle,
      *   callback:Closure, options:DialOptions, tcp:bool, candidateIp:?string,
      *   watcher:?int, timer:?int, subscription:?CancellationSubscription,
-     *   tls:?ClientTlsHandshake
+     *   tls:?ClientTlsHandshake, descriptor:?int
      * }>
      */
     private array $pending = [];
@@ -134,14 +136,13 @@ final class Dialer
             throw new InvalidArgumentException('Client TLS is supported only over TCP, not Unix-domain sockets.');
         }
         self::assertAddressPolicy($endpoint, $options);
-        $stream = $this->open($endpoint);
-        $state = new DialAttemptLifecycle();
-        $state->transition(DialAttemptPhase::CONNECTING);
         if ($this->nextId === PHP_INT_MAX) {
-            fclose($stream);
-
             throw new OverflowException('Dial identifiers exhausted.');
         }
+        $descriptor = $this->descriptorBudget?->acquire();
+        $stream = $this->open($endpoint, $descriptor);
+        $state = new DialAttemptLifecycle();
+        $state->transition(DialAttemptPhase::CONNECTING);
 
         $id = $this->nextId++;
         $this->pending[$id] = [
@@ -155,6 +156,7 @@ final class Dialer
             'timer' => null,
             'subscription' => null,
             'tls' => null,
+            'descriptor' => $descriptor,
         ];
 
         try {
@@ -184,6 +186,21 @@ final class Dialer
     }
 
     /**
+     * Share a process-local descriptor budget across dialers and their established connections.
+     * @throws \LogicException
+     */
+    public function withDescriptorBudget(OutboundDescriptorBudget $budget): self
+    {
+        $this->assertProcessOwner();
+        if ($this->closed || $this->nextId !== 1 || $this->descriptorBudget !== null) {
+            throw new LogicException('Descriptor budget must be configured once before the first dial.');
+        }
+        $this->descriptorBudget = $budget;
+
+        return $this;
+    }
+
+    /**
      * Validate a restricted destination before opening its socket.
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
@@ -204,6 +221,45 @@ final class Dialer
     private static function isOpenResource(mixed $resource): bool
     {
         return is_resource($resource);
+    }
+
+    /**
+     * @return resource
+     * @throws \RuntimeException
+     */
+    private static function openSocket(DialEndpoint $endpoint): mixed
+    {
+        $errorCode = 0;
+        $error = '';
+        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
+
+        try {
+            // This intentionally dials a caller-authorized endpoint. When URL
+            // input is untrusted, the caller must provide OutboundAddressPolicy;
+            // it verifies both resolved candidates and the actual connected peer.
+            $stream = stream_socket_client(
+                $endpoint->uri,
+                $errorCode,
+                $error,
+                0.0,
+                STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT,
+                // Never inherit process-global TLS options from another request,
+                // test, or connection (including a stale client certificate).
+                stream_context_create(),
+            );
+        } finally {
+            restore_error_handler();
+        }
+        if (!is_resource($stream)) {
+            throw new RuntimeException(sprintf('Could not create outgoing socket: %s (%d).', $error, $errorCode));
+        }
+        if (!stream_set_blocking($stream, false)) {
+            fclose($stream);
+
+            throw new RuntimeException('Cannot make outgoing socket nonblocking.');
+        }
+
+        return $stream;
     }
 
     /**
@@ -282,7 +338,17 @@ final class Dialer
         if ($job === null) {
             return;
         }
-        $this->release($id, $connection !== null, $error instanceof CancelledException);
+        try {
+            $this->release($id, $connection !== null, $error instanceof CancelledException);
+        } catch (Throwable $cleanupFailure) {
+            try {
+                $connection?->abort();
+            } finally {
+                ($job['callback'])(null, $error ?? $cleanupFailure);
+            }
+
+            throw $cleanupFailure;
+        }
         if ($error !== null) {
             ($job['callback'])(null, $error);
 
@@ -317,6 +383,7 @@ final class Dialer
             if ($job['options']->tls !== null) {
                 VerifiedOutboundTlsPeers::register($connection, $job['options']->tls->peerName);
             }
+            $this->transferDescriptor($connection, $job['descriptor']);
         } catch (Throwable $error) {
             $this->finish($id, null, $error);
 
@@ -329,39 +396,15 @@ final class Dialer
      * @return resource
      * @throws \RuntimeException
      */
-    private function open(DialEndpoint $endpoint): mixed
+    private function open(DialEndpoint $endpoint, ?int $descriptor): mixed
     {
-        $errorCode = 0;
-        $error = '';
-        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
-
         try {
-            // This intentionally dials a caller-authorized endpoint. When URL
-            // input is untrusted, the caller must provide OutboundAddressPolicy;
-            // it verifies both resolved candidates and the actual connected peer.
-            $stream = stream_socket_client(
-                $endpoint->uri,
-                $errorCode,
-                $error,
-                0.0,
-                STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT,
-                // Never inherit process-global TLS options from another request,
-                // test, or connection (including a stale client certificate).
-                stream_context_create(),
-            );
-        } finally {
-            restore_error_handler();
-        }
-        if (!is_resource($stream)) {
-            throw new RuntimeException(sprintf('Could not create outgoing socket: %s (%d).', $error, $errorCode));
-        }
-        if (!stream_set_blocking($stream, false)) {
-            fclose($stream);
+            return self::openSocket($endpoint);
+        } catch (Throwable $error) {
+            $this->releaseDescriptor($descriptor);
 
-            throw new RuntimeException('Cannot make outgoing socket nonblocking.');
+            throw $error;
         }
-
-        return $stream;
     }
 
     /**
@@ -424,24 +467,50 @@ final class Dialer
             return;
         }
         unset($this->pending[$id]);
-        foreach ([$job['watcher'], $job['timer']] as $handle) {
-            if ($handle !== null) {
-                $this->loop->cancel($handle);
+        try {
+            foreach ([$job['watcher'], $job['timer']] as $handle) {
+                if ($handle !== null) {
+                    $this->loop->cancel($handle);
+                }
+            }
+            $job['subscription']?->unsubscribe();
+            $job['tls']?->cancel();
+        } finally {
+            if (!$handedOff) {
+                if (self::isOpenResource($job['stream'])) {
+                    fclose($job['stream']);
+                }
+                $this->releaseDescriptor($job['descriptor']);
+                if (in_array($job['state']->phase(), [
+                    DialAttemptPhase::CONNECTING,
+                    DialAttemptPhase::HANDSHAKING,
+                    DialAttemptPhase::READY,
+                ], true)) {
+                    $job['state']->transition($cancelled ? DialAttemptPhase::CANCELLED : DialAttemptPhase::FAILED);
+                }
             }
         }
-        $job['subscription']?->unsubscribe();
-        $job['tls']?->cancel();
-        if (!$handedOff) {
-            if (in_array($job['state']->phase(), [
-                DialAttemptPhase::CONNECTING,
-                DialAttemptPhase::HANDSHAKING,
-                DialAttemptPhase::READY,
-            ], true)) {
-                $job['state']->transition($cancelled ? DialAttemptPhase::CANCELLED : DialAttemptPhase::FAILED);
-            }
-            if (self::isOpenResource($job['stream'])) {
-                fclose($job['stream']);
-            }
+    }
+
+    /** Return a reservation only after raw socket closure or failed creation. */
+    private function releaseDescriptor(?int $descriptor): void
+    {
+        if ($descriptor !== null) {
+            $this->descriptorBudget?->release($descriptor);
+        }
+    }
+
+    /**
+     * Transfer the descriptor reservation to the established connection's close lifetime.
+     * @throws \OverflowException
+     */
+    private function transferDescriptor(Connection $connection, ?int $descriptor): void
+    {
+        $budget = $this->descriptorBudget;
+        if ($descriptor !== null && $budget !== null) {
+            $connection->onClose(static function () use ($budget, $descriptor): void {
+                $budget->release($descriptor);
+            });
         }
     }
 }

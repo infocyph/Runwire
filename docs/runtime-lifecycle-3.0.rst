@@ -300,3 +300,15 @@ keys as null, retaining fail-closed opt-in. RSS can count shared pages more
 than once; it is not a measured incremental cgroup charge or an OOM guarantee.
 Use measured warmup/peak costs for the floor and reserve; independent live
 qualification remains necessary.
+
+Dynamic outbound descriptor accounting is opt-in through a shared
+``Network\\OutboundDescriptorBudget``. Construct it inside the worker with
+an explicit socket ceiling and additional descriptor reserve, call
+``refresh()`` before use and periodically via the worker's timer owner, and
+bind each numeric ``Dialer`` with ``withDescriptorBudget($budget)`` before
+its first dial. Happy Eyeballs uses the same underlying dialer. Both pending
+sockets and established connections consume reservations until closure; unknown
+samples block new dials, and no per-dial kernel scans are introduced. The
+existing native inbound startup ceiling remains unchanged. Reserve enough for
+untracked descriptors and future inbound growth between samples; this is not
+atomic OS enforcement and does not constrain unregistered third-party sockets.

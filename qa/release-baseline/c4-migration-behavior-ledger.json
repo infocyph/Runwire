@@ -1072,6 +1072,14 @@
       "requiresReleaseSignoff": true
     },
     {
+      "symbol": "Infocyph\\Runwire\\Network\\OutboundDescriptorBudget",
+      "executableTest": "tests/NativeDescriptorBudgetTest.php",
+      "behavior": "Shared sampled outbound descriptor admission and handoff lifetime",
+      "migration": "Create one budget per worker, refresh before use and periodically, bind underlying dialers before use; reserve for untracked growth.",
+      "disposition": "documented_test_backed_contract",
+      "requiresReleaseSignoff": true
+    },
+    {
       "symbol": "Infocyph\\Runwire\\Network\\TcpListener",
       "executableTest": "tests/TcpListenerForkOwnershipTest.php",
       "behavior": "TCP listener process/accept ownership",

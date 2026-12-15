@@ -54,14 +54,22 @@ final class NativeDescriptorBudget
         if ($reserve === null) {
             return PHP_INT_MAX;
         }
-        $limit = self::softLimit(KernelResourceReader::read('/proc/self/limits'));
-        $open = self::openCount();
-        if ($limit === null || $open === null) {
+        $snapshot = self::snapshot();
+        if ($snapshot === null) {
             throw new RuntimeUnavailableException('Native descriptor budgeting requires a finite Linux descriptor limit and readable fd inventory.');
         }
         $streams = count(array_filter($servers, static fn(Server|StreamServer|DatagramServer $server): bool => !$server instanceof DatagramServer));
 
-        return self::allocate($limit, $open, count($servers), $streams, $reserve, $prefork);
+        return self::allocate($snapshot['limit'], $snapshot['open'], count($servers), $streams, $reserve, $prefork);
+    }
+
+    /** @return array{limit:int,open:int}|null */
+    public static function snapshot(): ?array
+    {
+        $limit = self::softLimit(KernelResourceReader::read('/proc/self/limits'));
+        $open = self::openCount();
+
+        return $limit === null || $open === null ? null : ['limit' => $limit, 'open' => $open];
     }
 
     /** Parse the finite process soft open-files limit; unavailable or unlimited is null. */
