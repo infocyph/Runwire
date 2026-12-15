@@ -189,3 +189,37 @@ it('finds CRLF across chunk boundaries and logical offsets without copying or co
         ->and($queue->firstCrlfOffset())->toBeNull()
         ->and($budget->used())->toBe(0);
 });
+
+it('resumes delimiter scans across appends and invalidates offsets after consumption and reuse', function (): void {
+    $budget = new ByteBudget(1_024);
+    $queue = new ByteQueue($budget);
+    for ($i = 0; $i < 128; ++$i) {
+        $queue->append('x');
+        expect($queue->firstCrlfOffset())->toBeNull();
+    }
+    $queue->append("\r");
+    expect($queue->firstCrlfOffset())->toBeNull()
+        ->and($queue->firstCrlfOffset())->toBeNull();
+    $queue->append("\nnext");
+    expect($queue->firstCrlfOffset())->toBe(128);
+    $queue->discard(100);
+    expect($queue->firstCrlfOffset())->toBe(28)
+        ->and($queue->read(30))->toBe(str_repeat('x', 28) . "\r\n")
+        ->and($queue->firstCrlfOffset())->toBeNull();
+    $queue->append("\r");
+    expect($queue->firstCrlfOffset())->toBeNull();
+    $queue->append("\n");
+    expect($queue->firstCrlfOffset())->toBe(4)
+        ->and($queue->read(6))->toBe("next\r\n")
+        ->and($budget->used())->toBe(0);
+    $queue->append('prefix');
+    expect($queue->firstCrlfOffset())->toBeNull()
+        ->and($queue->read(3))->toBe('pre');
+    $queue->append("\r\n");
+    expect($queue->firstCrlfOffset())->toBe(3);
+    $queue->clear();
+    $queue->append("\r\n");
+    expect($queue->firstCrlfOffset())->toBe(0);
+    $queue->clear();
+    expect($budget->used())->toBe(0);
+});

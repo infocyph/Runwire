@@ -290,7 +290,10 @@ validate sender permissions and add rate/size limits. Ordinary UDP
 packets are **not QUIC or HTTP/3**; no stream or TLS identity exists.
 
 HTTP/1 line-buffer scanning uses native substring search within existing
-queue chunks, including CRLF split across two chunks. It materializes only
+queue chunks, including CRLF split across two chunks.
+An unsuccessful delimiter search resumes at newly appended chunks; front
+consumption resets the cursor. Fragmented lines do not repeatedly scan the
+entire accumulated prefix. It materializes only
 the completed line and consumes the delimiter separately. Exact-limit
 lines accept a trailing CR while waiting for LF; longer lines are still
 rejected with the applicable request/header/chunk limit status. Shared

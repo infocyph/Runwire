@@ -19,6 +19,10 @@ final class ByteQueue
     /** @var array<int, string> */
     private array $chunks = [];
 
+    private int $crlfScannedBytes = 0;
+
+    private int $crlfScanIndex = 0;
+
     private int $head = 0;
 
     private int $headOffset = 0;
@@ -77,6 +81,7 @@ final class ByteQueue
     {
         $this->budget?->release($this->bytes);
         $this->chunks = [];
+        $this->crlfScanIndex = 0;
         $this->head = 0;
         $this->headOffset = 0;
         $this->bytes = 0;
@@ -100,6 +105,7 @@ final class ByteQueue
             return;
         }
 
+        $this->crlfScanIndex = 0;
         $remaining = $bytes;
         while ($remaining > 0 && isset($this->chunks[$this->head])) {
             $available = strlen($this->chunks[$this->head]) - $this->headOffset;
@@ -123,13 +129,17 @@ final class ByteQueue
     /**
      * Find the first CRLF without joining chunks or consuming their budget.
      * Offsets are relative to the logical queue head, including a split CRLF.
+     * An unsuccessful search resumes at newly appended chunks until consumption.
      */
     public function firstCrlfOffset(): ?int
     {
-        $total = 0;
-        $offset = $this->headOffset;
-        $previousCr = false;
-        foreach ($this->chunks as $chunk) {
+        $index = max($this->head, $this->crlfScanIndex);
+        $resuming = $index > $this->head;
+        $total = $resuming ? $this->crlfScannedBytes : 0;
+        $offset = $resuming ? 0 : $this->headOffset;
+        $previousCr = $resuming && str_ends_with($this->chunks[$index - 1], "\r");
+        for (; isset($this->chunks[$index]); ++$index) {
+            $chunk = $this->chunks[$index];
             if ($previousCr && $chunk[$offset] === "\n") {
                 return $total - 1;
             }
@@ -141,6 +151,8 @@ final class ByteQueue
             $previousCr = str_ends_with($chunk, "\r");
             $offset = 0;
         }
+        $this->crlfScanIndex = $index;
+        $this->crlfScannedBytes = $total;
 
         return null;
     }
@@ -261,6 +273,7 @@ final class ByteQueue
     /** Consume a partial or offset chunk sequence with aggregate accounting. */
     private function readChunks(int $remaining): string
     {
+        $this->crlfScanIndex = 0;
         $requested = $remaining;
         $parts = [];
         while ($remaining > 0 && isset($this->chunks[$this->head])) {
