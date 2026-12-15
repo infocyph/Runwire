@@ -10,7 +10,6 @@ use Infocyph\Runwire\Exception\RequestLifecycleException;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Metrics\Enum\ApplicationErrorClass;
 use Infocyph\Runwire\RequestContext;
-use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
 use Infocyph\Runwire\RuntimeContext;
 use Throwable;
@@ -135,13 +134,7 @@ final class RequestFinalizer
         ?Throwable $requestFailure,
         array $resetFailures,
     ): ?ApplicationErrorClass {
-        $cancellation = $context->cancellation->reason();
-
-        return match (true) {
-            $cancellation === CancellationReason::DEADLINE_EXCEEDED => ApplicationErrorClass::DEADLINE_EXCEEDED,
-            $cancellation === CancellationReason::TRANSPORT_CANCELLED => ApplicationErrorClass::CLIENT_CANCELLED,
-            $cancellation === CancellationReason::HOST_CANCELLED,
-            $cancellation === CancellationReason::WORKER_SHUTDOWN => ApplicationErrorClass::TRANSPORT_ERROR,
+        return ApplicationErrorClass::fromCancellation($context->cancellation->reason()) ?? match (true) {
             $requestFailure !== null => ApplicationErrorClass::HANDLER_EXCEPTION,
             $resetFailures !== [] => ApplicationErrorClass::RESETTER_FAILURE,
             default => null,

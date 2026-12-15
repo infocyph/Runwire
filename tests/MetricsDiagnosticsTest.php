@@ -16,6 +16,7 @@ use Infocyph\Runwire\Metrics\RandomRequestIdGenerator;
 use Infocyph\Runwire\Metrics\RequestIdGeneratorInterface;
 use Infocyph\Runwire\Metrics\RuntimeMetrics;
 use Infocyph\Runwire\Metrics\RuntimeMetricsSnapshot;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\RuntimeApplication;
 use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
@@ -310,3 +311,45 @@ it('collects fixed optional per-protocol duration buckets without altering the v
         ->and(array_key_exists('latency_distributions', $metrics->snapshot()->toArray()))->toBeFalse();
     $context->complete();
 });
+
+it('classifies every cancellation consistently through direct and lifecycle accounting', function (CancellationReason $reason, ApplicationErrorClass $error): void {
+    $direct = new RuntimeMetrics();
+    $context = \Infocyph\Runwire\RequestContext::create(batchERuntimeContext($direct));
+    $direct->requestStarted(ProtocolVersion::HTTP_1_1);
+    $context->cancel($reason);
+    $direct->requestCompleted($context, ProtocolVersion::HTTP_1_1, 0);
+    $context->complete();
+
+    $metrics = new RuntimeMetrics();
+    $application = new RuntimeApplication(
+        static function (HttpRequest $request) use ($reason): void {
+            $request->context->cancel($reason);
+        },
+        requestCleanup: static function (): void {
+            throw new RuntimeException('cleanup failed after cancellation');
+        },
+        runtimeContext: batchERuntimeContext($metrics),
+    );
+    $request = new HttpRequest('GET', '/cancel', ProtocolVersion::HTTP_1_1, new Headers(), new BufferedRequestBody(''));
+    $writer = new CallbackResponseWriter(
+        static function (): void {},
+        static function (): void {},
+        static function (): void {},
+        1_024,
+    );
+    expect(fn() => $application->handle($request, $writer))->toThrow(\Infocyph\Runwire\Exception\RequestLifecycleException::class);
+    foreach ([$direct->snapshot(), $application->snapshot()] as $snapshot) {
+        expect($snapshot->requestsFailedTotal)->toBe(1)
+            ->and($snapshot->requestsActive)->toBe(0)
+            ->and($snapshot->errors[$error->value])->toBe(1)
+            ->and(array_sum($snapshot->errors))->toBe(1);
+    }
+    expect($application->healthy())->toBeFalse()
+        ->and($request->context->completed())->toBeTrue();
+})->with([
+    [CancellationReason::DEADLINE_EXCEEDED, ApplicationErrorClass::DEADLINE_EXCEEDED],
+    [CancellationReason::HOST_CANCELLED, ApplicationErrorClass::TRANSPORT_ERROR],
+    [CancellationReason::SCOPE_FAILED, ApplicationErrorClass::HANDLER_EXCEPTION],
+    [CancellationReason::TRANSPORT_CANCELLED, ApplicationErrorClass::CLIENT_CANCELLED],
+    [CancellationReason::WORKER_SHUTDOWN, ApplicationErrorClass::TRANSPORT_ERROR],
+]);

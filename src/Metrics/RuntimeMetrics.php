@@ -278,7 +278,7 @@ final class RuntimeMetrics implements MetricsProviderInterface
         $this->requestMemoryDeltaHighWaterBytes = max($this->requestMemoryDeltaHighWaterBytes, $memoryDelta);
         $this->completeProtocolRequest($version, $context);
 
-        $error ??= self::cancellationError($context);
+        $error ??= ApplicationErrorClass::fromCancellation($context->cancellation->reason());
         if ($error !== null) {
             $this->recordError($error, requestFailure: true);
         }
@@ -354,17 +354,6 @@ final class RuntimeMetrics implements MetricsProviderInterface
             protocol: $this->protocol,
             errors: $this->errors,
         );
-    }
-
-    private static function cancellationError(RequestContext $context): ?ApplicationErrorClass
-    {
-        return match ($context->cancellation->reason()) {
-            CancellationReason::DEADLINE_EXCEEDED => ApplicationErrorClass::DEADLINE_EXCEEDED,
-            CancellationReason::SCOPE_FAILED => ApplicationErrorClass::HANDLER_EXCEPTION,
-            CancellationReason::TRANSPORT_CANCELLED => ApplicationErrorClass::CLIENT_CANCELLED,
-            CancellationReason::HOST_CANCELLED, CancellationReason::WORKER_SHUTDOWN => ApplicationErrorClass::TRANSPORT_ERROR,
-            null => null,
-        };
     }
 
     private static function connectionActiveMetric(ProtocolVersion $version): ProtocolMetric

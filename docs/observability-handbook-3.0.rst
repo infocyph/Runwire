@@ -341,3 +341,14 @@ acceptance, not remote delivery. Portable PHP streams do not expose a
 verified per-socket kernel drop count; kernelDroppedDatagrams is therefore
 null, never an invented zero. Use protocol sequence numbers or qualified
 external host telemetry for loss measurement.
+
+Request failure classification
+------------------------------
+
+The first recorded request cancellation maps through one fixed error taxonomy
+for direct metrics and the shared application lifecycle. A scope failure is a
+handler exception; deadline expiry is distinct from a peer cancellation;
+host cancellation and worker shutdown use the transport-error category.
+Cancellation takes precedence over handler and reset failures for the single
+request-failure count. Cleanup failures still mark the worker unhealthy and
+retain their exception evidence, without counting the same request twice.
