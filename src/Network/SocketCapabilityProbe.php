@@ -14,13 +14,19 @@ final class SocketCapabilityProbe
      */
     public static function supportsReusePort(): bool
     {
-        return defined('SO_REUSEPORT') && self::supportsSocketOption(SO_REUSEPORT);
+        return defined('SO_REUSEPORT') && self::supportsSocketOption(SOL_SOCKET, SO_REUSEPORT);
     }
 
     /** Verify native TCP keepalive capability without touching an application socket. */
     public static function supportsTcpKeepalive(): bool
     {
-        return defined('SO_KEEPALIVE') && self::supportsSocketOption(SO_KEEPALIVE);
+        return defined('SO_KEEPALIVE') && self::supportsSocketOption(SOL_SOCKET, SO_KEEPALIVE);
+    }
+
+    /** Verify isolated TCP_NODELAY set/readback capability. */
+    public static function supportsTcpNoDelay(): bool
+    {
+        return defined('SOL_TCP') && defined('TCP_NODELAY') && self::supportsSocketOption(SOL_TCP, TCP_NODELAY);
     }
 
     /**
@@ -31,7 +37,7 @@ final class SocketCapabilityProbe
         return in_array('unix', stream_get_transports(), true);
     }
 
-    private static function supportsSocketOption(int $option): bool
+    private static function supportsSocketOption(int $level, int $option): bool
     {
         if (!function_exists('socket_create') || !function_exists('socket_set_option')
             || !function_exists('socket_get_option') || !function_exists('socket_close')) {
@@ -47,8 +53,8 @@ final class SocketCapabilityProbe
             }
 
             try {
-                return socket_set_option($socket, SOL_SOCKET, $option, 1)
-                    && socket_get_option($socket, SOL_SOCKET, $option) === 1;
+                return socket_set_option($socket, $level, $option, 1)
+                    && socket_get_option($socket, $level, $option) === 1;
             } finally {
                 socket_close($socket);
             }

@@ -47,7 +47,7 @@ final class TcpSocketTuner
         if (!$tcpTransport || $override === null) {
             return;
         }
-        if (!is_resource($stream) || !self::supported()) {
+        if (!is_resource($stream) || !self::supported() || !function_exists('socket_get_option')) {
             throw new \RuntimeException('Explicit TCP_NODELAY requires an available native TCP socket.');
         }
 
@@ -55,8 +55,10 @@ final class TcpSocketTuner
 
         try {
             $socket = socket_import_stream($stream);
-            if ($socket === false || !socket_set_option($socket, SOL_TCP, TCP_NODELAY, $override ? 1 : 0)) {
-                throw new \RuntimeException('Explicit TCP_NODELAY could not be applied.');
+            $expected = $override ? 1 : 0;
+            if ($socket === false || !socket_set_option($socket, SOL_TCP, TCP_NODELAY, $expected)
+                || socket_get_option($socket, SOL_TCP, TCP_NODELAY) !== $expected) {
+                throw new \RuntimeException('Explicit TCP_NODELAY could not be verified.');
             }
         } finally {
             restore_error_handler();

@@ -352,3 +352,11 @@ there is no partial head offset, avoiding a second temporary chunk array.
 Partial reads preserve bounded slicing; shared budget charges are released
 exactly once on consumption. This reduces intermediate allocations by
 construction; measured throughput and peak memory remain qualification items.
+
+Socket capability probes distinguish option levels: SO_REUSEPORT and
+SO_KEEPALIVE use SOL_SOCKET; TCP_NODELAY uses SOL_TCP. Explicit no-delay
+and keepalive settings verify actual native readback; protocol-selected
+no-delay defaults remain best effort. Isolated option success does not
+certify load distribution, platform-specific keepalive timing, kernel
+buffer sizing, or Unix socket filesystem permissions. No unsupported
+platform-specific options are emulated.

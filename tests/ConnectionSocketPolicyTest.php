@@ -146,3 +146,36 @@ it('verifies explicit native TCP keepalive without changing no-delay or applicat
     expect(fn() => $connection->configureTcpKeepalive(true))->toThrow(\LogicException::class);
     expect($loop->diagnostics()->readWatchers)->toBe(0);
 });
+
+it('probes native no-delay on an isolated TCP socket without changing existing streams', function (): void {
+    $listener = stream_socket_server('tcp://127.0.0.1:0', $errno, $message);
+    \PHPUnit\Framework\Assert::assertIsResource($listener);
+    $address = stream_socket_get_name($listener, false);
+    \PHPUnit\Framework\Assert::assertIsString($address);
+    $peer = stream_socket_client('tcp://' . $address, $errno, $message, 1.0);
+    \PHPUnit\Framework\Assert::assertIsResource($peer);
+    $stream = stream_socket_accept($listener, 1.0);
+    \PHPUnit\Framework\Assert::assertIsResource($stream);
+
+    try {
+        $socket = socket_import_stream($stream);
+        \PHPUnit\Framework\Assert::assertInstanceOf(\Socket::class, $socket);
+        $before = socket_get_option($socket, SOL_TCP, TCP_NODELAY);
+        expect(\Infocyph\Runwire\Network\SocketCapabilityProbe::supportsTcpNoDelay())->toBeTrue()
+            ->and(socket_get_option($socket, SOL_TCP, TCP_NODELAY))->toBe($before);
+        $connection = ConnectionFactory::accepted(new SelectLoop(), $stream, tcpTransport: true, tcpNoDelayOverride: false);
+        try {
+            expect(socket_get_option($socket, SOL_TCP, TCP_NODELAY))->toBe(0);
+            $connection->applyTcpNoDelayDefault(true);
+            expect(socket_get_option($socket, SOL_TCP, TCP_NODELAY))->toBe(0);
+        } finally {
+            $connection->abort();
+        }
+    } finally {
+        if (is_resource($stream)) {
+            fclose($stream);
+        }
+        fclose($peer);
+        fclose($listener);
+    }
+});
