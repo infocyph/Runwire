@@ -333,3 +333,15 @@ it('restores connection receive credit when only the stream window is exceeded',
 
     expect($credited)->toBe(4097)->and($reset)->toBeTrue()->and($sibling)->toBeTrue();
 });
+
+it('ignores unknown extension frames within budget and bounds a sustained extension flood', function (): void {
+    $unknown = FrameWriter::encode(new Frame(0xFE, 0, 0, ''));
+    expect(runwireH2GoAwayError(
+        runwireH2ClientPrelude() . $unknown . runwireH2Headers(1),
+        new Http2Limits(maxControlFramesPerSecond: 2),
+    ))->toBeNull()
+        ->and(runwireH2GoAwayError(
+            runwireH2ClientPrelude() . str_repeat($unknown, 4),
+            new Http2Limits(maxFramesPerTurn: 1, maxControlFramesPerSecond: 2),
+        ))->toBe(ErrorCode::ENHANCE_YOUR_CALM->value);
+});

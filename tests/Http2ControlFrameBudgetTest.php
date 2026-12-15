@@ -54,3 +54,11 @@ it('charges priority and GOAWAY work independently of earned DATA credit', funct
     $budget->consume($type);
     expect(fn() => $budget->consume($type))->toThrow(ConnectionError::class);
 })->with([FrameType::PRIORITY, FrameType::GOAWAY]);
+
+it('ignores extension semantics but charges unknown frame processing against the control ceiling', function (): void {
+    $budget = new ControlFrameBudget(new SelectLoop(), 2);
+    $budget->creditOutboundData(65_535);
+    $budget->consume(null);
+    $budget->consume(null);
+    expect(fn() => $budget->consume(null))->toThrow(ConnectionError::class);
+});
