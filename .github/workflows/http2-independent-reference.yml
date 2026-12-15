@@ -79,7 +79,9 @@ jobs:
             and (.http1.negative_cases | length) == 16
             and ([.http1.negative_cases[] | select(.runwire_rejects and .fragmented_trials == 3)] | length) == 16
             and (.http2.negative_cases | length) == 8
-            and .http2.positive_controls == 9' benchmark-results/independent-http-framing.json >/dev/null
+            and ([.http2.negative_cases[] | select(.case != "control-flood" and .trials == 3)] | length) == 7
+            and ([.http2.negative_cases[] | select(.case == "control-flood" and .trials == 1)] | length) == 1
+            and .http2.positive_controls == 23' benchmark-results/independent-http-framing.json >/dev/null
 
       - uses: actions/upload-artifact@v7
         if: always()

@@ -251,18 +251,22 @@ def h2_cases(port, cert, rng):
         ("control-flood", ping.serialize() * 1500, 11),
     ]
     evidence = []
+    positives = 1
     for name, wire, code in cases:
-        with h2_peer(port, cert) as (peer, _):
-            if name == "control-flood":
-                peer.sendall(wire)
-            else:
-                fragmented_send(peer, wire, rng)
-            observed = h2_goaway(peer)
-            assert observed == code, (name, observed, code)
-            evidence.append({"case": name, "goaway_code": observed})
-        # A malformed connection must not poison subsequent native admission.
-        h2_positive(port, cert, rng)
-    return {"positive_controls": len(cases) + 1, "negative_cases": evidence}
+        trials = 1 if name == "control-flood" else 3
+        for _ in range(trials):
+            with h2_peer(port, cert) as (peer, _):
+                if name == "control-flood":
+                    peer.sendall(wire)
+                else:
+                    fragmented_send(peer, wire, rng)
+                observed = h2_goaway(peer)
+                assert observed == code, (name, observed, code)
+            # A malformed connection must not poison subsequent native admission.
+            h2_positive(port, cert, rng)
+            positives += 1
+        evidence.append({"case": name, "goaway_code": code, "trials": trials})
+    return {"positive_controls": positives, "negative_cases": evidence}
 
 
 def main():
