@@ -329,3 +329,8 @@ owned deferred continuation, even if the socket never reaches its pressure
 watermark. Stream rotation preserves sibling progress. Flow-credit stalls
 stop continuations until a real WINDOW_UPDATE or transport event, and
 connection cleanup revokes outstanding deferred work.
+
+HTTP/2 empty DATA and padding-only DATA do not refresh the stream idle
+deadline. Actual request body bytes and completion remain progress events;
+padding still participates in normal flow-credit accounting. This prevents
+nonproductive uploads from indefinitely retaining an idle stream.

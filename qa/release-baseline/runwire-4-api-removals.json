@@ -131,6 +131,7 @@
     "Infocyph\\Runwire\\Http\\Http2\\Http2Connection",
     "Infocyph\\Runwire\\Http\\Http2\\Http2ResponseWriter",
     "Infocyph\\Runwire\\Http\\Http2\\Internal\\ControlFrameBudget",
+    "Infocyph\\Runwire\\Http\\Http2\\Internal\\RequestStreamProcessor",
     "Infocyph\\Runwire\\Http\\Http2\\Internal\\ResponseScheduler",
     "Infocyph\\Runwire\\Http\\Internal\\CallbackResponseWriter",
     "Infocyph\\Runwire\\Http\\Internal\\RequestHeaderValidator",

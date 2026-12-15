@@ -320,7 +320,9 @@ final class RequestStreamProcessor
     {
         [$data, $flowBytes, $protocolConsumed] = $this->dataPayload($frame);
         $this->flow->consumeReceive($stream, $flowBytes);
-        $this->touch($stream);
+        if ($data !== '') {
+            $this->touch($stream);
+        }
         if ($stream->discardInbound) {
             $this->creditReceive($stream, $flowBytes);
 
