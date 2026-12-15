@@ -128,6 +128,11 @@ final class WebSocketSession
     public function close(int $code = 1000, string $reason = ''): WriteResult
     {
         if ($this->closed) {
+            $failure = $this->retireTimers();
+            if ($failure !== null) {
+                throw $failure;
+            }
+
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
         }
         WebSocketWireCodec::assertCloseCode($code);
@@ -372,16 +377,7 @@ final class WebSocketSession
         $this->outboundTail = '';
         $this->drainCallbacks = [];
         $failure = ConnectionCallbackDispatcher::retire(
-            null,
-            $this->retireHeartbeat(...),
-            function (): void {
-                $this->cancelTimer($this->closeTimer);
-                $this->closeTimer = null;
-            },
-            function (): void {
-                $this->cancelTimer($this->pumpHandle);
-                $this->pumpHandle = null;
-            },
+            $this->retireTimers(),
             $this->clearFragment(...),
             $this->parser->discardBuffered(...),
         );
@@ -516,6 +512,22 @@ final class WebSocketSession
         }
 
         return $this->sendFrame($opcode, $payload, false);
+    }
+
+    private function retireTimers(): ?Throwable
+    {
+        return ConnectionCallbackDispatcher::retire(
+            null,
+            $this->retireHeartbeat(...),
+            function (): void {
+                $this->cancelTimer($this->closeTimer);
+                $this->closeTimer = null;
+            },
+            function (): void {
+                $this->cancelTimer($this->pumpHandle);
+                $this->pumpHandle = null;
+            },
+        );
     }
 
     /**

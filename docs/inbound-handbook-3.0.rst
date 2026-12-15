@@ -401,7 +401,10 @@ contract. Recent activity delays an unnecessary heartbeat ping, while
 an idle session is checked no later than its idle deadline subject to
 reactor delivery latency. Closing revokes the heartbeat immediately;
 the independent close deadline owns the remaining handshake. No mandatory
-matched-PONG contract or default timeout change is introduced.
+matched-PONG contract or default timeout change is introduced. If the
+backend rejects timer retirement during terminal cleanup, repeat
+``WebSocketSession::close()`` after backend recovery to retry retained
+handles without delivering a second close notification.
 
 Native WebSocket client and server sessions validate complete fragmented
 text messages and close reasons through one UTF-8 rule. Multi-byte code

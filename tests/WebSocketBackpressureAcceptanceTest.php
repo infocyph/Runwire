@@ -211,7 +211,7 @@ it('does not send periodic pings while valid inbound traffic is recent', functio
     }
 });
 
-it('releases WebSocket callbacks and queued pump when native heartbeat retirement is transiently rejected', function (): void {
+it('releases WebSocket callbacks and queued pump when native heartbeat retirement is rejected', function (int $rejections): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     \PHPUnit\Framework\Assert::assertIsArray($pair);
     \PHPUnit\Framework\Assert::assertCount(2, $pair);
@@ -232,15 +232,26 @@ it('releases WebSocket callbacks and queued pump when native heartbeat retiremen
     unset($marker);
 
     try {
-        $reactor->rejectClearCount = 1;
-        $connection->abort();
+        $reactor->rejectClearCount = $rejections;
+        if ($rejections > 1) {
+            expect(fn() => $connection->abort())->toThrow(\RuntimeException::class);
+            expect($loop->diagnostics()->timersActive)->toBe(1);
+        } else {
+            $connection->abort();
+        }
         expect($session->isClosed())->toBeTrue()
             ->and($calls)->toBe(1)
             ->and($reference->get())->toBeNull()
-            ->and($loop->diagnostics()->timersActive)->toBe(0)
             ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+
+        $reactor->rejectClearCount = 0;
+        $session->close();
+        expect($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($calls)->toBe(1);
     } finally {
+        $reactor->rejectClearCount = 0;
         $connection->abort();
+        $session->close();
         fclose($peer);
     }
-});
+})->with([1, 2]);
