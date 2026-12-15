@@ -114,8 +114,6 @@ it('streams RoadRunner response frames and recycles after the generic request bu
         /** @var list<HttpRequest> */
         private array $requests;
 
-        private bool $stopped = false;
-
         /**
          * @throws \OverflowException
          * @throws \InvalidArgumentException
@@ -143,7 +141,6 @@ it('streams RoadRunner response frames and recycles after the generic request bu
         #[\Override]
         public function stop(): void
         {
-            $this->stopped = true;
             ++$this->stops;
         }
 
@@ -156,7 +153,7 @@ it('streams RoadRunner response frames and recycles after the generic request bu
             if ($maxRequestBodyBytes < 1) {
                 throw new RuntimeException('Unexpected RoadRunner request limit.');
             }
-            if ($this->stopped || !isset($this->requests[$this->index])) {
+            if (!isset($this->requests[$this->index])) {
                 return null;
             }
 
@@ -380,4 +377,44 @@ it('preserves a RoadRunner session factory failure while finishing application o
     expect(fn() => $driver->run($application))->toThrow(RuntimeException::class, 'session factory failure');
     expect($application->start(...))->toThrow(LogicException::class);
     $driver->stop();
+});
+
+
+it('preserves RoadRunner final body accounting on a rejected host operation', function (): void {
+    $session = new class implements RoadRunnerSessionInterface {
+        public bool $reject = true;
+
+        /** @var list<string> */
+        public array $bodies = [];
+
+        #[\Override]
+        public function respond(int $status, string $body, array $headers, bool $endOfStream): void
+        {
+            if ($endOfStream && $this->reject) {
+                throw new RuntimeException('Host rejected final frame.');
+            }
+
+            $this->bodies[] = $body;
+        }
+
+        #[\Override]
+        public function stop(): void {}
+
+        #[\Override]
+        public function waitRequest(int $maxRequestBodyBytes): ?HttpRequest
+        {
+            return null;
+        }
+    };
+    $writer = new RoadRunnerResponseWriter($session, 3);
+    $writer->start(200, Headers::fromArray(['content-length' => '3']));
+    $writer->write('a');
+
+    expect(fn() => $writer->end('bc'))->toThrow(RuntimeException::class, 'Host rejected final frame.')
+        ->and($writer->isEnded())->toBeFalse();
+
+    $session->reject = false;
+    expect($writer->end('bc')->accepted())->toBeTrue()
+        ->and($session->bodies)->toBe(['a', 'bc'])
+        ->and($writer->isEnded())->toBeTrue();
 });

@@ -88,15 +88,13 @@ final class RoadRunnerDriver implements HostDriverInterface
                     $request->context,
                 );
                 $application->handle($request, $writer, completeResponse: true);
-                if (!$application->healthy()) {
-                    $session->stop();
-
-                    return;
-                }
             } finally {
-                if ($recycle->recordRequestCompleted()) {
-                    $session->stop();
-                }
+                $recycleRequested = $recycle->recordRequestCompleted();
+            }
+            if ($recycleRequested || !$application->healthy()) {
+                $session->stop();
+
+                return;
             }
         }
     }

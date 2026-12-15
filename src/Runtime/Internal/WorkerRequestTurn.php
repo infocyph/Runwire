@@ -20,8 +20,14 @@ final class WorkerRequestTurn
 
     private bool $recycleRequested = false;
 
-    /** @param Closure(): bool|null $dispatch */
-    public function __construct(private ?Closure $dispatch) {}
+    /** @var (Closure(): bool)|null */
+    private ?Closure $dispatch;
+
+    /** @param Closure(): bool $dispatch */
+    public function __construct(Closure $dispatch)
+    {
+        $this->dispatch = $dispatch;
+    }
 
     /** @throws \Throwable */
     public function dispatch(): void

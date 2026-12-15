@@ -32,7 +32,8 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
 
     private bool $ended = false;
 
-    private Headers $headers;
+    /** @var array<string, list<string>> */
+    private array $headers = [];
 
     private bool $started = false;
 
@@ -52,7 +53,6 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
             throw new InvalidArgumentException('Maximum RoadRunner response body size must be positive.');
         }
 
-        $this->headers = new Headers();
         $this->maxBodyBytes = $maxBodyBytes;
         $this->terminal = new ResponseTerminalState();
     }
@@ -84,9 +84,7 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
             }
 
             $this->assertCompleteLength($length);
-            $this->bodyBytes += $length;
-
-            return $this->finish($finalChunk);
+            return $this->finish($finalChunk, $length);
         }
 
         $this->assertCompleteLength();
@@ -152,9 +150,11 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
             return new WriteResult(WriteState::ACCEPTED, 0);
         }
 
-        $this->headers = $headers ?? new Headers();
-        $this->contentLength = ResponseSemantics::contentLength($this->headers);
-        ResponseSemantics::assertContentLength($status, $this->contentLength);
+        $headers ??= new Headers();
+        $contentLength = ResponseSemantics::contentLength($headers);
+        ResponseSemantics::assertContentLength($status, $contentLength);
+        $this->headers = self::headerMap($headers);
+        $this->contentLength = $contentLength;
         $this->started = true;
         $this->status = $status;
 
@@ -214,10 +214,11 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
     /**
      * @throws \Throwable
      */
-    private function finish(string $body): WriteResult
+    private function finish(string $body, int $length = 0): WriteResult
     {
         $result = $this->send($body, true);
         if ($result->accepted()) {
+            $this->bodyBytes += $length;
             $this->ended = true;
             $this->terminal->terminate($this);
         }
@@ -226,10 +227,10 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
     }
 
     /** @return array<string, list<string>> */
-    private function headerMap(): array
+    private static function headerMap(Headers $fields): array
     {
         $headers = [];
-        foreach ($this->headers->fields() as $field) {
+        foreach ($fields->fields() as $field) {
             $headers[$field->name][] = $field->value;
         }
 
@@ -242,7 +243,7 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
     private function send(string $body, bool $endOfStream): WriteResult
     {
         try {
-            $this->session->respond($this->status, $body, $this->headerMap(), $endOfStream);
+            $this->session->respond($this->status, $body, $this->headers, $endOfStream);
         } catch (CancelledException $error) {
             if ($error->reason !== CancellationReason::TRANSPORT_CANCELLED || $this->requestContext === null) {
                 throw $error;
