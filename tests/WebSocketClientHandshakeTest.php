@@ -16,6 +16,7 @@ it('builds secure independent origin-form upgrades with random nonce and bounded
             "Sec-WebSocket-Protocol: chat, superchat\r\n",
         )
         ->and(strlen((string) base64_decode($one['key'], true)))->toBe(16)
+        ->and(strtolower($one['wire']))->not->toContain('sec-websocket-extensions:')
         ->and($one['key'])->not->toBe($two['key']);
 });
 

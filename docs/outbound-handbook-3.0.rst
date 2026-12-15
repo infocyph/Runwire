@@ -492,3 +492,20 @@ alone is insufficient. Under the frozen dependency/extension policy, the
 recommendation is no automatic compression in 4.2 until a measured bounded
 implementation exists. This evaluation is not a maintainer-approved
 unsupported disposition or a compression throughput claim.
+
+WebSocket compression feasibility
+--------------------------------
+
+RFC 7692 (https://www.rfc-editor.org/rfc/rfc7692.html) permits negotiation
+of permessage-deflate and context/window restrictions. The current
+server declines extension offers, the client does not advertise them and
+rejects unsolicited extensions, and both frame roles reject reserved bits
+without negotiation. No transparent compression is enabled. A future
+codec must own per-direction context, negotiated parameters, fragmented
+message state, control-frame interleaving, expanded byte/CPU budgets,
+UTF-8 validation after decoding and cancellation-safe release. Context
+reuse across secrets introduces additional disclosure risk. PHP's current
+incremental inflate API does not itself supply an output quota. Keep this
+extension disabled until bounded native feasibility, independent peers
+and measured value are established; maintainer approval is required to
+close it as unsupported for 4.2.

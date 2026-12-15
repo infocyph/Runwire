@@ -363,3 +363,29 @@ function runwireWsUnpackInt(string $format, string $bytes): int
 
     return $value;
 }
+
+it('declines permessage-deflate and rejects RSV1 data without negotiated compression', function (): void {
+    $received = 0;
+    $frame = runwireWsClientFrame(0x1, 'not-compressed');
+    $frame[0] = "\xc1";
+    $wire = runwireWsExchange(
+        runwireWsHandshake("Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover\r\n", $frame),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$received): void {
+            $session = WebSocketUpgrade::accept(
+                $request,
+                $writer,
+                options: new WebSocketOptions(heartbeatIntervalSeconds: 1.0, idleTimeoutSeconds: 2.0, closeTimeoutSeconds: 0.02),
+            );
+            $session?->onMessage(static function () use (&$received): void {
+                ++$received;
+            });
+        },
+    );
+    $parsed = runwireWsParseServerWire($wire);
+    $close = array_find($parsed['frames'], static fn(array $frame): bool => $frame['opcode'] === 0x8);
+    \PHPUnit\Framework\Assert::assertNotNull($close);
+    expect($parsed['head'])->toContain('HTTP/1.1 101 Switching Protocols')
+        ->and(strtolower($parsed['head']))->not->toContain('sec-websocket-extensions:')
+        ->and($received)->toBe(0)
+        ->and(runwireWsUnpackInt('nvalue', substr($close['payload'], 0, 2)))->toBe(1002);
+});
