@@ -168,7 +168,7 @@ foreach ([
                 alpnProtocols: $auto && !$rejectH1 ? ['h2', 'http/1.1'] : ['h2'],
             ));
             if (in_array($mode, ['redirect-h2', 'retry-h2'], true)) {
-                (new HttpPolicyClient($loop, $race, $request, new ClientRedirectRetryPolicy(maxRedirects: 1), $onHeaders, $onBody, $onComplete, $options, maxRetryAfterSeconds: 1))->start();
+                new HttpPolicyClient($loop, $race, $request, new ClientRedirectRetryPolicy(maxRedirects: 1), $onHeaders, $onBody, $onComplete, $options, maxRetryAfterSeconds: 1)->start();
             } else {
                 $client::connect($loop, $race, $request, $onHeaders, $onBody, $onComplete, $options);
             }

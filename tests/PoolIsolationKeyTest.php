@@ -2,9 +2,13 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\PoolIsolationKey;
 use Infocyph\Runwire\Network\TlsClientOptions;
+use InvalidArgumentException;
+use LogicException;
 
 it('canonicalizes only DNS host casing while keeping endpoint and scope boundaries distinct', function (): void {
     $one = new PoolIsolationKey(DialEndpoint::parse('tcp://Example.test:443'), 'tenant-one');

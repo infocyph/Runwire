@@ -117,7 +117,7 @@ trait HttpPolicyExecutionTrait
 
     private function handleHeaders(Http1PolicyAttempt $attempt, int $status, Headers $headers): void
     {
-        $retryAfter = $this->maxRetryAfterSeconds === null ? null : RetryAfterPolicy::seconds($this->request, $this->policy, $this->dialOptions, $this->retries, $this->maxRetryAfterSeconds, $status, $headers, time());
+        $retryAfter = RetryAfterPolicy::seconds($this->request, $this->policy, $this->dialOptions, $this->retries, $this->maxRetryAfterSeconds, $status, $headers);
         if ($retryAfter !== null) {
             $attempt->retryAfter = $retryAfter;
             $attempt->suppressBody = true;

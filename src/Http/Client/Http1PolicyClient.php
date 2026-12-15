@@ -21,7 +21,7 @@ final class Http1PolicyClient
 
     private readonly bool $http1Only;
 
-    private readonly ?int $maxRetryAfterSeconds;
+    private readonly null $maxRetryAfterSeconds;
 
     /**
      * @param callable(int,Headers):void $onHeaders

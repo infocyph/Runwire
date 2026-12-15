@@ -357,6 +357,8 @@ it('drains accepted H2 responses after GOAWAY and retires the transport without 
         $owner->start();
         $connection->onClose(static function () use ($loop): void { $loop->stop(); });
         $loop->run();
+        \PHPUnit\Framework\Assert::assertArrayHasKey(1, $errors);
+        \PHPUnit\Framework\Assert::assertArrayHasKey(3, $errors);
         expect($requests)->toBe(2)
             ->and($body)->toBe('accepted')
             ->and($errors)->toHaveCount(2)

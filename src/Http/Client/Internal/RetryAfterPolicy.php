@@ -38,7 +38,7 @@ final readonly class RetryAfterPolicy
         ?int $maximum,
         int $status,
         Headers $headers,
-        int $wallTime,
+        ?int $wallTime = null,
     ): ?int {
         if ($maximum === null || !in_array($status, [429, 503], true)
             || $retries >= $policy->maxRetries || !in_array($request->method, ['GET', 'HEAD'], true)
@@ -54,7 +54,7 @@ final readonly class RetryAfterPolicy
         if (count($values) !== 1) {
             return null;
         }
-        $seconds = self::parse($values[0], $wallTime);
+        $seconds = self::parse($values[0], $wallTime ?? time());
         $remaining = self::remaining($request, $options);
 
         return $seconds !== null && $seconds <= $maximum && is_finite($remaining) && $seconds < $remaining
