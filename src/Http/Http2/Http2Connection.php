@@ -525,7 +525,6 @@ final class Http2Connection
             return;
         }
         $this->flow->updateStreamSend($stream, $increment);
-        $this->requests->touch($stream);
         $this->output->flush();
     }
 

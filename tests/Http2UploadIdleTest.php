@@ -112,3 +112,43 @@ it('fails closed when the mandatory graceful drain deadline cannot be registered
         fclose($client);
     }
 });
+
+it('renews the HTTP/2 idle deadline only when response credit enables DATA progress', function (bool $queued): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    Assert::assertIsArray($pair);
+    Assert::assertCount(2, $pair);
+    [$server, $client] = $pair;
+    $connection = new Connection($loop, $server);
+
+    try {
+        $http = new Http2Connection($loop, $connection, new Http2Limits(), static function (HttpRequest $request, ResponseWriterInterface $writer) use ($queued): void {
+            if ($queued) {
+                expect($writer->start()->accepted())->toBeTrue()
+                    ->and($writer->write('hello')->accepted())->toBeTrue();
+            }
+        });
+        fwrite($client, runwireH2ClientPrelude([4 => 0]) . FrameWriter::encode(new Frame(FrameType::SETTINGS->value, 0x1, 0)) . runwireH2Headers(1, '/credit', false));
+        expect($reactor->fireReadable($server))->toBeTrue()
+            ->and($http->activeStreams())->toBe(1);
+
+        $marker = false;
+        $sentinel = $loop->delay(120.0, static function () use (&$marker): void {
+            $marker = true;
+        });
+        fwrite($client, FrameWriter::encode(FrameWriter::windowUpdate(1, 5)));
+        expect($reactor->fireReadable($server))->toBeTrue()
+            ->and($reactor->fireNextTimer())->toBeTrue()
+            ->and($marker)->toBe($queued)
+            ->and($http->activeStreams())->toBe($queued ? 1 : 0);
+        if (!$queued) {
+            $loop->cancel($sentinel);
+        }
+    } finally {
+        $connection->abort();
+        fclose($client);
+    }
+
+    expect($loop->diagnostics()->timersActive)->toBe(0);
+})->with([false, true]);

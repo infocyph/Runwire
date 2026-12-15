@@ -335,6 +335,9 @@ final class ResponseScheduler
         }
         $stream->endPending = false;
         $stream->localEnd();
+        if ($stream->remoteOpen()) {
+            ($this->activityCallback)($stream);
+        }
         ($this->cleanupClosed)($stream);
 
         return true;
@@ -402,6 +405,9 @@ final class ResponseScheduler
             $stream->endPending = false;
             $stream->localEnd();
             ($this->cleanupClosed)($stream);
+        }
+        if ($stream->localOpen() || $stream->remoteOpen()) {
+            ($this->activityCallback)($stream);
         }
 
         return true;
@@ -523,7 +529,6 @@ final class ResponseScheduler
         if ($data !== '' || $end) {
             $this->flushQueue[$stream->id] = true;
         }
-        ($this->activityCallback)($stream);
         $this->flush();
 
         return $this->streamWriteResult($stream);
