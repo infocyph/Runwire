@@ -272,3 +272,108 @@ it('retries only an empty transient disconnect and preserves terminal response f
     ["HTTP/1.1 20", null, ''],
     ['', 200, 'done'],
 ]);
+
+it('replays only an admitted Retry-After response and releases waiting ownership on cancellation', function (string $hint, bool $cancel, int $expectedAttempts, ?int $expectedStatus): void {
+    $listener = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);
+    \PHPUnit\Framework\Assert::assertIsResource($listener);
+    stream_set_blocking($listener, false);
+    $address = stream_socket_get_name($listener, false);
+    \PHPUnit\Framework\Assert::assertIsString($address);
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $numeric = new Dialer($loop);
+    $dialer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+    $source = new \Infocyph\Runwire\CancellationSource();
+    $peers = [];
+    $watchers = [];
+    $attempts = 0;
+    $statuses = [];
+    $body = '';
+    $completed = 0;
+    $failure = null;
+    $cancelTimer = null;
+    $accept = $loop->onReadable($listener, static function ($stream) use ($loop, $source, &$peers, &$watchers, &$attempts, &$cancelTimer, $hint, $cancel): void {
+        $peer = stream_socket_accept($stream, 0);
+        if (!is_resource($peer)) {
+            return;
+        }
+        ++$attempts;
+        $reply = $attempts === 1
+            ? "HTTP/1.1 503 Service Unavailable\r\nRetry-After: {$hint}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nwait"
+            : "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndone";
+        $peers[] = $peer;
+        stream_set_blocking($peer, false);
+        $request = '';
+        $watchers[] = $loop->onReadable($peer, static function ($socket, int $id) use ($loop, $source, &$request, &$cancelTimer, $reply, $cancel): void {
+            $chunk = fread($socket, 8_192);
+            if (is_string($chunk)) {
+                $request .= $chunk;
+            }
+            if (!str_contains($request, "\r\n\r\n")) {
+                return;
+            }
+            $loop->cancel($id);
+            fwrite($socket, $reply);
+            stream_socket_shutdown($socket, STREAM_SHUT_WR);
+            if ($cancel) {
+                $cancelTimer = $loop->delay(0.05, static fn() => $source->cancel(\Infocyph\Runwire\Runtime\Enum\CancellationReason::HOST_CANCELLED));
+            }
+        });
+    });
+    $watchdog = $loop->delay(3.0, static fn() => $loop->stop());
+    $client = new HttpPolicyClient(
+        $loop, $dialer,
+        new ClientRequest('GET', 'http://' . $address . '/retry-after', protocol: new ClientProtocolPolicy(
+            ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true,
+        ), cancellation: $source->token(), deadline: \Infocyph\Runwire\RequestDeadline::afterSeconds(2.0, hrtime(true))),
+        new ClientRedirectRetryPolicy(maxRetries: 1),
+        static function (int $status) use (&$statuses): void { $statuses[] = $status; },
+        static function (string $bytes) use (&$body): void { $body .= $bytes; },
+        static function (?Connection $connection, ?Throwable $error) use (&$completed, &$failure, $loop): void {
+            ++$completed;
+            $failure = $error;
+            $connection?->abort();
+            $loop->stop();
+        },
+        maxRetryAfterSeconds: 1,
+    );
+    try {
+        $client->start();
+        $loop->run();
+        expect($attempts)->toBe($expectedAttempts)
+            ->and($completed)->toBe(1)
+            ->and($statuses)->toBe($expectedStatus === null ? [] : [$expectedStatus])
+            ->and($body)->toBe(match ($expectedStatus) { 200 => 'done', 503 => 'wait', default => '' })
+            ->and($source->token()->subscriptionCount())->toBe(0);
+        if ($cancel) {
+            expect($failure)->toBeInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class);
+        } else {
+            expect($failure)->toBeNull();
+        }
+    } finally {
+        if ($cancelTimer !== null) {
+            $loop->cancel($cancelTimer);
+        }
+        $loop->cancel($watchdog);
+        $loop->cancel($accept);
+        foreach ($watchers as $id) {
+            $loop->cancel($id);
+        }
+        foreach ($peers as $peer) {
+            \Infocyph\Runwire\Tests\Support\closeSocket($peer);
+        }
+        $dialer->close();
+        $numeric->close();
+        $executor->close();
+        $source->dispose();
+        fclose($listener);
+    }
+    expect($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+})->with([
+    ['0', false, 2, 200],
+    ['1', true, 1, null],
+    ['2', false, 1, 503],
+    ['invalid', false, 1, 503],
+]);

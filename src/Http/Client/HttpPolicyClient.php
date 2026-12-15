@@ -149,7 +149,7 @@ final class HttpPolicyClient
 
     private function handleHeaders(Http1PolicyAttempt $attempt, int $status, Headers $headers): void
     {
-        $retryAfter = RetryAfterPolicy::seconds($this->request, $this->policy, $this->dialOptions, $this->retries, $this->maxRetryAfterSeconds, $status, $headers, time());
+        $retryAfter = $this->maxRetryAfterSeconds === null ? null : RetryAfterPolicy::seconds($this->request, $this->policy, $this->dialOptions, $this->retries, $this->maxRetryAfterSeconds, $status, $headers, time());
         if ($retryAfter !== null) {
             $attempt->retryAfter = $retryAfter;
             $attempt->suppressBody = true;
@@ -195,7 +195,10 @@ final class HttpPolicyClient
         }
     }
 
-    /** @throws \RuntimeException */
+    /**
+     * @throws \RuntimeException
+     * @throws \Infocyph\Runwire\Exception\CancelledException
+     */
     private function assertRetryWindow(int $seconds): void
     {
         $this->request->cancellation?->throwIfCancelled();

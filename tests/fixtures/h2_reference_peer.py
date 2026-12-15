@@ -23,7 +23,7 @@ negative_modes = {
     "wrong-stream": (b"", 0, 1, 1),
     "first-ack": (b"", 1, 0, 1),
 }
-modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", "redirect-h2", *negative_modes}
+modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", "redirect-h2", "retry-h2", *negative_modes}
 if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in modes):
     raise SystemExit("Expected certificate, private key and optional reference mode")
 mode = sys.argv[3] if len(sys.argv) == 4 else "default"
@@ -76,12 +76,15 @@ def redirect_exchange(stream, first):
             if not isinstance(event, RequestReceived):
                 continue
             fields = dict(event.headers)
-            if fields.get(":method") != "GET" or fields.get(":path") != ("/redirect" if first else "/independent"):
+            if fields.get(":method") != "GET" or fields.get(":path") != ("/redirect" if first and mode == "redirect-h2" else "/independent"):
                 raise RuntimeError("Unexpected redirect request")
             if fields.get(":scheme") != "https" or not fields.get(":authority"):
                 raise RuntimeError("Invalid redirect authority")
             if first:
-                connection.send_headers(event.stream_id, [(":status", "302"), ("location", "/independent"), ("content-length", "7")])
+                if mode == "retry-h2":
+                    connection.send_headers(event.stream_id, [(":status", "503"), ("retry-after", "0"), ("content-length", "7")])
+                else:
+                    connection.send_headers(event.stream_id, [(":status", "302"), ("location", "/independent"), ("content-length", "7")])
                 connection.send_data(event.stream_id, b"discard", end_stream=True)
             else:
                 connection.send_headers(event.stream_id, [(":status", "200"), ("content-type", "text/plain"), ("x-reference-server", "hyper-h2")])
@@ -106,7 +109,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
     server.settimeout(8)
     print(server.getsockname()[1], flush=True)
 
-    if mode == 'redirect-h2':
+    if mode in ('redirect-h2', 'retry-h2'):
         for first in (True, False):
             raw, _ = server.accept()
             with context.wrap_socket(raw, server_side=True) as stream:
