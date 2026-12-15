@@ -198,6 +198,10 @@ it('rejects ambiguous or malformed encoded paths and decoded wrapper or NUL inpu
             ['path_b64' => str_repeat('A', 5_468)],
             ['path_b64' => base64_encode('php://memory')],
             ['path_b64' => base64_encode($path . "\0suffix")],
+            ['path' => $path, 'root' => dirname($path), 'root_b64' => base64_encode(dirname($path))],
+            ['path' => $path, 'root_b64' => '!!!!'],
+            ['path' => $path, 'root_b64' => base64_encode('php://memory')],
+            ['path' => $path, 'root_b64' => base64_encode(dirname($path) . "\0suffix")],
         ] as $arguments) {
             $executor->submit('write', $arguments + ['offset' => 0, 'data' => base64_encode('changed')], static function (mixed $value, ?Throwable $error) use (&$errors): void {
                 expect($value)->toBeNull();
@@ -208,7 +212,7 @@ it('rejects ambiguous or malformed encoded paths and decoded wrapper or NUL inpu
             $executor->close();
         });
         $loop->run();
-        expect($errors)->toHaveCount(5);
+        expect($errors)->toHaveCount(9);
         foreach ($errors as $error) {
             expect($error)->toBeInstanceOf(RuntimeException::class);
         }
