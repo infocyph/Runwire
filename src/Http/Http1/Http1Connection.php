@@ -188,6 +188,17 @@ final class Http1Connection
         return $this->requestCount;
     }
 
+    /**
+     * @throws \Throwable
+     */
+    private function advanceBody(int $bytes, bool $chunked): void
+    {
+        match ($chunked) {
+            true => $this->advanceChunk($bytes),
+            false => $this->advanceFixedBody($bytes),
+        };
+    }
+
     private function advanceChunk(int $bytes): void
     {
         $this->remainingChunk -= $bytes;
@@ -294,19 +305,25 @@ final class Http1Connection
     /**
      * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
-    private function consumeBodyBytes(int $remaining): int
+    private function consumeBodyBytes(int $remaining, bool $chunked): bool
     {
+        if ($remaining === 0) {
+            $this->advanceBody(0, $chunked);
+
+            return true;
+        }
         $available = $this->input->availableBytes();
         if ($available === 0) {
-            return 0;
+            return false;
         }
         $capacity = $this->discardBody || $this->body === null ? 65_536 : $this->body->transferCapacity();
         if ($capacity <= 0) {
             $this->bodyPressured = true;
             $this->syncReadPause();
 
-            return 0;
+            return false;
         }
 
         $length = min($remaining, 65_536, $capacity, $available);
@@ -322,7 +339,9 @@ final class Http1Connection
             $this->bodyPressured = true;
             $this->syncReadPause();
         }
-        return $bytes;
+        $this->advanceBody($bytes, $chunked);
+
+        return true;
     }
 
     /**
@@ -338,49 +357,6 @@ final class Http1Connection
             throw new ParseFailure(400, 'Chunk data is not followed by CRLF.');
         }
         $this->state = ParserState::CHUNK_SIZE;
-
-        return true;
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
-     * @throws \InvalidArgumentException
-     */
-    private function consumeChunkData(): bool
-    {
-        if ($this->remainingChunk === 0) {
-            $this->state = ParserState::CHUNK_CRLF;
-
-            return true;
-        }
-
-        $bytes = $this->consumeBodyBytes($this->remainingChunk);
-        if ($bytes === 0) {
-            return false;
-        }
-        $this->advanceChunk($bytes);
-
-        return true;
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
-     * @throws \InvalidArgumentException
-     * @throws \Throwable
-     */
-    private function consumeFixedBody(): bool
-    {
-        if ($this->remainingBody === 0) {
-            $this->finishBody();
-
-            return true;
-        }
-
-        $bytes = $this->consumeBodyBytes($this->remainingBody);
-        if ($bytes === 0) {
-            return false;
-        }
-        $this->advanceFixedBody($bytes);
 
         return true;
     }
@@ -846,9 +822,9 @@ final class Http1Connection
         return match ($this->state) {
             ParserState::REQUEST_LINE => $this->parseRequestLine(),
             ParserState::HEADERS => $this->parseHeaderLine(),
-            ParserState::FIXED_BODY => $this->consumeFixedBody(),
+            ParserState::FIXED_BODY => $this->consumeBodyBytes($this->remainingBody, false),
             ParserState::CHUNK_SIZE => $this->parseChunkSizeLine(),
-            ParserState::CHUNK_DATA => $this->consumeChunkData(),
+            ParserState::CHUNK_DATA => $this->consumeBodyBytes($this->remainingChunk, true),
             ParserState::CHUNK_CRLF => $this->consumeChunkCrlf(),
             ParserState::TRAILERS => $this->parseTrailerLine(),
             ParserState::WAIT_RESPONSE => false,
