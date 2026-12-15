@@ -79,6 +79,16 @@ final class HostRequestFactory
         );
     }
 
+    /** @throws \InvalidArgumentException */
+    private static function lengthValue(mixed $value): string
+    {
+        if (!is_string($value) && !is_int($value) && !is_float($value)) {
+            throw new InvalidArgumentException('Invalid exposed host Content-Length.');
+        }
+
+        return (string) $value;
+    }
+
     /** @param array<string, mixed> $server */
     private function address(array $server, string $addressKey, string $portKey): ?string
     {
@@ -144,16 +154,6 @@ final class HostRequestFactory
         }
 
         return $headers;
-    }
-
-    /** @throws \InvalidArgumentException */
-    private static function lengthValue(mixed $value): string
-    {
-        if (!is_string($value) && !is_int($value) && !is_float($value)) {
-            throw new InvalidArgumentException('Invalid exposed host Content-Length.');
-        }
-
-        return (string) $value;
     }
 
     /**

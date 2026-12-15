@@ -99,6 +99,7 @@ trait Http2ClientRequestOwnershipTrait
     private function rollbackAdmission(array $watchers, Throwable $error): void
     {
         $this->requestWatchers[0] = $watchers;
+
         try {
             $this->releaseRequest(0);
         } catch (Throwable) {
