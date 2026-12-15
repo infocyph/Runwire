@@ -76,7 +76,7 @@ final class BoundedConnectionPool
         private readonly int $maxWaiting = 128,
         ?int $maxIdle = null,
         float $idleTtlSeconds = 30.0,
-        private readonly bool $enableMetrics = false,
+        bool $enableMetrics = false,
     ) {
         $maxIdle ??= min($maxActive, 16);
         if ($maxActive < 1 || $maxActive > 65_536 || $maxWaiting < 1
@@ -90,7 +90,7 @@ final class BoundedConnectionPool
         }
         $this->ownerPid = $pid;
         $this->idle = new IdleConnectionPool($loop, $maxIdle, $idleTtlSeconds);
-        $this->collectMetrics = $this->enableMetrics;
+        $this->collectMetrics = $enableMetrics;
     }
 
     /**

@@ -52,13 +52,13 @@ final class Http2Connection
 
     private ?ApplicationErrorClass $connectionFailure = null;
 
-    private ?RuntimeMetrics $errorMetrics = null;
-
     private bool $draining = false;
 
     private ?int $drainTimer = null;
 
     private bool $errorClosePending = false;
+
+    private ?RuntimeMetrics $errorMetrics = null;
 
     private bool $firstFrame = true;
 

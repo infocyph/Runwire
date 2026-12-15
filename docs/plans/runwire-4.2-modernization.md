@@ -136,6 +136,8 @@ OBS06 source implementation: 135 -> 136; one canonical check in this commit. Pro
 
 ### Latest QA remediation (not a canonical feature check)
 
+Exact `191ed69298657c80f0e3b1bc34393a1568b1507f` [Security & Standards 49601452967](https://github.com/infocyph/Runwire/actions/runs/49601452967): all three analysis lanes and at least five QA lanes failed; sampled PHPStan, Composer audit, Pest, PHPCS, Rector and other QA detectors passed. Psalm flagged redundant promoted metrics option and internal method invocation from global test namespace; preserve constructor parameter/default and internal boundary, move pool test into project namespace. Correct four Pint findings using current PHPForge property ordering and blank-line policy. FLOW-02/COMPAT/STRUCT/OBS/EXEC-03: no gate, dependency or public signature change; production PHP delta -21 bytes / zero files. No canonical objective closure; exact successor CI pending.
+
 Exact predecessor `8ad2ad32700ba95c2b7bf22711a880c3a71c121f`: [Security & Standards](https://github.com/infocyph/Runwire/actions/runs/49592453045) PHPStan ResponseScheduler class complexity 83/80 and PHPCS unused test argument; sampled Pest, Psalm, Pint and Rector passed. Move the existing activity-state guard to the connection-owned callback, preserving closed-stream non-rearming and actual output progress; assert the test request target. Production PHP delta -51 bytes / zero files. Successor CI pending; no feature closure.
 
 ## 1. Objective and immutable project constraints

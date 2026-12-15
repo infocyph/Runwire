@@ -44,8 +44,6 @@ final class RequestStreamProcessor
 
     private readonly RequestHeaderValidator $validator;
 
-    private ?float $uploadTimeoutSeconds = null;
-
     private ?int $drainBoundary = null;
 
     private ?int $headerBlockTimer = null;
@@ -60,6 +58,8 @@ final class RequestStreamProcessor
     private array $streams = [];
 
     private int $streamsCreated = 0;
+
+    private ?float $uploadTimeoutSeconds = null;
 
     /**
      * @param callable(HttpRequest, \Infocyph\Runwire\Http\Http2\Http2ResponseWriter): void $handler

@@ -46,6 +46,7 @@ final class VerifiedTargetTlsUpgrade
     public static function bindTunnelPort(Connection $tunnel, TlsClientOptions $policy, callable $completion): callable
     {
         $port = VerifiedOutboundTlsPeers::tunnelPort($tunnel);
+
         return static function (?Connection $connection, ?Throwable $error) use ($port, $policy, $completion): void {
             if ($connection !== null && $error === null) {
                 try {

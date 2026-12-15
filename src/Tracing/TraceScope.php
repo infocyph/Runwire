@@ -42,6 +42,7 @@ final class TraceScope
     public function current(): ?TraceContext
     {
         $this->assertOwner();
+
         return $this->contextFor(Fiber::getCurrent());
     }
 
