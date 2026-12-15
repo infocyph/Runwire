@@ -8,6 +8,11 @@ contracts remain available. Runwire 4.2 adds ``ProcessExecutor::closeAsync()``
 to stop admissions, cancel work and reap retired workers on the owning loop.
 ``onDrained()`` confirms no outstanding jobs or retirement ownership; the
 original ``close()`` remains a synchronous fallback when the loop is abandoned.
+Both executor retirement paths reap only terminal direct children; explicit
+close polls for at most one second per attempt. A failed reactor timer or
+unresolved retirement blocks new admissions and retains the worker slot.
+Call close() explicitly to retry shutdown; a failed or timed-out reap is not
+reported as drained. A worker that the OS cannot terminate remains owned.
 
 .. code-block:: php
 

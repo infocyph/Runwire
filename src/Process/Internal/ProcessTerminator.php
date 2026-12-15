@@ -53,6 +53,21 @@ final readonly class ProcessTerminator
     }
 
     /**
+     * Reap a direct child only after native status confirms it has exited.
+     * The caller must independently establish any descendant obligations.
+     * @param resource $process
+     */
+    public static function reapStopped(mixed $process): bool
+    {
+        if (self::running($process)) {
+            return false;
+        }
+        proc_close($process);
+
+        return true;
+    }
+
+    /**
      * Signal through the owning handle's status observer, retaining the first terminal status.
      * @param resource $process
      * @param array<int, string> $tracked

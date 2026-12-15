@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Executor\Internal;
 
+use Infocyph\Runwire\Internal\MonotonicTime;
+use Infocyph\Runwire\Process\Internal\ProcessTerminator;
 use RuntimeException;
 use Throwable;
 
 /** @internal Nonblocking subprocess pipe and worker lifecycle mechanics. */
 trait ExecutorIpcTrait
 {
+    private ?int $reapDeadline = null;
+
+    private ?Throwable $reapFailure = null;
+
     private ?int $reapTimer = null;
 
     /** @var list<resource> */
@@ -57,6 +63,9 @@ trait ExecutorIpcTrait
      */
     private function availableWorker(?int $affinity): ?int
     {
+        if ($this->reapFailure !== null) {
+            throw $this->reapFailure;
+        }
         if ($affinity !== null) {
             return isset($this->fileSessions[$affinity]) && $this->workers[$affinity]['job'] === null ? $affinity : null;
         }
@@ -279,33 +288,57 @@ trait ExecutorIpcTrait
     private function reapRetired(): void
     {
         $before = count($this->retiringProcesses);
-        $remaining = [];
-        foreach ($this->retiringProcesses as $process) {
-            if (proc_get_status($process)['running']) {
-                $remaining[] = $process;
-
-                continue;
-            }
-            proc_close($process);
-        }
-        $this->retiringProcesses = $remaining;
+        $this->reapRetiredPass();
         $this->scheduleReap();
-        if (count($remaining) < $before) {
+        if (count($this->retiringProcesses) < $before) {
             $this->notifyDrained();
             $this->schedulePump();
         }
     }
 
+    /** Poll only owned, terminal direct children. */
+    private function reapRetiredPass(): void
+    {
+        $remaining = [];
+        foreach ($this->retiringProcesses as $process) {
+            if (!ProcessTerminator::reapStopped($process)) {
+                $remaining[] = $process;
+            }
+        }
+        $this->retiringProcesses = $remaining;
+        if ($remaining === []) {
+            $this->reapDeadline = null;
+            $this->reapFailure = null;
+        }
+    }
+
+    /**
+     * Explicit shutdown fallback is bounded and remains retryable on failure.
+     * @throws \Throwable
+     */
     private function reapRetiredSynchronously(): void
     {
         if ($this->reapTimer !== null) {
             $this->loop->cancel($this->reapTimer);
             $this->reapTimer = null;
         }
+        $deadline = MonotonicTime::deadlineAfterSeconds(MonotonicTime::nowNanoseconds(), 1.0);
         foreach ($this->retiringProcesses as $process) {
-            proc_close($process);
+            ProcessTerminator::force($process);
         }
-        $this->retiringProcesses = [];
+        while ($this->retiringProcesses !== []) {
+            $this->reapRetiredPass();
+            if ($this->retiringProcesses === []) {
+                return;
+            }
+            $remaining = $deadline - MonotonicTime::nowNanoseconds();
+            if ($remaining <= 0) {
+                $this->reapFailure = new RuntimeException('Executor worker remained live after the shutdown reap deadline.');
+
+                throw $this->reapFailure;
+            }
+            usleep(min(10_000, (int) ceil($remaining / 1_000)));
+        }
     }
 
     /** @throws \LogicException */
@@ -356,19 +389,14 @@ trait ExecutorIpcTrait
      */
     private function retireProcess(mixed $process): void
     {
-        if (!proc_get_status($process)['running']) {
-            proc_close($process);
-
-            return;
-        }
-        proc_terminate($process, 9);
-        if ($this->closed && !$this->asynchronousClose) {
-            proc_close($process);
-
+        if (ProcessTerminator::reapStopped($process)) {
             return;
         }
         $this->retiringProcesses[] = $process;
-        $this->scheduleReap();
+        ProcessTerminator::force($process);
+        if (!$this->closed || $this->asynchronousClose) {
+            $this->scheduleReap();
+        }
     }
 
     /** @throws \Throwable */
@@ -378,15 +406,25 @@ trait ExecutorIpcTrait
             return;
         }
 
+        if ($this->reapFailure !== null) {
+            throw $this->reapFailure;
+        }
+        $now = MonotonicTime::nowNanoseconds();
+        $this->reapDeadline ??= MonotonicTime::deadlineAfterSeconds($now, 1.0);
+        if ($now >= $this->reapDeadline) {
+            $this->reapFailure = new RuntimeException('Executor worker remained live after the asynchronous reap deadline.');
+
+            throw $this->reapFailure;
+        }
+
         try {
             $this->reapTimer = $this->loop->delay(0.01, function (): void {
                 $this->reapTimer = null;
                 $this->reapRetired();
             });
         } catch (Throwable $error) {
-            // A loop that rejects cleanup registration cannot own the reap.
-            // Preserve the synchronous rollback boundary and surface its error.
-            $this->reapRetiredSynchronously();
+            // Keep the native ownership and capacity; never block a failed reactor registration.
+            $this->reapFailure = $error;
 
             throw $error;
         }
@@ -424,19 +462,23 @@ trait ExecutorIpcTrait
         if (!is_resource($process)) {
             throw new RuntimeException('Unable to start executor subprocess.');
         }
-        stream_set_blocking($pipes[0], false);
-        stream_set_blocking($pipes[1], false);
-
         $id = $this->nextWorkerId++;
 
         try {
+            if (!stream_set_blocking($pipes[0], false) || !stream_set_blocking($pipes[1], false)) {
+                throw new RuntimeException('Unable to configure executor pipes as non-blocking.');
+            }
             $readWatcher = $this->loop->onReadable($pipes[1], function () use ($id): void {
                 $this->readWorker($id);
             });
         } catch (Throwable $error) {
             fclose($pipes[0]);
             fclose($pipes[1]);
-            $this->retireProcess($process);
+            try {
+                $this->retireProcess($process);
+            } catch (Throwable) {
+                // Native ownership remains in the retirement queue; preserve acquisition failure.
+            }
 
             throw $error;
         }

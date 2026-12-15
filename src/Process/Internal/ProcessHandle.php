@@ -94,14 +94,10 @@ final class ProcessHandle
             if (proc_get_status($resource)['running'] || ProcessTerminator::hasLiveDescendants($tracked)) {
                 ProcessTerminator::force($resource, $entry['pid'], $entry['process_group'], $tracked);
             }
-            if (proc_get_status($resource)['running'] || ProcessTerminator::hasLiveDescendants($tracked)) {
+            if (ProcessTerminator::hasLiveDescendants($tracked) || !ProcessTerminator::reapStopped($resource)) {
                 $entry['tracked'] = $tracked;
                 $remaining[] = $entry;
-
-                continue;
             }
-
-            proc_close($resource);
         }
 
         self::$detached = $remaining;

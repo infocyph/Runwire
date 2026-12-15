@@ -149,7 +149,7 @@ final class ProcessExecutor
     public function close(): void
     {
         $this->assertProcessOwner();
-        if ($this->closing || ($this->closed && !$this->asynchronousClose)) {
+        if ($this->closing || ($this->closed && !$this->asynchronousClose && $this->retiringProcesses === [])) {
             return;
         }
         $this->asynchronousClose = false;
@@ -297,8 +297,8 @@ final class ProcessExecutor
         ?int $affinity,
     ): int {
         $this->assertProcessOwner();
-        if ($this->closed) {
-            throw new LogicException('Executor is closed.');
+        if ($this->closed || $this->reapFailure !== null) {
+            throw new LogicException('Executor is closed or has unresolved retirement failure.');
         }
         if (count($this->jobs) >= $this->maxWorkers + $this->maxQueue) {
             throw new OverflowException('Executor capacity exhausted.');
