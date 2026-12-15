@@ -345,10 +345,7 @@ final class Runtime
     /**
      * @throws \Throwable
      */
-    private static function closeBound(
-        BoundServer|BoundStreamServer|BoundDatagramServer $target,
-        bool $master,
-    ): void
+    private static function closeBound(BoundServer|BoundStreamServer|BoundDatagramServer $target, bool $master): void
     {
         if ($target instanceof BoundStreamServer && $target->listener instanceof UnixListener) {
             $target->listener->close($master);

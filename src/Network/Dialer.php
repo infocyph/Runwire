@@ -234,15 +234,6 @@ final class Dialer
     }
 
     /**
-     * A pending stream can become closed while callbacks are in flight.
-     * @psalm-assert-if-true resource $resource
-     */
-    private static function isOpenResource(mixed $resource): bool
-    {
-        return is_resource($resource);
-    }
-
-    /**
      * @return resource
      * @throws \RuntimeException
      */
@@ -539,6 +530,7 @@ final class Dialer
                 }
             }
         }
+
         try {
             $handles['tls']?->cancel();
             $handles['tls'] = null;
@@ -557,12 +549,11 @@ final class Dialer
 
     /**
      * Close the raw socket before returning capacity and retiring the attempt.
-     * @param resource|closed-resource $stream
      * @throws \LogicException
      */
     private function retireSocket(mixed $stream, ?int $descriptor, DialAttemptLifecycle $state, bool $cancelled): void
     {
-        if (self::isOpenResource($stream)) {
+        if (is_resource($stream)) {
             fclose($stream);
         }
         $this->releaseDescriptor($descriptor);

@@ -63,13 +63,7 @@ final class ShutdownCoordinator
             return;
         }
 
-        $grace = 0.0;
-        if (!$force) {
-            foreach ($children as $record) {
-                $grace = max($grace, $record->group->shutdownTimeoutSeconds);
-            }
-        }
-        $deadline = $this->loop->now() + $grace + 1.0;
+        $deadline = $this->loop->now() + ($force ? 0.0 : self::gracePeriod($children)) + 1.0;
         if ($this->deadline !== null && $this->deadline <= $deadline) {
             return;
         }
@@ -157,5 +151,19 @@ final class ShutdownCoordinator
         }
 
         return $failure;
+    }
+
+    /**
+     * Compute the longest owned child's graceful shutdown allowance.
+     * @param array<int, ChildRecord> $children
+     */
+    private static function gracePeriod(array $children): float
+    {
+        $grace = 0.0;
+        foreach ($children as $record) {
+            $grace = max($grace, $record->group->shutdownTimeoutSeconds);
+        }
+
+        return $grace;
     }
 }

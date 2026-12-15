@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 require_once __DIR__ . '/Support/ProcessFixture.php';
 
 use Infocyph\Runwire\Executor\ProcessExecutor;
@@ -12,6 +14,9 @@ use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use LogicException;
+use RuntimeException;
+use Throwable;
 
 it('rejects inherited outbound dial state but keeps the original process owner valid', function (): void {
     $loop = new SelectLoop();

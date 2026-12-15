@@ -130,6 +130,7 @@ final class HappyEyeballsAttempt
         }
 
         $this->dnsAdmission = true;
+
         try {
             $job = $this->resolver->resolve(
                 $hostname,

@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Supervisor\Enum\ShutdownReason;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
 use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use RuntimeException;
 
 it('wakes the worker control flow when stop is requested', function (): void {
     [$readyParent, $readyChild] = runwireWorkerContextTestSocketPair();
@@ -184,7 +187,8 @@ it('retires a worker control watcher after native socket close despite initial c
         expect($context->close(...))->toThrow(RuntimeException::class)
             ->and($loop->diagnostics()->readWatchers)->toBe(0)
             ->and($context->acceptingBackgroundWork())->toBeFalse()
-            ->and(is_resource($child))->toBeFalse();
+            ->and(fread($parent, 1))->toBe('')
+            ->and(feof($parent))->toBeTrue();
         $context->close();
     } finally {
         $context->close();

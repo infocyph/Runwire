@@ -292,6 +292,7 @@ it('does not cancel an already delivered DNS handle after synchronous resolver c
         #[\Override]
         public function cancel(int $id): bool
         {
+            expect($id)->toBe(17);
             ++$this->cancelled;
 
             return true;
@@ -305,6 +306,9 @@ it('does not cancel an already delivered DNS handle after synchronous resolver c
             ?CancellationToken $token = null,
             ?RequestDeadline $deadline = null,
         ): int {
+            expect($hostname)->toBe('localhost')
+                ->and($token)->toBeNull()
+                ->and($deadline)->toBeNull();
             $completion(['127.0.0.1'], null);
 
             return 17;
@@ -338,12 +342,16 @@ it('retires the DNS handle returned after cancellation reenters resolver admissi
         /** @var list<int> */
         public array $cancelled = [];
 
+        /** @var \Closure(list<string>, ?Throwable): void */
+        private \Closure $completion;
+
         public function __construct(private readonly CancellationSource $source) {}
 
         #[\Override]
         public function cancel(int $id): bool
         {
             $this->cancelled[] = $id;
+            ($this->completion)([], new \Infocyph\Runwire\Exception\CancelledException(CancellationReason::SCOPE_FAILED));
 
             return true;
         }
@@ -356,7 +364,11 @@ it('retires the DNS handle returned after cancellation reenters resolver admissi
             ?CancellationToken $token = null,
             ?RequestDeadline $deadline = null,
         ): int {
+            expect($hostname)->toBe('localhost')
+                ->and($token)->toBe($this->source->token())
+                ->and($deadline)->toBeNull();
             $this->source->cancel(CancellationReason::SCOPE_FAILED);
+            $this->completion = \Closure::fromCallable($completion);
 
             return 17;
         }

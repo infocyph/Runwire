@@ -96,6 +96,8 @@ it('reports safe worker-fatal cause metadata without changing exit semantics', f
 
 it('contains pre-bootstrap failure in the child instead of entering inherited supervisor cleanup', function (): void {
     [$pid, $stream] = WorkerChildRuntime::fork('normalization-failure', 0, static function ($readyStream): never {
+        fclose($readyStream);
+
         throw new RuntimeException('private normalization detail');
     });
 
@@ -103,7 +105,6 @@ it('contains pre-bootstrap failure in the child instead of entering inherited su
         expect($pid)->toBeGreaterThan(0);
         $status = 0;
         expect(pcntl_waitpid($pid, $status))->toBe($pid);
-        \PHPUnit\Framework\Assert::assertIsInt($status);
         expect(pcntl_wifexited($status))->toBeTrue()
             ->and(pcntl_wexitstatus($status))->toBe(70);
     } finally {

@@ -52,6 +52,7 @@ final class WorkerChildRuntime
         }
         if ($pid === 0) {
             fclose($parentReady);
+
             try {
                 $run($childReady);
             } catch (Throwable $error) {
