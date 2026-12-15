@@ -2,9 +2,16 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Loop\Internal\LoopTiming;
 use Infocyph\Runwire\Loop\Internal\SelectPoll;
 use Infocyph\Runwire\Loop\SelectLoop;
+use InvalidArgumentException;
+use OverflowException;
+use RuntimeException;
+use stdClass;
+use WeakReference;
 
 it('runs deferred callbacks in registration order without consuming newly deferred work in the same batch', function (): void {
     $loop = new SelectLoop();

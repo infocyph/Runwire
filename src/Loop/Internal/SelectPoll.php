@@ -28,10 +28,10 @@ final class SelectPoll
 
     /**
      * Wait for ready native streams while preserving the caller's error handler.
-     * @param array<int, resource> $read
-     * @param array<int, resource> $write
-     * @param-out array<int, resource> $read
-     * @param-out array<int, resource> $write
+     * @param array<array-key, resource> $read
+     * @param array<array-key, resource> $write
+     * @param-out array<array-key, resource> $read
+     * @param-out array<array-key, resource> $write
      * @param-out string|null $warning
      * @throws \RuntimeException
      */
