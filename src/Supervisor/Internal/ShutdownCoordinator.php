@@ -50,12 +50,15 @@ final class ShutdownCoordinator
      *
      * @param array<int, ChildRecord> $children
      * @param callable(): void $reap
+     * @throws \Throwable
      */
     public function begin(array $children, bool $force, callable $reap): void
     {
         if ($children === []) {
-            $this->cancel();
-            $this->loop->stop();
+            $failure = self::cleanup(null, $this->cancel(...), $this->loop->stop(...));
+            if ($failure !== null) {
+                throw $failure;
+            }
 
             return;
         }
@@ -72,26 +75,26 @@ final class ShutdownCoordinator
         }
         $this->cancel();
         $this->timer = $this->loop->repeat(0.1, function (int $timer) use ($deadline, $reap): void {
-            if ($this->timer !== $timer) {
+            if ($this->timer !== $timer || $this->deadline !== $deadline) {
                 return;
             }
 
             $reap();
-            if ($this->loop->now() >= $deadline) {
+            if ($this->deadline === $deadline && $this->loop->now() >= $deadline) {
                 $this->loop->stop();
             }
         });
         $this->deadline = $deadline;
     }
 
-    /** Cancel the shutdown fallback and clear its deadline. */
+    /** Revoke the shutdown fallback before attempting retryable native cancellation. */
     public function cancel(): void
     {
+        $this->deadline = null;
         if ($this->timer !== null) {
             $this->loop->cancel($this->timer);
             $this->timer = null;
         }
-        $this->deadline = null;
     }
 
     /**

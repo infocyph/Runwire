@@ -129,6 +129,23 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
         return true;
     }
 
+    /** Dispatch one native timer even when its owning Runwire handle was revoked. */
+    public function fireNextTimer(): bool
+    {
+        $timerId = array_key_first($this->timers);
+        if ($timerId === null) {
+            return false;
+        }
+
+        $timer = $this->timers[$timerId];
+        if (!$timer['repeat']) {
+            unset($this->timers[$timerId]);
+        }
+        ($timer['callback'])();
+
+        return true;
+    }
+
     #[\Override]
     public function readFlag(): int
     {
@@ -193,16 +210,9 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
                 continue;
             }
 
-            $timerId = array_key_first($this->timers);
-            if ($timerId === null) {
+            if (!$this->fireNextTimer()) {
                 throw new RuntimeException('Fake Swoole reactor has no event capable of resuming the host coroutine.');
             }
-
-            $timer = $this->timers[$timerId];
-            if (!$timer['repeat']) {
-                unset($this->timers[$timerId]);
-            }
-            ($timer['callback'])();
         }
 
         if (!$this->wasResumed()) {

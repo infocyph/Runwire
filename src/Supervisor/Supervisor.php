@@ -356,6 +356,7 @@ final class Supervisor
                 $this->stopDevelopmentWatcher(...),
                 $this->restartCoordinator->cancelAll(...),
                 $this->forceCleanupChildren(...),
+                $this->shutdownCoordinator->cancel(...),
                 $this->signalBridge->close(...),
                 $this->closeControlServer(...),
                 function (): void {

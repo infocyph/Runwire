@@ -110,3 +110,40 @@ it('bounds partial child lifecycle frames and never dispatches an oversized suff
         fclose($peer);
     }
 });
+
+it('revokes the shutdown reap callback before a rejected timer cancellation', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $owner = new ShutdownCoordinator($loop);
+    $record = new ChildRecord(
+        group: WorkerGroup::callbacks('reap-fence', 1, static function (): void {}),
+        slot: 0,
+        pid: 123,
+        generation: 1,
+        restartCount: 0,
+        startedAtNs: 0,
+        readyStream: null,
+        readyWatcherId: 0,
+        readyTimerId: 0,
+    );
+    $reaps = [];
+    $reap = static function () use (&$reaps): void {
+        $reaps[] = true;
+    };
+
+    try {
+        $owner->begin([$record->pid => $record], false, $reap);
+        $reactor->rejectClearCount = 1;
+        expect($owner->cancel(...))->toThrow(RuntimeException::class)
+            ->and($reactor->fireNextTimer())->toBeTrue()
+            ->and($reaps)->toBe([])
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $owner->cancel();
+        expect($loop->diagnostics()->timersActive)->toBe(0);
+        $owner->begin([$record->pid => $record], true, $reap);
+        expect($reactor->fireNextTimer())->toBeTrue()
+            ->and($reaps)->toBe([true]);
+    } finally {
+        $owner->cancel();
+    }
+});
