@@ -11,6 +11,8 @@ use Infocyph\Runwire\Loop\LoopInterface;
  */
 final class ReadinessChannel
 {
+    private const int MAX_MESSAGE_BYTES = 6_144;
+
     /**
      * Close a worker readiness channel and cancel its watcher and timeout.
      * @throws \Throwable
@@ -29,6 +31,7 @@ final class ReadinessChannel
         $stream = $record->readyStream;
         $record->readyStream = null;
         $record->lifecycleBuffer = '';
+        $record->discardingLifecycleFrame = false;
         if (is_resource($stream)) {
             fclose($stream);
         }
@@ -73,11 +76,26 @@ final class ReadinessChannel
             return;
         }
 
+        if ($record->discardingLifecycleFrame) {
+            $newline = strpos($payload, "\n");
+            if ($newline === false) {
+                return;
+            }
+            $payload = substr($payload, $newline + 1);
+            $record->discardingLifecycleFrame = false;
+        }
+
         $record->lifecycleBuffer .= $payload;
         while ($record->readyStream === $stream && ($newline = strpos($record->lifecycleBuffer, "\n")) !== false) {
             $message = substr($record->lifecycleBuffer, 0, $newline);
             $record->lifecycleBuffer = substr($record->lifecycleBuffer, $newline + 1);
-            $onMessage($message);
+            if ($newline <= self::MAX_MESSAGE_BYTES) {
+                $onMessage($message);
+            }
+        }
+        if (strlen($record->lifecycleBuffer) > self::MAX_MESSAGE_BYTES) {
+            $record->lifecycleBuffer = '';
+            $record->discardingLifecycleFrame = true;
         }
     }
 

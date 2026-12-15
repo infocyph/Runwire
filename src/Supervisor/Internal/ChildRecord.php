@@ -15,6 +15,8 @@ use Infocyph\Runwire\Supervisor\WorkerGroup;
  */
 final class ChildRecord
 {
+    public bool $discardingLifecycleFrame = false;
+
     public ?int $lastHeartbeatNs = null;
 
     /**
