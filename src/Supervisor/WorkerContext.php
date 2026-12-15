@@ -655,11 +655,19 @@ final class WorkerContext
         }
     }
 
+    /** @throws \RuntimeException */
     private function closeOwnedExecutors(): void
     {
         $executors = $this->ownedExecutors;
         $this->ownedExecutors = [];
         WorkerOwnedResourceCleanup::executors($executors);
+        $this->ownedExecutors = array_filter(
+            $executors,
+            static fn(ProcessExecutor $executor): bool => $executor->retirementPending(),
+        );
+        if ($this->ownedExecutors !== []) {
+            throw new RuntimeException('Worker executor retirement remains unresolved; retry close.');
+        }
     }
 
     private function closeOwnedNetworkResources(): void

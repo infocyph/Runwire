@@ -23,6 +23,8 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
 
     public int $rejectRepeatIn = 0;
 
+    public int $rejectClearCount = 0;
+
     public int $rejectClearIn = 0;
 
     public int $rejectDeleteIn = 0;
@@ -81,6 +83,11 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     #[\Override]
     public function clearTimer(int $timerId): bool
     {
+        if ($this->rejectClearCount > 0) {
+            --$this->rejectClearCount;
+
+            return false;
+        }
         if (($this->rejectClearIn > 0 && --$this->rejectClearIn === 0) || !isset($this->timers[$timerId])) {
             return false;
         }

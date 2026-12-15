@@ -271,6 +271,15 @@ final class ProcessExecutor
     }
 
     /**
+     * Whether explicit shutdown still owns workers, jobs or rejected cleanup handles.
+     * @internal
+     */
+    public function retirementPending(): bool
+    {
+        return $this->workers !== [] || $this->jobs !== [] || $this->hasPendingRetirement();
+    }
+
+    /**
      * @param array<string,mixed> $arguments
      * @param callable(mixed, ?Throwable):void $completion
      * @throws \LogicException

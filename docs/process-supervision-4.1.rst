@@ -223,3 +223,8 @@ owned until explicit close retries them; admissions and drain publication
 remain blocked while retirement handles are unresolved. A retired worker's
 callback cannot acquire a new generation. The first close failure remains
 observable even if subsequent cleanup succeeds.
+
+Worker shutdown isolates user completion-observer exceptions after successful
+executor retirement, but retains any executor with unresolved native or loop
+ownership. A failed retirement is observable and explicit worker close retries
+it rather than dropping the executor reference.
