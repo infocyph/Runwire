@@ -35,8 +35,7 @@ it('closes the native listener despite rejected reactor cancellation', function 
         $replacement = match ($transport) {
             'tcp' => TcpListener::bind($address),
             'udp' => DatagramListener::bind($address),
-            'unix' => UnixListener::bind($path),
-            default => throw new RuntimeException('Unexpected listener fixture transport.'),
+            default => UnixListener::bind($path),
         };
         $replacement->close();
     } finally {

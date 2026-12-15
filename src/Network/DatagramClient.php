@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Network;
 
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 
 /**
  * Client-facing connected and unconnected UDP API.
@@ -43,15 +44,26 @@ final class DatagramClient
         return $this->socket->address();
     }
 
-    /** Release the underlying socket and any loop watchers idempotently. */
+    /**
+     * Release the underlying socket and any loop watchers idempotently.
+     * @throws \Throwable
+     */
     public function close(): void
     {
-        if ($this->deadlineLoop !== null && $this->deadlineTimer !== null) {
-            $this->deadlineLoop->cancel($this->deadlineTimer);
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            function (): void {
+                if ($this->deadlineLoop !== null && $this->deadlineTimer !== null) {
+                    $this->deadlineLoop->cancel($this->deadlineTimer);
+                }
+                $this->deadlineTimer = null;
+                $this->deadlineLoop = null;
+            },
+            $this->socket->close(...),
+        );
+        if ($failure !== null) {
+            throw $failure;
         }
-        $this->deadlineTimer = null;
-        $this->deadlineLoop = null;
-        $this->socket->close();
     }
 
     /** Return the optional connected destination. */

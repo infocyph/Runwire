@@ -63,6 +63,7 @@ final class TlsHandshake
             $successClosure,
             $failureClosure,
         );
+
         try {
             $loop->defer(function () use ($handshake): void {
                 $handshake->begin();
@@ -90,6 +91,18 @@ final class TlsHandshake
         $this->retireReadiness();
     }
 
+    /** @param resource $stream */
+    private function acceptsCertificate(mixed $stream): bool
+    {
+        if (!$this->options->requireClientCertificate) {
+            return true;
+        }
+        $ssl = stream_context_get_options($stream)['ssl'] ?? null;
+        $certificate = is_array($ssl) ? ($ssl['peer_certificate'] ?? null) : null;
+
+        return $certificate instanceof \OpenSSLCertificate;
+    }
+
     /** @throws \Throwable */
     private function attempt(): void
     {
@@ -107,14 +120,10 @@ final class TlsHandshake
             return;
         }
 
-        if ($this->options->requireClientCertificate) {
-            $ssl = stream_context_get_options($stream)['ssl'] ?? null;
-            $certificate = is_array($ssl) ? ($ssl['peer_certificate'] ?? null) : null;
-            if (!$certificate instanceof \OpenSSLCertificate) {
-                $this->fail();
+        if (!$this->acceptsCertificate($stream)) {
+            $this->fail();
 
-                return;
-            }
+            return;
         }
 
         $meta = stream_get_meta_data($stream);
@@ -124,6 +133,7 @@ final class TlsHandshake
         if (is_array($crypto) && array_key_exists('alpn_protocol', $crypto)) {
             $protocol = $crypto['alpn_protocol'];
         }
+
         try {
             $this->retireReadiness();
         } catch (Throwable $error) {
@@ -151,6 +161,7 @@ final class TlsHandshake
             return;
         }
         $this->readiness = new TlsHandshakeReadiness($this->loop);
+
         try {
             $this->readiness->start(
                 $stream,

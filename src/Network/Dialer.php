@@ -66,7 +66,7 @@ final class Dialer
 
     /**
      * Cancel one pending dial without invoking its completion twice.
-     * @throws \LogicException
+     * @throws \Throwable
      */
     public function cancel(int $id): bool
     {
@@ -360,7 +360,7 @@ final class Dialer
     }
 
     /**
-     * @throws \LogicException
+     * @throws \Throwable
      */
     private function handoff(int $id, ?string $protocol): void
     {
@@ -410,7 +410,7 @@ final class Dialer
     }
 
     /**
-     * @throws \LogicException
+     * @throws \Throwable
      */
     private function ready(int $id): void
     {
@@ -490,24 +490,13 @@ final class Dialer
             },
         );
 
-        try {
-            if (!$handedOff) {
-                if (self::isOpenResource($job['stream'])) {
-                    fclose($job['stream']);
-                }
-                $this->releaseDescriptor($job['descriptor']);
-                if (in_array($job['state']->phase(), [
-                    DialAttemptPhase::CONNECTING,
-                    DialAttemptPhase::HANDSHAKING,
-                    DialAttemptPhase::READY,
-                ], true)) {
-                    $job['state']->transition($cancelled ? DialAttemptPhase::CANCELLED : DialAttemptPhase::FAILED);
-                }
-            }
-        } finally {
-            if ($failure !== null) {
-                throw $failure;
-            }
+        if (!$handedOff) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($job, $cancelled): void {
+                $this->retireSocket($job['stream'], $job['descriptor'], $job['state'], $cancelled);
+            });
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -519,6 +508,26 @@ final class Dialer
     {
         if ($descriptor !== null) {
             $this->descriptorBudget?->release($descriptor);
+        }
+    }
+
+    /**
+     * Close the raw socket before returning capacity and retiring the attempt.
+     * @param resource|closed-resource $stream
+     * @throws \LogicException
+     */
+    private function retireSocket(mixed $stream, ?int $descriptor, DialAttemptLifecycle $state, bool $cancelled): void
+    {
+        if (self::isOpenResource($stream)) {
+            fclose($stream);
+        }
+        $this->releaseDescriptor($descriptor);
+        if (in_array($state->phase(), [
+            DialAttemptPhase::CONNECTING,
+            DialAttemptPhase::HANDSHAKING,
+            DialAttemptPhase::READY,
+        ], true)) {
+            $state->transition($cancelled ? DialAttemptPhase::CANCELLED : DialAttemptPhase::FAILED);
         }
     }
 

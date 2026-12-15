@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+W02 mandatory QA / FLOW-02, STRUCT, TYPE, EXEC: exact 56f2b7b Security & Standards 49462150073 all nine lanes failed; sampled Pest, syntax, reference, comment, PHPCS and Deptrac passed. Reconcile dial socket retirement and TLS certificate validation complexity, listener out contract, cgroup integer narrowing, exception annotations, listener constructor promotion, import/statement ordering and fixture exhaustiveness. UDP client close independently retires deadline and socket. Four other mandatory workflows passed. No gate changes; exact-head verification pending.
+
 W02 RUN12 / CORE/NET/OPS/EXEC: shared listener socket retirement revokes admission, closes the actual TCP/UDP/Unix descriptor on watcher cancellation failure and retries inert handles; TCP independently retires pending handshakes and preserves unresolved owners; Unix retry preserves first close's unlink authority. Real bind/rebind and fault-injected cancellation regression, docs and inventory. Full shutdown dependency matrix and supervisor child-watch retirement remain open. Hosted verification pending.
 
 W02 RUN05 / NET/SEC/OPS/EXEC: outbound descriptor reservation follows the actual raw socket across verified original-target TLS replacement, including old-connection retirement failure and certificate rejection. Existing independent CONNECT/SNI/ALPN positive and negative regressions now assert active reservations throughout negotiation and completion; rejected reactor retirement closes detached socket. No per-dial scan or public signature change. Hosted verification pending.

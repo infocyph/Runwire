@@ -14,7 +14,6 @@ final class ListenerSocketRetirement
      * Preserve the first failure while allowing rejected watcher retirement to retry.
      * @param resource|closed-resource|null $stream
      * @param-out null $stream
-     * @param-out int|null $watcher
      */
     public static function close(?LoopInterface $loop, ?int &$watcher, mixed &$stream): ?Throwable
     {

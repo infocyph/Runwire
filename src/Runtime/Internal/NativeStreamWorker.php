@@ -149,7 +149,7 @@ final class NativeStreamWorker
     }
 
     /**
-     * @throws \LogicException
+     * @throws \Throwable
      */
     private static function closeWorkerListener(BoundStreamServer $bound): void
     {

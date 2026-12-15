@@ -7,8 +7,8 @@ namespace Infocyph\Runwire\Network;
 use Closure;
 use Infocyph\Runwire\Exception\ListenerException;
 use Infocyph\Runwire\Loop\LoopInterface;
-use Infocyph\Runwire\Network\Internal\ListenerSocketRetirement;
 use Infocyph\Runwire\Network\Enum\DatagramWriteState;
+use Infocyph\Runwire\Network\Internal\ListenerSocketRetirement;
 use LogicException;
 use Throwable;
 
@@ -35,18 +35,13 @@ final class DatagramListener
 
     private int $rejectedDatagrams = 0;
 
-    /** @var resource|null */
-    private mixed $stream;
-
     /** @param resource $stream */
     private function __construct(
-        mixed $stream,
+        private mixed $stream,
         private readonly string $address,
         private readonly DatagramOptions $options,
         private readonly ?string $connectedPeer = null,
-    ) {
-        $this->stream = $stream;
-    }
+    ) {}
 
     /**
      * Bind a non-blocking UDP listener to an address.

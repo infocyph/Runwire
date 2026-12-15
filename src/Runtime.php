@@ -324,7 +324,7 @@ final class Runtime
     }
 
     /**
-     * @throws \LogicException
+     * @throws \Throwable
      */
     private static function closeBound(
         BoundServer|BoundStreamServer|BoundDatagramServer $target,

@@ -7,8 +7,8 @@ namespace Infocyph\Runwire\Network;
 use Closure;
 use Infocyph\Runwire\Exception\ListenerException;
 use Infocyph\Runwire\Loop\LoopInterface;
-use Infocyph\Runwire\Network\Internal\ListenerSocketRetirement;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
+use Infocyph\Runwire\Network\Internal\ListenerSocketRetirement;
 use Infocyph\Runwire\Network\Internal\TlsHandshake;
 use LogicException;
 use Throwable;
@@ -47,19 +47,14 @@ final class TcpListener
 
     private int $rejectedConnections = 0;
 
-    /** @var resource|null */
-    private mixed $stream;
-
     /** @param resource $stream */
     private function __construct(
-        mixed $stream,
+        private mixed $stream,
         private readonly string $address,
         private readonly ListenerOptions $options,
         private readonly ConnectionLimits $connectionLimits,
         private readonly ?TlsOptions $tls,
-    ) {
-        $this->stream = $stream;
-    }
+    ) {}
 
     /**
      * Binds a TCP listener to the supplied address.

@@ -136,6 +136,7 @@ final class ClientTlsHandshake
         if (is_array($crypto) && array_key_exists('alpn_protocol', $crypto)) {
             $alpn = $crypto['alpn_protocol'];
         }
+
         try {
             $this->retireReadiness();
         } catch (Throwable $error) {
@@ -191,6 +192,7 @@ final class ClientTlsHandshake
         $this->finished = true;
         $this->stream = null;
         ConnectionCallbackDispatcher::retire($error, $this->retireReadiness(...));
+
         try {
             ($this->onFailure)($error);
         } finally {
