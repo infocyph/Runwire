@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Network;
 use Closure;
 use Infocyph\Runwire\Exception\ListenerException;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Network\Internal\ListenerSocketRetirement;
 use Infocyph\Runwire\Network\Enum\DatagramWriteState;
 use LogicException;
 use Throwable;
@@ -150,21 +151,19 @@ final class DatagramListener
 
     /**
      * Close the listener and detach it from its event loop.
+     * @throws \Throwable
      */
     public function close(): void
     {
-        if ($this->closed) {
-            return;
-        }
         $this->closed = true;
-        $this->syncWatcher();
-        $stream = $this->stream;
-        $this->stream = null;
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
         $this->callback = null;
-        $this->loop = null;
+        $failure = ListenerSocketRetirement::close($this->loop, $this->readWatcher, $this->stream);
+        if ($this->readWatcher === null) {
+            $this->loop = null;
+        }
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /** Return the connected peer, or null for bound unconnected sockets. */

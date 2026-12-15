@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Network;
 use Closure;
 use Infocyph\Runwire\Exception\ListenerException;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Network\Internal\ListenerSocketRetirement;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\TlsHandshake;
 use LogicException;
@@ -187,27 +188,21 @@ final class TcpListener
     /**
      * Closes the listener and cancels pending TLS handshakes.
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function close(): void
     {
         $this->assertActiveProcessOwner();
-        if ($this->closed) {
-            return;
-        }
-
         $this->closed = true;
-        $this->syncAcceptWatcher();
-        foreach ($this->handshakes as $handshake) {
-            $handshake->cancel();
-        }
-        $this->handshakes = [];
-        $stream = $this->stream;
-        $this->stream = null;
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
         $this->connectionCallback = null;
-        $this->loop = null;
+        $failure = ListenerSocketRetirement::close($this->loop, $this->acceptWatcher, $this->stream);
+        $failure = $this->retireHandshakes($failure);
+        if ($this->acceptWatcher === null) {
+            $this->loop = null;
+        }
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -470,6 +465,22 @@ final class TcpListener
     private function load(): int
     {
         return count($this->connections) + count($this->handshakes);
+    }
+
+    /** Retain rejected handshake retirement for an explicit close retry. */
+    private function retireHandshakes(?Throwable $failure): ?Throwable
+    {
+        foreach ($this->handshakes as $id => $handshake) {
+            try {
+                $handshake->cancel();
+                unset($this->handshakes[$id]);
+            } catch (Throwable $error) {
+                $this->handshakes[$id] = $handshake;
+                $failure ??= $error;
+            }
+        }
+
+        return $failure;
     }
 
     /**

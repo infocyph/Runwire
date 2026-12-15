@@ -448,3 +448,9 @@ TLS readiness revokes callback authority before attempting independent watcher
 and deadline cancellation. A failed readiness retirement cannot publish a
 successful handshake; failure completion retains socket-close ownership and
 unresolved handles remain retryable. This applies to server and client TLS.
+
+TCP, UDP and Unix listener shutdown now revokes admission before attempting
+watcher retirement, closes the native listening socket even on cancellation
+failure and retries retained handles. TCP pending TLS cancellation is attempted
+independently; Unix worker close retains its original no-unlink authority on
+retry. The original reactor failure remains observable.

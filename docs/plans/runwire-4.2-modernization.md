@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+W02 RUN12 / CORE/NET/OPS/EXEC: shared listener socket retirement revokes admission, closes the actual TCP/UDP/Unix descriptor on watcher cancellation failure and retries inert handles; TCP independently retires pending handshakes and preserves unresolved owners; Unix retry preserves first close's unlink authority. Real bind/rebind and fault-injected cancellation regression, docs and inventory. Full shutdown dependency matrix and supervisor child-watch retirement remain open. Hosted verification pending.
+
 W02 RUN05 / NET/SEC/OPS/EXEC: outbound descriptor reservation follows the actual raw socket across verified original-target TLS replacement, including old-connection retirement failure and certificate rejection. Existing independent CONNECT/SNI/ALPN positive and negative regressions now assert active reservations throughout negotiation and completion; rejected reactor retirement closes detached socket. No per-dial scan or public signature change. Hosted verification pending.
 
 W02 RUN12 / NET/SEC/OPS/EXEC: TLS readiness fences cancelled callbacks, independently retires all handles and retains rejected cancellation for retry. Server handshake closes native socket and notifies failure despite retirement error; client handshake cannot publish success on rejected retirement; dial retirement attempts each dependency independently. Deterministic rejected timer regression and docs; independent TLS fault qualification pending. Listener close and descriptor-preserving original-target upgrade remain open.

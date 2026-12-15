@@ -1040,6 +1040,14 @@
       "requiresReleaseSignoff": true
     },
     {
+      "symbol": "Infocyph\\Runwire\\Network\\Internal\\ListenerSocketRetirement",
+      "executableTest": "tests/ListenerShutdownFaultTest.php",
+      "behavior": "Listener socket retirement and retry on rejected reactor cancellation",
+      "migration": "Listener close revokes admission and preserves the first failure while closing the native descriptor and allowing retry; Unix unlink authority stays unchanged.",
+      "disposition": "documented_test_backed_contract",
+      "requiresReleaseSignoff": true
+    },
+    {
       "symbol": "Infocyph\\Runwire\\Network\\Internal\\StreamWriter",
       "executableTest": "tests/StreamWriterTest.php",
       "behavior": "Expected closed-peer stream-write notice handling and caller error-handler restoration",

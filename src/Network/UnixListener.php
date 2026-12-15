@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Network;
 use Closure;
 use Infocyph\Runwire\Exception\ListenerException;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Network\Internal\ListenerSocketRetirement;
 use LogicException;
 use Throwable;
 
@@ -38,6 +39,8 @@ final class UnixListener
 
     /** @var resource|null */
     private mixed $stream;
+
+    private bool $unlinkPending = false;
 
     /**
      * @param resource $stream
@@ -134,23 +137,29 @@ final class UnixListener
 
     /**
      * Closes the listener and optionally unlinks its owned socket path.
+     * @throws \Throwable
      */
     public function close(bool $unlinkPath = true): void
     {
-        if ($this->closed) {
-            return;
+        if (!$this->closed) {
+            $this->unlinkPending = $unlinkPath;
         }
         $this->closed = true;
-        $this->syncAcceptWatcher();
-        $stream = $this->stream;
-        $this->stream = null;
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
         $this->connectionCallback = null;
-        $this->loop = null;
-        if ($unlinkPath) {
-            $this->unlinkOwnedPath();
+        $failure = ListenerSocketRetirement::close($this->loop, $this->acceptWatcher, $this->stream);
+        if ($this->acceptWatcher === null) {
+            $this->loop = null;
+        }
+        if ($this->unlinkPending) {
+            try {
+                $this->unlinkOwnedPath();
+                $this->unlinkPending = false;
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 

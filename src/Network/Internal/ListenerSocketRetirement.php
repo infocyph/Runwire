@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Infocyph\Runwire\Network\Internal;
+
+use Infocyph\Runwire\Loop\LoopInterface;
+use Throwable;
+
+/** @internal Retires one listener's native socket even when reactor cancellation fails. */
+final class ListenerSocketRetirement
+{
+    /**
+     * Preserve the first failure while allowing rejected watcher retirement to retry.
+     * @param resource|closed-resource|null $stream
+     * @param-out null $stream
+     * @param-out int|null $watcher
+     */
+    public static function close(?LoopInterface $loop, ?int &$watcher, mixed &$stream): ?Throwable
+    {
+        $failure = null;
+
+        try {
+            self::cancel($loop, $watcher);
+        } catch (Throwable $error) {
+            $failure = $error;
+        }
+
+        if (is_resource($stream)) {
+            fclose($stream);
+        }
+        $stream = null;
+        if ($failure !== null) {
+            try {
+                self::cancel($loop, $watcher);
+            } catch (Throwable) {
+                // The native socket is closed; the inert handle remains retryable.
+            }
+        }
+
+        return $failure;
+    }
+
+    /**
+     * @param-out null $watcher
+     * @throws \Throwable
+     */
+    private static function cancel(?LoopInterface $loop, ?int &$watcher): void
+    {
+        if ($watcher !== null) {
+            $loop?->cancel($watcher);
+            $watcher = null;
+        }
+    }
+}
