@@ -292,3 +292,17 @@ work or cross-scheduler channel selection is used.
        ['channel' => $incoming],
        ['channel' => $outgoing, 'send' => $message],
    ]);
+
+Portable reactor fairness and budgets
+--------------------------------------
+
+SelectLoop::configureTickBudgets() configures deferred, due timer and
+per-direction socket readiness work between 1 and 256 callbacks per turn.
+Configure only while stopped. Defaults preserve the existing timer and
+deferred limits; read/write each receive a separate bounded share. During
+readiness overload, served registrations rotate to the tail so continuously
+ready sockets cannot monopolize the first slots. Replacements registered
+inside a callback cannot receive readiness from an older polling pass.
+The optional ext-event and host-owned Swoole reactors retain their native
+scheduling and do not expose this Select-specific tick policy. This is a
+cooperative callback budget, not a CPU-time or hard-real-time guarantee.

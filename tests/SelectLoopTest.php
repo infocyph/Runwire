@@ -414,3 +414,102 @@ it('retires a repeat whose next deadline exceeds the platform range', function (
         ->and($queue->count())->toBe(0)
         ->and($queue->nextDeadline())->toBeNull();
 });
+
+it('configures bounded deferred and timer work without weakening the portable ceiling', function (): void {
+    $loop = new SelectLoop();
+    expect(fn() => $loop->configureTickBudgets(0))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => $loop->configureTickBudgets(timers: 257))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => $loop->configureTickBudgets(readiness: 257))->toThrow(InvalidArgumentException::class);
+    $loop->configureTickBudgets(deferred: 2, timers: 1, readiness: 1);
+    $events = [];
+    for ($index = 0; $index < 4; ++$index) {
+        $loop->defer(static function () use (&$events, $index): void {
+            $events[] = 'd' . $index;
+        });
+        $loop->delay(0.0, static function () use (&$events, $index): void {
+            $events[] = 't' . $index;
+        });
+    }
+    $loop->tick();
+    expect($events)->toBe(['d0', 'd1', 't0'])
+        ->and($loop->diagnostics()->timersActive)->toBe(3)
+        ->and($loop->diagnostics()->deferredBacklog)->toBe(2);
+    $loop->run();
+    expect($events)->toBe(['d0', 'd1', 't0', 'd2', 'd3', 't1', 't2', 't3']);
+});
+
+it('rotates persistently ready sockets under independent read and write budgets', function (): void {
+    $loop = new SelectLoop();
+    $loop->configureTickBudgets(deferred: 1, timers: 1, readiness: 1);
+    $events = [];
+    $pairs = [];
+    for ($index = 0; $index < 3; ++$index) {
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        \PHPUnit\Framework\Assert::assertIsArray($pair);
+        $pairs[] = $pair;
+        [$reader, $writer] = $pair;
+        fwrite($writer, 'x');
+        $loop->onReadable($reader, static function () use (&$events, $index): void {
+            $events[] = 'r' . $index;
+        });
+        $loop->onWritable($reader, static function () use ($loop, &$events, $index): void {
+            $events[] = 'w' . $index;
+            if ($index === 2) {
+                $loop->stop();
+            }
+        });
+        $loop->defer(static function () use (&$events, $index): void {
+            $events[] = 'd' . $index;
+        });
+        $loop->delay(0.0, static function () use (&$events, $index): void {
+            $events[] = 't' . $index;
+        });
+    }
+    try {
+        $loop->run();
+        expect($events)->toBe(['d0', 't0', 'r0', 'w0', 'd1', 't1', 'r1', 'w1', 'd2', 't2', 'r2', 'w2']);
+    } finally {
+        foreach ($pairs as [$reader, $writer]) {
+            fclose($reader);
+            fclose($writer);
+        }
+    }
+});
+
+it('does not dispatch a replacement watcher against readiness from an earlier registration', function (): void {
+    $loop = new SelectLoop();
+    $first = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    $second = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($first);
+    \PHPUnit\Framework\Assert::assertIsArray($second);
+    [$readerA, $writerA] = $first;
+    [$readerB, $writerB] = $second;
+    $events = [];
+    // Use a readable callback to replace a writable registration before the write phase.
+    $old = $loop->onWritable($readerB, static function () use (&$events): void {
+        $events[] = 'old';
+    });
+    $loop->onReadable($readerA, static function ($ready, int $id) use ($loop, $old, $readerB, &$events): void {
+        \PHPUnit\Framework\Assert::assertIsResource($ready);
+        expect(fread($ready, 1))->toBe('x');
+        $loop->cancel($id);
+        $loop->cancel($old);
+        $loop->onWritable($readerB, static function () use ($loop, &$events): void {
+            $events[] = 'replacement';
+            $loop->stop();
+        });
+        $loop->defer(static function () use (&$events): void {
+            $events[] = 'next-turn';
+        });
+    });
+    try {
+        fwrite($writerA, 'x');
+        $loop->run();
+        expect($events)->toBe(['next-turn', 'replacement']);
+    } finally {
+        fclose($readerA);
+        fclose($writerA);
+        fclose($readerB);
+        fclose($writerB);
+    }
+});

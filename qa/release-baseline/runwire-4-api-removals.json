@@ -131,6 +131,7 @@
     "Infocyph\\Runwire\\Loop\\EventLoop",
     "Infocyph\\Runwire\\Loop\\Internal\\NativeSwooleReactor",
     "Infocyph\\Runwire\\Loop\\Internal\\TimerQueue",
+    "Infocyph\\Runwire\\Loop\\SelectLoop",
     "Infocyph\\Runwire\\Loop\\SwooleLoop",
     "Infocyph\\Runwire\\Metrics\\Enum\\ProtocolMetric",
     "Infocyph\\Runwire\\Metrics\\RuntimeMetrics",

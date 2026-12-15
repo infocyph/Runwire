@@ -22,6 +22,8 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
     private const int MAX_TIMERS_PER_TICK = 256;
 
+    private const int MAX_READY_PER_DIRECTION = 256;
+
     private const int MICROS_PER_SECOND = 1_000_000;
 
     private readonly int $callbackOverrunNanoseconds;
@@ -29,6 +31,12 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     private readonly TimerQueue $timers;
 
     private int $callbackOverrunsTotal = 0;
+
+    private int $deferredBudget = self::MAX_DEFERRED_PER_TICK;
+
+    private int $timerBudget = self::MAX_TIMERS_PER_TICK;
+
+    private int $readinessBudget = self::MAX_READY_PER_DIRECTION;
 
     /** @var array<int, Closure> */
     private array $deferred = [];
@@ -89,6 +97,25 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         unset($this->deferred[$id]);
 
         return true;
+    }
+
+    /**
+     * Configure portable per-turn budgets without relaxing hard work ceilings.
+     * Read and write readiness each receive an independent budget.
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function configureTickBudgets(int $deferred = 256, int $timers = 256, int $readiness = 256): void
+    {
+        if ($this->running) {
+            throw new LogicException('Tick budgets cannot change while the loop is running.');
+        }
+        self::validateBudget($deferred, self::MAX_DEFERRED_PER_TICK);
+        self::validateBudget($timers, self::MAX_TIMERS_PER_TICK);
+        self::validateBudget($readiness, self::MAX_READY_PER_DIRECTION);
+        $this->deferredBudget = $deferred;
+        $this->timerBudget = $timers;
+        $this->readinessBudget = $readiness;
     }
 
     /**
@@ -273,9 +300,14 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         return $live;
     }
 
-    /**
-     * @throws \RuntimeException
-     */
+    /** @throws \InvalidArgumentException */
+    private static function validateBudget(int $budget, int $ceiling): void
+    {
+        if ($budget < 1 || $budget > $ceiling) {
+            throw new InvalidArgumentException('Tick work budget must be between 1 and the hard ceiling.');
+        }
+    }
+
     /**
      * @throws \OverflowException
      */
@@ -307,17 +339,22 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     }
 
     /** @param array<array-key, resource> $ready */
-    private function dispatchReady(array $ready, bool $readable): void
+    private function dispatchReady(array $ready, bool $readable, int $registrationFence): void
     {
+        $remaining = $this->readinessBudget;
+        $rotate = count($ready) > $remaining;
         foreach ($ready as $stream) {
             $id = null;
             $callback = $this->readyCallback($stream, $readable, $id);
-            if ($callback === null) {
+            if ($callback === null || $id === null || $id >= $registrationFence) {
                 continue;
+            }
+            if ($rotate) {
+                $this->rotateWatcher($id, $readable);
             }
 
             $this->invoke($callback, $stream, $id);
-            if (!$this->running) {
+            if (!$this->running || --$remaining === 0) {
                 return;
             }
         }
@@ -414,9 +451,10 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             return;
         }
         if ($result > 0) {
-            $this->dispatchReady($read, true);
+            $registrationFence = $this->nextId;
+            $this->dispatchReady($read, true, $registrationFence);
             if ($this->running) {
-                $this->dispatchReady($write, false);
+                $this->dispatchReady($write, false, $registrationFence);
             }
         }
     }
@@ -464,6 +502,21 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         return $watcher['callback'] ?? null;
     }
 
+    /** Move a served watcher to the tail only during an overloaded readiness pass. */
+    private function rotateWatcher(int $id, bool $readable): void
+    {
+        if ($readable) {
+            $watcher = $this->readWatchers[$id];
+            unset($this->readWatchers[$id]);
+            $this->readWatchers[$id] = $watcher;
+
+            return;
+        }
+        $watcher = $this->writeWatchers[$id];
+        unset($this->writeWatchers[$id]);
+        $this->writeWatchers[$id] = $watcher;
+    }
+
     private function runDeferredBatch(): void
     {
         if ($this->deferred === []) {
@@ -471,7 +524,7 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         }
 
         // Copy only this tick's bounded FIFO snapshot, never every pending key.
-        foreach (array_slice($this->deferred, 0, self::MAX_DEFERRED_PER_TICK, true) as $id => $callback) {
+        foreach (array_slice($this->deferred, 0, $this->deferredBudget, true) as $id => $callback) {
             // A prior callback may have cancelled this pending entry.
             if (!isset($this->deferred[$id])) {
                 continue;
@@ -490,7 +543,7 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      */
     private function runDueTimers(): void
     {
-        for ($processed = 0; $this->running && $processed < self::MAX_TIMERS_PER_TICK;) {
+        for ($processed = 0; $this->running && $processed < $this->timerBudget;) {
             $id = $this->timers->takeNextDue();
             if ($id === null) {
                 return;
