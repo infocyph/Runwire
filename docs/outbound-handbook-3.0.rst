@@ -412,3 +412,10 @@ its handle, not the caller callback. Cancellation retains its original
 reason; successful results fail closed when their retirement fails.
 ``retirementPending()`` exposes unresolved ownership; close or the next
 admission retries it, and new work is rejected if recovery fails.
+
+Pool waiters have a monotonic expiry checked before granting a lease,
+independent of native timer delivery. Global FIFO applies across isolation
+keys, including release callbacks. A failed idle retention does not prevent
+independent dispatch of queued acquisitions; the initiating failure remains
+primary. The pool does not guarantee equal per-tenant throughput under
+unequal arrival rates and lease durations.

@@ -90,3 +90,30 @@ it('stays within active and waiter quotas across repeated overloaded lease waves
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('preserves global FIFO across isolation keys under reentrant acquisition and release', function (): void {
+    $loop = new SelectLoop();
+    $pool = new BoundedConnectionPool($loop, maxActive: 1, maxWaiting: 128);
+    $endpoint = DialEndpoint::parse('unix:///tmp/runwire-pool-fairness.sock');
+    $keys = [new PoolIsolationKey($endpoint, 'tenant-a'), new PoolIsolationKey($endpoint, 'tenant-b')];
+    $grants = [];
+    $queued = [];
+
+    try {
+        $active = $pool->acquire($keys[0], static function (): void {});
+        for ($i = 0; $i < 64; ++$i) {
+            $queued[] = $pool->acquire($keys[$i % 2], static function (int $id) use ($pool, &$grants): void {
+                $grants[] = $id;
+                expect($pool->activeCount())->toBe(1)
+                    ->and($pool->release($id))->toBeTrue();
+            });
+        }
+        expect($pool->release($active))->toBeTrue()
+            ->and($grants)->toBe($queued)
+            ->and($pool->activeCount())->toBe(0)
+            ->and($pool->waitingCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $pool->close();
+    }
+});

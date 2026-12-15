@@ -54,7 +54,7 @@ final class BoundedConnectionPool
     /** @var array<int, int> */
     private array $retiringTimers = [];
 
-    /** @var array<int, array{key:PoolIsolationKey, callback:Closure, timer:int}> */
+    /** @var array<int, array{key:PoolIsolationKey, callback:Closure, timer:int, expires:float}> */
     private array $waiting = [];
 
     /**
@@ -104,7 +104,7 @@ final class BoundedConnectionPool
             ++$this->metricCounts['acquisitions'];
         }
         $callback = Closure::fromCallable($ready);
-        if (count($this->active) < $this->maxActive && $this->waiting === []) {
+        if (!$this->dispatching && count($this->active) < $this->maxActive && $this->waiting === []) {
             $this->grant($id, $key, $callback);
 
             return $id;
@@ -117,13 +117,14 @@ final class BoundedConnectionPool
             throw new OverflowException('Connection pool waiter quota exceeded.');
         }
 
+        $expires = $this->loop->now() + $waitSeconds;
         $timer = $this->loop->delay($waitSeconds, function () use ($id): void {
             if ($this->enableMetrics && isset($this->waiting[$id])) {
                 ++$this->metricCounts['waiter_timeouts'];
             }
             $this->rejectWaiter($id, new RuntimeException('Connection pool waiter timed out.'));
         });
-        $this->waiting[$id] = ['key' => $key, 'callback' => $callback, 'timer' => $timer];
+        $this->waiting[$id] = ['key' => $key, 'callback' => $callback, 'timer' => $timer, 'expires' => $expires];
         if ($this->enableMetrics) {
             ++$this->metricCounts['queued'];
         }
@@ -236,10 +237,18 @@ final class BoundedConnectionPool
         if ($this->enableMetrics) {
             ++$this->metricCounts['releases'];
         }
-        if ($connection !== null) {
-            $this->retainReleasedConnection($key, $connection);
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            function () use ($key, $connection): void {
+                if ($connection !== null) {
+                    $this->retainReleasedConnection($key, $connection);
+                }
+            },
+            $this->dispatch(...),
+        );
+        if ($failure !== null) {
+            throw $failure;
         }
-        $this->dispatch();
 
         return true;
     }
@@ -327,8 +336,15 @@ final class BoundedConnectionPool
         try {
             $callback($id, $connection, null);
         } catch (Throwable $error) {
-            $connection?->abort();
-            $this->release($id);
+            ConnectionCallbackDispatcher::retire(
+                $error,
+                static function () use ($connection): void {
+                    $connection?->abort();
+                },
+                function () use ($id): void {
+                    $this->release($id);
+                },
+            );
 
             throw $error;
         }
@@ -344,6 +360,14 @@ final class BoundedConnectionPool
             return;
         }
         $entry = $this->waiting[$id];
+        if ($entry['expires'] <= $this->loop->now()) {
+            if ($this->enableMetrics) {
+                ++$this->metricCounts['waiter_timeouts'];
+            }
+            $this->rejectWaiter($id, new RuntimeException('Connection pool waiter timed out.'));
+
+            return;
+        }
         unset($this->waiting[$id]);
         $failure = $this->retireTimer($id, $entry['timer']);
         if ($failure !== null) {

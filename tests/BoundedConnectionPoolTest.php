@@ -284,3 +284,29 @@ it('drains failing queued grants iteratively and preserves the first consumer er
         $pool->close();
     }
 });
+
+it('rejects a queued lease past its absolute deadline before granting a later tenant', function (): void {
+    $loop = new SelectLoop();
+    $pool = new BoundedConnectionPool($loop, maxActive: 1, maxWaiting: 2, enableMetrics: true);
+    $first = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-pool-expiry.sock'), 'first');
+    $second = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-pool-expiry.sock'), 'second');
+    $events = [];
+    $ready = static function (int $id, ?Connection $socket, ?Throwable $error) use (&$events): void {
+        $events[] = [$id, $socket, $error?->getMessage()];
+    };
+
+    try {
+        $active = $pool->acquire($first, static function (): void {});
+        $expired = $pool->acquire($first, $ready, 0.001);
+        $live = $pool->acquire($second, $ready, 10.0);
+        usleep(10_000);
+        expect($pool->release($active))->toBeTrue()
+            ->and($events)->toBe([[$expired, null, 'Connection pool waiter timed out.'], [$live, null, null]])
+            ->and($pool->metrics()['waiter_timeouts'])->toBe(1)
+            ->and($pool->metrics()['waiter_grants'])->toBe(1)
+            ->and($pool->release($live))->toBeTrue()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $pool->close();
+    }
+});
