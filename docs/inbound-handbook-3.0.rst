@@ -440,3 +440,12 @@ in all exits. Observed write/finish aborts cancel the affected request and
 allow normal lifecycle finalization. RoadRunner and Swoole-family writers
 retain their host write/end failure observation. No claim is made about
 immediate detection during unrelated computation or host buffering.
+
+The existing ``RuntimeCapabilities`` snapshot exposes an on-demand
+``httpTransport()`` descriptor for streaming, explicit response pressure,
+request/response trailers, informational heads and disconnect observation.
+Available means the native Runwire transport implements that feature;
+host-dependent means actual host behavior must be observed, not inferred
+from the edge protocol. All current hosted adapters have buffered request
+input; response streaming and disconnect detection are host-dependent.
+The existing capability-array schema and runtime ownership remain unchanged.

@@ -344,7 +344,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| HST01 | P1 | Unified host capability descriptors | Pending |
+| HST01 | P1 | Unified host capability descriptors | Supported source implementation: additive on-demand HTTP transport descriptor on existing RuntimeCapabilities, explicit available/host-dependent/unavailable statuses for streaming, pressure, request/response trailers, informational and disconnect observation. Native wire ownership and all FPM/FrankenPHP/RoadRunner/Swoole adapters reflected conservatively; existing array/API preserved. Resolver matrix regression; real-host confirmation remains release evidence. |
 | HST02 | P0 | FPM lifecycle and response fidelity | Partial: bounded host input read and positive length proof (P13-02/02a), HTTPS/port metadata and hosted response checks; real FPM fidelity open |
 | HST03 | P0 | FrankenPHP worker isolation and cancellation | Pending |
 | HST04 | P0 | RoadRunner streaming/backpressure qualification | Partial: RoadRunner final-chunk length validated before accounting and common overflow-safe length checks (P13-04/04a/05); sustained host streaming/backpressure open |

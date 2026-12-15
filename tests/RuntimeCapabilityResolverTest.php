@@ -109,3 +109,36 @@ it('reports only enabled host protocol and lifecycle capabilities', function ():
         ->and($swooleHttp1->supportsGracefulReload)->toBeFalse()
         ->and($swooleHttp2->supportsHttp2)->toBeTrue();
 });
+
+it('describes native and host-dependent HTTP transport features without changing the existing capability array', function (): void {
+    $resolver = new RuntimeCapabilityResolver();
+    $environment = new RuntimeEnvironment(sapi: 'cli', availableDrivers: [
+        RuntimeDriver::NATIVE, RuntimeDriver::FPM, RuntimeDriver::FRANKENPHP, RuntimeDriver::ROADRUNNER, RuntimeDriver::SWOOLE,
+    ]);
+    $native = $resolver->resolve(RuntimeDriver::NATIVE, $environment);
+    expect($native->httpTransport()->toArray())->toBe([
+        'request_streaming' => 'available',
+        'response_streaming' => 'available',
+        'response_backpressure' => 'available',
+        'request_trailers' => 'available',
+        'response_trailers' => 'unavailable',
+        'informational_responses' => 'available',
+        'disconnect_observation' => 'available',
+    ])->and($native->toArray())->not->toHaveKey('response_streaming');
+
+    foreach ([RuntimeDriver::FPM, RuntimeDriver::FRANKENPHP, RuntimeDriver::ROADRUNNER, RuntimeDriver::SWOOLE] as $driver) {
+        $hosted = $resolver->resolve($driver, $environment);
+        expect($hosted->httpTransport()->toArray())->toBe([
+            'request_streaming' => 'unavailable',
+            'response_streaming' => 'host_dependent',
+            'response_backpressure' => 'unavailable',
+            'request_trailers' => 'unavailable',
+            'response_trailers' => 'unavailable',
+            'informational_responses' => 'unavailable',
+            'disconnect_observation' => 'host_dependent',
+        ])->and($hosted->ownsHttp1Wire)->toBeFalse()->and($hosted->ownsHttp2Wire)->toBeFalse();
+    }
+
+    $unavailable = new \Infocyph\Runwire\RuntimeCapabilities(RuntimeDriver::NATIVE);
+    expect(array_unique($unavailable->httpTransport()->toArray()))->toBe(['request_streaming' => 'unavailable']);
+});
