@@ -627,3 +627,9 @@ by any Connection header, before replay through H1 or H2. Same-origin
 end-to-end credentials remain eligible unless nominated as hop-specific;
 explicitly authorized cross-origin redirects retain only the existing
 non-sensitive allowlist, minus any nominated names.
+
+Direct PooledHttp1Session retains its existing metric-enabled default; pass
+``enableMetrics: false`` to avoid optional timing and counter collection.
+The session manager's private H1 partitions disable unused optional metrics,
+matching its H2 partitions. Current occupancy and admission limits are not
+optional instrumentation and remain available and enforced.

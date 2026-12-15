@@ -63,6 +63,7 @@ final class PooledHttp1Session
         ?DialOptions $options = null,
         ?string $tlsPolicyIdentity = null,
         int $maxConnections = 8,
+        bool $enableMetrics = true,
     ) {
         $parts = self::parseOrigin($origin);
         $this->scheme = $parts['scheme'];
@@ -104,7 +105,7 @@ final class PooledHttp1Session
             $tlsPolicyIdentity,
             $secure ? 'http/1.1' : null,
         );
-        $this->pool = new BoundedConnectionPool($loop, maxActive: $maxConnections, enableMetrics: true);
+        $this->pool = new BoundedConnectionPool($loop, maxActive: $maxConnections, enableMetrics: $enableMetrics);
     }
 
     /**

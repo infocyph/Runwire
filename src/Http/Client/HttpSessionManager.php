@@ -121,7 +121,7 @@ final class HttpSessionManager
         $reservation = $protocol === ProtocolVersion::HTTP_1_1 ? $maxConnections + min($maxConnections, 16) : $maxConnections;
         $this->assertCapacity($tenant, $authority, $reservation);
         $route = $protocol === ProtocolVersion::HTTP_1_1
-            ? new PooledHttp1Session($this->loop, $this->dialer, $origin, $tenant, $options, $tlsPolicyIdentity, $maxConnections)
+            ? new PooledHttp1Session($this->loop, $this->dialer, $origin, $tenant, $options, $tlsPolicyIdentity, $maxConnections, enableMetrics: false)
             : new PooledHttp2Session($this->loop, $this->dialer, $origin, $tenant, $tlsPolicyIdentity ?? '', $options, $maxConnections);
         $this->routes[$key] = $route;
         $this->originReservations[$authority] = ($this->originReservations[$authority] ?? 0) + $reservation;

@@ -49,7 +49,7 @@ it('rejects origin isolation and opportunistic H2/H3 pooling before dialing', fu
     }
 });
 
-it('reuses the same real keep-alive H1 socket for two requests and frees all leases', function (): void {
+it('reuses the same real keep-alive H1 socket for two requests and frees all leases', function (bool $enableMetrics): void {
     $listener = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
     \PHPUnit\Framework\Assert::assertIsResource($listener);
     stream_set_blocking($listener, false);
@@ -62,7 +62,7 @@ it('reuses the same real keep-alive H1 socket for two requests and frees all lea
     $executor = new ProcessExecutor($loop, 1, 1);
     $numeric = new Dialer($loop);
     $dialer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
-    $session = new PooledHttp1Session($loop, $dialer, $origin, 'test-scope');
+    $session = new PooledHttp1Session($loop, $dialer, $origin, 'test-scope', enableMetrics: $enableMetrics);
     $policy = new ClientProtocolPolicy(ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true);
     $accepted = 0;
     $served = 0;
@@ -116,7 +116,9 @@ it('reuses the same real keep-alive H1 socket for two requests and frees all lea
             ->and($done[1])->toBeNull()
             ->and($accepted)->toBe(1)
             ->and($served)->toBe(2)
-            ->and($session->metrics()['reuse_hits'])->toBe(1)
+            ->and($session->metrics()['enabled'])->toBe($enableMetrics)
+            ->and($session->metrics()['reuse_hits'])->toBe($enableMetrics ? 1 : 0)
+            ->and($session->metrics()['acquisitions'])->toBe($enableMetrics ? 2 : 0)
             ->and($session->metrics()['active'])->toBe(0);
     } finally {
         $session->close();
@@ -133,7 +135,7 @@ it('reuses the same real keep-alive H1 socket for two requests and frees all lea
         $executor->close();
         fclose($listener);
     }
-});
+})->with([true, false]);
 
 
 it('immediately cancels a queued same-origin lease without waiting for pool timeout', function (): void {
