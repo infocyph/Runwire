@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Network\Internal;
 
+use Closure;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Throwable;
 
@@ -11,6 +12,12 @@ use Throwable;
 final class TlsHandshakeReadiness
 {
     private bool $closed = false;
+
+    /** @var Closure():void|null */
+    private ?Closure $onReady = null;
+
+    /** @var Closure():void|null */
+    private ?Closure $onTimeout = null;
 
     private ?int $readWatcher = null;
 
@@ -28,6 +35,8 @@ final class TlsHandshakeReadiness
     public function close(): void
     {
         $this->closed = true;
+        $this->onReady = null;
+        $this->onTimeout = null;
         $failure = ConnectionCallbackDispatcher::retire(
             null,
             function (): void {
@@ -62,19 +71,16 @@ final class TlsHandshakeReadiness
             throw new \LogicException('TLS readiness ownership cannot be reused.');
         }
 
+        $this->onReady = $onReady(...);
+        $this->onTimeout = $onTimeout(...);
+
         try {
-            $ready = function (mixed $stream, int $watcher) use ($onReady): void {
-                unset($stream, $watcher);
-                if (!$this->closed) {
-                    $onReady();
-                }
+            $ready = function (): void {
+                $this->onReady?->__invoke();
             };
-            $this->timeoutTimer = $this->loop->delay($seconds, function (int $timer) use ($onTimeout): void {
-                unset($timer);
+            $this->timeoutTimer = $this->loop->delay($seconds, function (): void {
                 $this->timeoutTimer = null;
-                if (!$this->closed) {
-                    $onTimeout();
-                }
+                $this->onTimeout?->__invoke();
             });
             $this->readWatcher = $this->loop->onReadable($stream, $ready);
             if ($watchWrite) {
