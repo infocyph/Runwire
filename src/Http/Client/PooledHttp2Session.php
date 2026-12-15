@@ -52,6 +52,9 @@ final class PooledHttp2Session
     /** @var array<int,Http2PoolSlot> */
     private array $slots = [];
 
+    /** @var array<int,array{wait:?CancellationWait,timer:?int}> */
+    private array $retiringWaits = [];
+
     /** @var array<int,Http2PoolWaiter> */
     private array $waiting = [];
 
@@ -134,6 +137,11 @@ final class PooledHttp2Session
                 $this->reject($id, new RuntimeException('H2 pool closed.'));
             });
         }
+        foreach (array_keys($this->retiringWaits) as $id) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($id): void {
+                $this->retireWait($id);
+            });
+        }
         foreach (array_keys($this->slots) as $id) {
             $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($id): void {
                 $this->retire($id);
@@ -193,7 +201,7 @@ final class PooledHttp2Session
             || $request->body !== null || !in_array($request->method, ['GET', 'HEAD'], true)) {
             throw new InvalidArgumentException('H2 pool requires an authorized same-origin bodyless GET or HEAD.');
         }
-        if (count($this->waiting) >= $this->maxWaiting || $this->nextId === PHP_INT_MAX) {
+        if (count($this->waiting) + count($this->retiringWaits) >= $this->maxWaiting || $this->nextId === PHP_INT_MAX) {
             $this->poolMetrics?->waiterOverflow();
 
             throw new OverflowException('H2 pool waiter capacity exhausted.');
@@ -207,9 +215,12 @@ final class PooledHttp2Session
         $this->waiting[$id] = $waiter;
 
         try {
-            $waiter->timer = $this->loop->delay($this->waitSeconds, function () use ($id, $waiter): void {
-                $waiter->timer = null;
-                $this->reject($id, new RuntimeException('H2 pool admission timed out.'));
+            $waiter->timer = $this->loop->delay($this->waitSeconds, function (int $handle) use ($id): void {
+                $pending = $this->waiting[$id] ?? null;
+                if ($pending !== null && $pending->timer === $handle) {
+                    $pending->timer = null;
+                    $this->reject($id, new RuntimeException('H2 pool admission timed out.'));
+                }
             });
             $waiter->wait = new CancellationWait($this->loop, $source->token(), function (CancelledException $error) use ($id): void {
                 $this->reject($id, $error);
@@ -270,19 +281,17 @@ final class PooledHttp2Session
             return null;
         }
 
+        unset($this->waiting[$id]);
+        $this->retiringWaits[$id] = ['wait' => $waiter->wait, 'timer' => $waiter->timer];
+        $this->poolMetrics?->observe($waiter->started);
+
         try {
-            $waiter->wait?->close();
-            if ($waiter->timer !== null) {
-                $this->loop->cancel($waiter->timer);
-                $waiter->timer = null;
-            }
+            $this->retireWait($id);
         } catch (Throwable $error) {
             $this->complete($waiter, $error);
 
             throw $error;
         }
-        unset($this->waiting[$id]);
-        $this->poolMetrics?->observe($waiter->started);
 
         return $waiter;
     }
@@ -426,6 +435,32 @@ final class PooledHttp2Session
         if ($id !== null) {
             $this->reject($id, $error);
         }
+    }
+
+    /** @throws \Throwable */
+    private function retireWait(int $id): void
+    {
+        $retirement = $this->retiringWaits[$id] ?? null;
+        if ($retirement === null) {
+            return;
+        }
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            function () use ($id, $retirement): void {
+                $retirement['wait']?->close();
+                $this->retiringWaits[$id]['wait'] = null;
+            },
+            function () use ($id, $retirement): void {
+                if ($retirement['timer'] !== null) {
+                    $this->loop->cancel($retirement['timer']);
+                }
+                $this->retiringWaits[$id]['timer'] = null;
+            },
+        );
+        if ($failure !== null) {
+            throw $failure;
+        }
+        unset($this->retiringWaits[$id]);
     }
 
     /** @throws \Throwable */

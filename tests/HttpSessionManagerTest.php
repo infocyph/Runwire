@@ -54,3 +54,44 @@ it('bounds registered HTTP trust partitions across tenants origins and protocol 
         $executor->close();
     }
 });
+
+it('revokes failed H2 pool waiter ownership and retries remaining native handles without duplicate completion', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $numeric = new Dialer($loop);
+    $dialer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+    $pool = new \Infocyph\Runwire\Http\Client\PooledHttp2Session($loop, $dialer, 'https://example.test', 'tenant', 'trust', maxWaiting: 1);
+    $policy = new ClientProtocolPolicy(ProtocolVersion::HTTP_2, [ProtocolVersion::HTTP_2]);
+    $calls = 0;
+    $marker = new \stdClass();
+    $reference = \WeakReference::create($marker);
+    try {
+        $handle = $pool->send(
+            new ClientRequest('GET', 'https://example.test/', protocol: $policy),
+            static function () use ($marker): void {
+                $marker->called = true;
+            },
+            static function (): void {},
+            static function () use (&$calls): void {
+                ++$calls;
+            },
+        );
+        unset($marker);
+        $reactor->rejectClearCount = 1;
+        expect($pool->close(...))->toThrow(\RuntimeException::class)
+            ->and($calls)->toBe(1)
+            ->and($handle->settled())->toBeTrue()
+            ->and($pool->diagnostics()['waiting'])->toBe(0)
+            ->and($reference->get())->toBeNull();
+        $pool->close();
+        expect($calls)->toBe(1)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+    } finally {
+        $pool->close();
+        $dialer->close();
+        $numeric->close();
+        $executor->close();
+    }
+});
