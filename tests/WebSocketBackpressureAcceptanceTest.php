@@ -168,3 +168,45 @@ it('aborts upgraded WebSocket transport when the host rejects initial deferred d
         fclose($peer);
     }
 });
+
+it('retires the liveness timer as soon as the close handshake starts', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $socket);
+    try {
+        $session = new WebSocketSession($loop, $connection);
+        expect($loop->diagnostics()->timersActive)->toBe(1)
+            ->and($session->close()->accepted())->toBeTrue()
+            ->and($session->isClosing())->toBeTrue()
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $connection->abort();
+        expect($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});
+
+it('does not send periodic pings while valid inbound traffic is recent', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket);
+    stream_set_blocking($peer, false);
+    try {
+        $session = new WebSocketSession($loop, $connection, new WebSocketOptions(heartbeatIntervalSeconds: 30.0, idleTimeoutSeconds: 60.0));
+        expect($session->isClosed())->toBeFalse()
+            ->and($reactor->fireNextTimer())->toBeTrue()
+            ->and($loop->diagnostics()->timersActive)->toBe(1)
+            ->and(fread($peer, 128))->toBe('');
+        $connection->abort();
+        expect($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});

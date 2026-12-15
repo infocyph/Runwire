@@ -115,12 +115,7 @@ final class WebSocketSession
                 return;
             }
 
-            $this->heartbeatTimer = $this->loop->repeat(
-                $this->options->heartbeatIntervalSeconds,
-                function (): void {
-                    $this->heartbeat();
-                },
-            );
+            $this->scheduleHeartbeat($this->options->heartbeatIntervalSeconds);
 
             $this->parser->append($initialBytes);
             if ($initialBytes !== '' || $connection->receivedBytes() > 0) {
@@ -394,9 +389,9 @@ final class WebSocketSession
 
         $this->closed = true;
         $this->closing = true;
-        $this->cancelTimer($this->heartbeatTimer);
+        $this->retireHeartbeat();
         $this->cancelTimer($this->closeTimer);
-        $this->heartbeatTimer = $this->closeTimer = null;
+        $this->closeTimer = null;
         $this->clearFragment();
         $this->parser->discardBuffered();
 
@@ -520,16 +515,49 @@ final class WebSocketSession
             return;
         }
 
-        if ($this->loop->now() - $this->lastActivityAt >= $this->options->idleTimeoutSeconds) {
+        $idle = $this->loop->now() - $this->lastActivityAt;
+        $remaining = $this->options->idleTimeoutSeconds - $idle;
+        if ($remaining <= 0.0) {
             $this->close(1001, 'idle timeout');
 
             return;
         }
 
-        $result = $this->ping();
-        if (!$result->accepted()) {
+        $untilPing = $this->options->heartbeatIntervalSeconds - $idle;
+        if ($untilPing <= 0.0 && !$this->ping()->accepted()) {
             $this->connection->abort(CloseReason::WRITE_ERROR);
+
+            return;
         }
+        $this->scheduleHeartbeat(min($remaining, $untilPing > 0.0 ? $untilPing : $this->options->heartbeatIntervalSeconds));
+    }
+
+    private function retireHeartbeat(): void
+    {
+        $handle = $this->heartbeatTimer;
+        $this->heartbeatTimer = null;
+        $this->cancelTimer($handle);
+    }
+
+    /**
+     * Arm one monotonic liveness check; no timer churn on inbound frames.
+     * @throws \Throwable
+     */
+    private function scheduleHeartbeat(float $seconds): void
+    {
+        $this->heartbeatTimer = $this->loop->delay(max(0.000_001, $seconds), function (int $handle): void {
+            if ($this->heartbeatTimer !== $handle) {
+                return;
+            }
+            $this->heartbeatTimer = null;
+            try {
+                $this->heartbeat();
+            } catch (Throwable $error) {
+                $this->connection->abort(CloseReason::LOCAL_ABORT);
+
+                throw $error;
+            }
+        });
     }
 
     /**
@@ -661,6 +689,13 @@ final class WebSocketSession
         $this->closeSent = true;
         $this->closeCode = $code;
         $this->closeReason = $reason;
+        try {
+            $this->retireHeartbeat();
+        } catch (Throwable $error) {
+            $this->connection->abort(CloseReason::LOCAL_ABORT);
+
+            throw $error;
+        }
 
         $result = $this->sendFrame(0x8, $payload, true);
         if (!$result->accepted()) {

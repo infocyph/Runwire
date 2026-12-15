@@ -394,3 +394,11 @@ configured ceiling and a finite remaining total deadline. The intermediate
 body is consumed before a nonblocking retry delay. Cancellation revokes the
 wait, and remaining time is checked again before reconnecting. Invalid or
 out-of-budget hints leave the original response visible.
+
+Native WebSocket sessions share one one-shot liveness timer. Any valid
+inbound frame (including PONG) refreshes the existing idle-activity
+contract. Recent activity delays an unnecessary heartbeat ping, while
+an idle session is checked no later than its idle deadline subject to
+reactor delivery latency. Closing revokes the heartbeat immediately;
+the independent close deadline owns the remaining handshake. No mandatory
+matched-PONG contract or default timeout change is introduced.
