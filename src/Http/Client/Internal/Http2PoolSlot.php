@@ -13,6 +13,8 @@ use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 /** @internal One physical H2 reservation, including the dial and peer SETTINGS phase. */
 final class Http2PoolSlot
 {
+    public bool $admitted = false;
+
     public ?Connection $connection = null;
 
     public ?int $dial = null;

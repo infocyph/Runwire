@@ -104,6 +104,22 @@ worker IPC snapshot is unchanged; hosts may explicitly export the optional
 worker-local histogram through their own metrics collector. This is not
 end-to-end outbound latency or a supervisor-wide histogram.
 
+Outbound pool accounting
+------------------------
+
+H1 ``BoundedConnectionPool::metrics()`` (enabled by the H1 session)
+counts leases, fresh dial permits, and healthy idle reuse. H2
+``PooledHttp2Session::metrics()`` is opt-in through ``enableMetrics``;
+counts physical dial reservations, first admitted stream per connection,
+subsequent admitted streams, queue rejections and waiter overflow. H2
+reuse means another stream on an established connection, not necessarily
+an idle socket. Both report the count, sum and maximum of monotonic queue
+wait durations on grant or rejection, including cancellation. Immediate H1
+lease grants and overflow before queue admission are not wait samples.
+No tenant, URI or credential labels are exported. Disabled timing does
+not read a separate clock or allocate a timing collector. Queue counts
+and lifetime samples describe admission, not successful HTTP responses.
+
 Structured logging
 ------------------
 

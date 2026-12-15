@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Network;
 
 use Closure;
+use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use Infocyph\Runwire\Network\Internal\PoolWaitMetrics;
 use InvalidArgumentException;
 use LogicException;
 use OverflowException;
@@ -25,6 +27,8 @@ final class BoundedConnectionPool
     private readonly IdleConnectionPool $idle;
 
     private readonly int $ownerPid;
+
+    private readonly ?PoolWaitMetrics $waitMetrics;
 
     /** @var array<int, PoolIsolationKey> */
     private array $active = [];
@@ -57,7 +61,7 @@ final class BoundedConnectionPool
     /** @var array<int, int> */
     private array $retiringTimers = [];
 
-    /** @var array<int, array{key:PoolIsolationKey, callback:Closure, timer:int, expires:float}> */
+    /** @var array<int, array{key:PoolIsolationKey, callback:Closure, timer:int, expires:float, started:?int}> */
     private array $waiting = [];
 
     /**
@@ -85,6 +89,7 @@ final class BoundedConnectionPool
         }
         $this->ownerPid = $pid;
         $this->idle = new IdleConnectionPool($loop, $maxIdle, $idleTtlSeconds);
+        $this->waitMetrics = $enableMetrics ? new PoolWaitMetrics() : null;
     }
 
     /**
@@ -121,13 +126,14 @@ final class BoundedConnectionPool
         }
 
         $expires = $this->loop->now() + $waitSeconds;
+        $started = $this->enableMetrics ? MonotonicTime::nowNanoseconds() : null;
         $timer = $this->loop->delay($waitSeconds, function () use ($id): void {
             if ($this->enableMetrics && isset($this->waiting[$id])) {
                 ++$this->metricCounts['waiter_timeouts'];
             }
             $this->rejectWaiter($id, new RuntimeException('Connection pool waiter timed out.'));
         });
-        $this->waiting[$id] = ['key' => $key, 'callback' => $callback, 'timer' => $timer, 'expires' => $expires];
+        $this->waiting[$id] = ['key' => $key, 'callback' => $callback, 'timer' => $timer, 'expires' => $expires, 'started' => $started];
         if ($this->enableMetrics) {
             ++$this->metricCounts['queued'];
         }
@@ -216,6 +222,7 @@ final class BoundedConnectionPool
         return [
             'enabled' => $this->enableMetrics,
             ...$this->metricCounts,
+            ...($this->waitMetrics?->snapshot() ?? ['wait_samples' => 0, 'wait_total_ns' => 0, 'wait_max_ns' => 0]),
             'active' => count($this->active),
             'waiting' => count($this->waiting),
             'idle' => $this->idle->count(),
@@ -386,6 +393,9 @@ final class BoundedConnectionPool
             return;
         }
         unset($this->waiting[$id]);
+        if ($entry['started'] !== null) {
+            $this->waitMetrics?->observe($entry['started']);
+        }
         $failure = $this->retireTimer($id, $entry['timer']);
         if ($failure !== null) {
             ConnectionCallbackDispatcher::retire($failure, static function () use ($entry, $id, $failure): void {
@@ -413,6 +423,9 @@ final class BoundedConnectionPool
             return;
         }
         unset($this->waiting[$id]);
+        if ($entry['started'] !== null) {
+            $this->waitMetrics?->observe($entry['started']);
+        }
         $failure = $this->retireTimer($id, $entry['timer']);
         $failure = ConnectionCallbackDispatcher::retire($failure, static function () use ($entry, $id, $error): void {
             ($entry['callback'])($id, null, $error);

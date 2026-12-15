@@ -176,13 +176,16 @@ it('reports opt-in bounded pool hit, miss, waiter, and retirement counters witho
             'fresh_dial_slots' => 1,
             'queued' => 1,
             'waiter_grants' => 1,
+            'wait_samples' => 1,
             'waiter_overflow' => 1,
             'releases' => 3,
             'idle_retained' => 2,
             'active' => 0,
             'waiting' => 0,
             'idle' => 0,
-        ])->and(json_encode($metrics, JSON_THROW_ON_ERROR))->not->toContain('private-tenant');
+        ])->and($metrics['wait_total_ns'])->toBeGreaterThanOrEqual(0)
+            ->and($metrics['wait_max_ns'])->toBe($metrics['wait_total_ns'])
+            ->and(json_encode($metrics, JSON_THROW_ON_ERROR))->not->toContain('private-tenant');
     } finally {
         $pool->close();
         $connection->abort();
@@ -203,6 +206,7 @@ it('keeps pool counters inactive unless explicitly enabled', function (): void {
         expect($pool->metrics())->toMatchArray([
             'enabled' => false, 'acquisitions' => 0,
             'reuse_hits' => 0, 'fresh_dial_slots' => 0, 'releases' => 0,
+            'wait_samples' => 0, 'wait_total_ns' => 0, 'wait_max_ns' => 0,
         ]);
     } finally {
         $pool->close();

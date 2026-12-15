@@ -158,7 +158,7 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
         $onHeaders = static function (int $code) use (&$status): void { $status = $code; };
         $onBody = static function (string $chunk) use (&$body): void { $body .= $chunk; };
         if ($pooled) {
-            $pool = new \Infocyph\Runwire\Http\Client\PooledHttp2Session($loop, $race, $origin, 'test-tenant', 'test-trust', $options, maxConnections: 1, maxStreams: 2, maxWaiting: 2, idleSeconds: 0.05);
+            $pool = new \Infocyph\Runwire\Http\Client\PooledHttp2Session($loop, $race, $origin, 'test-tenant', 'test-trust', $options, maxConnections: 1, maxStreams: 2, maxWaiting: 2, idleSeconds: 0.05, enableMetrics: true);
             $dispatcher = \Infocyph\Runwire\Http\Client\HttpOutboundDispatcher::pooled($loop, $race, $pool);
             expect(fn() => $dispatcher->send(new ClientRequest('GET', 'https://other.test/', protocol: $protocol), $onHeaders, $onBody, static function (): void {}))->toThrow(InvalidArgumentException::class);
             $done = static function (?Throwable $error) use (&$completed, &$failure, $loop): void {
@@ -184,6 +184,12 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
             expect($first->settled())->toBeTrue()
                 ->and($second->settled())->toBeTrue()
                 ->and($pool->diagnostics())->toBe(['connections' => 0, 'waiting' => 0, 'streams' => 0]);
+            $metrics = $pool->metrics();
+            expect($metrics)->toMatchArray([
+                'enabled' => true, 'admissions' => 2, 'fresh_streams' => 1,
+                'reuse_hits' => 1, 'fresh_dial_slots' => 1, 'rejected' => 1,
+                'waiter_overflow' => 1, 'wait_samples' => 3,
+            ])->and($metrics['wait_total_ns'])->toBeGreaterThanOrEqual($metrics['wait_max_ns']);
         } else {
             Http2OutboundClient::connect(
                 $loop,

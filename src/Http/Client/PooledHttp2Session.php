@@ -10,12 +10,14 @@ use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\Internal\Http2PoolSlot;
 use Infocyph\Runwire\Http\Client\Internal\Http2PoolWaiter;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
+use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use Infocyph\Runwire\Network\Internal\PoolWaitMetrics;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Network\PoolIsolationKey;
 use Infocyph\Runwire\Network\TlsClientOptions;
@@ -39,11 +41,16 @@ final class PooledHttp2Session
 
     private readonly int $ownerPid;
 
+    private readonly ?PoolWaitMetrics $waitMetrics;
+
     private bool $closed = false;
 
     private ?int $drainTimer = null;
 
     private int $nextId = 1;
+
+    /** @var array{admissions:int,reuse_hits:int,fresh_streams:int,fresh_dial_slots:int,rejected:int,waiter_overflow:int}|null */
+    private ?array $metricCounts;
 
     /** @var array<int,Http2PoolSlot> */
     private array $slots = [];
@@ -68,6 +75,7 @@ final class PooledHttp2Session
         private readonly int $maxWaiting = 128,
         private readonly float $idleSeconds = 30.0,
         private readonly float $waitSeconds = 10.0,
+        bool $enableMetrics = false,
     ) {
         $parts = parse_url($origin);
         if (!is_array($parts) || strtolower($parts['scheme'] ?? '') !== 'https'
@@ -87,6 +95,8 @@ final class PooledHttp2Session
             throw new RuntimeException('Unable to establish H2 pool process ownership.');
         }
         $this->ownerPid = $pid;
+        $this->waitMetrics = $enableMetrics ? new PoolWaitMetrics() : null;
+        $this->metricCounts = $enableMetrics ? ['admissions' => 0, 'reuse_hits' => 0, 'fresh_streams' => 0, 'fresh_dial_slots' => 0, 'rejected' => 0, 'waiter_overflow' => 0] : null;
         $this->origin = ClientRedirectRetryPolicy::origin($origin);
         $this->endpoint = DialEndpoint::parse('tcp://' . $this->origin[1] . ':' . $this->origin[2]);
         $options ??= new DialOptions();
@@ -155,6 +165,23 @@ final class PooledHttp2Session
     }
 
     /**
+     * Optional fixed-cardinality queue and connection reuse accounting.
+     * @return array<string,int|bool>
+     * @throws \LogicException
+     */
+    public function metrics(): array
+    {
+        $this->assertOwner();
+
+        return [
+            'enabled' => $this->metricCounts !== null,
+            ...($this->metricCounts ?? ['admissions' => 0, 'reuse_hits' => 0, 'fresh_streams' => 0, 'fresh_dial_slots' => 0, 'rejected' => 0, 'waiter_overflow' => 0]),
+            ...($this->waitMetrics?->snapshot() ?? ['wait_samples' => 0, 'wait_total_ns' => 0, 'wait_max_ns' => 0]),
+            ...$this->diagnostics(),
+        ];
+    }
+
+    /**
      * Admit an independently cancellable bodyless GET/HEAD in FIFO order.
      * @param callable(int,\Infocyph\Runwire\Http\Headers):void $onHeaders
      * @param callable(string):void $onBody
@@ -173,6 +200,8 @@ final class PooledHttp2Session
             throw new InvalidArgumentException('H2 pool requires an authorized same-origin bodyless GET or HEAD.');
         }
         if (count($this->waiting) >= $this->maxWaiting || $this->nextId === PHP_INT_MAX) {
+            $this->countMetric('waiter_overflow');
+
             throw new OverflowException('H2 pool waiter capacity exhausted.');
         }
         $source = $request->cancellation === null
@@ -180,7 +209,7 @@ final class PooledHttp2Session
             : CancellationSource::linked($request->cancellation, $request->deadline);
         $handle = new OutboundHttpHandle($source);
         $id = $this->nextId++;
-        $waiter = new Http2PoolWaiter($request->withCancellation($source->token()), $handle, $onHeaders(...), $onBody(...), $completion(...));
+        $waiter = new Http2PoolWaiter($request->withCancellation($source->token()), $handle, $onHeaders(...), $onBody(...), $completion(...), $this->waitMetrics === null ? null : MonotonicTime::nowNanoseconds());
         $this->waiting[$id] = $waiter;
 
         try {
@@ -204,7 +233,7 @@ final class PooledHttp2Session
     }
 
     /** @throws \Throwable */
-    private function admit(int $id, Http2MultiplexConnection $mux): void
+    private function admit(int $id, Http2PoolSlot $slot, Http2MultiplexConnection $mux): void
     {
         $waiter = $this->detach($id);
         if ($waiter === null || $waiter->handle->settled()) {
@@ -215,7 +244,11 @@ final class PooledHttp2Session
             $mux->request($waiter->request, $waiter->headers, $waiter->body, function (?Throwable $error) use ($waiter): void {
                 $this->complete($waiter, $error);
             });
+            $this->countMetric('admissions');
+            $this->countMetric($slot->admitted ? 'reuse_hits' : 'fresh_streams');
+            $slot->admitted = true;
         } catch (Throwable $error) {
+            $this->countMetric('rejected');
             $this->complete($waiter, $error);
         }
     }
@@ -235,6 +268,14 @@ final class PooledHttp2Session
         }
         $waiter->handle->complete();
         ($waiter->completion)($error);
+    }
+
+    /** @param 'admissions'|'reuse_hits'|'fresh_streams'|'fresh_dial_slots'|'rejected'|'waiter_overflow' $key */
+    private function countMetric(string $key): void
+    {
+        if ($this->metricCounts !== null) {
+            $this->metricCounts[$key] += min(1, PHP_INT_MAX - $this->metricCounts[$key]);
+        }
     }
 
     /** @throws \Throwable */
@@ -257,6 +298,9 @@ final class PooledHttp2Session
             throw $error;
         }
         unset($this->waiting[$id]);
+        if ($waiter->started !== null) {
+            $this->waitMetrics?->observe($waiter->started);
+        }
 
         return $waiter;
     }
@@ -315,7 +359,7 @@ final class PooledHttp2Session
     {
         while (!$this->isClosed() && $mux->availableStreamSlots() > 0 && ($next = array_key_first($this->waiting)) !== null) {
             $slot->clearTimer($this->loop);
-            $this->admit($next, $mux);
+            $this->admit($next, $slot, $mux);
         }
     }
 
@@ -334,6 +378,7 @@ final class PooledHttp2Session
         }
         $id = $this->nextId++;
         $slot = $this->slots[$id] = new Http2PoolSlot();
+        $this->countMetric('fresh_dial_slots');
 
         try {
             $slot->timer = $this->loop->delay($this->options->connectTimeoutSeconds, function () use ($id, $slot): void {
@@ -382,6 +427,8 @@ final class PooledHttp2Session
     {
         $waiter = $this->detach($id);
         if ($waiter !== null) {
+            $this->countMetric('rejected');
+
             try {
                 $this->complete($waiter, $error);
             } finally {

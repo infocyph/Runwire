@@ -29,5 +29,6 @@ final class Http2PoolWaiter
         public readonly Closure $headers,
         public readonly Closure $body,
         public readonly Closure $completion,
+        public readonly ?int $started = null,
     ) {}
 }
