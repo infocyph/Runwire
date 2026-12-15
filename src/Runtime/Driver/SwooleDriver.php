@@ -18,6 +18,7 @@ use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\DynamicHostObject;
 use Infocyph\Runwire\Runtime\Host\HostDriverInterface;
 use Infocyph\Runwire\Runtime\Host\HostProtocolVersion;
+use Infocyph\Runwire\Runtime\Host\HostRequestFactory;
 use Infocyph\Runwire\Runtime\Internal\ApplicationShutdown;
 use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
 use Infocyph\Runwire\Runtime\RuntimeApplicationInterface;
@@ -357,6 +358,7 @@ final class SwooleDriver implements HostDriverInterface
 
     /**
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     private function request(object $request): HttpRequest
@@ -377,7 +379,7 @@ final class SwooleDriver implements HostDriverInterface
             method: self::serverString($server, 'request_method', 'GET'),
             target: self::target($server),
             version: HostProtocolVersion::from(self::serverString($server, 'server_protocol', 'HTTP/1.1')),
-            headers: Headers::fromArray(self::headers(DynamicHostObject::arrayProperty($request, 'header'))),
+            headers: HostRequestFactory::headersForBody(self::headers(DynamicHostObject::arrayProperty($request, 'header')), $this->options->maxRequestBodyBytes),
             body: new BufferedRequestBody($body),
             peerAddress: self::address($server, 'remote_addr', 'remote_port'),
             localAddress: self::address($server, 'server_addr', 'server_port'),

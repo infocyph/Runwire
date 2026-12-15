@@ -275,6 +275,8 @@ it('runs Swoole through the common request and response contract', function (mix
         ],
         [
             'content-type' => 'application/json',
+            'Content-Length' => '11',
+            'content-length' => '11',
             'x-trace-id' => ['trace-42', 'trace-43'],
             'X-Trace-Id' => 'trace-44',
             'Cookie' => $cookie,
@@ -710,3 +712,16 @@ it('applies HEAD suppression only to the exact host method token', function (str
     expect($response->chunks)->toBe($chunks)
         ->and($response->ends)->toBe(1);
 })->with([['HEAD', []], ['head', ['body']]]);
+
+it('rejects conflicting exposed Swoole body lengths before application dispatch', function (): void {
+    $server = fakeSwooleServer(new FakeSwooleRequest([
+        'request_method' => 'POST', 'request_uri' => '/conflict', 'server_protocol' => 'HTTP/1.1',
+    ], ['Content-Length' => '2', 'content-length' => '3'], 'ab'), new FakeSwooleResponse());
+    $driver = new SwooleDriver(new SwooleOptions(), static fn(): object => $server);
+    $called = false;
+    $application = new RuntimeApplication(static function () use (&$called): void {
+        $called = true;
+    });
+    expect(fn() => $driver->run($application))->toThrow(InvalidArgumentException::class)
+        ->and($called)->toBeFalse();
+});

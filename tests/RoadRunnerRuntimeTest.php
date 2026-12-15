@@ -37,7 +37,7 @@ function roadRunnerRuntimeRequest(string $target): HttpRequest
     );
 }
 
-it('normalizes RoadRunner host requests into the common HTTP contract', function (string $uri, string $target): void {
+it('normalizes RoadRunner host requests into the common HTTP contract', function (string $uri, string $target, bool $conflict = false): void {
     $hostRequest = new class($uri) {
         public string $body = '{"ok":true}';
 
@@ -46,6 +46,8 @@ it('normalizes RoadRunner host requests into the common HTTP contract', function
             'x-trace-id' => ['one', 'two'],
             'X-Trace-Id' => ['three'],
             'content-type' => ['application/json'],
+            'Content-Length' => ['11'],
+            'content-length' => ['11'],
         ];
 
         public string $method = 'POST';
@@ -86,7 +88,14 @@ it('normalizes RoadRunner host requests into the common HTTP contract', function
         }
     };
 
-    $request = new RoadRunnerSession($worker, $httpWorker)->waitRequest(1_024);
+    $session = new RoadRunnerSession($worker, $httpWorker);
+    if ($conflict) {
+        $hostRequest->headers['content-length'] = ['12'];
+        expect(fn() => $session->waitRequest(1_024))->toThrow(InvalidArgumentException::class);
+
+        return;
+    }
+    $request = $session->waitRequest(1_024);
     \PHPUnit\Framework\Assert::assertNotNull($request);
 
     expect($request->method)->toBe('POST')
@@ -100,6 +109,7 @@ it('normalizes RoadRunner host requests into the common HTTP contract', function
     ['https://example.test/rr?q=1', '/rr?q=1'],
     ['https://example.test/rr?', '/rr?'],
     ['https://example.test', '/'],
+    ['https://example.test', '/', true],
 ]);
 
 it('streams RoadRunner response frames and recycles after the generic request budget', function (): void {

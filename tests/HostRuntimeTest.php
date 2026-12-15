@@ -574,3 +574,21 @@ it('rejects a host writer that never reaches terminal ownership', function (): v
         ->and($application->snapshot()->requestsFailedTotal)->toBe(1);
     $application->shutdown();
 });
+
+it('rejects conflicting exposed host body lengths before constructing a request', function (): void {
+    $factory = new HostRequestFactory();
+    foreach ([
+        ['CONTENT_LENGTH' => '2', 'HTTP_CONTENT_LENGTH' => '3'],
+        ['HTTP_CONTENT_LENGTH' => '3', 'CONTENT_LENGTH' => '2'],
+        ['CONTENT_LENGTH' => '2, 3'],
+        ['CONTENT_LENGTH' => '+2'],
+        ['CONTENT_LENGTH' => '17'],
+        ['CONTENT_LENGTH' => ['2']],
+    ] as $fields) {
+        expect(fn() => $factory->fromServer($fields, 'ab', 16))->toThrow(InvalidArgumentException::class);
+    }
+    $request = $factory->fromServer(['CONTENT_LENGTH' => '2', 'HTTP_CONTENT_LENGTH' => '02'], 'ab', 16);
+    expect($request->headers->all('content-length'))->toBe(['2', '02'])
+        ->and($request->body->read())->toBe('ab');
+    $request->context->complete();
+});

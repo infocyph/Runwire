@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Runtime\Host;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
+use Infocyph\Runwire\Http\Internal\ContentLengthParser;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -15,6 +16,30 @@ use RuntimeException;
  */
 final class HostRequestFactory
 {
+    /**
+     * Validate only the framing metadata exposed by the host, not reconstructed raw wire.
+     * @internal
+     * @param array<string, string|list<string>> $fields
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
+    public static function headersForBody(array $fields, int $maxBodyBytes): Headers
+    {
+        $headers = Headers::fromArray($fields);
+        $length = null;
+        foreach ($headers->all('content-length') as $value) {
+            foreach (explode(',', $value) as $part) {
+                $next = ContentLengthParser::parse($part);
+                if ($next > $maxBodyBytes || ($length !== null && $length !== $next)) {
+                    throw new InvalidArgumentException('Conflicting or excessive host Content-Length.');
+                }
+                $length = $next;
+            }
+        }
+
+        return $headers;
+    }
+
     /**
      * Builds an HTTP request from PHP superglobals and php://input.
      * @throws \InvalidArgumentException
@@ -46,7 +71,7 @@ final class HostRequestFactory
             method: $this->serverString($server, 'REQUEST_METHOD', 'GET'),
             target: $this->serverString($server, 'REQUEST_URI', '/'),
             version: HostProtocolVersion::from($this->serverString($server, 'SERVER_PROTOCOL', 'HTTP/1.1')),
-            headers: Headers::fromArray($this->headers($server)),
+            headers: self::headersForBody($this->headers($server), $maxBodyBytes),
             body: new BufferedRequestBody($body),
             peerAddress: $this->address($server, 'REMOTE_ADDR', 'REMOTE_PORT'),
             localAddress: $this->address($server, 'SERVER_ADDR', 'SERVER_PORT'),
@@ -87,13 +112,23 @@ final class HostRequestFactory
 
     /**
      * @param array<string, mixed> $server
-     * @return array<string, string>
+     * @return array<string, string|list<string>>
      */
     private function headers(array $server): array
     {
         $headers = [];
+        $lengths = [];
         foreach ($server as $key => $value) {
             if (!is_string($value) && !is_int($value) && !is_float($value)) {
+                if ($key === 'CONTENT_LENGTH' || $key === 'HTTP_CONTENT_LENGTH') {
+                    throw new InvalidArgumentException('Invalid exposed host Content-Length.');
+                }
+
+                continue;
+            }
+            if ($key === 'CONTENT_LENGTH' || $key === 'HTTP_CONTENT_LENGTH') {
+                $lengths[] = (string) $value;
+
                 continue;
             }
             if (str_starts_with($key, 'HTTP_')) {
@@ -102,11 +137,13 @@ final class HostRequestFactory
                 continue;
             }
 
-            if ($key === 'CONTENT_LENGTH') {
-                $headers['content-length'] = (string) $value;
-            } elseif ($key === 'CONTENT_TYPE') {
+            if ($key === 'CONTENT_TYPE') {
                 $headers['content-type'] = (string) $value;
             }
+        }
+
+        if ($lengths !== []) {
+            $headers['content-length'] = $lengths;
         }
 
         return $headers;
