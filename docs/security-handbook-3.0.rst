@@ -298,3 +298,15 @@ plaintext. The complete network tests are
 ``tests/TlsClientDialerTest.php`` and
 ``tests/VerifiedOriginalTargetTlsInteropTest.php``.
 
+
+Lifecycle diagnostic boundary
+-----------------------------
+
+Startup, shutdown and request-reset aggregate exception messages expose only
+fixed phase and failure-count information. The initiating caller can inspect
+``getPrevious()`` and the typed failure lists; those original exceptions may
+contain sensitive application data and must not be logged or serialized into
+peer responses. Worker fatal logging emits bounded cause metadata, HTTP/2
+GOAWAY uses a fixed error-code name, and diagnostic metrics accept fixed labels.
+Executor task failure delivery remains a private owner-to-owner result, not a
+public diagnostic channel. Applications must redact their own custom logging.

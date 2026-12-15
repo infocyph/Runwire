@@ -22,9 +22,8 @@ final class ApplicationShutdownException extends RuntimeException
         $message = $primaryFailure === null
             ? sprintf('Application shutdown failed in %d operation(s).', count($shutdownFailures))
             : sprintf(
-                'Application failed and shutdown also failed in %d operation(s): %s',
+                'Application failed and shutdown also failed in %d operation(s).',
                 count($shutdownFailures),
-                $primaryFailure->getMessage(),
             );
 
         parent::__construct($message, 0, $primaryFailure ?? ($shutdownFailures[0] ?? null));

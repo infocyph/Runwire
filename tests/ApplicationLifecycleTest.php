@@ -752,8 +752,13 @@ it('does not warm up after boot initiates shutdown and prevents recursive shutdo
         ),
     );
     $owner->lifecycle = $lifecycle;
-    expect(fn() => $lifecycle->start())->toThrow(\Infocyph\Runwire\Exception\ApplicationStartupException::class, 'startup interrupted')
-        ->and(fn() => $lifecycle->handle(lifecycleRequest(), lifecycleWriter()))->toThrow(LogicException::class);
+    try {
+        $lifecycle->start();
+        test()->fail('Expected startup interruption.');
+    } catch (\Infocyph\Runwire\Exception\ApplicationStartupException $error) {
+        expect($error->getPrevious()?->getMessage())->toContain('startup interrupted');
+    }
+    expect(fn() => $lifecycle->handle(lifecycleRequest(), lifecycleWriter()))->toThrow(LogicException::class);
     $lifecycle->shutdown();
     expect($events)->toBe(['boot', 'drain', 'shutdown']);
 });
@@ -780,4 +785,19 @@ it('retires an unbooted application without running hooks or allowing later star
     expect($lifecycle->start(...))->toThrow(LogicException::class)
         ->and(fn() => $lifecycle->handle(lifecycleRequest(), lifecycleWriter()))->toThrow(LogicException::class)
         ->and($events)->toBe([]);
+});
+
+it('redacts lifecycle summary messages while retaining original failures for trusted callers', function (): void {
+    $cause = new RuntimeException('private-upstream-credential');
+    $cleanup = new RuntimeException('private-reset-secret');
+    $startup = new \Infocyph\Runwire\Exception\ApplicationStartupException(\Infocyph\Runwire\Runtime\Enum\ApplicationStartupPhase::BOOT, $cause);
+    $shutdown = new ApplicationShutdownException($cause, [$cleanup]);
+    $request = new RequestLifecycleException($cause, [$cleanup]);
+
+    foreach ([$startup, $shutdown, $request] as $error) {
+        expect($error->getMessage())->not->toContain('private-')
+            ->and($error->getPrevious())->toBe($cause);
+    }
+    expect($shutdown->shutdownFailures)->toBe([$cleanup])
+        ->and($request->resetFailures)->toBe([$cleanup]);
 });

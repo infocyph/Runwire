@@ -21,7 +21,7 @@ final class ApplicationStartupException extends RuntimeException
         Throwable $previous,
     ) {
         parent::__construct(
-            sprintf('Runtime application %s failed: %s', $phase->value, $previous->getMessage()),
+            sprintf('Runtime application %s failed.', $phase->value),
             0,
             $previous,
         );

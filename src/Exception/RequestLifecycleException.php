@@ -22,9 +22,8 @@ final class RequestLifecycleException extends RuntimeException
         $message = $requestFailure === null
             ? sprintf('Request reset failed in %d resetter(s).', count($this->resetFailures))
             : sprintf(
-                'Request failed and reset also failed in %d resetter(s): %s',
+                'Request failed and reset also failed in %d resetter(s).',
                 count($this->resetFailures),
-                $requestFailure->getMessage(),
             );
 
         parent::__construct($message, 0, $requestFailure ?? ($this->resetFailures[0] ?? null));
