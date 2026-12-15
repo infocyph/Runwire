@@ -463,6 +463,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+FLOW-02/STRUCT/EXEC: exact 86c0f96 all three analysis lanes rejected IdleConnectionPool::take cognitive complexity (13 vs 12); five QA lanes passed, sixth pending at observation. Extract borrow/rejection/retirement responsibility without changing FIFO order, expiry, native readiness checks, exception propagation or gate threshold. Source/package/docs/portable native passed. Candidate verification pending.
+
 NET06 SEC/CORE/MEM/PERF: idle borrow previously checked only logical buffers and delivered EOF, missing unread kernel data/FIN before loop dispatch. Reuse existing zero-time SelectPoll native probe through connection lifecycle; discard readable or unprobeable socket without consuming bytes. Real data/EOF regressions bypass loop dispatch; conservative TLS/control traffic and FD_SETSIZE reuse misses documented; no assertion that a probe eliminates peer races. Exact-head and independent native/performance qualification pending.
 
 NET04 CORE/MEM/PERF/OPS: a reader whose own queue is empty cannot recover shared-budget exhaustion by local consumption; fail closed with existing READ_ERROR and pressure counter rather than indefinitely disarm the reader or poll the entire worker. Nonempty local watermark pause/resume unchanged. Real two-connection isolation and exact byte-accounting regression added. Explicit overload policy documented; no enum/signature/gate changes. Outbound integration remains open. At 1204463 all six QA and three analysis lanes passed; source/package/docs/portable native passed. Candidate qualification pending.

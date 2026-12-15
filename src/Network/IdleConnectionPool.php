@@ -223,16 +223,9 @@ final class IdleConnectionPool
             if ($entry['key'] !== $identity) {
                 continue;
             }
-            $connection = $this->release($id);
-            if ($connection === null) {
-                continue;
-            }
-            if ($connection->isPoolIdleSafe() && !$connection->hasIdleReadiness()) {
+            $connection = $this->borrow($id);
+            if ($connection !== null) {
                 return $connection;
-            }
-            $failure = $this->retireConnection($id, $connection);
-            if ($failure !== null) {
-                throw $failure;
             }
         }
 
@@ -247,6 +240,24 @@ final class IdleConnectionPool
         if (getmypid() !== $this->ownerPid) {
             throw new LogicException('Idle pools cannot be used by a forked child; create a pool after forking.');
         }
+    }
+
+    /** @throws \Throwable */
+    private function borrow(int $id): ?Connection
+    {
+        $connection = $this->release($id);
+        if ($connection === null) {
+            return null;
+        }
+        if ($connection->isPoolIdleSafe() && !$connection->hasIdleReadiness()) {
+            return $connection;
+        }
+        $failure = $this->retireConnection($id, $connection);
+        if ($failure !== null) {
+            throw $failure;
+        }
+
+        return null;
     }
 
     /** @throws \Throwable */
