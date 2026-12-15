@@ -109,7 +109,13 @@ final class ReferenceManagedPool
             $body = $mode === 'managed-upload' && $path === 'one' ? new ReferenceUploadSource() : null;
             $manager->send(
                 'reference',
-                new ClientRequest($body === null ? 'GET' : 'POST', $origin . '/multiplex/' . $path, body: $body, protocol: $policy),
+                new ClientRequest(
+                    $body === null ? 'GET' : 'POST',
+                    $origin . '/multiplex/' . $path,
+                    body: $body,
+                    protocol: $policy,
+                    deadline: $mode === 'managed-deadline' && $path === 'one' ? RequestDeadline::afterSeconds(2.0, hrtime(true)) : null,
+                ),
                 function (int $status) use ($path): void {
                     $this->statuses[$path] = $status;
                 },
@@ -128,8 +134,18 @@ final class ReferenceManagedPool
         ksort($this->errors);
         ksort($this->statuses);
         ksort($this->bodies);
+        if ($mode === 'managed-deadline') {
+            Assert::assertCount(2, $this->errors);
+            Assert::assertInstanceOf(\RuntimeException::class, $this->errors['one']);
+            Assert::assertStringContainsString('deadline', $this->errors['one']->getMessage());
+            Assert::assertNull($this->errors['two']);
+            Assert::assertSame(['two' => 200], $this->statuses);
+            Assert::assertSame(['two' => 'hyper-h2-second'], $this->bodies);
+
+            return;
+        }
         Assert::assertSame(['one' => null, 'two' => null], $this->errors);
         Assert::assertSame(['one' => 200, 'two' => 200], $this->statuses);
-        Assert::assertSame(['one' => 'hyper-h2-first', 'two' => 'hyper-h2-second'], $this->bodies);
+        Assert::assertSame(['one' => 'hyper-h2-first', 'two' => $mode === 'managed-slow' ? 'slow-second' : 'hyper-h2-second'], $this->bodies);
     }
 }

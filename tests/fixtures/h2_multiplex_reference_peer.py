@@ -13,13 +13,13 @@ from h2.events import PingAckReceived, RequestReceived, StreamReset
 from hyperframe.frame import GoAwayFrame
 from h2_upload_reference import verify_upload
 
-modes = ("default", "flow", "cancel", "slow", "ping", "deadline", "head", "reset", "goaway", "upload", "managed-fixed-h2", "managed-h2", "managed-h1", "managed-upload", "managed-policy-h2", "managed-policy-h1")
+modes = ("default", "flow", "cancel", "slow", "ping", "deadline", "head", "reset", "goaway", "upload", "managed-fixed-h2", "managed-h2", "managed-h1", "managed-upload", "managed-policy-h2", "managed-policy-h1", "managed-deadline", "managed-slow")
 if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in modes):
     raise SystemExit("Expected certificate, private key, and optional reference mode")
 mode = sys.argv[3] if len(sys.argv) == 4 else "default"
 flow_mode = mode == "flow"
-cancel_mode = mode in ("cancel", "deadline")
-slow_mode = mode == "slow"
+cancel_mode = mode in ("cancel", "deadline", "managed-deadline")
+slow_mode = mode in ("slow", "managed-slow")
 
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.minimum_version = ssl.TLSVersion.TLSv1_2

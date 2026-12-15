@@ -31,6 +31,8 @@ foreach ([
     'dynamic negotiated H2 pool with independent siblings' => 'managed-h2',
     'dynamic H1 ALPN fallback reuse' => 'managed-h1',
     'dynamic H2 upload with independent sibling' => 'managed-upload',
+    'dynamic pooled deadline preserves an authenticated sibling' => 'managed-deadline',
+    'dynamic pooled slow response preserves sibling progress' => 'managed-slow',
     'pooled H2 redirect and Retry-After reuse' => 'managed-policy-h2',
     'pooled H1 fallback redirect and Retry-After reuse' => 'managed-policy-h1',
     'flow-controlled upload with independent GET sibling' => 'upload',
@@ -248,6 +250,19 @@ foreach ([
                 Assert::assertInstanceOf(Http2MultiplexConnection::class, $state->owner);
                 Assert::assertSame(0, $state->owner->activeCount());
             }
+
+            // A successful PHP callback sequence alone is not the independent
+            // peer's verdict. Require its natural successful exit before teardown.
+            $peerDeadline = hrtime(true) + 2_000_000_000;
+            do {
+                $peerStatus = proc_get_status($process);
+                if (!$peerStatus['running']) {
+                    break;
+                }
+                usleep(10_000);
+            } while (hrtime(true) < $peerDeadline);
+            Assert::assertFalse($peerStatus['running'], 'Independent reference peer did not finish.');
+            Assert::assertSame(0, $peerStatus['exitcode'], 'Independent reference peer rejected the exchange.');
         } finally {
             $state->close();
             $dialer?->close();
