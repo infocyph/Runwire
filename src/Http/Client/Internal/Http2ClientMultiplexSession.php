@@ -22,8 +22,7 @@ use Throwable;
  * @internal Connection-scoped H2 request/response stream state, without socket ownership.
  *
  * The transport must verify TLS/ALPN, feed frames in wire order and own its
- * deadlines, write budget and connection shutdown. This is NOT an active
- * network multiplexer until the shared transport dispatcher is integrated.
+ * deadlines, write budget and connection shutdown.
  */
 final class Http2ClientMultiplexSession
 {
@@ -115,17 +114,7 @@ final class Http2ClientMultiplexSession
         }
         $this->closed = true;
         $this->retired = [];
-        $callbackError = null;
-        foreach (array_keys($this->streams) as $streamId) {
-            try {
-                $this->finish($streamId, $error ?? new RuntimeException('HTTP/2 client connection closed.'));
-            } catch (Throwable $failure) {
-                $callbackError ??= $failure;
-            }
-        }
-        if ($callbackError !== null) {
-            throw $callbackError;
-        }
+        $this->finishAbove(0, 'HTTP/2 client connection closed.', $error);
     }
 
     /** Observe whether upload production remains active. */
@@ -307,21 +296,7 @@ final class Http2ClientMultiplexSession
         if ($lastAccepted === null) {
             return $wire;
         }
-        $callbackError = null;
-        foreach (array_keys($this->streams) as $streamId) {
-            if ($streamId <= $lastAccepted) {
-                continue;
-            }
-
-            try {
-                $this->finish($streamId, new RuntimeException('HTTP/2 peer GOAWAY refused this client stream.'));
-            } catch (Throwable $failure) {
-                $callbackError ??= $failure;
-            }
-        }
-        if ($callbackError !== null) {
-            throw $callbackError;
-        }
+        $this->finishAbove($lastAccepted, 'HTTP/2 peer GOAWAY refused this client stream.');
 
         return $wire;
     }
@@ -336,6 +311,25 @@ final class Http2ClientMultiplexSession
         $this->uploads->remove($streamId);
         $error = $slot['consumer']->terminal($slot['response']->trailers(), $error);
         ($slot['complete'])($error);
+    }
+
+    /** @throws \Throwable */
+    private function finishAbove(int $lastAccepted, string $message, ?Throwable $error = null): void
+    {
+        $callbackError = null;
+        foreach (array_keys($this->streams) as $streamId) {
+            if ($streamId <= $lastAccepted) {
+                continue;
+            }
+            try {
+                $this->finish($streamId, $error ?? new RuntimeException($message));
+            } catch (Throwable $failure) {
+                $callbackError ??= $failure;
+            }
+        }
+        if ($callbackError !== null) {
+            throw $callbackError;
+        }
     }
 
     /** @throws \Throwable */

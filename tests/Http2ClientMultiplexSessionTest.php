@@ -762,7 +762,7 @@ it('isolates a throwing H2 header or body consumer after validating its frame an
     })->and($errors)->toBe([$failure])
         ->and($session->activeCount())->toBe(1);
     if ($stage === 'body') {
-        $credit = $frames[array_key_last($frames)];
+        $credit = $frames[$terminal ? 0 : 1] ?? throw new RuntimeException('Missing connection receive credit.');
         expect($credit->streamId)->toBe(0)
             ->and($credit->payload)->toBe(pack('N', 3));
     }
