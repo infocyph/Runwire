@@ -42,23 +42,33 @@ final readonly class ResponseSemantics
     public static function contentLength(Headers $headers): ?int
     {
         $length = null;
-        $conflicting = false;
-        foreach ($headers->all('content-length') as $value) {
-            try {
-                $parsed = ContentLengthParser::parse($value);
-            } catch (OverflowException $error) {
-                throw new InvalidArgumentException('Response Content-Length exceeds platform integer range.', 0, $error);
-            } catch (InvalidArgumentException $error) {
-                throw new InvalidArgumentException('Invalid response Content-Length.', 0, $error);
+        foreach ($headers->fields() as $field) {
+            if ($field->name === 'content-length') {
+                $length = self::mergeContentLength($length, $field->value);
             }
-            $conflicting = $conflicting || ($length !== null && $length !== $parsed);
-            $length ??= $parsed;
-        }
-        if ($conflicting) {
-            throw new InvalidArgumentException('Conflicting response Content-Length fields are forbidden.');
         }
 
         return $length;
+    }
+
+    /**
+     * Validate and fold one field into the shared response framing decision.
+     * @throws \InvalidArgumentException
+     */
+    public static function mergeContentLength(?int $length, string $value): int
+    {
+        try {
+            $parsed = ContentLengthParser::parse($value);
+        } catch (OverflowException $error) {
+            throw new InvalidArgumentException('Response Content-Length exceeds platform integer range.', 0, $error);
+        } catch (InvalidArgumentException $error) {
+            throw new InvalidArgumentException('Invalid response Content-Length.', 0, $error);
+        }
+        if ($length !== null && $length !== $parsed) {
+            throw new InvalidArgumentException('Conflicting response Content-Length fields are forbidden.');
+        }
+
+        return $parsed;
     }
 
     /** Return a nonempty reason phrase, including for application-defined final statuses. */

@@ -232,7 +232,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 
 | ID | Priority | Candidate / acceptance scope | State |
 | --- | --- | --- | --- |
-| HTS01 | P0 | Shared HTTP validation and response-path consolidation | Partial: canonical decimal validation shared by H1/H2 writers and ResponseSemantics (P02-01a/b); final parity/profile open |
+| HTS01 | P0 | Shared HTTP validation and response-path consolidation | Supported source implementation reconciled: shared final status/body suppression/terminal semantics and canonical incremental Content-Length validation used by native H1/H2 and hosted writer; removes temporary length arrays and duplicate conflict/parse routines, preserves protocol-specific header/framing rules. Three-writer conflict/invalid/overflow rejection and valid retry parity matrix added. Exact-head, independent wire parity and profile evidence pending. |
 | HTS02 | P1 | Parser allocation and substring-copy optimization | Supported HTTP/1 line parser source implemented: native per-chunk CRLF search avoids repeatedly joining entire line/read-ahead buffers; completed line materialized once, delimiter retired separately; split-CRLF exact-limit boundary corrected, oversize rejection and shared budget preserved. Queue offset and real fragmented request regressions added. Exact-head and measured allocation/throughput qualification pending. |
 | HTS03 | P1 | Streaming body buffer efficiency | Pending |
 | HTS04 | P0 | Request-smuggling differential qualification | Pending |
@@ -462,6 +462,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+HTS01 CORE/SEC/PERF/COMPAT: unify native H1/H2 and hosted Content-Length validation with scalar incremental merge, existing response status/body suppression and terminal owners unchanged, no extra header pass or temporary length arrays. Protocol-specific forbidden fields and wire framing remain separate. Three-writer invalid/conflicting/overflow retry parity matrix and docs added. Canonical diagnostic text consistent; first detected invalid field may change rejection precedence for multiply-invalid input. Supported source reconciled; exact-head and independent wire/profile acceptance pending.
 
 HTS02 CORE/PERF/MEM/SEC: W04 NET01 supported source now reconciled, capability and independent qualification boundaries retained; advance W05 HTTP implementation. Reuse ByteQueue for non-consuming native per-chunk CRLF search, avoid repeated whole-buffer joins and unnecessary read-ahead copying, accept split CRLF at exact configured line length, retain strict oversize rejection and byte-budget ownership. Sparse logical offset and real fragmented limit regressions plus inbound guide added. Supported source implemented; exact-head and comparative performance pending.
 

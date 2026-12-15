@@ -296,3 +296,12 @@ lines accept a trailing CR while waiting for LF; longer lines are still
 rejected with the applicable request/header/chunk limit status. Shared
 byte accounting, input bounds and parser step budgets remain unchanged.
 Comparative allocation and throughput qualification is separate.
+
+All native and hosted response writers fold Content-Length fields through
+one canonical validator. Matching decimal representations are accepted;
+conflicting, nondecimal or overflowing declarations are rejected before
+writer state or wire output is committed. The native writers retain their
+protocol-specific header rules and framing while avoiding temporary arrays
+of lengths and duplicate conflict scans. Diagnostics now use the same
+canonical error text on every writer; invalid input may fail at its first
+conflicting field instead of scanning later malformed fields.

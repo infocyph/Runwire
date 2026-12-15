@@ -7,7 +7,6 @@ namespace Infocyph\Runwire\Http\Http2;
 use Closure;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
-use Infocyph\Runwire\Http\Internal\ContentLengthParser;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Http\Internal\ResponseTerminalState;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
@@ -15,7 +14,6 @@ use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\WriteResult;
 use InvalidArgumentException;
 use LogicException;
-use OverflowException;
 
 /**
  * Writes bounded HTTP/2 responses through stream-aware scheduling callbacks.
@@ -292,35 +290,18 @@ final class Http2ResponseWriter implements ResponseWriterInterface
     private function normalizeHeaders(Headers $headers): array
     {
         $fields = [];
-        $contentLengths = [];
+        $contentLength = null;
         foreach ($headers->fields() as $field) {
             if (in_array($field->name, ['connection', 'proxy-connection', 'keep-alive', 'transfer-encoding', 'upgrade'], true)) {
                 throw new InvalidArgumentException(sprintf('Connection-specific response field "%s" is forbidden in HTTP/2.', $field->name));
             }
             if ($field->name === 'content-length') {
-                $contentLengths[] = $this->parseLength($field->value);
+                $contentLength = ResponseSemantics::mergeContentLength($contentLength, $field->value);
             }
             $fields[] = $field;
         }
-        if (count(array_unique($contentLengths, SORT_REGULAR)) > 1) {
-            throw new InvalidArgumentException('Conflicting response Content-Length fields are forbidden.');
-        }
 
-        return [$fields, $contentLengths[0] ?? null];
-    }
-
-    /**
-     * @throws \InvalidArgumentException
-     */
-    private function parseLength(string $value): int
-    {
-        try {
-            return ContentLengthParser::parse($value);
-        } catch (OverflowException) {
-            throw new InvalidArgumentException('Response Content-Length exceeds platform integer range.');
-        } catch (InvalidArgumentException) {
-            throw new InvalidArgumentException('Invalid response Content-Length.');
-        }
+        return [$fields, $contentLength];
     }
 
     /**
