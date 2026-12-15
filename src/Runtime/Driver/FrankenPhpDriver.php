@@ -15,9 +15,9 @@ use Infocyph\Runwire\Runtime\Host\HostRequestFactory;
 use Infocyph\Runwire\Runtime\Host\NativePhpResponseWriterFactory;
 use Infocyph\Runwire\Runtime\Internal\ApplicationShutdown;
 use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
+use Infocyph\Runwire\Runtime\Internal\WorkerRequestTurn;
 use Infocyph\Runwire\Runtime\RuntimeApplicationInterface;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
-use LogicException;
 use Throwable;
 
 /**
@@ -134,6 +134,7 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
      * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
      * @throws \RuntimeException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     private function runWorker(RuntimeApplicationInterface $application): void
     {
@@ -142,9 +143,9 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
         }
 
         $recycle = new WorkerRecycleState($this->recyclePolicy);
-        while ($this->runWorkerTurn($application, $recycle, $this->workerRequestHandler)) {
-            // The host owns blocking request admission.
-        }
+        do {
+            $keepRunning = $this->runWorkerTurn($application, $recycle, $this->workerRequestHandler);
+        } while ($keepRunning);
     }
 
     /**
@@ -153,42 +154,25 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
      */
     private function runWorkerTurn(RuntimeApplicationInterface $application, WorkerRecycleState $recycle, Closure $handler): bool
     {
-        $owner = $application;
-        $failure = null;
-        $active = true;
-        $recycleRequested = false;
+        $turn = new WorkerRequestTurn(function () use ($application, $recycle): bool {
+            try {
+                $this->handleCurrentRequest($application);
+            } catch (Throwable $error) {
+                $recycle->recordRequestCompleted();
 
-        try {
-            $keepRunning = $handler(function () use (&$owner, &$failure, &$active, &$recycleRequested, $recycle): void {
-                $current = $owner;
-                $owner = null;
-
-                try {
-                    if ($current === null) {
-                        throw new LogicException('FrankenPHP request callback is no longer owned by this host turn.');
-                    }
-                    $this->handleCurrentRequest($current);
-                } catch (Throwable $error) {
-                    if ($active) {
-                        $failure ??= $error;
-                    }
-
-                    throw $error;
-                } finally {
-                    if ($current !== null) {
-                        $recycleRequested = $recycle->recordRequestCompleted();
-                    }
-                }
-            });
-            if ($failure !== null) {
-                throw $failure;
+                throw $error;
             }
 
-            return $keepRunning && !$recycleRequested && $application->healthy();
+            return $recycle->recordRequestCompleted();
+        });
+
+        try {
+            $keepRunning = $handler($turn->dispatch(...));
+            $turn->throwIfFailed();
+
+            return $keepRunning && !$turn->recycleRequested() && $application->healthy();
         } finally {
-            $active = false;
-            $owner = null;
-            $failure = null;
+            $turn->retire();
         }
     }
 }
