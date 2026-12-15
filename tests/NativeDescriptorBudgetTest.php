@@ -40,11 +40,16 @@ it('rejects native descriptor budgeting on host-owned serve and retains the disa
 });
 
 it('reconciles shared outbound descriptor capacity without probing each acquisition', function (): void {
-    $samples = new \ArrayObject(['value' => ['limit' => 10, 'open' => 6], 'reads' => 0]);
-    $budget = new \Infocyph\Runwire\Network\OutboundDescriptorBudget(3, 2, static function () use ($samples): ?array {
-        $samples['reads']++;
+    $samples = new class {
+        /** @var array{limit:int,open:int}|null */
+        public ?array $value = ['limit' => 10, 'open' => 6];
 
-        return $samples['value'];
+        public int $reads = 0;
+    };
+    $budget = new \Infocyph\Runwire\Network\OutboundDescriptorBudget(3, 2, static function () use ($samples): ?array {
+        ++$samples->reads;
+
+        return $samples->value;
     });
     expect($budget->available())->toBeNull()
         ->and(fn() => $budget->acquire())->toThrow(\OverflowException::class)
@@ -54,16 +59,21 @@ it('reconciles shared outbound descriptor capacity without probing each acquisit
     $second = $budget->acquire();
     expect($budget->activeCount())->toBe(2)
         ->and(fn() => $budget->acquire())->toThrow(\OverflowException::class)
-        ->and($samples['reads'])->toBe(1);
-    $samples['value'] = ['limit' => 10, 'open' => 9];
+        ->and($samples->reads)->toBe(1);
+    $samples->value = ['limit' => 10, 'open' => 9];
     expect($budget->refresh())->toBeTrue()->and($budget->available())->toBe(0);
-    $samples['value'] = null;
-    expect($budget->refresh())->toBeFalse();
     $budget->release($first);
-    $budget->release($first);
-    expect($budget->activeCount())->toBe(1)->and($budget->available())->toBeNull();
+    expect($budget->available())->toBe(0)
+        ->and(fn() => $budget->acquire())->toThrow(\OverflowException::class);
     $budget->release($second);
-    $samples['value'] = ['limit' => 10, 'open' => 2];
+    expect($budget->available())->toBe(1);
+    $third = $budget->acquire();
+    $samples->value = null;
+    expect($budget->refresh())->toBeFalse();
+    $budget->release($third);
+    $budget->release($third);
+    expect($budget->activeCount())->toBe(0)->and($budget->available())->toBeNull();
+    $samples->value = ['limit' => 10, 'open' => 2];
     expect($budget->refresh())->toBeTrue()->and($budget->available())->toBe(3);
 });
 

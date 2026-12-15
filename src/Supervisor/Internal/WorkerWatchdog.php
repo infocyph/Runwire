@@ -17,6 +17,9 @@ final class WorkerWatchdog
     /** @var array<string,float> */
     private array $intervals = [];
 
+    /** @var array<string,int> */
+    private array $lastChecks = [];
+
     private int $timeouts = 0;
 
     /** Create the periodic owner only when a watchdog is configured. */
@@ -46,11 +49,10 @@ final class WorkerWatchdog
             throw new LogicException('Worker group watchdog is already configured.');
         }
         $limit = MonotonicTime::secondsToNanoseconds($timeout);
-        $last = null;
-        $this->periodic->register('runwire:watchdog:' . count($this->intervals), $interval, function () use ($group, $limit, $children, $expire, &$last): void {
+        $this->periodic->register('runwire:watchdog:' . count($this->intervals), $interval, function () use ($group, $limit, $children, $expire): void {
             $now = MonotonicTime::nowNanoseconds();
-            $previous = $last;
-            $last = $now;
+            $previous = $this->lastChecks[$group] ?? null;
+            $this->lastChecks[$group] = $now;
             // Give queued heartbeats a poll opportunity after a stalled master tick.
             if ($previous !== null && $now - $previous >= $limit) {
                 return;

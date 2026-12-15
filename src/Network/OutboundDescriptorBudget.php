@@ -75,7 +75,7 @@ final class OutboundDescriptorBudget
     /** Return currently available sampled slots, or null when unavailable. */
     public function available(): ?int
     {
-        return $this->remaining;
+        return $this->remaining === null ? null : max(0, $this->remaining);
     }
 
     /**
@@ -91,8 +91,9 @@ final class OutboundDescriptorBudget
         if ($snapshot === null || $snapshot['limit'] < 1 || $snapshot['open'] < count($this->active)) {
             return false;
         }
-        $headroom = max(0, $snapshot['limit'] - $snapshot['open']);
-        $this->remaining = min($this->maxSockets - count($this->active), max(0, $headroom - $this->reserve));
+        $headroom = $snapshot['limit'] - $snapshot['open'];
+        $available = $headroom < PHP_INT_MIN + $this->reserve ? PHP_INT_MIN : $headroom - $this->reserve;
+        $this->remaining = min($this->maxSockets - count($this->active), $available);
 
         return true;
     }

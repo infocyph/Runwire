@@ -394,7 +394,7 @@ final class Dialer
 
     /**
      * @return resource
-     * @throws \RuntimeException
+     * @throws \Throwable
      */
     private function open(DialEndpoint $endpoint, ?int $descriptor): mixed
     {
@@ -492,7 +492,10 @@ final class Dialer
         }
     }
 
-    /** Return a reservation only after raw socket closure or failed creation. */
+    /**
+     * Return a reservation only after raw socket closure or failed creation.
+     * @throws \LogicException
+     */
     private function releaseDescriptor(?int $descriptor): void
     {
         if ($descriptor !== null) {
