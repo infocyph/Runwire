@@ -196,7 +196,8 @@ function runwireOwnedTlsClientDialerTestCase02(): void
     try {
         [$connection, $error] = runwireClientTlsAttempt($identity, 'wrong.invalid', $identity[1]);
         \PHPUnit\Framework\Assert::assertInstanceOf(Throwable::class, $error);
-        expect($connection)->toBeNull();
+        expect($connection)->toBeNull()
+            ->and($error->getMessage())->not->toContain('wrong.invalid', $identity[1]);
     } finally {
         runwireRemoveClientTlsIdentity($identity);
     }

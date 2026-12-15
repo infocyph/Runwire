@@ -85,31 +85,14 @@ final class ClientTlsHandshake
         return stream_context_set_option($stream, 'ssl', $key, $value);
     }
 
-    /** Report the warning recorded by the extension's error handler, if any. */
-    private static function warningOrDefault(?string $warning): string
-    {
-        return $warning ?? 'TLS peer verification or handshake failed.';
-    }
-
-    /**
-     * The TLS warning handler may replace the nullable warning during crypto negotiation.
-     */
+    /** Keep native TLS warnings and their certificate/path details inside the handshake. */
     private function attempt(): void
     {
         $stream = $this->stream;
         if ($this->finished || !is_resource($stream)) {
             return;
         }
-        $warning = null;
-        set_error_handler(static function (int $level, string $message) use (&$warning): bool {
-            if ($level === E_WARNING) {
-                $warning = $message;
-
-                return true;
-            }
-
-            return false;
-        });
+        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
 
         try {
             $result = stream_socket_enable_crypto($stream, true, $this->policy->method());
@@ -124,7 +107,7 @@ final class ClientTlsHandshake
             return;
         }
         if ($result === false) {
-            $this->fail(new RuntimeException(self::warningOrDefault($warning)));
+            $this->fail(new RuntimeException('TLS peer verification or handshake failed.'));
 
             return;
         }
