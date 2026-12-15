@@ -274,3 +274,19 @@ connection. Both protocols have live socket-pair regression coverage for
 an already claimed connection and the original owner's successful
 subsequent receive. The owner query reveals only whether the supplied
 adapter is the owner, not another adapter's identity.
+
+Native TCP keepalive
+--------------------
+
+Explicit ``Connection::configureTcpKeepalive(bool)`` is available on live
+accepted or dialed TCP streams, including TLS over TCP, when the optional
+native sockets API can set and read back SO_KEEPALIVE. The capability
+probe uses an isolated temporary TCP socket. Defaults are unchanged;
+Unix-domain and closed connections reject explicit TCP tuning. Keepalive
+probes and timing are OS-owned and are not HTTP keep-alive, request
+cancellation or connection deadlines. PHP 8.6 introduces additional
+stream socket context settings; do not assume older PHP versions honor
+those settings. Per-platform idle/interval/count tuning and authenticated
+peer liveness guarantees are not implied by enabling SO_KEEPALIVE.
+
+Reference: https://www.php.net/manual/en/function.socket-get-option.php

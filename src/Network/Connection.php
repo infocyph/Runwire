@@ -257,6 +257,21 @@ final class Connection
     }
 
     /**
+     * Explicitly enable or disable native TCP keepalive on a live TCP connection.
+     * Probe timing remains OS-owned; request and connection deadlines are unchanged.
+     * @throws \LogicException
+     * @throws \RuntimeException
+     */
+    public function configureTcpKeepalive(bool $enabled): void
+    {
+        if (!$this->tcpTransport || $this->state !== ConnectionState::OPEN || $this->peerReadClosed) {
+            throw new \LogicException('TCP keepalive requires a live open TCP connection.');
+        }
+
+        TcpSocketTuner::applyExplicitKeepalive($this->stream, $enabled);
+    }
+
+    /**
      * @internal Transfers configured callback slots to a protocol session.
      *
      * @param callable(self): void $onData
