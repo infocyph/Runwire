@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http\Client;
 
+use Infocyph\Runwire\Http\Client\Internal\HttpPolicyExecutionTrait;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
@@ -16,25 +17,32 @@ use Throwable;
  */
 final class Http1PolicyClient
 {
-    private ?HttpPolicyClient $client;
+    use HttpPolicyExecutionTrait;
+
+    private readonly bool $http1Only;
+
+    private readonly ?int $maxRetryAfterSeconds;
 
     /**
      * @param callable(int,Headers):void $onHeaders
      * @param callable(string):void $onBody
      * @param callable(?Connection,?Throwable):void $onComplete
-     * @throws \InvalidArgumentException
      */
     public function __construct(
-        LoopInterface $loop,
-        HappyEyeballsDialer $dialer,
-        ClientRequest $request,
-        ClientRedirectRetryPolicy $policy,
+        private readonly LoopInterface $loop,
+        private readonly HappyEyeballsDialer $dialer,
+        private ClientRequest $request,
+        private readonly ClientRedirectRetryPolicy $policy,
         callable $onHeaders,
         callable $onBody,
         callable $onComplete,
-        ?DialOptions $dialOptions = null,
+        private readonly ?DialOptions $dialOptions = null,
     ) {
-        $this->client = new HttpPolicyClient($loop, $dialer, $request, $policy, $onHeaders, $onBody, $onComplete, $dialOptions, http1Only: true);
+        $this->http1Only = true;
+        $this->maxRetryAfterSeconds = null;
+        $this->headCallback = $onHeaders(...);
+        $this->bodyCallback = $onBody(...);
+        $this->completion = $onComplete(...);
     }
 
     /**
@@ -43,11 +51,6 @@ final class Http1PolicyClient
      */
     public function start(): void
     {
-        $client = $this->client;
-        if ($client === null) {
-            throw new \RuntimeException('HTTP policy client may start only once.');
-        }
-        $this->client = null;
-        $client->start();
+        $this->startPolicy();
     }
 }

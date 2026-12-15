@@ -445,6 +445,7 @@
     "Infocyph\\Runwire\\Exception\\DnsNoRecordsException",
     "Infocyph\\Runwire\\Filesystem\\AsyncFileHandle",
     "Infocyph\\Runwire\\Http\\Client\\HttpPolicyClient",
+    "Infocyph\\Runwire\\Http\\Client\\Internal\\HttpPolicyExecutionTrait",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\OutboundDial",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\RetryAfterPolicy",
     "Infocyph\\Runwire\\Http\\Enum\\HttpFeatureSupport",
