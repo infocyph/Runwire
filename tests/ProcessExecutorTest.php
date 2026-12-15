@@ -490,11 +490,11 @@ it('rejects replayed authenticated packets without consuming the next dispatch s
             '{"id":3,"ok":true,"value":5}',
         ])->and(file_get_contents($fixture))->toBe('final');
     } finally {
-        if (is_resource($pipes[0])) {
-            fclose($pipes[0]);
+        foreach ($pipes as $pipe) {
+            if (is_resource($pipe)) {
+                fclose($pipe);
+            }
         }
-        fclose($pipes[1]);
-        fclose($pipes[2]);
         proc_close($process);
         unlink($fixture);
     }
