@@ -351,18 +351,18 @@ final class Http2ClientHandshake
      */
     private function validateRequestField(HeaderField $field, bool $upload): void
     {
-    if (in_array($field->name, [
-        'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization',
-        'transfer-encoding', 'upgrade', 'te',
-    ], true)) {
-        throw new RuntimeException('HTTP/2 request has forbidden connection-specific headers.');
-    }
-    if ($field->name === 'content-length' && $upload) {
-        throw new InvalidArgumentException('HTTP/2 streaming upload framing is owned by the serializer.');
-    }
-    if ($field->name === 'content-length' && trim($field->value) !== '0') {
-        throw new InvalidArgumentException('Nonzero Content-Length cannot be used without an upload body.');
-    }
+        if (in_array($field->name, [
+            'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization',
+            'transfer-encoding', 'upgrade', 'te',
+        ], true)) {
+            throw new RuntimeException('HTTP/2 request has forbidden connection-specific headers.');
+        }
+        if ($field->name === 'content-length' && $upload) {
+            throw new InvalidArgumentException('HTTP/2 streaming upload framing is owned by the serializer.');
+        }
+        if ($field->name === 'content-length' && trim($field->value) !== '0') {
+            throw new InvalidArgumentException('Nonzero Content-Length cannot be used without an upload body.');
+        }
     }
 
     /**

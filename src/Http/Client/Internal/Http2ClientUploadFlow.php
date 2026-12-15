@@ -139,19 +139,26 @@ final class Http2ClientUploadFlow
         }
     }
 
+    /** Re-read current membership after arbitrary producer callbacks. */
+    private function ownsUpload(int $stream, Http2ClientUpload $upload): bool
+    {
+        return ($this->uploads[$stream] ?? null) === $upload;
+    }
+
     /**
      * @return array{stream:int,wire:string,error:?Throwable}|null
      * @throws \Throwable
      */
     private function produce(int $stream, Http2ClientUpload $upload, Http2ClientHandshake $handshake): ?array
     {
-        if (($this->uploads[$stream] ?? null) !== $upload) {
+        if (!$this->ownsUpload($stream, $upload)) {
             return null;
         }
+
         try {
             $part = $upload->next($this->connectionWindow);
         } catch (Throwable $failure) {
-            if (($this->uploads[$stream] ?? null) !== $upload) {
+            if (!$this->ownsUpload($stream, $upload)) {
                 return null;
             }
             unset($this->uploads[$stream]);
@@ -159,7 +166,7 @@ final class Http2ClientUploadFlow
             return ['stream' => $stream, 'wire' => '', 'error' => $failure];
         }
 
-        if (($this->uploads[$stream] ?? null) !== $upload) {
+        if (!$this->ownsUpload($stream, $upload)) {
             return null;
         }
         unset($this->uploads[$stream]);

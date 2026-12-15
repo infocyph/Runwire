@@ -12,6 +12,21 @@ trait Http2ClientWritePumpTrait
     private bool $pumping = false;
 
     /**
+     * Recheck settlement after invoking the caller-owned producer.
+     * @throws \Throwable
+     */
+    private function produceUpload(): bool
+    {
+        $wire = $this->session->nextUpload();
+        if ($this->isSettled()) {
+            return false;
+        }
+        $this->queue($wire);
+
+        return true;
+    }
+
+    /**
      * Drain a bounded turn of control/upload bytes without busy retry.
      * @throws \Throwable
      */
@@ -36,21 +51,6 @@ trait Http2ClientWritePumpTrait
         } finally {
             $this->pumping = false;
         }
-    }
-
-    /**
-     * Recheck settlement after invoking the caller-owned producer.
-     * @throws \Throwable
-     */
-    private function produceUpload(): bool
-    {
-        $wire = $this->session->nextUpload();
-        if ($this->isSettled()) {
-            return false;
-        }
-        $this->queue($wire);
-
-        return true;
     }
 
     /**
