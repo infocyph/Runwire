@@ -294,14 +294,7 @@ final class Http2MultiplexConnection
                 }
             }
             $this->pump();
-            if (!$this->isSettled() && ($this->connection->receivedBytes() > 0 || $this->frames->hasCompleteFrame())) {
-                $this->consumeHandle = $this->loop->defer(function (int $handle): void {
-                    if ($this->consumeHandle === $handle) {
-                        $this->consumeHandle = null;
-                        $this->consume();
-                    }
-                });
-            }
+            $this->scheduleConsume();
         } catch (Throwable $error) {
             $this->close($error);
         } finally {
@@ -368,17 +361,6 @@ final class Http2MultiplexConnection
         $this->outgoing .= $bytes;
     }
 
-    /**
-     * Retire a GOAWAY/draining connection after its last accepted response settles.
-     * @throws \Throwable
-     */
-    private function retireDrained(): void
-    {
-        if (!$this->settled && $this->session->retiring() && $this->session->activeCount() === 0) {
-            $this->close();
-        }
-    }
-
     /** @throws \Throwable */
     private function retireContinuations(): void
     {
@@ -399,6 +381,17 @@ final class Http2MultiplexConnection
         );
         if ($failure !== null) {
             throw $failure;
+        }
+    }
+
+    /**
+     * Retire a GOAWAY/draining connection after its last accepted response settles.
+     * @throws \Throwable
+     */
+    private function retireDrained(): void
+    {
+        if (!$this->settled && $this->session->retiring() && $this->session->activeCount() === 0) {
+            $this->close();
         }
     }
 
@@ -447,5 +440,19 @@ final class Http2MultiplexConnection
         if ($failure !== null) {
             throw $failure;
         }
+    }
+
+    /** @throws \Throwable */
+    private function scheduleConsume(): void
+    {
+        if ($this->isSettled() || ($this->connection->receivedBytes() === 0 && !$this->frames->hasCompleteFrame())) {
+            return;
+        }
+        $this->consumeHandle = $this->loop->defer(function (int $handle): void {
+            if ($this->consumeHandle === $handle) {
+                $this->consumeHandle = null;
+                $this->consume();
+            }
+        });
     }
 }

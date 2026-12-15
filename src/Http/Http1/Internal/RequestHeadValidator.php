@@ -27,17 +27,17 @@ final class RequestHeadValidator
         string $target = '/',
     ): RequestHead {
         $this->validateHost($headers, $method, $target);
-        $contentLengths = $this->contentLengths($headers);
+        $contentLength = $this->contentLength($headers);
         $transfer = $headers->all('transfer-encoding');
         $chunked = $transfer !== [];
-        if ($chunked && $contentLengths !== []) {
+        if ($chunked && $contentLength !== null) {
             throw new ParseFailure(400, 'Transfer-Encoding with Content-Length is rejected.');
         }
         if ($chunked && (count($transfer) !== 1 || strtolower(trim($transfer[0], " \t")) !== 'chunked')) {
             throw new ParseFailure(400, 'Only a single final chunked transfer coding is accepted.');
         }
 
-        $length = $contentLengths[0] ?? 0;
+        $length = $contentLength ?? 0;
         if ($length > $maxBodyBytes) {
             throw new ParseFailure(413, 'Request body exceeds configured limit.');
         }
@@ -78,18 +78,17 @@ final class RequestHeadValidator
     }
 
     /**
-     * @return list<int>
      * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
      */
-    private function contentLengths(Headers $headers): array
+    private function contentLength(Headers $headers): ?int
     {
-        $lengths = [];
+        $first = null;
         $conflict = false;
         foreach ($headers->all('content-length') as $value) {
             foreach (explode(',', $value) as $part) {
                 $length = $this->parseContentLength($part);
-                $lengths[0] ??= $length;
-                $conflict = $conflict || $lengths[0] !== $length;
+                $first ??= $length;
+                $conflict = $conflict || $first !== $length;
             }
         }
 
@@ -97,7 +96,7 @@ final class RequestHeadValidator
             throw new ParseFailure(400, 'Conflicting Content-Length fields.');
         }
 
-        return $lengths;
+        return $first;
     }
 
     /**
