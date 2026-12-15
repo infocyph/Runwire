@@ -304,27 +304,6 @@ final class ResponseScheduler
         );
     }
 
-    /**
-     * @param list<array{0: string, 1: string}> $headers
-     * @throws \InvalidArgumentException
-     */
-    private function encodeInitialResponse(Http2Stream $stream, array $headers, string $data): string
-    {
-        $dataBytes = strlen($data);
-        $block = $this->encoder->encode($headers);
-        $wire = FrameWriter::encode(new Frame(
-            FrameType::HEADERS->value,
-            $dataBytes === 0 ? 0x5 : 0x4,
-            $stream->id,
-            $block,
-        ));
-        if ($dataBytes > 0) {
-            $wire .= FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, $stream->id, $data));
-        }
-
-        return $wire;
-    }
-
     private function fitsResponseLimits(Http2Stream $stream, int $bytes): bool
     {
         if ($bytes > $this->limits->maxPendingResponseBytesPerStream - $stream->outbound->bytes()) {
@@ -465,48 +444,6 @@ final class ResponseScheduler
         $this->flush();
         $this->relieveStreams();
         ($this->readyCallback)();
-    }
-
-    /**
-     * @param list<array{0: string, 1: string}> $headers
-     * @return list<Frame>|null
-     * @throws \InvalidArgumentException
-     */
-    private function headerFrames(Http2Stream $stream, array $headers): ?array
-    {
-        $bytes = $this->headerListBytes($headers);
-        $peerLimit = $this->peerSettings->maxHeaderListSize ?? PHP_INT_MAX;
-        if ($bytes > min($peerLimit, $this->limits->maxHeaderListBytes)) {
-            return null;
-        }
-
-        $block = $this->encoder->encode($headers);
-        if (strlen($block) > $this->limits->maxHeaderBlockBytes) {
-            return null;
-        }
-
-        $frameSize = max(1, min($this->peerSettings->maxFrameSize, self::OUTBOUND_FRAME_SIZE));
-        $chunks = str_split($block, $frameSize) ?: [''];
-        $frames = [];
-        $type = FrameType::HEADERS;
-        foreach ($chunks as $index => $chunk) {
-            $last = $index === count($chunks) - 1;
-            $frames[] = new Frame($type->value, $last ? 0x4 : 0, $stream->id, $chunk);
-            $type = FrameType::CONTINUATION;
-        }
-
-        return $frames;
-    }
-
-    /** @param list<array{0: string, 1: string}> $headers */
-    private function headerListBytes(array $headers): int
-    {
-        $bytes = 0;
-        foreach ($headers as [$name, $value]) {
-            $bytes += 32 + strlen($name) + strlen($value);
-        }
-
-        return $bytes;
     }
 
     private function initialResponseAvailable(Http2Stream $stream): bool
@@ -690,7 +627,7 @@ final class ResponseScheduler
             throw new LogicException('HTTP/2 response status pseudo-header is inconsistent.');
         }
 
-        $frames = $this->headerFrames($stream, $headers);
+        $frames = ResponseHeaderEncoder::headerFrames($this->encoder, $this->limits, $this->peerSettings, $stream, $headers);
         if ($frames === null) {
             return new WriteResult(WriteState::REJECTED_LIMIT, $stream->outbound->bytes());
         }
@@ -724,7 +661,7 @@ final class ResponseScheduler
             return $this->closedResult();
         }
 
-        $headerBytes = $this->headerListBytes($headers);
+        $headerBytes = ResponseHeaderEncoder::headerListBytes($headers);
         $peerLimit = $this->peerSettings->maxHeaderListSize ?? PHP_INT_MAX;
         if ($headerBytes > min($peerLimit, $this->limits->maxHeaderListBytes)) {
             return new WriteResult(WriteState::REJECTED_LIMIT, $stream->outbound->bytes());
@@ -736,7 +673,7 @@ final class ResponseScheduler
             return null;
         }
 
-        $wire = $this->encodeInitialResponse($stream, $headers, $data);
+        $wire = ResponseHeaderEncoder::encodeInitialResponse($this->encoder, $stream, $headers, $data);
         if (strlen($wire) > $wireIntentBytes) {
             throw new LogicException('HTTP/2 one-shot wire encoding exceeded its conservative bound.');
         }

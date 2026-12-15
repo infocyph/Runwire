@@ -438,6 +438,7 @@
     "Infocyph\\Runwire\\Exception\\DnsNoRecordsException",
     "Infocyph\\Runwire\\Filesystem\\AsyncFileHandle",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\OutboundDial",
+    "Infocyph\\Runwire\\Http\\Http2\\Internal\\ResponseHeaderEncoder",
     "Infocyph\\Runwire\\Loop\\Internal\\LoopTiming",
     "Infocyph\\Runwire\\Loop\\Internal\\ReadinessRegistration",
     "Infocyph\\Runwire\\Loop\\Internal\\SelectPoll",

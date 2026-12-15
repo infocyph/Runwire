@@ -497,6 +497,7 @@ it('stops budget-limited DATA delivery when peer flow credit is exhausted', func
     [$wire] = runwireH2Exchange(
         runwireH2ClientPrelude($settings) . runwireH2Headers(1),
         static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            unset($request);
             $writer->end('1234567890');
         },
         new Http2Limits(maxFramesPerFlush: 1),
