@@ -20,8 +20,7 @@ final readonly class RetryAfterPolicy
     public static function remaining(ClientRequest $request, ?DialOptions $options): float
     {
         return min(
-            $request->deadline?->remainingSeconds() ?? INF,
-            $request->cancellation?->deadline()->remainingSeconds() ?? INF,
+            ClientExchangeDeadline::totalRemaining($request),
             $options?->deadline?->remainingSeconds() ?? INF,
             $options?->cancellation?->deadline()->remainingSeconds() ?? INF,
         );

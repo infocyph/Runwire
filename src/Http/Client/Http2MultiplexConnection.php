@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Http\Client\Internal\ClientExchangeDeadline;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientMultiplexSession;
 use Infocyph\Runwire\Http\Http2\FrameParser;
 use Infocyph\Runwire\Http\Http2\FrameWriter;
@@ -189,7 +190,7 @@ final class Http2MultiplexConnection
             throw new RuntimeException('H2 multiplex connection is not available for request admission.');
         }
         VerifiedOutboundTlsPeers::assertOrigin($this->connection, $request->uriForSend());
-        $seconds = self::requestDeadline($request);
+        $seconds = ClientExchangeDeadline::seconds($request, 'HTTP/2');
         $streamId = 0;
         $watchers = $this->watchAdmission($request, $seconds, $streamId);
 
@@ -265,29 +266,6 @@ final class Http2MultiplexConnection
         } catch (Throwable $error) {
             $this->close($error);
         }
-    }
-
-    /**
-     * Enforce cancellation and the shortest monotonic request deadline.
-     * @throws \Infocyph\Runwire\Exception\CancelledException
-     * @throws \RuntimeException
-     */
-    private static function requestDeadline(ClientRequest $request): float
-    {
-        $token = $request->cancellation;
-        if ($token !== null && $token->isCancelled()) {
-            throw new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED);
-        }
-        $seconds = min(
-            10.0,
-            $request->deadline?->remainingSeconds() ?? INF,
-            $token?->deadline()->remainingSeconds() ?? INF,
-        );
-        if ($seconds <= 0) {
-            throw new RuntimeException('HTTP/2 request deadline has expired.');
-        }
-
-        return $seconds;
     }
 
     /**

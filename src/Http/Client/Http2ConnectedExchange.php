@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Http\Client;
 use Closure;
 use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Http\Client\Internal\ClientExchangeDeadline;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientSession;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Http2\FrameParser;
@@ -132,17 +133,8 @@ final class Http2ConnectedExchange
     private function armDeadline(): void
     {
         $token = $this->request->cancellation;
-        if ($token !== null && $token->isCancelled()) {
-            throw new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED);
-        }
-        $seconds = min(
-            10.0,
-            $this->request->deadline?->remainingSeconds() ?? INF,
-            $token?->deadline()->remainingSeconds() ?? INF,
-        );
-        if ($seconds <= 0) {
-            throw new RuntimeException('HTTP/2 response deadline has expired.');
-        }
+        $seconds = ClientExchangeDeadline::seconds($this->request, 'HTTP/2');
+
         $this->timer = $this->loop->delay($seconds, function (): void {
             $this->finish(new RuntimeException('HTTP/2 response deadline expired.'));
         });

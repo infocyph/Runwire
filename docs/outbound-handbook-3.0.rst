@@ -571,3 +571,19 @@ and resolve to a registered partition for the same tenant. The terminal
 callback receives null for its connection argument; the manager, not the
 policy runner or consumer, retains or retires the connection. Existing
 ``start()`` retains the one-shot contract.
+
+Connection, admission and exchange deadlines
+-------------------------------------------
+
+``DialOptions::connectTimeoutSeconds`` bounds a physical dial (including
+TLS); its token/deadline controls end at connection handoff. The request's
+absolute monotonic deadline and token apply across DNS, pool wait, stream
+admission, response and policy retries/redirects. A pool's own queue wait
+cap and H2 SETTINGS deadline are separate. Each admitted native H1 or H2
+exchange has the existing ten-second absolute response cap, now computed
+by one shared owner against the shortest remaining logical deadline.
+Queueing or redirecting cannot reset the original absolute deadline.
+The response cap is not an idle timeout and is not configurable per
+request in the frozen 4.x constructor contract. Retry-After remains
+conservatively bounded by the supplied dial deadline as well as the
+logical deadline. No new polling timers or public signature changes.

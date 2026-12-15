@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Http\Client;
 use Closure;
 use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Http\Client\Internal\ClientExchangeDeadline;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Loop\LoopInterface;
@@ -157,17 +158,7 @@ final class Http1ConnectedExchange
     private function armDeadline(): void
     {
         $token = $this->request->cancellation;
-        if ($token !== null && $token->isCancelled()) {
-            throw new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED);
-        }
-        $timeout = min(
-            10.0,
-            $this->request->deadline?->remainingSeconds() ?? INF,
-            $token?->deadline()->remainingSeconds() ?? INF,
-        );
-        if ($timeout <= 0) {
-            throw new RuntimeException('HTTP/1.1 request deadline has expired.');
-        }
+        $timeout = ClientExchangeDeadline::seconds($this->request, 'HTTP/1.1');
 
         $this->timer = $this->loop->delay($timeout, function (): void {
             $this->finish(new RuntimeException('HTTP/1.1 response deadline expired.'));
