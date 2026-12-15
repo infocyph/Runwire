@@ -47,6 +47,7 @@ final class HostResourceProbe
         $sequence = ++$this->sequence;
         $file = self::fileRoundtrip();
         $socket = self::poolRoundtrip($sequence);
+        $descriptors = glob('/proc/self/fd/*');
         $payload = json_encode([
             'pid' => (int) getmypid(),
             'sequence' => $sequence,
@@ -56,7 +57,7 @@ final class HostResourceProbe
             'file' => $file,
             'pool' => $socket,
             'memory_bytes' => memory_get_usage(true),
-            'fd_count' => count(glob('/proc/self/fd/*') ?: []),
+            'fd_count' => $descriptors === false ? 0 : count($descriptors),
         ], JSON_THROW_ON_ERROR);
         $writer->start(200, Headers::fromArray([
             'content-type' => 'application/json',

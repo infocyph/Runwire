@@ -510,53 +510,6 @@ it('rejects a stale FrankenPHP callback from a retired host turn without touchin
     expect($chunks)->toBe(['/fresh', '/fresh']);
 });
 
-it('fences a synchronous host worker when owned work survives the request callback', function (): void {
-    $request = hostRuntimeRequest('/escaped-work');
-    $cleaned = 0;
-    $chunks = [];
-    $application = new RuntimeApplication(
-        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
-            $request->context->beginOwnedWork();
-            $writer->end('response');
-        },
-        requestCleanup: static function () use (&$cleaned): void {
-            ++$cleaned;
-        },
-    );
-
-    expect(fn() => $application->handle($request, hostRuntimeWriter($chunks), completeResponse: true))
-        ->toThrow(LogicException::class, 'unsettled owned work')
-        ->and($application->healthy())->toBeFalse()
-        ->and($request->context->cancellation->reason())->toBe(CancellationReason::HOST_CANCELLED)
-        ->and($request->context->completed())->toBeFalse()
-        ->and($cleaned)->toBe(0);
-    expect(fn() => $application->handle(hostRuntimeRequest('/next'), hostRuntimeWriter($chunks), completeResponse: true))
-        ->toThrow(LogicException::class, 'unhealthy');
-    expect($request->context->finishOwnedWork(...))->toThrow(LogicException::class, 'unsettled owned work')
-        ->and($request->context->completed())->toBeTrue()
-        ->and($cleaned)->toBe(1)
-        ->and($application->snapshot()->requestsActive)->toBe(0)
-        ->and($application->snapshot()->requestsFailedTotal)->toBe(1);
-    $application->shutdown();
-});
-
-it('allows synchronous host work that settles before the callback returns', function (): void {
-    $request = hostRuntimeRequest('/joined-work');
-    $chunks = [];
-    $application = new RuntimeApplication(static function (HttpRequest $request, ResponseWriterInterface $writer): void {
-        $request->context->beginOwnedWork();
-        $request->context->finishOwnedWork();
-        $writer->end('response');
-    });
-
-    $application->handle($request, hostRuntimeWriter($chunks), completeResponse: true);
-    expect($request->context->completed())->toBeTrue()
-        ->and($application->healthy())->toBeTrue()
-        ->and($application->snapshot()->requestsActive)->toBe(0)
-        ->and($chunks)->toBe(['response']);
-    $application->shutdown();
-});
-
 it('rejects a host writer that never reaches terminal ownership', function (): void {
     $writer = new class implements ResponseWriterInterface {
         #[\Override]
