@@ -266,3 +266,29 @@ it('releases WebSocket callbacks and queued pump when native heartbeat retiremen
         fclose($peer);
     }
 })->with([1, 2]);
+
+it('preserves the WebSocket close-deadline failure when transport retirement also fails', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket);
+    $session = new WebSocketSession($loop, $connection);
+    try {
+        $reactor->rejectNextAfter = true;
+        $reactor->rejectDeleteCount = 1;
+        expect(fn() => $session->close())->toThrow(\RuntimeException::class, 'Injected host timer rejection.')
+            ->and($session->isClosed())->toBeTrue()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+        $session->close();
+        $connection->abort();
+        expect($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $reactor->rejectDeleteCount = 0;
+        $connection->abort();
+        $session->close();
+        fclose($peer);
+    }
+});

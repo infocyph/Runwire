@@ -543,20 +543,15 @@ final class WebSocketSession
 
         try {
             $this->retireHeartbeat();
-        } catch (Throwable $error) {
-            $this->connection->abort(CloseReason::LOCAL_ABORT);
+            $result = $this->sendFrame(0x8, $payload, true);
+            if (!$result->accepted()) {
+                $this->connection->abort(CloseReason::LOCAL_ABORT);
 
-            throw $error;
-        }
-
-        $result = $this->sendFrame(0x8, $payload, true);
-        if (!$result->accepted()) {
-            $this->connection->abort(CloseReason::LOCAL_ABORT);
-
-            return $result;
-        }
-
-        try {
+                return $result;
+            }
+            if ($this->closed) {
+                return $result;
+            }
             $this->closeTimer ??= $this->loop->delay(
                 $this->options->closeTimeoutSeconds,
                 function (int $handle): void {
@@ -570,8 +565,7 @@ final class WebSocketSession
                 },
             );
         } catch (Throwable $error) {
-            // Without the deadline, a closing peer could retain the connection indefinitely.
-            $this->connection->abort(CloseReason::LOCAL_ABORT);
+            ConnectionCallbackDispatcher::retire($error, fn() => $this->connection->abort(CloseReason::LOCAL_ABORT));
 
             throw $error;
         }
