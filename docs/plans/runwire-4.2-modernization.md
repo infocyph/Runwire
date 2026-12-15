@@ -116,6 +116,8 @@ Release/acceptance gates remain separate: P01/P02 full audit/consolidation, P16 
 
 ### Latest canonical task closure
 
+Exact `f16185b` [Security & Standards 49600132875](https://github.com/infocyph/Runwire/actions/runs/49600132875): clean install passed; PHP 8.5 and 8.6 analyzer lanes failed, sampled both PHPStan/Psalm report undefined interface method `RequestBodyInterface::onCancel` in the native upload regression. Narrow to the concrete native `StreamingRequestBody` before invoking its cancellation hook; use the explicit PHPUnit failure assertion in the lifecycle regression. Other jobs cancelled on successor publication. Remediation only, no source checklist change, production bytes/files unchanged; exact-head acceptance pending.
+
 OBS08 source contract: 141 -> 142; integrate native protocol/transport events with the existing fixed taxonomy, preserve separate exactly-once admitted request accounting, typed stream deadline classification and ordinary retirement. Production PHP delta 4114 bytes / zero files. Exact-head acceptance pending.
 
 SEC14 source contract: 140 -> 141; fixed lifecycle summaries retain original typed causes without copying arbitrary messages; private executor failure delivery and caller-owned logs remain explicit. Production PHP delta -128 bytes / zero files. Exact-head acceptance pending.

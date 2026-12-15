@@ -754,7 +754,7 @@ it('does not warm up after boot initiates shutdown and prevents recursive shutdo
     $owner->lifecycle = $lifecycle;
     try {
         $lifecycle->start();
-        test()->fail('Expected startup interruption.');
+        \PHPUnit\Framework\Assert::fail('Expected startup interruption.');
     } catch (\Infocyph\Runwire\Exception\ApplicationStartupException $error) {
         expect($error->getPrevious()?->getMessage())->toContain('startup interrupted');
     }

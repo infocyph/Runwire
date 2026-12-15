@@ -12,6 +12,7 @@ use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Http2Connection;
 use Infocyph\Runwire\Http\Http2\Http2Limits;
 use Infocyph\Runwire\Http\HttpRequest;
+use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Http\RequestBodyInterface;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Connection;
@@ -30,6 +31,7 @@ it('bounds native upload lifetime even while application data continues arriving
     $received = 0;
     $cancelled = false;
     $handler = static function (HttpRequest $request) use (&$received, &$cancelled, $loop): void {
+        Assert::assertInstanceOf(StreamingRequestBody::class, $request->body);
         $request->body->onData(static function (RequestBodyInterface $body) use (&$received): void {
             $received += strlen($body->read());
         });
