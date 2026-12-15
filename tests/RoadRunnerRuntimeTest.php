@@ -370,3 +370,14 @@ it('closes only the bound RoadRunner request on acknowledged stream cancellation
         ->and($session->frames)->toBe(1)
         ->and($terminal)->toBe(1);
 })->with([false, true]);
+
+it('preserves a RoadRunner session factory failure while finishing application ownership', function (): void {
+    $primary = new RuntimeException('session factory failure');
+    $driver = new RoadRunnerDriver(new RoadRunnerOptions(), static function () use ($primary): never {
+        throw $primary;
+    });
+    $application = new RuntimeApplication(static function (): void {});
+    expect(fn() => $driver->run($application))->toThrow(RuntimeException::class, 'session factory failure');
+    expect($application->start(...))->toThrow(LogicException::class);
+    $driver->stop();
+});

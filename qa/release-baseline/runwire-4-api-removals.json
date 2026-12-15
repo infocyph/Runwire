@@ -137,6 +137,7 @@
     "Infocyph\\Runwire\\Network\\BoundedConnectionPool",
     "Infocyph\\Runwire\\Network\\CachedDnsResolver",
     "Infocyph\\Runwire\\Network\\Connection",
+    "Infocyph\\Runwire\\Network\\DatagramClient",
     "Infocyph\\Runwire\\Network\\DatagramListener",
     "Infocyph\\Runwire\\Network\\Dialer",
     "Infocyph\\Runwire\\Network\\HappyEyeballsDialer",

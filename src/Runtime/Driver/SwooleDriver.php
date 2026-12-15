@@ -358,14 +358,13 @@ final class SwooleDriver implements HostDriverInterface
      */
     private function runServer(?RuntimeApplicationInterface $application, ?Closure $factory = null): void
     {
-        $server = ($this->serverFactory)($this->options->host, $this->options->port);
-        $this->server = $server;
         $this->application = $application;
         $this->draining = false;
-
         $failure = null;
 
         try {
+            $server = ($this->serverFactory)($this->options->host, $this->options->port);
+            $this->server = $server;
             $this->configure($server, $factory);
             $started = DynamicHostObject::method($server, 'start')();
             if ($started === false) {

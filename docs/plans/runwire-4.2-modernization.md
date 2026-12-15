@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+W02 RUN01 / CORE/OPS/EXEC: RoadRunner session and Swoole server factory acquisition now inside the shared application failure boundary, preserving primary failures and terminal application ownership even before boot. Regression exercises session factory failure and rejects later application startup. Source Audit 49463001055 identified missing DatagramClient source inventory row; reconcile the specific changed type (no threshold or declaration changes). Hosted verification pending.
+
 W02 RUN01/RUN12 / CORE/OPS/EXEC: top-level native runtime and partial-bind rollback independently retire all bound listeners in reverse order and preserve primary errors; runtime stop attempts each active owner even after host drain failure. Portable stop independently attempts all attachments and exits loop on failed graceful admission. Native topology rollback regression and handbook; exact-head verification pending.
 
 W02 RUN12/RUN09 / OPS/TYPE/EXEC: preserve original retirement Throwable in supervisor fatal path (SupervisorException-only helper remains unchanged), fence old channel before EOF and buffered-message dispatch, preserve reload completion topology fence and retry signal bridge watcher after closing wake streams, restoring native handlers. Fault regression checks restored SIGCHLD and async setting, no remaining loop watcher. No unrelated reaper scan changes; hosted verification pending.

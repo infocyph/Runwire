@@ -48,12 +48,11 @@ final class RoadRunnerDriver implements HostDriverInterface
     #[\Override]
     public function run(RuntimeApplicationInterface $application): void
     {
-        $session = ($this->sessionFactory)();
-        $this->session = $session;
-
         $failure = null;
 
         try {
+            $session = ($this->sessionFactory)();
+            $this->session = $session;
             $application->start();
             $this->runRequests($session, $application);
         } catch (Throwable $error) {
