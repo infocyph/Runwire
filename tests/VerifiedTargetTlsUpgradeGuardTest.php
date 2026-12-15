@@ -77,3 +77,33 @@ function runwireVerifiedTargetTlsUpgradeGuardTestSocketPair(): array
 
     return [$pair[0], $pair[1]];
 }
+
+it('closes and releases a budgeted TLS tunnel if old connection retirement fails', function (): void {
+    [$stream, $peer] = runwireVerifiedTargetTlsUpgradeGuardTestSocketPair();
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $budget = new \Infocyph\Runwire\Network\OutboundDescriptorBudget(1, 1, static fn(): array => ['limit' => 20, 'open' => 5]);
+    $budget->refresh();
+    $reservation = $budget->acquire();
+    $tunnel = ConnectionFactory::accepted($loop, $stream);
+    $tunnel->retainDescriptorReservation(static function () use ($budget, $reservation): void {
+        $budget->release($reservation);
+    });
+    $calls = 0;
+
+    try {
+        $reactor->rejectDeleteIn = 1;
+        expect(fn() => $tunnel->upgradeToVerifiedTls(
+            new TlsClientOptions('origin.example'),
+            static function () use (&$calls): void {
+                ++$calls;
+            },
+        ))->toThrow(RuntimeException::class)
+            ->and($calls)->toBe(0)
+            ->and($budget->activeCount())->toBe(0)
+            ->and(get_resource_type($stream))->toBe('Unknown');
+    } finally {
+        $tunnel->abort();
+        fclose($peer);
+    }
+});

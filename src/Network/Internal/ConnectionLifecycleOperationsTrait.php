@@ -57,6 +57,20 @@ trait ConnectionLifecycleOperationsTrait
     }
 
     /**
+     * Bind a socket reservation separately from the replaceable connection's close observers.
+     * @internal Used by the outbound dialer and verified TLS handoff.
+     * @param Closure(): void $release
+     * @throws \LogicException
+     */
+    public function retainDescriptorReservation(Closure $release): void
+    {
+        if ($this->state === ConnectionState::CLOSED || $this->descriptorRelease !== null) {
+            throw new LogicException('Descriptor reservation requires an unreserved live connection.');
+        }
+        $this->descriptorRelease = $release;
+    }
+
+    /**
      * Half-close the local write direction while keeping inbound reads active.
      *
      * Pending writes must be drained explicitly before half-closing.
@@ -215,6 +229,11 @@ trait ConnectionLifecycleOperationsTrait
         if ($failure !== null) {
             $this->retireLoopResources();
         }
+        $release = $this->descriptorRelease;
+        $this->descriptorRelease = null;
+        if ($release !== null) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, $release);
+        }
         $callbacks = $this->closeCallbacks;
         $this->closeCallbacks = [];
         $failure = ConnectionCallbackDispatcher::retire(
@@ -266,6 +285,41 @@ trait ConnectionLifecycleOperationsTrait
         } elseif ($this->state === ConnectionState::HALF_CLOSED) {
             $this->finalize(CloseReason::PEER_CLOSED);
         }
+    }
+
+    /**
+     * Transfer an existing reservation across the raw socket's verified TLS upgrade.
+     * @param resource $stream
+     * @param callable(?self, ?Throwable): void $completion
+     * @return callable(?self, ?Throwable): void
+     * @throws \Throwable
+     */
+    private function retireForTlsUpgrade(mixed $stream, callable $completion): callable
+    {
+        $release = $this->descriptorRelease;
+        $this->descriptorRelease = null;
+        $this->stream = null;
+
+        try {
+            $this->finalize(CloseReason::LOCAL_GRACEFUL);
+        } catch (Throwable $error) {
+            fclose($stream);
+            $release?->__invoke();
+
+            throw $error;
+        }
+        if ($release === null) {
+            return $completion;
+        }
+
+        return static function (?self $connection, ?Throwable $error) use ($release, $completion): void {
+            if ($connection === null) {
+                $release();
+            } else {
+                $connection->retainDescriptorReservation($release);
+            }
+            $completion($connection, $error);
+        };
     }
 
     private function retireLoopResources(): ?Throwable

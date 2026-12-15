@@ -312,3 +312,9 @@ samples block new dials, and no per-dial kernel scans are introduced. The
 existing native inbound startup ceiling remains unchanged. Reserve enough for
 untracked descriptors and future inbound growth between samples; this is not
 atomic OS enforcement and does not constrain unregistered third-party sockets.
+
+Outbound descriptor reservations follow the actual native socket through a
+verified original-target TLS upgrade, rather than the old cleartext connection
+object. The reservation stays occupied during negotiation and transfers to the
+new encrypted connection, or is released after a failed negotiation closes the
+socket. A rejected old-connection retirement closes the detached stream.

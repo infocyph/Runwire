@@ -54,6 +54,8 @@ final class Connection
 
     private ?Closure $dataCallback = null;
 
+    private ?Closure $descriptorRelease = null;
+
     private ?Closure $drainCallback = null;
 
     private ?CloseReason $drainReason = null;
@@ -531,8 +533,7 @@ final class Connection
 
         /** @var resource $stream */
         $stream = $this->stream;
-        $this->stream = null;
-        $this->finalize(CloseReason::LOCAL_GRACEFUL);
+        $completion = $this->retireForTlsUpgrade($stream, $completion);
         VerifiedTargetTlsUpgrade::start(
             $this->loop,
             $stream,

@@ -524,13 +524,13 @@ final class Dialer
 
     /**
      * Transfer the descriptor reservation to the established connection's close lifetime.
-     * @throws \OverflowException
+     * @throws \LogicException
      */
     private function transferDescriptor(Connection $connection, ?int $descriptor): void
     {
         $budget = $this->descriptorBudget;
         if ($descriptor !== null && $budget !== null) {
-            $connection->onClose(static function () use ($budget, $descriptor): void {
+            $connection->retainDescriptorReservation(static function () use ($budget, $descriptor): void {
                 $budget->release($descriptor);
             });
         }

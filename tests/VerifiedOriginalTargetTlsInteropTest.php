@@ -8,6 +8,7 @@ use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
+use Infocyph\Runwire\Network\OutboundDescriptorBudget;
 use Infocyph\Runwire\Network\Proxy\HttpConnectHandshake;
 use Infocyph\Runwire\Network\Proxy\HttpConnectTunnel;
 use Infocyph\Runwire\Network\TlsClientOptions;
@@ -72,7 +73,9 @@ function runwireVerifiedOriginalTargetInterop(bool $wrongHost): array
     stream_set_blocking($pipes[2], false);
 
     $loop = new SelectLoop();
-    $dialer = new Dialer($loop);
+    $budget = new OutboundDescriptorBudget(1, 1, static fn(): array => ['limit' => 20, 'open' => 5]);
+    $budget->refresh();
+    $dialer = (new Dialer($loop))->withDescriptorBudget($budget);
     $connection = null;
     $target = null;
     $error = null;
@@ -100,6 +103,7 @@ function runwireVerifiedOriginalTargetInterop(bool $wrongHost): array
                 $loop,
                 $ca,
                 $wrongHost,
+                $budget,
             ): void {
                 if ($failure !== null || $ready === null) {
                     $error = $failure ?? new RuntimeException('Independent proxy TCP dial failed.');
@@ -108,19 +112,21 @@ function runwireVerifiedOriginalTargetInterop(bool $wrongHost): array
                     return;
                 }
                 $connection = $ready;
+                expect($budget->activeCount())->toBe(1);
                 (new HttpConnectTunnel(
                     $loop,
                     $ready,
                     new HttpConnectHandshake(),
                     'origin.example',
                     443,
-                    runwireOriginalProxyCompletion($target, $error, $callbacks, $response, $verifiedPeer, $alpn, $loop, $ca, $wrongHost),
+                    runwireOriginalProxyCompletion($target, $error, $callbacks, $response, $verifiedPeer, $alpn, $loop, $ca, $wrongHost, $budget),
                 ))->start();
             },
         );
         $loop->run();
         $target?->abort();
         $connection?->abort();
+        expect($budget->activeCount())->toBe(0);
 
         $output = \Infocyph\Runwire\Tests\Support\awaitReferenceExit($proc, $pipes[1], 3.0);
         $peer = runwireOriginalTargetEvidence($output);
@@ -237,7 +243,7 @@ function runwireOriginalTargetEvidence(string $output): array
 /**
  * @return \Closure(?Connection,?Throwable):void
  */
-function runwireOriginalProxyCompletion(?Connection &$target, ?Throwable &$error, int &$callbacks, string &$response, ?string &$verifiedPeer, ?string &$alpn, SelectLoop $loop, string $ca, bool $wrongHost): \Closure
+function runwireOriginalProxyCompletion(?Connection &$target, ?Throwable &$error, int &$callbacks, string &$response, ?string &$verifiedPeer, ?string &$alpn, SelectLoop $loop, string $ca, bool $wrongHost, OutboundDescriptorBudget $budget): \Closure
 {
     return static function (?Connection $tunneled, ?Throwable $proxyFailure) use (
         &$target,
@@ -249,6 +255,7 @@ function runwireOriginalProxyCompletion(?Connection &$target, ?Throwable &$error
         $loop,
         $ca,
         $wrongHost,
+        $budget,
     ): void {
         if ($proxyFailure !== null || $tunneled === null) {
             $error = $proxyFailure ?? new RuntimeException('Original TLS CONNECT denied.');
@@ -262,9 +269,15 @@ function runwireOriginalProxyCompletion(?Connection &$target, ?Throwable &$error
             alpnProtocols: ['http/1.1'],
             handshakeTimeoutSeconds: 4.0,
         );
+        $completion = runwireOriginalTlsCompletion($target, $error, $callbacks, $response, $verifiedPeer, $alpn, $loop);
         $tunneled->upgradeToVerifiedTls(
             $tls,
-            runwireOriginalTlsCompletion($target, $error, $callbacks, $response, $verifiedPeer, $alpn, $loop),
+            static function (?Connection $secured, ?Throwable $error) use ($completion, $budget): void {
+                expect($budget->activeCount())->toBe($secured === null ? 0 : 1);
+                $completion($secured, $error);
+            },
         );
+        expect($budget->activeCount())->toBe(1)
+            ->and($budget->available())->toBe(0);
     };
 }
