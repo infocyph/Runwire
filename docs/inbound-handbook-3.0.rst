@@ -386,3 +386,11 @@ The ``HttpPolicyClient`` uses the same redirect and retry decision owner as
 protocol on every attempt. Redirects consume the intermediate response,
 reauthorize the destination and enforce the existing origin/TLS trust
 policy. This is a one-shot connection policy runner, not a pool.
+
+The negotiated policy runner optionally accepts ``maxRetryAfterSeconds``
+(0–300, disabled by default) for unpublished 429/503 responses on bodyless
+GET/HEAD. A single valid delta-seconds or IMF-fixdate value must fit the
+configured ceiling and a finite remaining total deadline. The intermediate
+body is consumed before a nonblocking retry delay. Cancellation revokes the
+wait, and remaining time is checked again before reconnecting. Invalid or
+out-of-budget hints leave the original response visible.

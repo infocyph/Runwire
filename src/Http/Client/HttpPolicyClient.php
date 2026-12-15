@@ -5,12 +5,18 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Closure;
+use Infocyph\Runwire\CancellationSubscription;
+use Infocyph\Runwire\CancellationToken;
+use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\Internal\Http1PolicyAttempt;
+use Infocyph\Runwire\Http\Client\Internal\RetryAfterPolicy;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
+use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 
@@ -32,6 +38,11 @@ final class HttpPolicyClient
 
     private int $retries = 0;
 
+    /** @var list<CancellationSubscription> */
+    private array $retrySubscriptions = [];
+
+    private ?int $retryTimer = null;
+
     private bool $settled = false;
 
     private bool $started = false;
@@ -51,7 +62,11 @@ final class HttpPolicyClient
         callable $onComplete,
         private readonly ?DialOptions $dialOptions = null,
         private readonly bool $http1Only = false,
+        private readonly ?int $maxRetryAfterSeconds = null,
     ) {
+        if ($maxRetryAfterSeconds !== null && ($maxRetryAfterSeconds < 0 || $maxRetryAfterSeconds > 300)) {
+            throw new InvalidArgumentException('HTTP Retry-After delay must be between 0 and 300 seconds.');
+        }
         $this->headCallback = $onHeaders(...);
         $this->bodyCallback = $onBody(...);
         $this->completion = $onComplete(...);
@@ -78,6 +93,13 @@ final class HttpPolicyClient
             return;
         }
         $this->settled = true;
+        try {
+            $this->releaseRetryWait();
+        } catch (Throwable $failure) {
+            $connection?->abort();
+            $connection = null;
+            $error ??= $failure;
+        }
         ($this->completion)($connection, $error);
     }
 
@@ -93,7 +115,7 @@ final class HttpPolicyClient
             $this->request,
             $this->retries,
             $error,
-            $attempt->responseStarted || $attempt->redirect !== null,
+            $attempt->responseStarted || $attempt->redirect !== null || $attempt->retryAfter !== null,
         )) {
             $connection?->abort();
             ++$this->retries;
@@ -104,6 +126,13 @@ final class HttpPolicyClient
         if ($error !== null) {
             $connection?->abort();
             $this->finish(null, $error);
+
+            return;
+        }
+        if ($attempt->retryAfter !== null) {
+            $connection?->abort();
+            ++$this->retries;
+            $this->waitForRetry($attempt->retryAfter);
 
             return;
         }
@@ -120,6 +149,13 @@ final class HttpPolicyClient
 
     private function handleHeaders(Http1PolicyAttempt $attempt, int $status, Headers $headers): void
     {
+        $retryAfter = RetryAfterPolicy::seconds($this->request, $this->policy, $this->dialOptions, $this->retries, $this->maxRetryAfterSeconds, $status, $headers, time());
+        if ($retryAfter !== null) {
+            $attempt->retryAfter = $retryAfter;
+            $attempt->suppressBody = true;
+
+            return;
+        }
         if (!$this->policy->isRedirect($status) || !$headers->has('location')) {
             $attempt->responseStarted = true;
             ($this->headCallback)($status, $headers);
@@ -143,6 +179,63 @@ final class HttpPolicyClient
             }
         } catch (Throwable $error) {
             $attempt->headError = $error;
+        }
+    }
+
+    private function releaseRetryWait(): void
+    {
+        foreach ($this->retrySubscriptions as $subscription) {
+            $subscription->unsubscribe();
+        }
+        $this->retrySubscriptions = [];
+        $handle = $this->retryTimer;
+        $this->retryTimer = null;
+        if ($handle !== null) {
+            $this->loop->cancel($handle);
+        }
+    }
+
+    /** @throws \RuntimeException */
+    private function assertRetryWindow(int $seconds): void
+    {
+        $this->request->cancellation?->throwIfCancelled();
+        $this->dialOptions?->cancellation?->throwIfCancelled();
+        if ($seconds >= RetryAfterPolicy::remaining($this->request, $this->dialOptions)) {
+            throw new RuntimeException('HTTP Retry-After exceeds the remaining total deadline.');
+        }
+    }
+
+    private function waitForRetry(int $seconds): void
+    {
+        try {
+            $this->assertRetryWindow($seconds);
+            $resume = function (int $handle): void {
+                if ($this->retryTimer !== $handle) {
+                    return;
+                }
+                $this->retryTimer = null;
+                try {
+                    $this->releaseRetryWait();
+                    $this->assertRetryWindow(0);
+                    $this->send();
+                } catch (Throwable $error) {
+                    $this->finish(null, $error);
+                }
+            };
+            $this->retryTimer = $seconds === 0 ? $this->loop->defer($resume) : $this->loop->delay($seconds, $resume);
+            foreach ([$this->request->cancellation, $this->dialOptions?->cancellation] as $token) {
+                if ($token === null) {
+                    continue;
+                }
+                $subscription = $token->onCancel(function (CancellationToken $cancelled): void {
+                    $this->finish(null, new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
+                });
+                if ($subscription->active()) {
+                    $this->retrySubscriptions[] = $subscription;
+                }
+            }
+        } catch (Throwable $error) {
+            $this->finish(null, $error);
         }
     }
 
