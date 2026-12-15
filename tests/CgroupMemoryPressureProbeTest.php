@@ -52,3 +52,38 @@ it('does not substitute root memory telemetry for an unverified nested mount', f
     $probe = new CgroupMemoryPressureProbe(static fn(string $path): ?string => $files[$path] ?? null);
     expect($probe->headroomBytes())->toBeNull();
 });
+
+it('distinguishes hard memory headroom from the tighter reclaim pressure threshold', function (): void {
+    $files = [
+        '/proc/self/cgroup' => '0::/worker',
+        '/proc/self/mountinfo' => '29 23 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup rw',
+        '/sys/fs/cgroup/memory.max' => '1000',
+        '/sys/fs/cgroup/memory.high' => 'max',
+        '/sys/fs/cgroup/memory.current' => '200',
+        '/sys/fs/cgroup/worker/memory.max' => 'max',
+        '/sys/fs/cgroup/worker/memory.high' => '300',
+        '/sys/fs/cgroup/worker/memory.current' => '250',
+    ];
+    $probe = new CgroupMemoryPressureProbe(static fn(string $path): ?string => $files[$path] ?? null);
+    expect($probe->headroomBytes())->toBe(800)
+        ->and($probe->pressureHeadroomBytes())->toBe(50);
+});
+
+it('fails closed on missing pressure thresholds and distinguishes exceeded high from unknown', function (?string $high, ?int $expected): void {
+    $files = [
+        '/proc/self/cgroup' => '0::/',
+        '/proc/self/mountinfo' => '29 23 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup rw',
+        '/sys/fs/cgroup/memory.max' => '1000',
+        '/sys/fs/cgroup/memory.high' => $high,
+        '/sys/fs/cgroup/memory.current' => '600',
+    ];
+    $probe = new CgroupMemoryPressureProbe(static fn(string $path): ?string => $files[$path] ?? null);
+    expect($probe->headroomBytes())->toBe(400)
+        ->and($probe->pressureHeadroomBytes())->toBe($expected);
+})->with([
+    ['500', 0],
+    ['700', 100],
+    ['max', 400],
+    [null, null],
+    ['-1', null],
+]);

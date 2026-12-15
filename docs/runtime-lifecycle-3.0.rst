@@ -280,3 +280,11 @@ rejected; drain or shutdown initiated by a startup hook prevents later
 warmup/readiness publication. Shutdown claims ownership before invoking
 its drain hook, so a recursive shutdown cannot run shutdown hooks twice.
 This applies to the common native and hosted application lifecycle.
+
+For pressure-sensitive expansion, ``CgroupMemoryPressureProbe::pressureHeadroomBytes()``
+uses the tighter of finite ``memory.high`` and ``memory.max`` across the same
+verified hierarchy. The former is a reclaim/throttling boundary, not a hard
+limit. Unknown or malformed thresholds return null; a reached threshold returns
+zero. Existing ``headroomBytes()`` retains its hard-limit-only semantics.
+Pass the pressure-aware result as ``memoryHeadroomBytes`` when opting in to
+memory-aware autoscaling. Neither result guarantees allocation success.

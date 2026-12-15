@@ -29,26 +29,16 @@ final readonly class CgroupMemoryPressureProbe
      */
     public function headroomBytes(): ?int
     {
-        $directories = CgroupHierarchy::verifiedDirectories($this->read(...));
-        if ($directories === null) {
-            return null;
-        }
-        $headroom = null;
-        foreach ($directories as $directory) {
-            $limit = $this->read($directory . '/memory.max');
-            if ($limit === 'max') {
-                continue;
-            }
-            $maximum = self::parseBytes($limit);
-            $current = self::parseBytes($this->read($directory . '/memory.current'));
-            if ($maximum === null || $current === null) {
-                return null;
-            }
-            $available = max(0, $maximum - $current);
-            $headroom = $headroom === null ? $available : min($headroom, $available);
-        }
+        return $this->sampleHeadroom(false);
+    }
 
-        return $headroom;
+    /**
+     * Return headroom before either a finite memory.high or memory.max boundary.
+     * A high boundary is a reclaim/throttling threshold, not a hard memory limit.
+     */
+    public function pressureHeadroomBytes(): ?int
+    {
+        return $this->sampleHeadroom(true);
     }
 
     private static function parseBytes(?string $value): ?int
@@ -61,10 +51,51 @@ final readonly class CgroupMemoryPressureProbe
         return is_int($number) ? $number : null;
     }
 
+    /** @return int|'max'|null */
+    private static function tightestLimit(?string $maximum, ?string $high): int|string|null
+    {
+        $hard = $maximum === 'max' ? PHP_INT_MAX : self::parseBytes($maximum);
+        $soft = $high === 'max' ? PHP_INT_MAX : self::parseBytes($high);
+        if ($hard === null || $soft === null) {
+            return null;
+        }
+
+        return $maximum === 'max' && $high === 'max' ? 'max' : min($hard, $soft);
+    }
+
     private function read(string $path): ?string
     {
         $value = ($this->reader)($path);
 
         return is_string($value) ? trim($value) : null;
+    }
+
+    private function sampleHeadroom(bool $includeHigh): ?int
+    {
+        $directories = CgroupHierarchy::verifiedDirectories($this->read(...));
+        if ($directories === null) {
+            return null;
+        }
+        $headroom = null;
+        foreach ($directories as $directory) {
+            $maximum = $this->read($directory . '/memory.max');
+            $high = $includeHigh ? $this->read($directory . '/memory.high') : 'max';
+            $limit = self::tightestLimit($maximum, $high);
+            if ($limit === null) {
+                return null;
+            }
+            if ($limit === 'max') {
+                continue;
+            }
+
+            $current = self::parseBytes($this->read($directory . '/memory.current'));
+            if ($current === null) {
+                return null;
+            }
+            $available = max(0, $limit - $current);
+            $headroom = $headroom === null ? $available : min($headroom, $available);
+        }
+
+        return $headroom;
     }
 }
