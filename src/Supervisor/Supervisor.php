@@ -352,6 +352,7 @@ final class Supervisor
                 $this->shutdownCoordinator->cancel(...),
                 $this->autoscaler->stop(...),
                 $this->resources->stopMemoryObserver(...),
+                $this->resources->stopWatchdog(...),
                 $this->stopDevelopmentWatcher(...),
                 $this->restartCoordinator->cancelAll(...),
                 $this->forceCleanupChildren(...),
@@ -443,6 +444,7 @@ final class Supervisor
                 $this->failure,
                 $this->autoscaler->stop(...),
                 $this->resources->stopMemoryObserver(...),
+                $this->resources->stopWatchdog(...),
                 $this->reloadCoordinator->resetForStop(...),
                 fn() => $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPING, $this->now())),
                 $this->restartCoordinator->cancelAll(...),
@@ -470,6 +472,29 @@ final class Supervisor
         $this->developmentWatchPolicy = $policy;
 
         return $this;
+    }
+
+    /**
+     * Enable a reactor watchdog for an existing native loop-driven worker group.
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     * @throws \Throwable
+     */
+    public function watchdog(string $group, float $heartbeatSeconds = 1.0, float $timeoutSeconds = 10.0): self
+    {
+        $this->resources->configureWatchdog(
+            $group, $heartbeatSeconds, $timeoutSeconds, $this->started, isset($this->groups[$group]),
+            fn(): array => $this->children,
+            $this->workerLifecycleCoordinator->heartbeatTimeout(...),
+        );
+
+        return $this;
+    }
+
+    /** Return the number of watchdog timeouts observed by this supervisor. */
+    public function watchdogTimeouts(): int
+    {
+        return $this->resources->watchdogTimeouts();
     }
 
     private static function createReloadCoordinator(self $owner, ReloadPolicy $policy): ReloadCoordinator
@@ -842,7 +867,7 @@ final class Supervisor
     private function runChild(WorkerGroup $group, int $slot, int $generation, mixed $childReady): never
     {
         $this->normalizeChildProcess();
-        WorkerChildRuntime::runConfigured($group, $slot, $generation, $childReady, $this->resources->rssRecycleLimit($group->name));
+        WorkerChildRuntime::runWithResources($group, $slot, $generation, $childReady, $this->resources->rssRecycleLimit($group->name), $this->resources->heartbeatInterval($group->name));
     }
 
     /** @throws \Throwable */
@@ -989,6 +1014,7 @@ final class Supervisor
         if (!$this->stopping) {
             $this->autoscaler->start();
             $this->resources->startMemoryObserver($this->loop);
+            $this->resources->startWatchdog($this->loop);
             $this->startDevelopmentWatcher();
         }
         if ($this->failure === null) {

@@ -401,3 +401,23 @@ attempting every cancellation and retains failed handles for retry.
 A sampler that initiates shutdown or reload cannot authorize a new
 resize from its now-obsolete observation. Native child creation also
 refuses admission after shutdown.
+
+Reactor watchdog
+----------------
+
+``Supervisor::watchdog($group, $heartbeatSeconds, $timeoutSeconds)`` is an
+opt-in native supervisor policy for reactor-driven workers. The worker sends
+a bounded heartbeat through its existing lifecycle channel on the owning
+loop; the master checks serving, non-retiring workers independently. Missing
+heartbeats mark the worker unhealthy and terminate it, using the ordinary
+crash restart budget. ``watchdogTimeouts()`` exposes a separate saturating
+count. An interrupted master tick defers checking for a poll opportunity.
+Startup uses the existing readiness deadline; drain stops both heartbeat and
+watchdog timers. No extra timers are registered when disabled.
+
+Only enable this for groups that attach and regularly drive their worker
+loop. Choose a timeout above maximum expected callback stalls and scheduling
+jitter (at least three heartbeat intervals); a blocked reactor or blocked
+lifecycle channel can trigger a forced termination. This is not a request
+deadline, hard real-time guarantee or hosted-runtime watchdog. The existing
+restart budget remains authoritative.

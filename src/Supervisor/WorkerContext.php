@@ -290,6 +290,20 @@ final class WorkerContext
     }
 
     /**
+     * Register an opt-in heartbeat on the existing worker reactor timer owner.
+     * @internal Used by native worker bootstrap.
+     * @throws \Throwable
+     */
+    public function enableHeartbeat(float $intervalSeconds): void
+    {
+        if ($intervalSeconds !== 0.0) {
+            $this->periodicTasks->register('runwire:heartbeat', $intervalSeconds, function (): void {
+                $this->signalDiagnostic('H');
+            });
+        }
+    }
+
+    /**
      * Register native RSS recycling before the worker loop is driven.
      * @internal Used by native worker bootstrap.
      * @throws \Throwable

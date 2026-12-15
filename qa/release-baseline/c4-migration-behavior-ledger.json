@@ -1664,6 +1664,14 @@
       "requiresReleaseSignoff": true
     },
     {
+      "symbol": "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerWatchdog",
+      "executableTest": "tests/SupervisorTest.php",
+      "behavior": "Optional native reactor heartbeat and watchdog ownership",
+      "migration": "Enable only for loop-driven groups, size timeout above expected stalls, retain normal crash restart budget and disable by default.",
+      "disposition": "documented_test_backed_contract",
+      "requiresReleaseSignoff": true
+    },
+    {
       "symbol": "Infocyph\\Runwire\\Supervisor\\PrivilegeDropPolicy",
       "executableTest": "tests/PrivilegeDropperTest.php",
       "behavior": "Privilege drop configuration and identity checks",

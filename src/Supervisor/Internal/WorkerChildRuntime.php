@@ -39,6 +39,18 @@ final class WorkerChildRuntime
         mixed $readyStream,
         int $maxRssBytes,
     ): never {
+        self::runWithResources($group, $slot, $generation, $readyStream, $maxRssBytes, 0.0);
+    }
+
+    /** @param resource $readyStream */
+    public static function runWithResources(
+        WorkerGroup $group,
+        int $slot,
+        int $generation,
+        mixed $readyStream,
+        int $maxRssBytes,
+        float $heartbeatSeconds,
+    ): never {
         $context = null;
 
         try {
@@ -54,6 +66,7 @@ final class WorkerChildRuntime
                 role: $group->role,
             );
             $context->enableRssRecycle($maxRssBytes);
+            $context->enableHeartbeat($heartbeatSeconds);
             $backgroundLoop = self::prepareBackgroundLoop($group, $context);
             self::installSignalHandlers($context);
 

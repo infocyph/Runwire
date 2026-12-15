@@ -503,3 +503,47 @@ it('provides opt-in autoscale memory estimates from observed owned worker subtre
     $supervisor->run();
     expect($observed)->toBeTrue();
 });
+
+it('keeps a responsive native reactor alive and cancels watchdog timers on shutdown', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $supervisor->group(WorkerGroup::callbacks(
+        'reactor-heartbeat', 1, static function (): void {},
+        shutdownTimeoutSeconds: 0.1,
+        role: \Infocyph\Runwire\Supervisor\Enum\WorkerRole::TASK,
+    ));
+    $supervisor->watchdog('reactor-heartbeat', 0.05, 0.5);
+    $loop->delay(0.8, static fn() => $supervisor->stop());
+    $supervisor->run();
+    expect($supervisor->watchdogTimeouts())->toBe(0)
+        ->and($supervisor->status()->workers)->toBe([])
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('expires a stalled worker reactor through the normal crash restart budget', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $supervisor->group(WorkerGroup::callbacks(
+        'stalled-heartbeat', 1,
+        static function (WorkerContext $context): void {
+            $reactor = new SelectLoop();
+            $context->attachLoop($reactor);
+            $reactor->defer(static function (): void {
+                usleep(3_000_000);
+            });
+            $reactor->run();
+        },
+        restartPolicy: new RestartPolicy(maxRestarts: 0),
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $supervisor->watchdog('stalled-heartbeat', 0.05, 0.5);
+    $safety = $loop->delay(4.0, static fn() => $supervisor->stop(true));
+    try {
+        expect(fn() => $supervisor->run())->toThrow(SupervisorException::class, 'Restart budget exhausted');
+        expect($supervisor->watchdogTimeouts())->toBe(1)
+            ->and($supervisor->status()->workers)->toBe([]);
+    } finally {
+        $loop->cancel($safety);
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0);
+});

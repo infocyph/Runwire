@@ -45,6 +45,11 @@ final readonly class WorkerLifecycleCoordinator
         array &$currentSlots,
         array $groups,
     ): void {
+        if ($message === 'H') {
+            $record->lastHeartbeatNs = self::nowNanoseconds();
+
+            return;
+        }
         if ($message === 'R') {
             $this->ready($record, $children, $currentSlots, $groups);
 
@@ -77,6 +82,15 @@ final readonly class WorkerLifecycleCoordinator
         }
         if (str_starts_with($message, 'X:')) {
             $this->shutdownReason($record, $message);
+        }
+    }
+
+    /** Enforce an expired reactor watchdog through ordinary crash supervision. */
+    public function heartbeatTimeout(ChildRecord $record): void
+    {
+        $this->unhealthy($record);
+        if (!$record->expectedStop) {
+            posix_kill($record->pid, SIGKILL);
         }
     }
 
@@ -148,6 +162,7 @@ final readonly class WorkerLifecycleCoordinator
 
         $record->busySinceNs = null;
         $record->state = WorkerState::READY;
+        $record->lastHeartbeatNs = self::nowNanoseconds();
         ReadinessChannel::ready($this->loop, $record);
         ($this->emitWorker)(SupervisorEventType::WORKER_READY, $record, null, null, null);
 

@@ -21,6 +21,8 @@ final class SupervisorResources
     /** @var array<string, int> */
     private array $rssRecycleLimits = [];
 
+    private ?WorkerWatchdog $watchdog = null;
+
     /** Bind observations to the owning supervisor process. */
     public function __construct(private readonly int $masterPid) {}
 
@@ -67,6 +69,27 @@ final class SupervisorResources
         } else {
             $this->rssRecycleLimits[$group] = $maxRssBytes;
         }
+    }
+
+    /**
+     * @param callable():array<int,ChildRecord> $children
+     * @param callable(ChildRecord):void $expire
+     * @throws \Throwable
+     */
+    public function configureWatchdog(
+        string $group, float $interval, float $timeout, bool $started, bool $registered,
+        callable $children, callable $expire,
+    ): void {
+        if ($started || !$registered) {
+            throw new LogicException('Watchdog requires a registered group before startup.');
+        }
+        ($this->watchdog ??= new WorkerWatchdog())->configure($group, $interval, $timeout, $children, $expire);
+    }
+
+    /** Return zero for groups without an enabled reactor watchdog. */
+    public function heartbeatInterval(string $group): float
+    {
+        return $this->watchdog?->interval($group) ?? 0.0;
     }
 
     /** Return the saturating count of observation or export failures. */
@@ -150,6 +173,12 @@ final class SupervisorResources
         $this->periodic?->attach($loop);
     }
 
+    /** @throws \Throwable */
+    public function startWatchdog(LoopInterface $loop): void
+    {
+        $this->watchdog?->start($loop);
+    }
+
     /**
      * Cancel observation before child teardown; no further sampling after drain.
      * @throws \Throwable
@@ -157,6 +186,18 @@ final class SupervisorResources
     public function stopMemoryObserver(): void
     {
         $this->periodic?->close();
+    }
+
+    /** @throws \Throwable */
+    public function stopWatchdog(): void
+    {
+        $this->watchdog?->close();
+    }
+
+    /** Return watchdog timeouts, zero when not enabled. */
+    public function watchdogTimeouts(): int
+    {
+        return $this->watchdog?->timeouts() ?? 0;
     }
 
     /**
