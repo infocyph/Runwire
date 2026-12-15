@@ -255,3 +255,10 @@ exception is isolated and counted by
 ``Supervisor::processMemoryObserverFailures()``; subsequent observations
 continue. Shutdown cancels the periodic owner before child teardown.
 This does not add a metrics backend or guarantee complete OS accounting.
+
+Request finalization preserves the original handler error if a late GC or
+completion-observer step fails. Admission release and context completion
+are independent of GC success; a failing cleanup step latches the application
+unhealthy, prevents reuse and contributes to the existing lifecycle reset
+failure list. A late cleanup-only failure counts as one failed request;
+secondary cleanup failures do not double-count an already failed request.

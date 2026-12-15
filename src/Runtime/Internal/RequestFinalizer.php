@@ -149,6 +149,33 @@ final class RequestFinalizer
     }
 
     /**
+     * Release admission and complete request ownership even when a late cleanup step fails.
+     * @param list<Throwable> $failures
+     * @return list<Throwable>
+     */
+    private function completeCleanup(array $failures, ?ApplicationErrorClass $errorClass): array
+    {
+        try {
+            $this->runtimeContext->metrics->maybeCollectGarbage($this->requestExecution->gc);
+        } catch (Throwable $error) {
+            ($this->unhealthy)($error);
+            $failures[] = $error;
+        }
+        $this->admission->release($this->version);
+        try {
+            $this->context->complete();
+        } catch (Throwable $error) {
+            ($this->unhealthy)($error);
+            $failures[] = $error;
+        }
+        if ($errorClass === null && $failures !== []) {
+            $this->runtimeContext->metrics->recordError(ApplicationErrorClass::RESETTER_FAILURE, requestFailure: true);
+        }
+
+        return $failures;
+    }
+
+    /**
      * @throws \LogicException
      * @throws \Infocyph\Runwire\Exception\RequestLifecycleException
      * @throws \Throwable
@@ -164,15 +191,14 @@ final class RequestFinalizer
         }
 
         ($this->finalized)();
+        $errorClass = self::errorClass($this->context, $this->requestFailure, $resetFailures);
         $this->runtimeContext->metrics->requestCompleted(
             $this->context,
             $this->version,
             $this->memoryAtStart,
-            self::errorClass($this->context, $this->requestFailure, $resetFailures),
+            $errorClass,
         );
-        $this->runtimeContext->metrics->maybeCollectGarbage($this->requestExecution->gc);
-        $this->admission->release($this->version);
-        $this->context->complete();
+        $resetFailures = $this->completeCleanup($resetFailures, $errorClass);
 
         if ($this->requestFailure !== null) {
             if ($resetFailures !== []) {

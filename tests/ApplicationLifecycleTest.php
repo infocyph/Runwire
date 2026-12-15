@@ -575,3 +575,65 @@ it('releases admitted request state when lifecycle observer registration fails',
         ->and($runtime->metrics->snapshot()->requestsActive)->toBe(0);
     $lifecycle->shutdown();
 });
+
+it('preserves the handler failure when the completion observer also fails', function (): void {
+    $runtime = RuntimeContext::standalone();
+    $request = lifecycleRequest('/completion-fault');
+    $primary = new RuntimeException('handler failed');
+    $secondary = new RuntimeException('completion observer failed');
+    $request->context->observeCompletion(static function () use ($secondary): never {
+        throw $secondary;
+    });
+    $lifecycle = new ApplicationLifecycle(
+        static function (HttpRequest $request) use ($primary): never {
+            $request->context->setAttribute('private', true);
+
+            throw $primary;
+        },
+        $runtime,
+        admission: new AdmissionPolicy(maxActiveRequests: 1),
+    );
+    $caught = null;
+    try {
+        $lifecycle->handle($request, lifecycleWriter());
+    } catch (RequestLifecycleException $error) {
+        $caught = $error;
+    }
+    \PHPUnit\Framework\Assert::assertInstanceOf(RequestLifecycleException::class, $caught);
+    expect($caught->requestFailure)->toBe($primary)
+        ->and($caught->resetFailures)->toBe([$secondary])
+        ->and($request->context->completed())->toBeTrue()
+        ->and($request->context->attributes())->toBe([])
+        ->and($lifecycle->healthFailure())->toBe($secondary)
+        ->and($runtime->metrics->snapshot()->requestsActive)->toBe(0)
+        ->and($runtime->metrics->snapshot()->requestsFailedTotal)->toBe(1)
+        ->and(fn() => $lifecycle->handle(lifecycleRequest(), lifecycleWriter()))
+        ->toThrow(LogicException::class, 'unhealthy');
+    $lifecycle->shutdown();
+});
+
+it('counts a late request cleanup failure exactly once and refuses worker reuse', function (): void {
+    $runtime = RuntimeContext::standalone();
+    $request = lifecycleRequest('/late-cleanup');
+    $failure = new RuntimeException('completion observer failed');
+    $request->context->observeCompletion(static function () use ($failure): never {
+        throw $failure;
+    });
+    $lifecycle = new ApplicationLifecycle(
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            $request->context->setAttribute('private', true);
+            $writer->end();
+        },
+        $runtime,
+    );
+    expect(fn() => $lifecycle->handle($request, lifecycleWriter()))
+        ->toThrow(RequestLifecycleException::class)
+        ->and($request->context->completed())->toBeTrue()
+        ->and($request->context->attributes())->toBe([])
+        ->and($lifecycle->healthFailure())->toBe($failure)
+        ->and($runtime->metrics->snapshot()->requestsActive)->toBe(0)
+        ->and($runtime->metrics->snapshot()->requestsFailedTotal)->toBe(1);
+    $request->context->complete();
+    expect($runtime->metrics->snapshot()->requestsFailedTotal)->toBe(1);
+    $lifecycle->shutdown();
+});

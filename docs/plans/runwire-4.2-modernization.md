@@ -321,7 +321,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | RUN08 | P1 | Admission and overload feedback optimization | Pending |
 | RUN09 | P0 | Graceful reload and generation ownership audit | Partial: blocked/restarted autoscale observations discard stale pressure; synchronous observer reentrancy hardened for manual recycle, spawn publication, readiness promotion and interrupted startup, real native regression coverage. Remaining reload-generation fault/overlap qualification open. |
 | RUN10 | P0 | Worker crash-loop recovery qualification | Partial: existing bounded restart budget/backoff and native crash/recovery tests; stale restart callbacks fenced and fatal child exit classification/redacted secondary cleanup handling implemented, native combined warmup/cleanup regression; independent crash-loop/backoff qualification pending |
-| RUN11 | P0 | Request-reset and persistent-state isolation | Admitted observer failure cleanup implemented; host-specific qualification remains |
+| RUN11 | P0 | Request-reset and persistent-state isolation | Implemented shared admitted observer rollback, resetter isolation, late GC/completion failure aggregation, admission/context release and unhealthy reuse fencing with exactly-once failure accounting; host-specific persistent-state qualification remains |
 | RUN12 | P0 | Shutdown dependency ordering | Partial: periodic timer ownership and exception contracts through native/background attachment; background grace registration fails closed, independent scope cleanup and retained timer retry; supervisor stop attempts independent admission/child cleanup and bounded reap fallback, restart cancellation retry and stale callback fencing; executor watcher-cancellation retirement and retry fencing plus worker-owned unresolved executor retry implemented; full independent dependency-order fault qualification remains open |
 | RUN13 | P1 | Optional watchdog and reactor heartbeat | Pending |
 | RUN14 | P1 | Worker diagnostics sampling overhead | Pending |
@@ -450,6 +450,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+W02 RUN11/RUN12 / OPS/CORE/EXEC: shared RequestFinalizer independently releases admission and completes request context after GC failure; completion-observer errors preserve primary handler error and reset failures, latch unhealthy and count late cleanup-only failures once. Deterministic primary/secondary and cleanup-only regressions, lifecycle docs and canonical RUN11 update; real-host persistent-state qualification remains pending.
 
 W02 RUN10/RUN12 / OPS/SEC/EXEC: fatal child cleanup or warmup notification failure cannot bypass classified exit; bounded redacted primary and secondary diagnostics and best-effort log-sink handling. Native supervisor warmup plus injected unresolved executor cleanup fixture verifies exit 78 and no exception secret. Existing restart policy unchanged; hosted and independent crash-loop qualification pending.
 

@@ -179,6 +179,7 @@
     "Infocyph\\Runwire\\Runtime\\Internal\\NativeStreamWorker",
     "Infocyph\\Runwire\\Runtime\\Internal\\NativeTopologyValidator",
     "Infocyph\\Runwire\\Runtime\\Internal\\PortableNativeRuntime",
+    "Infocyph\\Runwire\\Runtime\\Internal\\RequestFinalizer",
     "Infocyph\\Runwire\\Runtime\\Internal\\SystemResourceProbe",
     "Infocyph\\Runwire\\Runtime\\Internal\\WorkerRecycleState",
     "Infocyph\\Runwire\\Runtime\\RuntimeCapabilityResolver",
