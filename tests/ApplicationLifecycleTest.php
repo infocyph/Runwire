@@ -645,3 +645,45 @@ it('counts a late request cleanup failure exactly once and refuses worker reuse'
     expect($runtime->metrics->snapshot()->requestsFailedTotal)->toBe(1);
     $lifecycle->shutdown();
 });
+
+it('reuses immutable overload feedback independently for HTTP/1 and HTTP/2 under sustained rejection', function (): void {
+    $runtime = RuntimeContext::standalone();
+    $controller = new \Infocyph\Runwire\Runtime\Internal\AdmissionController(
+        new AdmissionPolicy(maxActiveRequests: 1, retryAfterSeconds: 7),
+        $runtime->metrics,
+    );
+    expect($controller->admit(ProtocolVersion::HTTP_1_1))->toBeTrue();
+    $headersByProtocol = [];
+
+    foreach ([ProtocolVersion::HTTP_1_1, ProtocolVersion::HTTP_2] as $version) {
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            expect($controller->admit($version))->toBeFalse();
+            $request = new HttpRequest('GET', '/', $version, new Headers(), new BufferedRequestBody(''));
+            $writer = new CallbackResponseWriter(
+                static function (int $status, Headers $headers) use (&$headersByProtocol, $version): void {
+                    expect($status)->toBe(503)
+                        ->and($headers->first('retry-after'))->toBe('7')
+                        ->and($headers->first('content-length'))->toBe('0')
+                        ->and($headers->first('connection'))->toBe($version === ProtocolVersion::HTTP_1_1 ? 'close' : null);
+                    $headersByProtocol[$version->value][] = $headers;
+                },
+                static function (): void {},
+                static function (): void {},
+                1_024,
+            );
+            $controller->writeOverloadResponse($request, $writer);
+            expect($writer->isEnded())->toBeTrue();
+            $controller->writeOverloadResponse($request, $writer);
+        }
+    }
+
+    foreach ($headersByProtocol as $headers) {
+        expect($headers)->toHaveCount(3)
+            ->and($headers[0])->toBe($headers[1])
+            ->and($headers[1])->toBe($headers[2]);
+    }
+    expect($runtime->metrics->snapshot()->requestsFailedTotal)->toBe(6);
+    $controller->release(ProtocolVersion::HTTP_1_1);
+    expect($controller->admit(ProtocolVersion::HTTP_2))->toBeTrue();
+    $controller->release(ProtocolVersion::HTTP_2);
+});

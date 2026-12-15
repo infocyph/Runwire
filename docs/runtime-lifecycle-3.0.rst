@@ -262,3 +262,9 @@ are independent of GC success; a failing cleanup step latches the application
 unhealthy, prevents reuse and contributes to the existing lifecycle reset
 failure list. A late cleanup-only failure counts as one failed request;
 secondary cleanup failures do not double-count an already failed request.
+
+Overload rejection reuses the first validated immutable response headers for
+each HTTP protocol within an admission owner. HTTP/1 rejection retains
+Connection: close; HTTP/2 never emits that connection-specific field.
+Retry-After and exact rejection accounting are unchanged. Header construction
+is lazy and adds no allocation to successful admission.
