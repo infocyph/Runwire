@@ -178,6 +178,21 @@ final class CachedDnsResolver implements DnsResolverInterface
         return $this->registering > 0 || $this->retirement->pending();
     }
 
+    /** @param list<string> $addresses */
+    private static function validAnswer(array $addresses): bool
+    {
+        if ($addresses === [] || count($addresses) > 16) {
+            return false;
+        }
+        foreach ($addresses as $address) {
+            if (filter_var($address, FILTER_VALIDATE_IP) === false) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /**
      * @throws \InvalidArgumentException
      * @throws \LogicException
@@ -246,6 +261,12 @@ final class CachedDnsResolver implements DnsResolverInterface
             return;
         }
         unset($this->pending[$host]);
+        if ($error === null && !self::validAnswer($addresses)) {
+            $error = new RuntimeException('DNS upstream returned an invalid or oversized answer.');
+        }
+        if ($error !== null) {
+            $addresses = [];
+        }
         $this->rememberHost($host, $addresses, $error);
         $this->settleGroup(array_keys($group['waiters']), $addresses, $error);
     }

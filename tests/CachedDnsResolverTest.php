@@ -448,3 +448,30 @@ it('settles a cancelled DNS caller despite independent native retirement rejecti
         $source->dispose();
     }
 });
+
+it('rejects malformed oversized and ambiguous empty upstream answers without caching them', function (array $addresses): void {
+    $loop = new SelectLoop();
+    $upstream = cachedDnsFake();
+    $resolver = new CachedDnsResolver($loop, $upstream, maxEntries: 1);
+    $calls = 0;
+    try {
+        for ($attempt = 1; $attempt <= 2; ++$attempt) {
+            $resolver->resolve('example.test', static function (array $ips, ?Throwable $error) use (&$calls): void {
+                expect($ips)->toBe([])
+                    ->and($error)->toBeInstanceOf(RuntimeException::class);
+                ++$calls;
+            });
+            $upstream->complete($attempt, $addresses);
+            expect($resolver->diagnostics()['cached'])->toBe(0)
+                ->and($resolver->diagnostics()['waiters'])->toBe(0);
+        }
+        expect($calls)->toBe(2)
+            ->and($upstream->requests)->toBe(2);
+    } finally {
+        $resolver->close();
+    }
+})->with([
+    [[]],
+    [['not-an-ip']],
+    [array_fill(0, 17, '8.8.8.8')],
+]);

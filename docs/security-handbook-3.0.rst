@@ -197,7 +197,14 @@ internal-service policy when loopback access is an explicit requirement.
 outbound TCP connection attempts and verifies the kernel-reported
 **connected peer** before handing the socket to application code.
 Checking only the hostname or a cached DNS answer would be insufficient
-against rebinding and cross-network redirects. The above example is a
+against rebinding and cross-network redirects. A resolver answer is limited
+to 16 numeric candidates; malformed, oversized and ambiguous empty answers
+fail without caching or starting sockets. A valid cached answer is still
+checked by the numeric dialer for each new connection. Remote proxy
+routing remains a trusted boundary: when a target IP policy is configured,
+CONNECT/SOCKS require an approved numeric target, not remote DNS; the
+proxy's ultimate routing cannot be independently verified by the client.
+The above example is a
 policy-construction check, not an actual network connection or proof of
 the target's legitimacy. Inspect ``tests/OutboundAddressPolicyTest.php``
 for IPv4, IPv6, mapped-IPv6 and hostile proxy failure cases. Standardized

@@ -396,3 +396,56 @@ it('retires the DNS handle returned after cancellation reenters resolver admissi
         $source->dispose();
     }
 });
+
+it('rejects hostile asynchronous DNS answers before dial admission and releases the race', function (array $addresses, string $failureType): void {
+    $loop = new SelectLoop();
+    $numeric = new Dialer($loop);
+    $resolver = new class ($loop, $addresses) implements DnsResolverInterface {
+        /** @param list<string> $addresses */
+        public function __construct(private SelectLoop $loop, private array $addresses) {}
+
+        #[\Override]
+        public function cancel(int $id): bool
+        {
+            return $this->loop->cancel($id);
+        }
+
+        /** @param callable(list<string>,?Throwable):void $completion */
+        #[\Override]
+        public function resolve(
+            string $hostname,
+            callable $completion,
+            ?CancellationToken $token = null,
+            ?RequestDeadline $deadline = null,
+        ): int {
+            return $this->loop->defer(function () use ($completion): void {
+                $completion($this->addresses, null);
+            });
+        }
+    };
+    $racer = new HappyEyeballsDialer($loop, $numeric, $resolver, maxPending: 1);
+    $completed = 0;
+    try {
+        for ($attempt = 0; $attempt < 2; ++$attempt) {
+            $racer->connect('tcp://example.test:443', static function (?Connection $connection, ?Throwable $error) use (&$completed, $failureType): void {
+                expect($connection)->toBeNull()
+                    ->and($error)->toBeInstanceOf($failureType);
+                ++$completed;
+            }, new DialOptions(addressPolicy: new \Infocyph\Runwire\Network\OutboundAddressPolicy()));
+            $loop->run();
+            expect($racer->pendingCount())->toBe(0)
+                ->and($racer->retirementPending())->toBeFalse()
+                ->and($numeric->pendingCount())->toBe(0)
+                ->and($loop->diagnostics()->timersActive)->toBe(0)
+                ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+        }
+        expect($completed)->toBe(2);
+    } finally {
+        $racer->close();
+        $numeric->close();
+    }
+})->with([
+    [['127.0.0.1', '::ffff:10.0.0.1'], RuntimeException::class],
+    [['not-an-ip'], InvalidArgumentException::class],
+    [array_fill(0, 17, '8.8.8.8'), InvalidArgumentException::class],
+]);

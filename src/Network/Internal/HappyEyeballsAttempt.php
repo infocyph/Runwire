@@ -469,7 +469,16 @@ final class HappyEyeballsAttempt
      */
     private function setCandidates(array $addresses): void
     {
-        $this->candidates = self::orderAddresses($addresses, $this->port);
+        try {
+            if (count($addresses) > self::MAX_CANDIDATES) {
+                throw new InvalidArgumentException('DNS answer exceeds the address race limit.');
+            }
+            $this->candidates = self::orderAddresses($addresses, $this->port);
+        } catch (InvalidArgumentException $error) {
+            $this->finish(null, $error);
+
+            return;
+        }
 
         if ($this->candidates === []) {
             $this->finish(null, new RuntimeException('No resolved addresses to dial.'));
