@@ -202,3 +202,8 @@ independent closure of either endpoint. Explicit close retries unresolved
 native handles without redispatching terminal connection observers. The
 initial admission failure remains primary; raw half-close remains restricted
 to cleartext transports.
+
+Relay forwarding owns at most one deferred continuation per direction.
+Source reads pause while that continuation is pending and resume when
+buffered work drains and downstream capacity permits. Close revokes both
+continuations and the exclusive callback slots before releasing endpoints.

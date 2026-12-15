@@ -143,3 +143,38 @@ it('aborts both relay endpoints when initial lifecycle timer admission is reject
         fclose($rightPeer);
     }
 });
+
+it('owns at most one forwarding continuation per direction and revokes it on close', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $leftPair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    $rightPair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($leftPair);
+    \PHPUnit\Framework\Assert::assertIsArray($rightPair);
+    [$leftSocket, $leftPeer] = $leftPair;
+    [$rightSocket, $rightPeer] = $rightPair;
+    $left = new Connection($loop, $leftSocket);
+    $right = new Connection($loop, $rightSocket);
+    $relay = new StreamRelay($loop, $left, $right, 1, 1);
+
+    try {
+        $relay->start();
+        expect(fwrite($leftPeer, 'abcd'))->toBe(4);
+        $queued = $reactor->readableCallback($leftSocket);
+        \PHPUnit\Framework\Assert::assertInstanceOf(\Closure::class, $queued);
+        $queued();
+        $queued();
+        expect($relay->transferredBytes()['toRight'])->toBe(1)
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(1);
+        $relay->close();
+        expect($loop->diagnostics()->deferredBacklog)->toBe(0)
+            ->and($left->callbacksOwnedBy($relay))->toBeFalse()
+            ->and($right->callbacksOwnedBy($relay))->toBeFalse();
+        $queued();
+        expect($relay->transferredBytes()['toRight'])->toBe(1);
+    } finally {
+        $relay->close();
+        fclose($leftPeer);
+        fclose($rightPeer);
+    }
+});

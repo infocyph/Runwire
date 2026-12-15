@@ -219,7 +219,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | NET04 | P0 | Connection-level and worker-level budget coordination | Partial: shared ByteBudget regression and queued-byte aggregation; global coordination open |
 | NET05 | P1 | Pool fairness across isolation keys | FIFO grant failure dispatch made iterative; cross-key stress qualification open |
 | NET06 | P0 | Pool exhaustion and stale-socket qualification | Partial: iterative FIFO grants and hard idle expiry at borrow (P06-03/04); stale-socket/exhaustion matrix open |
-| NET07 | P0 | Native half-close semantics audit | Partial: existing local cleartext half-close, reverse-direction relay reply after FIN, cancellation and TLS raw FIN rejection regressions reviewed. Relay independently retires deadline and both endpoints, retries rejected handles and preserves admission failure. Two fault regressions added; bounded forwarding defer ownership and independent native qualification remain open. |
+| NET07 | P0 | Native half-close semantics audit | Partial: existing local cleartext half-close, reverse-direction relay reply after FIN, cancellation and TLS raw FIN rejection regressions reviewed. Relay independently retires deadline and both endpoints, retries rejected handles and preserves admission failure. Two fault regressions and one bounded continuation/revocation regression added. Supported implementation complete in source; exact-head development verification and independent native qualification remain pending. |
 | NET08 | P1 | TLS shutdown and close-notify qualification | Pending |
 | NET09 | P1 | TCP keepalive configuration audit | Pending |
 | NET10 | P1 | Socket tuning and native capability detection | Pending |
@@ -462,6 +462,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+NET07/NET01 CORE/MEM/OPS: bounded relay forwarding now owns one logical continuation per direction, pauses upstream admission while continuation work remains, fences stale native callbacks and independently cancels both handles and releases exclusive endpoint callbacks on terminal close. Deferred forwarding exceptions close both endpoints while preserving the initiating failure. Deterministic one-continuation and close-revocation regression added. NET07 supported source implementation reconciled; exact-head regression and independent native transport qualification remain pending.
 
 FLOW-02/TYPE/COMPAT/EXEC: exact 451aee1 had four PHPStan test holder type diagnostics, three Psalm exception-contract diagnostics, FiberScheduler method-order Pint failure and missing StreamRelay source-change inventory entry. Correct the holder's declared nullable value, native wake exception contracts and method ordering, and enumerate the already reviewed source-only relay change. Existing 4.1.1 additive gate unchanged. Pest runtime tests passed in sampled lane; exact new candidate pending.
 

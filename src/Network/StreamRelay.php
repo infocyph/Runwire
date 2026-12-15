@@ -27,6 +27,9 @@ final class StreamRelay
 
     private bool $closing = false;
 
+    /** @var array<int, int> */
+    private array $continuations = [];
+
     private ?int $deadlineTimer = null;
 
     private bool $forwardingLeft = false;
@@ -89,8 +92,10 @@ final class StreamRelay
                         $this->deadlineTimer = null;
                     }
                 },
-                $this->left->abort(...),
-                $this->right->abort(...),
+                fn() => $this->cancelContinuation(1),
+                fn() => $this->cancelContinuation(0),
+                fn() => $this->retireEndpoint($this->left),
+                fn() => $this->retireEndpoint($this->right),
             );
         } finally {
             $this->closing = false;
@@ -213,6 +218,19 @@ final class StreamRelay
     }
 
     /**
+     * Retain a rejected handle for another explicit close attempt.
+     * @throws \Throwable
+     */
+    private function cancelContinuation(int $direction): void
+    {
+        $handle = $this->continuations[$direction] ?? null;
+        if ($handle !== null) {
+            $this->loop->cancel($handle);
+            unset($this->continuations[$direction]);
+        }
+    }
+
+    /**
      * @throws \LogicException
      * @throws \Throwable
      */
@@ -255,7 +273,8 @@ final class StreamRelay
      */
     private function forward(bool $fromLeft): void
     {
-        if ($this->closed || ($fromLeft ? $this->forwardingLeft : $this->forwardingRight)) {
+        if ($this->closed || isset($this->continuations[$fromLeft ? 1 : 0])
+            || ($fromLeft ? $this->forwardingLeft : $this->forwardingRight)) {
             return;
         }
         if ($fromLeft) {
@@ -266,6 +285,12 @@ final class StreamRelay
 
         try {
             $this->transfer($fromLeft);
+        } catch (Throwable $error) {
+            try {
+                $this->close();
+            } finally {
+                throw $error;
+            }
         } finally {
             if ($fromLeft) {
                 $this->forwardingLeft = false;
@@ -292,10 +317,12 @@ final class StreamRelay
             return;
         }
         if ($source->receivedBytes() > 0) {
-            $this->loop->defer(function () use ($fromLeft): void {
-                $this->forward($fromLeft);
-            });
+            $source->pauseReads();
+            $this->scheduleContinuation($fromLeft);
+
+            return;
         }
+        $source->resumeReads();
     }
 
     /**
@@ -356,9 +383,35 @@ final class StreamRelay
         if ($this->closed) {
             return;
         }
-        $source = $fromLeft ? $this->left : $this->right;
-        $source->resumeReads();
         $this->forward($fromLeft);
+    }
+
+    /** @throws \Throwable */
+    private function retireEndpoint(Connection $connection): void
+    {
+        try {
+            if ($connection->callbacksOwnedBy($this)) {
+                $connection->releaseCallbacks($this);
+            }
+        } finally {
+            $connection->abort();
+        }
+    }
+
+    /** @throws \Throwable */
+    private function scheduleContinuation(bool $fromLeft): void
+    {
+        $direction = $fromLeft ? 1 : 0;
+        if (isset($this->continuations[$direction])) {
+            return;
+        }
+        $this->continuations[$direction] = $this->loop->defer(function (int $id) use ($direction, $fromLeft): void {
+            if (($this->continuations[$direction] ?? null) !== $id) {
+                return;
+            }
+            unset($this->continuations[$direction]);
+            $this->forward($fromLeft);
+        });
     }
 
     /**
