@@ -17,6 +17,8 @@ use Infocyph\Runwire\Http\Http2\Internal\ResponseScheduler;
 use Infocyph\Runwire\Http\Http2\Internal\StreamError;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Metrics\Enum\ApplicationErrorClass;
+use Infocyph\Runwire\Metrics\RuntimeMetrics;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\WriteState;
@@ -47,6 +49,10 @@ final class Http2Connection
     private readonly RequestStreamProcessor $requests;
 
     private bool $closed = false;
+
+    private ?ApplicationErrorClass $connectionFailure = null;
+
+    private ?RuntimeMetrics $errorMetrics = null;
 
     private bool $draining = false;
 
@@ -154,6 +160,12 @@ final class Http2Connection
         $this->requests->configureUploadDeadline($policy);
     }
 
+    /** @internal Return the specific native protocol failure, if any. */
+    public function connectionFailure(): ?ApplicationErrorClass
+    {
+        return $this->connectionFailure;
+    }
+
     /**
      * Begin graceful HTTP/2 connection draining.
      * @throws \InvalidArgumentException
@@ -194,6 +206,12 @@ final class Http2Connection
     public function lastClientStreamId(): int
     {
         return $this->requests->lastClientStreamId();
+    }
+
+    /** @internal Observe stream-scoped failures on their existing terminal path. */
+    public function observeStreamErrors(RuntimeMetrics $metrics): void
+    {
+        $this->errorMetrics = $metrics;
     }
 
     /**
@@ -338,6 +356,7 @@ final class Http2Connection
             return;
         }
 
+        $this->connectionFailure = ApplicationErrorClass::fromHttp2Failure($code);
         $this->closed = true;
         $this->cancelRuntimeTimers();
         $this->requests->cleanup();
@@ -523,6 +542,7 @@ final class Http2Connection
             return;
         }
 
+        $this->errorMetrics?->recordError($error->classification());
         $this->output->sendControl(FrameWriter::rstStream($error->streamId, $error->errorCode));
         $stream = $this->requests->stream($error->streamId);
         if ($stream !== null) {

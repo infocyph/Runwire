@@ -404,3 +404,27 @@ it('keeps seeded protocol and network counters within integer storage on admissi
         ->and($snapshot->protocol[ProtocolMetric::HTTP2_STREAMS_TOTAL->value])->toBe(PHP_INT_MAX)
         ->and($snapshot->protocol[ProtocolMetric::HTTP2_CONNECTIONS_TOTAL->value])->toBe(PHP_INT_MAX);
 });
+
+it('classifies native protocol and transport events without counting them as additional failed requests', function (): void {
+    $metrics = new RuntimeMetrics();
+    $cases = [
+        ApplicationErrorClass::fromHttp1Failure(408),
+        ApplicationErrorClass::fromHttp1Failure(413),
+        ApplicationErrorClass::fromHttp1Failure(400),
+        ApplicationErrorClass::fromHttp2Failure(\Infocyph\Runwire\Http\Http2\Enum\ErrorCode::COMPRESSION_ERROR),
+        \Infocyph\Runwire\Http\Http2\Internal\StreamError::timeout(1, 'opaque')->classification(),
+        ApplicationErrorClass::fromCloseReason(\Infocyph\Runwire\Network\Enum\CloseReason::TLS_UNVERIFIED_EOF),
+    ];
+    foreach ($cases as $failure) {
+        \PHPUnit\Framework\Assert::assertNotNull($failure);
+        $metrics->recordError($failure);
+    }
+    $snapshot = $metrics->snapshot();
+    expect($snapshot->requestsFailedTotal)->toBe(0)
+        ->and($snapshot->errors[ApplicationErrorClass::DEADLINE_EXCEEDED->value])->toBe(2)
+        ->and($snapshot->errors[ApplicationErrorClass::OVERLOAD_REJECTION->value])->toBe(1)
+        ->and($snapshot->errors[ApplicationErrorClass::PROTOCOL_ERROR->value])->toBe(2)
+        ->and($snapshot->errors[ApplicationErrorClass::TRANSPORT_ERROR->value])->toBe(1)
+        ->and(ApplicationErrorClass::fromCloseReason(\Infocyph\Runwire\Network\Enum\CloseReason::LOCAL_GRACEFUL))->toBeNull()
+        ->and(ApplicationErrorClass::fromCloseReason(\Infocyph\Runwire\Network\Enum\CloseReason::IDLE_TIMEOUT))->toBeNull();
+});

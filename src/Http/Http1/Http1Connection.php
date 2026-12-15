@@ -20,6 +20,7 @@ use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Metrics\Enum\ApplicationErrorClass;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
@@ -62,6 +63,8 @@ final class Http1Connection
     private ?int $bodyTimer = null;
 
     private bool $closed = false;
+
+    private ?ApplicationErrorClass $connectionFailure = null;
 
     private bool $discardBody = false;
 
@@ -172,6 +175,12 @@ final class Http1Connection
     public function configureUploadDeadline(RequestExecutionPolicy $policy): void
     {
         $this->uploadTimeoutSeconds = $policy->maxExecutionSeconds ?? INF;
+    }
+
+    /** @internal Return the specific native protocol failure, if any. */
+    public function connectionFailure(): ?ApplicationErrorClass
+    {
+        return $this->connectionFailure;
     }
 
     /**
@@ -501,6 +510,7 @@ final class Http1Connection
         if ($this->closed) {
             return;
         }
+        $this->connectionFailure = ApplicationErrorClass::fromHttp1Failure($status);
         $this->cancelTimer($this->headerTimer);
         $this->cancelTimer($this->bodyTimer);
         $this->headerTimer = $this->bodyTimer = null;

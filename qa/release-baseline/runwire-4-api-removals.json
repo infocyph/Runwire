@@ -142,6 +142,7 @@
     "Infocyph\\Runwire\\Http\\Http2\\Internal\\Http2Stream",
     "Infocyph\\Runwire\\Http\\Http2\\Internal\\RequestStreamProcessor",
     "Infocyph\\Runwire\\Http\\Http2\\Internal\\ResponseScheduler",
+    "Infocyph\\Runwire\\Http\\Http2\\Internal\\StreamError",
     "Infocyph\\Runwire\\Http\\Internal\\CallbackResponseWriter",
     "Infocyph\\Runwire\\Http\\Internal\\RequestHeaderValidator",
     "Infocyph\\Runwire\\Http\\Internal\\ResponseSemantics",

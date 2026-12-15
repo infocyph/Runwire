@@ -11,6 +11,8 @@ use Infocyph\Runwire\Http\Http1\Http1Limits;
 use Infocyph\Runwire\Http\Http2\Http2Connection;
 use Infocyph\Runwire\Http\Http2\Http2Limits;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Metrics\Enum\ApplicationErrorClass;
+use Infocyph\Runwire\Metrics\RuntimeMetrics;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
@@ -134,5 +136,22 @@ final readonly class NativeHttpConnection
     public function hasPendingRequestAdmission(): bool
     {
         return $this->protocol->hasPendingRequestAdmission();
+    }
+
+    /** @internal Attach the native stream error accounting owner. */
+    public function observeErrors(RuntimeMetrics $metrics): void
+    {
+        if ($this->protocol instanceof Http2Connection) {
+            $this->protocol->observeStreamErrors($metrics);
+        }
+    }
+
+    /** @internal Record a connection failure once, without incrementing request failure totals. */
+    public function recordConnectionFailure(RuntimeMetrics $metrics, Connection $connection): void
+    {
+        $failure = $this->protocol->connectionFailure() ?? ApplicationErrorClass::fromCloseReason($connection->closeReason());
+        if ($failure !== null) {
+            $metrics->recordError($failure);
+        }
     }
 }

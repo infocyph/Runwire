@@ -289,7 +289,7 @@ final class RequestStreamProcessor
         $stream->idleTimer = $this->loop->delay($delay, function () use ($streamId): void {
             $stream = $this->stream($streamId);
             if ($stream !== null) {
-                ($this->streamFailure)(new StreamError($streamId, ErrorCode::CANCEL, 'HTTP/2 stream idle timeout.'));
+                ($this->streamFailure)(StreamError::timeout($streamId, 'HTTP/2 stream idle timeout.'));
             }
         });
     }
@@ -344,7 +344,7 @@ final class RequestStreamProcessor
         if ($stream->uploadExpired($this->loop)) {
             $this->creditReceive(null, $flowBytes);
 
-            throw new StreamError($stream->id, ErrorCode::CANCEL, 'HTTP/2 request upload deadline exceeded.');
+            throw StreamError::timeout($stream->id, 'HTTP/2 request upload deadline exceeded.');
         }
         if ($dataBytes > $this->limits->maxBodyBytes - $stream->receivedBodyBytes) {
             $this->creditReceive(null, $flowBytes);
@@ -498,7 +498,7 @@ final class RequestStreamProcessor
             throw new StreamError($pending->streamId, ErrorCode::PROTOCOL_ERROR, $error->getMessage());
         }
         if ($stream->uploadExpired($this->loop)) {
-            throw new StreamError($stream->id, ErrorCode::CANCEL, 'HTTP/2 request upload deadline exceeded.');
+            throw StreamError::timeout($stream->id, 'HTTP/2 request upload deadline exceeded.');
         }
         $stream->trailersReceived = true;
         $this->finishRemote($stream, $trailers);

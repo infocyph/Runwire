@@ -257,3 +257,15 @@ activated descriptor adoption is not enabled by this release candidate.
 
 References: https://www.php.net/manual/en/wrappers.php.php and
 https://www.freedesktop.org/software/systemd/man/latest/sd_listen_fds.html
+
+Native error accounting
+-----------------------
+
+Native HTTP rejection and HTTP/2 stream failure paths classify fixed protocol,
+deadline, capacity and transport events without using exception messages.
+Connection closure records one terminal failure, preferring the protocol's
+specific reason over the fallback transport close classification. Normal idle
+and graceful retirement are not connection errors. These event counts do not
+increment the admitted-request failure total: request finalization retains its
+existing exactly-once cancellation and failure accounting. Error categories
+therefore describe events, not a sum of unique failed requests.

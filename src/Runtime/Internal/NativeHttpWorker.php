@@ -287,6 +287,7 @@ final class NativeHttpWorker
         }
 
         $session->configureUploadDeadline($requestExecution);
+        $session->observeErrors($metrics);
         $metrics->connectionOpened($session->version);
         $id = spl_object_id($connection);
         $sessions[$id] = $session;
@@ -304,6 +305,7 @@ final class NativeHttpWorker
             $connection,
             $http1Sampler,
         ): void {
+            $session->recordConnectionFailure($metrics, $connection);
             $metrics->connectionClosed(
                 $session->version,
                 $connection->bytesRead(),
