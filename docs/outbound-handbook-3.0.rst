@@ -561,3 +561,13 @@ that policy. Rotate the owner on trust-policy changes, and close it before
 the caller-owned dialer. The manager is process-owned, not a cross-worker
 pool. Happy Eyeballs candidate sockets and DNS workers retain their own
 separate limits; reservations are not a universal OS descriptor ceiling.
+
+Use ``HttpPolicyClient::startPooled($manager, $tenant)`` to share the
+existing redirect, retry and Retry-After runner across registered strict
+H1/H2 partitions. The same loop and dialer are required. Fixed session
+policy cannot be overridden by per-call DialOptions; deadline and token
+belong to the request. Every redirect must pass the destination policy
+and resolve to a registered partition for the same tenant. The terminal
+callback receives null for its connection argument; the manager, not the
+policy runner or consumer, retains or retires the connection. Existing
+``start()`` retains the one-shot contract.

@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Infocyph\Runwire\Http\Client\Internal\HttpPolicyExecutionTrait;
+use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
 use InvalidArgumentException;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -21,7 +23,12 @@ use Throwable;
  */
 final class HttpPolicyClient
 {
-    use HttpPolicyExecutionTrait;
+    use HttpPolicyExecutionTrait {
+        dispatchAttempt as private dispatchDirectAttempt;
+    }
+
+    /** @var array{HttpSessionManager,string}|null */
+    private ?array $poolRoute = null;
 
     /**
      * @param callable(int,Headers):void $onHeaders
@@ -57,4 +64,46 @@ final class HttpPolicyClient
     {
         $this->startPolicy();
     }
+
+    /**
+     * Use registered tenant/origin partitions for every attempt. Completion
+     * returns no physical connection; the manager retains transport ownership.
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     */
+    public function startPooled(HttpSessionManager $manager, string $tenant): void
+    {
+        if ($this->started) {
+            throw new RuntimeException('HTTP policy client may start only once.');
+        }
+        if (!$manager->uses($this->loop, $this->dialer) || $this->dialOptions !== null
+            || ($this->http1Only && $this->request->protocol->preferred !== ProtocolVersion::HTTP_1_1)) {
+            throw new InvalidArgumentException('Pooled policy attempts require the same owner, registered dial policy and requested HTTP version.');
+        }
+        $this->poolRoute = [$manager, $tenant];
+        $this->startPolicy();
+    }
+
+    /**
+     * @param callable(int,Headers):void $onHeaders
+     * @param callable(string):void $onBody
+     * @param callable(?Connection,?Throwable):void $onComplete
+     * @throws \Throwable
+     */
+    private function dispatchAttempt(callable $onHeaders, callable $onBody, callable $onComplete): void
+    {
+        if ($this->poolRoute === null) {
+            $this->dispatchDirectAttempt($onHeaders, $onBody, $onComplete);
+
+            return;
+        }
+        [$manager, $tenant] = $this->poolRoute;
+        $manager->send(
+            $tenant, $this->request, $onHeaders, $onBody,
+            static function (?Throwable $error) use ($onComplete): void {
+                $onComplete(null, $error);
+            },
+        );
+    }
 }
+

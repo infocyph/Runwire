@@ -52,6 +52,23 @@ trait HttpPolicyExecutionTrait
         }
     }
 
+    /**
+     * Dispatch a single nonpooled attempt. Pooled policy clients override this
+     * transport boundary while retaining the shared redirect/retry state.
+     * @param callable(int,Headers):void $onHeaders
+     * @param callable(string):void $onBody
+     * @param callable(?Connection,?Throwable):void $onComplete
+     * @throws \Throwable
+     */
+    private function dispatchAttempt(callable $onHeaders, callable $onBody, callable $onComplete): void
+    {
+        $transport = $this->http1Only ? Http1OutboundClient::class : HttpNegotiatingOutboundClient::class;
+        $transport::connect(
+            $this->loop, $this->dialer, $this->request,
+            $onHeaders, $onBody, $onComplete, $this->dialOptions,
+        );
+    }
+
     private function finish(?Connection $connection, ?Throwable $error): void
     {
         if ($this->settled) {
@@ -176,11 +193,7 @@ trait HttpPolicyExecutionTrait
         $attempt = new Http1PolicyAttempt();
 
         try {
-            $transport = $this->http1Only ? Http1OutboundClient::class : HttpNegotiatingOutboundClient::class;
-            $transport::connect(
-                $this->loop,
-                $this->dialer,
-                $this->request,
+            $this->dispatchAttempt(
                 function (int $status, Headers $headers) use ($attempt): void {
                     $this->handleHeaders($attempt, $status, $headers);
                 },
@@ -192,7 +205,6 @@ trait HttpPolicyExecutionTrait
                 function (?Connection $ready, ?Throwable $error) use ($attempt): void {
                     $this->handleCompletion($attempt, $ready, $error);
                 },
-                $this->dialOptions,
             );
         } catch (Throwable $error) {
             $this->finish(null, $error);

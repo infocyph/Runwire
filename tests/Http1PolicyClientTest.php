@@ -14,6 +14,7 @@ use Infocyph\Runwire\Http\Client\ClientRedirectRetryPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Http1PolicyClient;
 use Infocyph\Runwire\Http\Client\HttpPolicyClient;
+use Infocyph\Runwire\Http\Client\HttpSessionManager;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Loop\SelectLoop;
@@ -25,7 +26,7 @@ use RuntimeException;
 use Throwable;
 
 
-it('follows one bounded independent H1 redirect without forwarding cross-origin credentials', function (bool $negotiated): void {
+it('follows one bounded independent H1 redirect without forwarding cross-origin credentials', function (bool $negotiated, bool $pooled): void {
     $first = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);
     $second = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);
     \PHPUnit\Framework\Assert::assertIsResource($first);
@@ -117,6 +118,9 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
             allowPlaintext: true,
         ),
     );
+    $manager = $pooled ? new HttpSessionManager($loop, $dialer) : null;
+    $manager?->register('policy', 'http://' . $firstAddress, ProtocolVersion::HTTP_1_1, 1);
+    $manager?->register('policy', 'http://' . $secondAddress, ProtocolVersion::HTTP_1_1, 1);
     $clientClass = $negotiated ? HttpPolicyClient::class : Http1PolicyClient::class;
     $client = new $clientClass(
         $loop,
@@ -137,9 +141,12 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
     );
 
     try {
-        $client->start();
+        if ($manager !== null && $client instanceof HttpPolicyClient) {
+            $client->startPooled($manager, 'policy');
+        } else {
+            $client->start();
+        }
         $loop->run();
-        \PHPUnit\Framework\Assert::assertInstanceOf(Connection::class, $completed);
         expect($failed)->toBeNull()
             ->and($statuses)->toBe([200])
             ->and($body)->toBe('done')
@@ -149,9 +156,14 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
             ->and(strtolower($requests['second']))->not->toContain('authorization:')
             ->and(strtolower($requests['second']))->not->toContain('cookie:')
             ->and(strtolower($requests['second']))->not->toContain('x-tenant:');
-        $completed = $completed;
-        expect($completed->isPoolIdleSafe())->toBeTrue();
+        if ($pooled) {
+            expect($completed)->toBeNull();
+        } else {
+            \PHPUnit\Framework\Assert::assertInstanceOf(Connection::class, $completed);
+            expect($completed->isPoolIdleSafe())->toBeTrue();
+        }
     } finally {
+        $manager?->close();
         $completed?->abort();
         $loop->cancel($watchdog);
         $loop->cancel($listenerA);
@@ -172,9 +184,9 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
-})->with([false, true]);
+})->with([[false, false], [true, false], [true, true]]);
 
-it('retries only an empty transient disconnect and preserves terminal response framing', function (string $response, ?int $expectedStatus, string $expectedBody): void {
+it('retries only an empty transient disconnect and preserves terminal response framing', function (string $response, ?int $expectedStatus, string $expectedBody, bool $pooled): void {
     $listener = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);
     \PHPUnit\Framework\Assert::assertIsResource($listener);
     stream_set_blocking($listener, false);
@@ -220,7 +232,9 @@ it('retries only an empty transient disconnect and preserves terminal response f
         });
     });
     $watchdog = $loop->delay(2.0, static fn() => $loop->stop());
-    $client = new Http1PolicyClient(
+    $manager = $pooled ? new HttpSessionManager($loop, $dialer) : null;
+    $manager?->register('policy', 'http://' . $address, ProtocolVersion::HTTP_1_1, 1);
+    $client = new HttpPolicyClient(
         $loop, $dialer,
         new ClientRequest('GET', 'http://' . $address . '/retry-after-head', protocol: new ClientProtocolPolicy(
             ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true,
@@ -236,7 +250,11 @@ it('retries only an empty transient disconnect and preserves terminal response f
         },
     );
     try {
-        $client->start();
+        if ($manager !== null) {
+            $client->startPooled($manager, 'policy');
+        } else {
+            $client->start();
+        }
         $loop->run();
         expect($attempts)->toBe($response === '' ? 2 : 1)
             ->and($completed)->toBe(1)
@@ -250,6 +268,7 @@ it('retries only an empty transient disconnect and preserves terminal response f
             expect($failure)->toBeInstanceOf(RuntimeException::class);
         }
     } finally {
+        $manager?->close();
         $loop->cancel($watchdog);
         $loop->cancel($accept);
         foreach ($watchers as $id) {
@@ -267,13 +286,17 @@ it('retries only an empty transient disconnect and preserves terminal response f
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 })->with([
-    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\npart", 200, 'part'],
-    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\n", null, ''],
-    ["HTTP/1.1 20", null, ''],
-    ['', 200, 'done'],
+    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\npart", 200, 'part', false],
+    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\n", null, '', false],
+    ["HTTP/1.1 20", null, '', false],
+    ['', 200, 'done', false],
+    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\npart", 200, 'part', true],
+    ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\n", null, '', true],
+    ["HTTP/1.1 20", null, '', true],
+    ['', 200, 'done', true],
 ]);
 
-it('replays only an admitted Retry-After response and releases waiting ownership on cancellation', function (string $hint, bool $cancel, int $expectedAttempts, ?int $expectedStatus): void {
+it('replays only an admitted Retry-After response and releases waiting ownership on cancellation', function (string $hint, bool $cancel, int $expectedAttempts, ?int $expectedStatus, bool $pooled): void {
     $listener = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);
     \PHPUnit\Framework\Assert::assertIsResource($listener);
     stream_set_blocking($listener, false);
@@ -323,6 +346,8 @@ it('replays only an admitted Retry-After response and releases waiting ownership
         });
     });
     $watchdog = $loop->delay(3.0, static fn() => $loop->stop());
+    $manager = $pooled ? new HttpSessionManager($loop, $dialer) : null;
+    $manager?->register('policy', 'http://' . $address, ProtocolVersion::HTTP_1_1, 1);
     $client = new HttpPolicyClient(
         $loop, $dialer,
         new ClientRequest('GET', 'http://' . $address . '/retry-after', protocol: new ClientProtocolPolicy(
@@ -340,7 +365,11 @@ it('replays only an admitted Retry-After response and releases waiting ownership
         maxRetryAfterSeconds: 1,
     );
     try {
-        $client->start();
+        if ($manager !== null) {
+            $client->startPooled($manager, 'policy');
+        } else {
+            $client->start();
+        }
         $loop->run();
         expect($attempts)->toBe($expectedAttempts)
             ->and($completed)->toBe(1)
@@ -353,6 +382,7 @@ it('replays only an admitted Retry-After response and releases waiting ownership
             expect($failure)->toBeNull();
         }
     } finally {
+        $manager?->close();
         if ($cancelTimer !== null) {
             $loop->cancel($cancelTimer);
         }
@@ -374,8 +404,12 @@ it('replays only an admitted Retry-After response and releases waiting ownership
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 })->with([
-    ['0', false, 2, 200],
-    ['1', true, 1, null],
-    ['2', false, 1, 503],
-    ['invalid', false, 1, 503],
+    ['0', false, 2, 200, false],
+    ['1', true, 1, null, false],
+    ['2', false, 1, 503, false],
+    ['invalid', false, 1, 503, false],
+    ['0', false, 2, 200, true],
+    ['1', true, 1, null, true],
+    ['2', false, 1, 503, true],
+    ['invalid', false, 1, 503, true],
 ]);
