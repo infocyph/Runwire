@@ -40,12 +40,12 @@ if ($mode === 'high') {
             if ($seen !== 'x') {
                 throw new RuntimeException('Native select did not deliver the high-descriptor readiness.');
             }
-            echo "Native select supports the exercised high-descriptor number.\n";
+            fwrite(STDOUT, "Native select supports the exercised high-descriptor number.\n");
         } catch (RuntimeException $error) {
             if (!str_contains($error->getMessage(), 'native descriptor-set limit') || $seen !== '') {
                 throw $error;
             }
-            echo "Native select rejected its actual descriptor-set limit before dispatch.\n";
+            fwrite(STDOUT, "Native select rejected its actual descriptor-set limit before dispatch.\n");
         }
     } finally {
         $loop->cancel($watcher);
@@ -107,4 +107,4 @@ try {
 
 $listener = TcpListener::bind('127.0.0.1:0');
 $listener->close();
-echo "Descriptor exhaustion rejected listener admission and released capacity allowed recovery.\n";
+fwrite(STDOUT, "Descriptor exhaustion rejected listener admission and released capacity allowed recovery.\n");

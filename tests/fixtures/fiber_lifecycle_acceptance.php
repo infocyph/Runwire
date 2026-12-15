@@ -98,10 +98,10 @@ function fiberLifecycleSample(int $count): array
     ];
 }
 
-echo json_encode([
+fwrite(STDOUT, json_encode([
     'php' => PHP_VERSION,
     'configured_fiber_stack_size' => ini_get('fiber.stack_size'),
     'samples' => [fiberLifecycleSample(32), fiberLifecycleSample(128)],
     'scope' => 'Linux process-level heap/RSS/virtual memory, not isolated native stack accounting',
     'correctness_passed' => true,
-], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . PHP_EOL;
+], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . PHP_EOL);
