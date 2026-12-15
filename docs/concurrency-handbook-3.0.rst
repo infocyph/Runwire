@@ -358,3 +358,11 @@ both references immediately. Churn regressions cover repeated saturation,
 FIFO reuse, duplicate rejection, payload release and scheduler waves.
 No tombstone-based queue or speculative alternative was introduced;
 matched allocation and scheduling profiles remain release evidence.
+
+Cancellation observation revokes its consumer and subscription before
+retiring the native deadline timer. A rejected timer cancellation is
+retried once; persistent rejection remains a reported failure with the
+handle retained for explicit close retry. The cancellation notification
+itself is attempted independently of native timer retirement. Permanent
+backend failures during composite suspended-task settlement still require
+independent lifecycle qualification.

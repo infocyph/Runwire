@@ -854,3 +854,55 @@ it('drains repeated bounded scheduler waves without increasing the ready backlog
         ->and($snapshot->spawnedTotal)->toBe(513)
         ->and($snapshot->completedTotal)->toBe(513);
 });
+
+it('retries deadline retirement after a native rejection and still delivers cancellation once', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $source = new CancellationSource(RequestDeadline::afterSeconds(30.0, hrtime(true)));
+    $reasons = [];
+    $wait = new CancellationWait($loop, $source->token(), static function (CancelledException $error) use (&$reasons): void {
+        $reasons[] = $error->reason;
+    });
+
+    try {
+        $wait->start();
+        $reactor->rejectClearCount = 1;
+        expect($source->cancel(CancellationReason::HOST_CANCELLED))->toBeTrue()
+            ->and($reasons)->toBe([CancellationReason::HOST_CANCELLED])
+            ->and($source->token()->subscriptionCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+        $wait->close();
+        expect($reasons)->toHaveCount(1);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $wait->close();
+        $source->dispose();
+    }
+});
+
+it('revokes cancellation consumers before persistent native rejection and allows explicit retry', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $source = new CancellationSource(RequestDeadline::afterSeconds(30.0, hrtime(true)));
+    $owner = new \stdClass();
+    $reference = \WeakReference::create($owner);
+    $wait = new CancellationWait($loop, $source->token(), static function () use ($owner): void {
+        $owner->called = true;
+    });
+    unset($owner);
+
+    try {
+        $wait->start();
+        $reactor->rejectClearCount = 2;
+        expect($wait->close(...))->toThrow(RuntimeException::class)
+            ->and($reference->get())->toBeNull()
+            ->and($source->token()->subscriptionCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $wait->close();
+        expect($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $wait->close();
+        $source->dispose();
+    }
+});

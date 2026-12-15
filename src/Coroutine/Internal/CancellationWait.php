@@ -40,21 +40,17 @@ final class CancellationWait
     }
 
     /**
-     * Release the cancellation subscription and any pending deadline timer.
+     * Release the cancellation subscription and retry any unresolved deadline timer.
+     * @throws \Throwable
      */
     public function close(): void
     {
-        if ($this->closed) {
-            return;
-        }
-
         $this->closed = true;
         $this->onCancelled = null;
         $this->subscription?->unsubscribe();
         $this->subscription = null;
         if ($this->deadlineTimer !== null) {
-            $this->loop->cancel($this->deadlineTimer);
-            $this->deadlineTimer = null;
+            $this->retireDeadlineTimer();
         }
     }
 
@@ -81,8 +77,12 @@ final class CancellationWait
                 $reason = $token->reason() ?? CancellationReason::HOST_CANCELLED;
                 $error = new CancelledException($reason);
                 $callback = $this->onCancelled;
-                $this->close();
-                $callback?->__invoke($error);
+
+                try {
+                    $this->close();
+                } finally {
+                    $callback?->__invoke($error);
+                }
             });
             if (!$this->isClosed() && !$this->token->isCancelled()) {
                 $this->scheduleDeadline();
@@ -97,6 +97,29 @@ final class CancellationWait
     private function isClosed(): bool
     {
         return $this->closed;
+    }
+
+    /**
+     * Retry a rejected native cancellation once while retaining its handle on failure.
+     * @throws \Throwable
+     */
+    private function retireDeadlineTimer(): void
+    {
+        $timer = $this->deadlineTimer;
+        if ($timer === null) {
+            return;
+        }
+
+        try {
+            $this->loop->cancel($timer);
+        } catch (Throwable $error) {
+            try {
+                $this->loop->cancel($timer);
+            } catch (Throwable) {
+                throw $error;
+            }
+        }
+        $this->deadlineTimer = null;
     }
 
     private function scheduleDeadline(): void
