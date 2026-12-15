@@ -13,6 +13,7 @@ use Infocyph\Runwire\Runtime\Enum\FrankenPhpMode;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\RuntimeOptions;
 use Infocyph\Runwire\Tests\Fixtures\HostDisconnectProbe;
+use Infocyph\Runwire\Tests\Fixtures\HostResourceProbe;
 use RuntimeException;
 
 $autoload = dirname(__DIR__, 3) . '/vendor/autoload.php';
@@ -25,6 +26,7 @@ if (!is_file($autoload)) {
 }
 require $autoload;
 $disconnectProbe = new HostDisconnectProbe(true);
+$resourceProbe = new HostResourceProbe();
 
 // Intentionally one real FrankenPHP worker: a fresh PHP request process would
 // reset this counter to one, making lost persistent-worker ownership visible.
@@ -34,8 +36,8 @@ Runtime::create(new RuntimeOptions(
     driver: RuntimeDriver::FRANKENPHP,
     frankenPhp: new FrankenPhpOptions(mode: FrankenPhpMode::WORKER),
 ))->serve(
-    static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled, &$cleaned, $disconnectProbe): void {
-        if ($disconnectProbe->handle($request, $writer)) {
+    static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled, &$cleaned, $disconnectProbe, $resourceProbe): void {
+        if ($disconnectProbe->handle($request, $writer) || $resourceProbe->handle($request, $writer)) {
             return;
         }
         if (str_ends_with($request->target, '?case=header-fidelity')) {

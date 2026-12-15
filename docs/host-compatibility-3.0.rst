@@ -285,3 +285,15 @@ than overwriting earlier values. RoadRunner and native PHP already preserve
 repeated response values. Hosted trailer capability remains explicitly absent;
 raw fields consumed by a host cannot be recovered. Real-host probes assert
 ordered repeated Set-Cookie and ordinary fields plus exposed raw cookie bytes.
+
+Persistent-worker resource qualification
+----------------------------------------
+
+The live FrankenPHP, RoadRunner and Swoole-family lanes run the same 33-request
+resource churn probe in one actual worker. Each turn validates a fresh
+request ID, release of the previous context's weakly observed attribute,
+exact prior completion count, a temporary file roundtrip, scoped socket
+pool lease/reborrow/retirement, and zero remaining portable loop handles.
+The existing FPM request-scope and RoadRunner strict descriptor tests remain
+separate. Allocator and process FD series are reported, not represented as
+complete host-native memory or kernel resource certification.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export RUNWIRE_AUTOLOAD="$PWD/vendor/autoload.php"
+probe="$PWD/qa/reference/host-resource-churn.py"
 root="$(mktemp -d)"
 mkdir -p "$root/evidence"
 cd "$root"
@@ -14,11 +15,16 @@ use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Runtime\Driver\SwooleDriver;
 use Infocyph\Runwire\Runtime\Host\RuntimeApplication;
 use Infocyph\Runwire\SwooleOptions;
+use Infocyph\Runwire\Tests\Fixtures\HostResourceProbe;
 
 require getenv('RUNWIRE_AUTOLOAD');
 
 $coroutineClass = extension_loaded('swoole') ? 'Swoole\\Coroutine' : 'OpenSwoole\\Coroutine';
-$handler = static function (HttpRequest $request, ResponseWriterInterface $writer) use ($coroutineClass): void {
+$resourceProbe = new HostResourceProbe();
+$handler = static function (HttpRequest $request, ResponseWriterInterface $writer) use ($coroutineClass, $resourceProbe): void {
+    if ($resourceProbe->handle($request, $writer)) {
+        return;
+    }
     if ($request->target === '/disconnect') {
         $terminal = 0;
         $writer->onTerminal(static function () use (&$terminal): void {
@@ -188,3 +194,4 @@ if Path("evidence/disconnect-completed").read_text() != "complete\n":
     raise SystemExit("Runwire request did not complete exactly once")
 PY
 curl -fsS --max-time 5 http://127.0.0.1:18792/health >/dev/null
+python3 "$probe" 18792 /probe

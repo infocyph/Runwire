@@ -17,6 +17,7 @@ use Infocyph\Runwire\Runtime;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\RuntimeOptions;
 use Infocyph\Runwire\Tests\Fixtures\HostDisconnectProbe;
+use Infocyph\Runwire\Tests\Fixtures\HostResourceProbe;
 use RuntimeException;
 use Throwable;
 
@@ -43,13 +44,14 @@ file_put_contents($diagnosticPath, sprintf(
 try {
     require dirname(__DIR__, 3) . '/vendor/autoload.php';
     $disconnectProbe = new HostDisconnectProbe(false);
+    $resourceProbe = new HostResourceProbe();
 
     $sequence = 0;
     $previousTempPath = null;
     $lastRequestFds = null;
     Runtime::create(new RuntimeOptions(driver: RuntimeDriver::ROADRUNNER))->serve(
-        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$sequence, &$previousTempPath, &$lastRequestFds, $disconnectProbe): void {
-            if ($disconnectProbe->handle($request, $writer)) {
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$sequence, &$previousTempPath, &$lastRequestFds, $disconnectProbe, $resourceProbe): void {
+            if ($disconnectProbe->handle($request, $writer) || $resourceProbe->handle($request, $writer)) {
                 return;
             }
             if (str_ends_with($request->target, '?case=header-fidelity')) {
