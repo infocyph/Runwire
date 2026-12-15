@@ -45,6 +45,22 @@ final class AsyncFileHandle implements AsyncFileHandleInterface
         }
     }
 
+    /**
+     * Validate descriptor access and current executor ownership before external I/O.
+     * @internal
+     * @throws \LogicException
+     */
+    public function assertTransferAccess(bool $write): void
+    {
+        if ($this->closed) {
+            throw new LogicException('File session is closed.');
+        }
+        if ($write ? !$this->accessMode->canWrite() : !$this->accessMode->canRead()) {
+            throw new LogicException('File session mode forbids the requested transfer.');
+        }
+        $this->executor->assertFileSessionAvailable($this->workerId);
+    }
+
     /** @throws \Throwable */
     #[\Override]
     public function close(): void

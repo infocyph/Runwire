@@ -118,6 +118,16 @@ final class ProcessExecutor
     }
 
     /**
+     * Validate an idle live session without submitting work.
+     * @internal
+     * @throws \LogicException
+     */
+    public function assertFileSessionAvailable(int $workerId): void
+    {
+        $this->requireIdleFileSession($workerId);
+    }
+
+    /**
      * Cancel queued or active work and complete the callback exactly once.
      * @throws \LogicException
      * @throws \Throwable
@@ -288,16 +298,9 @@ final class ProcessExecutor
      */
     public function submitFileSession(int $workerId, string $operation, array $arguments, callable $completion, ?CancellationToken $token = null, ?RequestDeadline $deadline = null): int
     {
-        $this->assertProcessOwner();
-        $worker = $workerId > 0 ? array_search($workerId, $this->fileSessions, true) : false;
-        if ($worker === false) {
-            throw new LogicException('Executor file session is closed.');
-        }
+        $worker = $this->requireIdleFileSession($workerId);
         if (!in_array($operation, ['file_read', 'file_write', 'file_stat', 'file_flush', 'file_sync'], true)) {
             throw new InvalidArgumentException('Unsupported file session operation.');
-        }
-        if ($this->sessionBusy($worker)) {
-            throw new LogicException('Only one pending operation is permitted per file session.');
         }
 
         return $this->admit($operation, $arguments, $completion, $token, $deadline, $worker);
@@ -548,6 +551,21 @@ final class ProcessExecutor
         }
 
         return count($this->jobs) - $active;
+    }
+
+    /** @throws \LogicException */
+    private function requireIdleFileSession(int $workerId): int
+    {
+        $this->assertProcessOwner();
+        $worker = $workerId > 0 ? array_search($workerId, $this->fileSessions, true) : false;
+        if ($worker === false || $this->closed || $this->reapFailure !== null) {
+            throw new LogicException('Executor file session is closed or unavailable.');
+        }
+        if ($this->sessionBusy($worker)) {
+            throw new LogicException('Only one pending operation is permitted per file session.');
+        }
+
+        return $worker;
     }
 
     private function rollbackAdmission(int $id): void

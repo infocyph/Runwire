@@ -31,7 +31,7 @@ final class ScopedFileHandle
     }
 
     /**
-     * Check local descriptor and task ownership before consuming network bytes.
+     * Check descriptor and task ownership before consuming network bytes.
      * A worker may still fail after this preflight; dispatched transfer is not transactional.
      * @internal
      * @throws \Throwable
@@ -39,13 +39,7 @@ final class ScopedFileHandle
     public function assertTransferAccess(bool $write): void
     {
         $this->scope->assertActiveTask();
-        if ($this->closed) {
-            throw new LogicException('File session is closed.');
-        }
-        $mode = $this->handle->mode();
-        if ($write ? !$mode->canWrite() : !$mode->canRead()) {
-            throw new LogicException('File session mode forbids the requested transfer.');
-        }
+        $this->handle->assertTransferAccess($write);
     }
 
     /**

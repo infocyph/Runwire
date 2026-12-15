@@ -241,3 +241,51 @@ it('rejects incompatible or closed persistent transfer handles before consuming 
         unlink($path);
     }
 });
+
+it('rejects a retired persistent session before consuming network data and allows fresh work', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-transfer-retired-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'original');
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$stream, $peer] = $pair;
+    fwrite($peer, "a\0b");
+    stream_socket_shutdown($peer, STREAM_SHUT_WR);
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $connection = new Connection($loop, $stream);
+
+    try {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($connection, $executor, $path): void {
+            $scope->registerShutdown($executor->close(...));
+            $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
+            $network = new AsyncConnection($connection, $scope);
+            $transfer = new ScopedFileTransfer($files, $network);
+            $handle = $files->open($path, FileAccessMode::READ_WRITE);
+            $workers = new \ReflectionProperty(ProcessExecutor::class, 'workers')->getValue($executor);
+            \PHPUnit\Framework\Assert::assertIsArray($workers);
+            $worker = reset($workers);
+            \PHPUnit\Framework\Assert::assertIsArray($worker);
+            $process = $worker['process'];
+            \PHPUnit\Framework\Assert::assertIsResource($process);
+            expect(proc_terminate($process, 9))->toBeTrue();
+            $deadline = hrtime(true) + 2_000_000_000;
+            while ($executor->resourceSnapshot()['workers'] !== 0 && hrtime(true) < $deadline) {
+                $scope->sleep(0.01);
+            }
+            expect($executor->resourceSnapshot()['workers'])->toBe(0)
+                ->and(fn() => $transfer->receiveToHandle($handle, 3))->toThrow(\LogicException::class, 'closed or unavailable')
+                ->and($network->receive(3))->toBe("a\0b")
+                ->and($files->read($path, 8))->toBe('original');
+            $handle->close();
+        });
+        expect(file_get_contents($path))->toBe('original')
+            ->and($executor->resourceSnapshot()['retiring'])->toBe(0)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        $connection->abort();
+        fclose($peer);
+        unlink($path);
+    }
+});
