@@ -17,6 +17,7 @@ use Infocyph\Runwire\Coroutine\Internal\ReadyQueue;
 use Infocyph\Runwire\Coroutine\Internal\TaskLocalState;
 use Infocyph\Runwire\Coroutine\Task;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Loop\EventLoop;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\RequestDeadline;
@@ -539,8 +540,18 @@ it('rejects exhausted synchronization waiter identifiers without admitting a wai
     expect($runtime->activeTaskCount())->toBe(0);
 });
 
-it('preserves semaphore FIFO handoff when a middle waiter is cancelled', function (): void {
-    $runtime = new CoroutineRuntime();
+it('preserves semaphore FIFO handoff when a middle waiter is cancelled', function (string $backend): void {
+    if ($backend === 'event' && !EventLoop::supported()) {
+        expect(fn() => new EventLoop())->toThrow(RuntimeException::class, 'ext-event');
+
+        return;
+    }
+    $loop = match ($backend) {
+        'event' => new EventLoop(),
+        'swoole' => new SwooleLoop(new BatchOSwooleReactor()),
+        default => new SelectLoop(),
+    };
+    $runtime = new CoroutineRuntime($loop);
     $order = $runtime->run(static function (CoroutineScope $scope): array {
         $semaphore = $scope->semaphore(1);
         $semaphore->acquire();
@@ -569,11 +580,23 @@ it('preserves semaphore FIFO handoff when a middle waiter is cancelled', functio
         return $order;
     });
     expect($order)->toBe([1, 3])
-        ->and($runtime->activeTaskCount())->toBe(0);
-});
+        ->and($runtime->activeTaskCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+})->with(['select', 'event', 'swoole']);
 
-it('preserves mutex FIFO ownership when a middle waiter is cancelled', function (): void {
-    $runtime = new CoroutineRuntime();
+it('preserves mutex FIFO ownership when a middle waiter is cancelled', function (string $backend): void {
+    if ($backend === 'event' && !EventLoop::supported()) {
+        expect(fn() => new EventLoop())->toThrow(RuntimeException::class, 'ext-event');
+
+        return;
+    }
+    $loop = match ($backend) {
+        'event' => new EventLoop(),
+        'swoole' => new SwooleLoop(new BatchOSwooleReactor()),
+        default => new SelectLoop(),
+    };
+    $runtime = new CoroutineRuntime($loop);
     $order = $runtime->run(static function (CoroutineScope $scope): array {
         $mutex = $scope->mutex();
         $mutex->lock();
@@ -603,8 +626,10 @@ it('preserves mutex FIFO ownership when a middle waiter is cancelled', function 
         return $order;
     });
     expect($order)->toBe([1, 3])
-        ->and($runtime->activeTaskCount())->toBe(0);
-});
+        ->and($runtime->activeTaskCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+})->with(['select', 'event', 'swoole']);
 
 it('rejects exhausted barrier handles before changing the arrival count', function (): void {
     $runtime = new CoroutineRuntime();
@@ -905,4 +930,40 @@ it('revokes cancellation consumers before persistent native rejection and allows
         $wait->close();
         $source->dispose();
     }
+});
+
+it('preserves committed semaphore and mutex ownership when cancellation arrives before the granted task resumes', function (): void {
+    $loop = new SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $runtime->run(static function (CoroutineScope $scope): void {
+        $semaphore = $scope->semaphore(1);
+        $mutex = $scope->mutex();
+        $semaphore->acquire();
+        $mutex->lock();
+        $seen = [];
+
+        $permitTask = $scope->spawn(static function () use ($semaphore, &$seen): void {
+            $semaphore->withPermit(static function () use (&$seen): void {
+                $seen[] = 'permit';
+            });
+        });
+        $lockTask = $scope->spawn(static function () use ($mutex, &$seen): void {
+            $mutex->synchronized(static function () use (&$seen): void {
+                $seen[] = 'lock';
+            });
+        });
+        $scope->yieldNow();
+        $semaphore->release();
+        $mutex->unlock();
+        $permitTask->cancel(CancellationReason::HOST_CANCELLED);
+        $lockTask->cancel(CancellationReason::HOST_CANCELLED);
+        $permitTask->await();
+        $lockTask->await();
+        expect($seen)->toBe(['permit', 'lock'])
+            ->and($semaphore->availablePermits())->toBe(1)
+            ->and($mutex->isLocked())->toBeFalse()
+            ->and($mutex->ownerTaskId())->toBeNull();
+    });
+    expect($runtime->activeTaskCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
 });

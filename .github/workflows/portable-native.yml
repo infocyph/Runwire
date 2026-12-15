@@ -192,4 +192,4 @@ jobs:
 
       - name: Prove accelerated descriptor capacity and HTTP/1 worker budgeting
         shell: bash
-        run: vendor/bin/pest tests/EventLoopTest.php tests/Http1WorkerBudgetTest.php
+        run: vendor/bin/pest tests/EventLoopTest.php tests/Http1WorkerBudgetTest.php tests/CoroutineHardeningTest.php

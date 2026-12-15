@@ -366,3 +366,11 @@ handle retained for explicit close retry. The cancellation notification
 itself is attempted independently of native timer retirement. Permanent
 backend failures during composite suspended-task settlement still require
 independent lifecycle qualification.
+
+Semaphore and mutex handoff preserves FIFO order across the portable,
+accelerated Event and hosted bridge schedulers. A cancellation that arrives
+before a grant is skipped; cancellation after a committed grant does not
+undo ownership transfer. The granted task can release the permit or lock
+through its normal finally cleanup. Tests cover cancelled middle waiters,
+post-grant cancellation, zero leaked ownership and actual accelerated
+Event execution; real Swoole-family qualification remains release evidence.
