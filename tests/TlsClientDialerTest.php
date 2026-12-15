@@ -441,6 +441,7 @@ it('drains real verified TLS application bytes without classifying native stream
                 ++$eofs;
             });
             $client->onClose(static function (Connection $connection, \Infocyph\Runwire\Network\Enum\CloseReason $reason) use (&$reasons, $loop): void {
+                expect($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED);
                 $reasons[] = $reason;
                 $loop->stop();
             });

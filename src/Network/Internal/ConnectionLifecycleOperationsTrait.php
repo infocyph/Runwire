@@ -43,6 +43,21 @@ trait ConnectionLifecycleOperationsTrait
     }
 
     /**
+     * Explicitly enable or disable native TCP keepalive on a live TCP connection.
+     * Probe timing remains OS-owned; request and connection deadlines are unchanged.
+     * @throws \LogicException
+     * @throws \RuntimeException
+     */
+    public function configureTcpKeepalive(bool $enabled): void
+    {
+        if (!$this->tcpTransport || $this->state !== ConnectionState::OPEN || $this->peerReadClosed) {
+            throw new LogicException('TCP keepalive requires a live open TCP connection.');
+        }
+
+        TcpSocketTuner::applyExplicitKeepalive($this->stream, $enabled);
+    }
+
+    /**
      * @internal Preserve the incoming EOF until a duplex relay drains the opposite direction.
      * This is permitted only for cleartext streams with no prior protocol owner.
      * @throws \LogicException

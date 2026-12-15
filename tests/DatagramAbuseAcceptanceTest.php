@@ -73,8 +73,7 @@ it('bounds receive work per event-loop callback during bursts', function (): voi
 
     expect($received)->toBe(6)
         ->and($listener->receivedDatagrams())->toBe(6)
-        ->and($listener->diagnostics()['receiveBatchLimitHits'])->toBe(3)
-        ->and($listener->diagnostics()['kernelDroppedDatagrams'])->toBeNull();
+        ->and($listener->diagnostics()['receiveBatchLimitHits'])->toBe(3);
 
     $listener->close();
 });

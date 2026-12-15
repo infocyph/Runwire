@@ -275,7 +275,10 @@ final class FiberScheduler
     public function recoverPendingWork(): void
     {
         if (!$this->ready->isEmpty() && !$this->draining) {
-            $this->scheduleDrain();
+            $failure = $this->scheduleDrain();
+            if ($failure !== null) {
+                throw $failure;
+            }
         }
     }
 
@@ -386,7 +389,10 @@ final class FiberScheduler
         }
 
         if (!$this->draining) {
-            $this->scheduleDrain();
+            $failure = $this->scheduleDrain();
+            if ($failure !== null) {
+                throw $failure;
+            }
         }
 
         $taskLocals = $this->currentTask?->taskLocalState()->fork() ?? new TaskLocalState();
@@ -623,11 +629,11 @@ final class FiberScheduler
         return $this->currentTask;
     }
 
-    /** @throws \Throwable */
-    private function scheduleDrain(): void
+    /** Preserve committed queue ownership; explicit admission/recovery reports native failure. */
+    private function scheduleDrain(): ?Throwable
     {
         if ($this->drainScheduled) {
-            return;
+            return null;
         }
 
         $wake = function (int $id): void {
@@ -640,16 +646,18 @@ final class FiberScheduler
         } catch (Throwable $error) {
             // An initial admission has no committed work and must fail atomically.
             if ($this->ready->isEmpty()) {
-                throw $error;
+                return $error;
             }
 
             try {
                 $this->loop->delay(0.001, $wake);
             } catch (Throwable) {
                 // The bounded ready queue still owns every committed resumption.
-                throw $error;
+                return $error;
             }
         }
         $this->drainScheduled = true;
+
+        return null;
     }
 }

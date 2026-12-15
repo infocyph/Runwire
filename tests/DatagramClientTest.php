@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Datagram;
 use Infocyph\Runwire\Network\DatagramClient;
 use Infocyph\Runwire\Network\DatagramListener;
 use Infocyph\Runwire\Network\DatagramOptions;
 use Infocyph\Runwire\Network\Enum\DatagramWriteState;
+use RuntimeException;
 
 it('round trips real connected IPv4 UDP through the same inbound datagram engine', function (): void {
     $loop = new SelectLoop();
