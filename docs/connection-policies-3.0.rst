@@ -290,3 +290,19 @@ those settings. Per-platform idle/interval/count tuning and authenticated
 peer liveness guarantees are not implied by enabling SO_KEEPALIVE.
 
 Reference: https://www.php.net/manual/en/function.socket-get-option.php
+
+TLS shutdown boundary
+---------------------
+
+The existing graceful-close operation drains accepted application bytes
+and releases the socket. It is not evidence of authenticated bidirectional
+TLS shutdown. Both raw local write-half-close operations reject TLS. For
+verified outbound TLS connections, native stream EOF delivers buffered
+application data first, but reports TLS_UNVERIFIED_EOF rather than a clean
+application EOF; the PHP stream API does not expose authenticated peer
+close-notify state. Do not disable encryption or issue raw TCP FIN as a
+substitute. Inbound TLS protocol-specific framing and existing semantics
+are unchanged. Independent native peer qualification remains distinct.
+
+References: https://www.php.net/manual/en/function.stream-socket-enable-crypto.php
+and https://www.php.net/manual/en/function.stream-get-meta-data.php

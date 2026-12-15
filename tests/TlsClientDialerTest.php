@@ -400,3 +400,64 @@ function runwireOwnedTlsClientDialerTestCase08(): void
         runwireRemoveClientTlsIdentity($identity);
     }
 }
+
+it('drains real verified TLS application bytes without classifying native stream EOF as authenticated close-notify', function (): void {
+    $identity = runwireClientTlsIdentity();
+    [, $certificate, $key] = $identity;
+    $loop = new SelectLoop();
+    $listener = TcpListener::bind('127.0.0.1:0', tls: new TlsOptions($certificate, $key));
+    $dialer = new Dialer($loop);
+    $received = '';
+    $eofs = 0;
+    $reasons = [];
+    $listener->start($loop, static function (Connection $server): void {
+        $server->onData(static function (Connection $server): void {
+            if ($server->read() === 'ping') {
+                expect($server->write('final')->accepted())->toBeTrue();
+                $server->closeGracefully();
+            }
+        });
+    });
+    $timeout = $loop->delay(2.0, static function () use ($loop): void {
+        $loop->stop();
+    });
+
+    try {
+        $dialer->connect('tcp://' . $listener->address(), static function (?Connection $client, ?Throwable $failure) use (
+            &$received,
+            &$eofs,
+            &$reasons,
+            $loop,
+        ): void {
+            expect($failure)->toBeNull();
+            \PHPUnit\Framework\Assert::assertInstanceOf(Connection::class, $client);
+            expect($client->isEncrypted())->toBeTrue()
+                ->and(fn() => $client->shutdownWrite())->toThrow(\LogicException::class)
+                ->and(fn() => $client->shutdownWriteAfterDrain())->toThrow(\LogicException::class);
+            $client->onData(static function (Connection $connection) use (&$received): void {
+                $received .= $connection->read();
+            });
+            $client->onEof(static function () use (&$eofs): void {
+                ++$eofs;
+            });
+            $client->onClose(static function (Connection $connection, \Infocyph\Runwire\Network\Enum\CloseReason $reason) use (&$reasons, $loop): void {
+                $reasons[] = $reason;
+                $loop->stop();
+            });
+            expect($client->write('ping')->accepted())->toBeTrue();
+        }, new DialOptions(tls: new TlsClientOptions('localhost', caFile: $certificate)));
+        $loop->run();
+        expect($received)->toBe('final')
+            ->and($eofs)->toBe(0)
+            ->and($reasons)->toBe([\Infocyph\Runwire\Network\Enum\CloseReason::TLS_UNVERIFIED_EOF]);
+    } finally {
+        $loop->cancel($timeout);
+        $dialer->close();
+        $listener->abortConnections();
+        $listener->close();
+        runwireRemoveClientTlsIdentity($identity);
+    }
+    expect($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
