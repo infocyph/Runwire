@@ -718,3 +718,64 @@ it('credits complete padded DATA wire bytes and isolates terminal trailer consum
         ->and($session->activeCount())->toBe(0);
     $session->close();
 });
+
+it('isolates a throwing H2 header or body consumer after validating its frame and retains sibling HPACK state', function (string $stage, bool $terminal): void {
+    $session = new Http2ClientMultiplexSession(2);
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $failure = new \LogicException('application consumer failed');
+    $errors = [];
+    $noop = static function (): void {};
+    $encoder = new Encoder();
+    $session->request(new ClientRequest('GET', 'https://example.test/a'),
+        static function () use ($stage, $failure): void {
+            if ($stage === 'headers') {
+                throw $failure;
+            }
+        },
+        static function () use ($stage, $failure): void {
+            if ($stage === 'body') {
+                throw $failure;
+            }
+        },
+        static function (?Throwable $error) use (&$errors): void {
+            $errors[] = $error;
+        },
+    );
+    $session->request(new ClientRequest('GET', 'https://example.test/b'), $noop, $noop,
+        static function (?Throwable $error) use (&$errors): void {
+            $errors[] = $error;
+        },
+    );
+    $head = $encoder->encode([[':status', '200'], ['x-shared', 'dynamic value']]);
+    $wire = $session->receive(new Frame(FrameType::HEADERS->value, $stage === 'headers' && $terminal ? 0x5 : 0x4, 1, $head));
+    if ($stage === 'body') {
+        $wire = $session->receive(new Frame(FrameType::DATA->value, $terminal ? 0x9 : 0x8, 1, "\x01a\0"));
+    }
+    $frames = (new FrameParser())->push($wire);
+    $types = array_map(static fn(Frame $frame): ?FrameType => $frame->knownType(), $frames);
+    expect($types)->toBe(match (true) {
+        $stage === 'headers' && $terminal => [],
+        $stage === 'headers' => [FrameType::RST_STREAM],
+        $terminal => [FrameType::WINDOW_UPDATE],
+        default => [FrameType::RST_STREAM, FrameType::WINDOW_UPDATE],
+    })->and($errors)->toBe([$failure])
+        ->and($session->activeCount())->toBe(1);
+    if ($stage === 'body') {
+        $credit = $frames[array_key_last($frames)];
+        expect($credit->streamId)->toBe(0)
+            ->and($credit->payload)->toBe(pack('N', 3));
+    }
+    if (!$terminal) {
+        $session->receive(new Frame(FrameType::HEADERS->value, 0x5, 1, $encoder->encode([['x-end', 'ignored']])));
+    }
+    $session->receive(new Frame(FrameType::HEADERS->value, 0x5, 3, $encoder->encode([[':status', '200'], ['x-shared', 'dynamic value']])));
+    expect($errors)->toBe([$failure, null])
+        ->and($session->activeCount())->toBe(0);
+    $session->close();
+})->with([
+    ['headers', false],
+    ['headers', true],
+    ['body', false],
+    ['body', true],
+]);

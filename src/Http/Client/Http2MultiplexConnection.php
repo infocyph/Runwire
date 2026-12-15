@@ -129,16 +129,16 @@ final class Http2MultiplexConnection
         }
     }
 
-    /** Whether a terminal native cleanup is currently executing. */
-    public function closing(): bool
-    {
-        return $this->closing;
-    }
-
     /** Return whether the protocol owner has retired. */
     public function closed(): bool
     {
         return $this->settled;
+    }
+
+    /** Whether a terminal native cleanup is currently executing. */
+    public function closing(): bool
+    {
+        return $this->closing;
     }
 
     /**

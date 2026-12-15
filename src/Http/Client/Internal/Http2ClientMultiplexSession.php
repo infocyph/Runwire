@@ -6,7 +6,6 @@ namespace Infocyph\Runwire\Http\Client\Internal;
 
 use Closure;
 use Infocyph\Runwire\Http\Client\ClientRequest;
-use Infocyph\Runwire\Http\Client\ClientResponseBodyObserver;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Http2\Enum\ErrorCode;
 use Infocyph\Runwire\Http\Http2\Enum\FrameType;
@@ -50,7 +49,7 @@ final class Http2ClientMultiplexSession
     /**
      * @var array<int, array{
      *   response:Http2ClientResponseParser,
-     *   headers:Closure, body:Closure|ClientResponseBodyObserver, complete:Closure
+     *   consumer:Http2ResponseConsumer, headers:Closure, body:Closure, complete:Closure
      * }>
      */
     private array $streams = [];
@@ -232,14 +231,16 @@ final class Http2ClientMultiplexSession
         $wire = $this->requestHead($streamId, $request, $authority, $path);
         $this->authority = $authority;
         $this->lastStreamId = $streamId;
+        $consumer = new Http2ResponseConsumer($onHeaders, $onBody);
         $this->streams[$streamId] = [
             'response' => new Http2ClientResponseParser(
                 streamId: $streamId,
                 sharedDecoder: $this->decoder,
                 headRequest: $request->method === 'HEAD',
             ),
-            'headers' => Closure::fromCallable($onHeaders),
-            'body' => ClientResponseBodyObserver::preserve($onBody),
+            'consumer' => $consumer,
+            'headers' => $consumer->headers(...),
+            'body' => $consumer->body(...),
             'complete' => Closure::fromCallable($onComplete),
         ];
 
@@ -333,18 +334,18 @@ final class Http2ClientMultiplexSession
         }
         unset($this->streams[$streamId]);
         $this->uploads->remove($streamId);
-        $error = ClientResponseBodyObserver::complete($slot['body'], $slot['response']->trailers(), $error);
+        $error = $slot['consumer']->terminal($slot['response']->trailers(), $error);
         ($slot['complete'])($error);
     }
 
     /** @throws \Throwable */
-    private function finishResponse(int $streamId): string
+    private function finishResponse(int $streamId, ?Throwable $error = null): string
     {
         unset($this->retired[$streamId]);
         $reset = $this->uploads->remove($streamId)
             ? FrameWriter::encode(FrameWriter::rstStream($streamId, ErrorCode::CANCEL))
             : '';
-        $this->finish($streamId, null);
+        $this->finish($streamId, $error);
 
         return $reset;
     }
@@ -400,6 +401,20 @@ final class Http2ClientMultiplexSession
         return self::credit($frame, false);
     }
 
+    /** @throws \Throwable */
+    private function settleFrame(int $streamId, Http2ClientResponseParser $response, Http2ResponseConsumer $consumer): string
+    {
+        $failure = $consumer->failure();
+        if ($response->done()) {
+            return $this->finishResponse($streamId, $failure);
+        }
+        if ($failure !== null && isset($this->streams[$streamId])) {
+            return $this->cancel($streamId, $failure);
+        }
+
+        return '';
+    }
+
     /**
      * Validate and complete one response without closing sibling exchanges.
      * @throws \RuntimeException
@@ -427,7 +442,7 @@ final class Http2ClientMultiplexSession
 
             return '';
         }
-        $reset = $slot['response']->done() ? $this->finishResponse($frame->streamId) : '';
+        $reset = $this->settleFrame($frame->streamId, $slot['response'], $slot['consumer']);
 
         return $reset . self::credit($frame, isset($this->streams[$frame->streamId]));
     }

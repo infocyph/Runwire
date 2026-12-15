@@ -683,7 +683,9 @@ validated terminal trailers separately from body bytes. The trailer callback
 runs before successful request completion, after the complete response framing
 and declared length have been validated. Redirect/retry intermediate trailers
 are not forwarded. A trailer callback failure is reported as request failure,
-not a retry or an unrelated sibling failure. Existing body-only callbacks are
+not a retry or an unrelated sibling failure. Multiplexed H2 header/body consumer
+failures likewise settle only their stream after wire validation, preserving shared
+HPACK state and connection receive credit. Existing body-only callbacks are
 unchanged. HTTP/2 DATA padding consumes wire credit but is never delivered as
 application content. This callback contract does not yet implement pull-based
 consumer-controlled backpressure.

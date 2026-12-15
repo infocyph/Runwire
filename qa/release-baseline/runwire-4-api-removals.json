@@ -467,6 +467,7 @@
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2PoolSlot",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2PoolWaiter",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2PoolWaiterLifecycleTrait",
+    "Infocyph\\Runwire\\Http\\Client\\Internal\\Http2ResponseConsumer",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\HttpPolicyExecutionTrait",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\HttpPoolCapacity",
     "Infocyph\\Runwire\\Http\\Client\\Internal\\HttpPoolNegotiatedTransportTrait",
