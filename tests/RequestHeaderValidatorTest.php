@@ -129,3 +129,18 @@ it('validates method and scheme syntax while allowing OPTIONS asterisk-form', fu
             [':path', '/'],
         ]))->toThrow(HeaderValidationException::class);
 });
+
+it('does not advertise or accept HTTP/2 extended CONNECT while retaining ordinary CONNECT validation', function (): void {
+    $settings = \Infocyph\Runwire\Http\Http2\PeerSettings::local(new \Infocyph\Runwire\Http\Http2\Http2Limits());
+    $validator = new RequestHeaderValidator('HTTP/2');
+    $ordinary = $validator->request([[':method', 'CONNECT'], [':authority', 'example.test:443']]);
+    expect(array_key_exists(0x8, $settings))->toBeFalse()
+        ->and($ordinary->target)->toBe('example.test:443')
+        ->and(fn() => $validator->request([
+            [':method', 'CONNECT'], [':protocol', 'websocket'], [':scheme', 'https'],
+            [':authority', 'example.test'], [':path', '/ws'],
+        ]))->toThrow(HeaderValidationException::class, 'Unsupported')
+        ->and(fn() => $validator->request([
+            [':method', 'CONNECT'], [':authority', 'example.test:443'], [':path', '/ws'],
+        ]))->toThrow(HeaderValidationException::class);
+});

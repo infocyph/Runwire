@@ -509,3 +509,20 @@ incremental inflate API does not itself supply an output quota. Keep this
 extension disabled until bounded native feasibility, independent peers
 and measured value are established; maintainer approval is required to
 close it as unsupported for 4.2.
+
+HTTP/2 WebSocket feasibility
+----------------------------
+
+RFC 8441 (https://www.rfc-editor.org/rfc/rfc8441.html) requires a peer
+advertisement of SETTINGS_ENABLE_CONNECT_PROTOCOL before the client uses
+extended CONNECT, including the :protocol pseudo-field. The current H2
+settings do not advertise it, request validation rejects :protocol, and
+WebSocketUpgrade accepts only the native H1 writer. A WebSocket-over-H2
+owner must bind frame transport to a single stream rather than claim the
+physical Connection's callbacks, maintain both stream and connection flow
+control, preserve sibling streams during cancellation/close, and apply the
+same browser-origin and authorization policy as H1. The scoped H2 client
+currently has no general streaming upload owner; adding a pseudo-field
+alone would not implement RFC 8441. Recommendation: retain the explicit
+H1-only mode until stream-owned bidirectional transport and independent
+qualification are available. No implicit downgrade or WebTransport.
