@@ -308,3 +308,12 @@ fences the application against reuse, cancels outstanding owned work and
 retains admission until that work settles. A normally joined task remains
 supported. Native asynchronous response ownership is unchanged. Cancellation
 is cooperative; a noncooperative operation requires host worker retirement.
+
+Host ownership selection
+------------------------
+
+A CLI SAPI is not by itself evidence of native runtime ownership: RoadRunner
+workers also use CLI. An active hosted driver takes precedence, including for
+explicit native or Swoole listener selection. Existing hosted Swoole may be
+selected, but an installed extension cannot authorize a competing server in
+another host. Standalone CLI can still explicitly launch Swoole or native.
