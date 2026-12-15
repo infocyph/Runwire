@@ -172,9 +172,7 @@ it('probes native no-delay on an isolated TCP socket without changing existing s
             $connection->abort();
         }
     } finally {
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
+        \Infocyph\Runwire\Tests\Support\closeSocket($stream);
         fclose($peer);
         fclose($listener);
     }

@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Loop\SwooleLoop;
+use Infocyph\Runwire\Network\BoundedConnectionPool;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
@@ -223,3 +224,41 @@ it('rejects idle sockets with kernel-readable data or EOF before native event di
         fclose($peer);
     }
 })->with([false, true]);
+
+it('keeps rejected admitted socket retirement within active capacity and resumes FIFO after explicit recovery', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $pool = new BoundedConnectionPool($loop, maxActive: 1, maxWaiting: 2);
+    $key = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-pool-retire.sock'), 'worker');
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$stream, $peer] = $pair;
+    $connection = new Connection($loop, $stream, new \Infocyph\Runwire\Network\ConnectionLimits(idleTimeoutSeconds: 30.0));
+    $connection->onData(static function (): void {});
+    $granted = [];
+
+    try {
+        $lease = $pool->acquire($key, static function (): void {});
+        $waiting = $pool->acquire($key, static function (int $id, ?Connection $socket, ?Throwable $error) use (&$granted): void {
+            expect($socket)->toBeNull()->and($error)->toBeNull();
+            $granted[] = $id;
+        });
+        $reactor->rejectClearCount = 10;
+        expect(fn() => $pool->release($lease, $connection))->toThrow(RuntimeException::class);
+        expect($pool->retirementPending())->toBeTrue()
+            ->and($connection->state())->toBe(ConnectionState::CLOSED)
+            ->and($pool->waitingCount())->toBe(1)
+            ->and($granted)->toBe([]);
+        $reactor->rejectClearCount = 0;
+        $pool->recoverRetirement();
+        expect($pool->retirementPending())->toBeFalse()
+            ->and($granted)->toBe([$waiting])
+            ->and($pool->release($waiting))->toBeTrue()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $pool->close();
+        $connection->abort();
+        fclose($peer);
+    }
+});

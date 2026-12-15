@@ -216,6 +216,26 @@ final class ByteQueue
             return $result;
         }
 
+        return $this->readChunks($remaining);
+    }
+
+    private function compact(): void
+    {
+        if ($this->bytes === 0) {
+            $this->clear();
+
+            return;
+        }
+        if ($this->head < self::COMPACT_HEAD || $this->head * 2 < $this->head + count($this->chunks)) {
+            return;
+        }
+        $this->chunks = array_values($this->chunks);
+        $this->head = 0;
+    }
+
+    /** Consume a partial or offset chunk sequence with aggregate accounting. */
+    private function readChunks(int $remaining): string
+    {
         $requested = $remaining;
         $parts = [];
         while ($remaining > 0 && isset($this->chunks[$this->head])) {
@@ -242,19 +262,5 @@ final class ByteQueue
         $this->compact();
 
         return implode('', $parts);
-    }
-
-    private function compact(): void
-    {
-        if ($this->bytes === 0) {
-            $this->clear();
-
-            return;
-        }
-        if ($this->head < self::COMPACT_HEAD || $this->head * 2 < $this->head + count($this->chunks)) {
-            return;
-        }
-        $this->chunks = array_values($this->chunks);
-        $this->head = 0;
     }
 }

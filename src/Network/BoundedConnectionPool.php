@@ -361,14 +361,7 @@ final class BoundedConnectionPool
         try {
             $callback($id, $connection, null);
         } catch (Throwable $error) {
-            if (isset($this->active[$id])) {
-                if ($connection !== null) {
-                    $this->retireConnection($id, $connection);
-                }
-                ConnectionCallbackDispatcher::retire($error, function () use ($id): void {
-                    $this->release($id);
-                });
-            }
+            $this->retireFailedGrant($id, $connection, $error);
 
             throw $error;
         }
@@ -467,6 +460,20 @@ final class BoundedConnectionPool
 
             return $error;
         }
+    }
+
+    /** Re-read lease ownership after arbitrary reentrant consumer code has run. */
+    private function retireFailedGrant(int $id, ?Connection $connection, Throwable $error): void
+    {
+        if (!isset($this->active[$id])) {
+            return;
+        }
+        if ($connection !== null) {
+            $this->retireConnection($id, $connection);
+        }
+        ConnectionCallbackDispatcher::retire($error, function () use ($id): void {
+            $this->release($id);
+        });
     }
 
     /** Preserve rejected waiter handles without retaining their completion callbacks. */

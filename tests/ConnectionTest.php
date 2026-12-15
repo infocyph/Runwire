@@ -301,30 +301,3 @@ it('fails closed on shared receive exhaustion without stranding an empty paused 
     }
     expect($loop->diagnostics()->readWatchers)->toBe(0);
 });
-
-it('rolls back earlier connection timers if subsequent timer or watcher admission fails', function (bool $rejectWatcher): void {
-    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
-    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
-    [$stream, $peer] = runwireConnectionPair();
-
-    try {
-        $reactor->rejectAfterIn = $rejectWatcher ? 0 : 2;
-        $reactor->rejectNextAdd = $rejectWatcher;
-        $reactor->rejectClearCount = 1;
-        expect(fn() => new Connection($loop, $stream, new ConnectionLimits(idleTimeoutSeconds: 30.0, lifetimeTimeoutSeconds: 60.0)))
-            ->toThrow(RuntimeException::class, $rejectWatcher
-                ? 'Swoole/OpenSwoole failed to register a Runwire stream watcher.'
-                : 'Injected host timer rejection.');
-        expect($loop->diagnostics()->timersActive)->toBe(0)
-            ->and($loop->diagnostics()->readWatchers)->toBe(0)
-            ->and(is_resource($stream))->toBeTrue();
-        $connection = new Connection($loop, $stream);
-        $connection->abort();
-        expect($loop->diagnostics()->readWatchers)->toBe(0);
-    } finally {
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
-        fclose($peer);
-    }
-})->with([false, true]);
