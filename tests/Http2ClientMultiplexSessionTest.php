@@ -391,7 +391,11 @@ function runwireOwnedHttp2ClientMultiplexSessionTestCase09(): void
     expect(fn() => $session->receive(new Frame(FrameType::RST_STREAM->value, 1, $streamId, pack('N', 8))))
         ->toThrow(RuntimeException::class, 'no flags');
     expect(fn() => $session->receive(new Frame(FrameType::DATA->value, 0x8, $streamId, 'bad')))
-        ->toThrow(RuntimeException::class, 'unsafe');
+        ->toThrow(RuntimeException::class, 'padding exceeds payload length');
+    $credit = (new FrameParser())->push($session->receive(new Frame(FrameType::DATA->value, 0x8, $streamId, "\x01x\0")));
+    expect($credit)->toHaveCount(1)
+        ->and($credit[0]->streamId)->toBe(0)
+        ->and($credit[0]->payload)->toBe(pack('N', 3));
     expect($session->receive(new Frame(FrameType::RST_STREAM->value, 0, $streamId, pack('N', 8))))
         ->toBe('');
     $session->close();

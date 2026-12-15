@@ -491,21 +491,21 @@ it('counts only application bytes in padded H2 DATA and validates terminal fragm
         ->and($body)->toBe('abc');
 });
 
-it('rejects ambiguous H2 terminal metadata without publishing a completed trailer section', /** @param list<array{0:string,1:string}> $trailers */ function (array $trailers, int $flags, bool $short): void {
+it('rejects ambiguous H2 terminal metadata without publishing a completed trailer section', function (string $name, string $value, int $flags, bool $short): void {
     $parser = new Http2ClientResponseParser();
     $encoder = new Encoder();
     $noop = static function (): void {};
     $parser->push(new Frame(FrameType::HEADERS->value, 0x4, 1, $encoder->encode([[':status', '200'], ['content-length', $short ? '2' : '1']])), $noop, $noop);
     $parser->push(new Frame(FrameType::DATA->value, 0, 1, 'a'), $noop, $noop);
-    expect(fn() => $parser->push(new Frame(FrameType::HEADERS->value, $flags, 1, $encoder->encode($trailers)), $noop, $noop))
+    expect(fn() => $parser->push(new Frame(FrameType::HEADERS->value, $flags, 1, $encoder->encode([[$name, $value]])), $noop, $noop))
         ->toThrow(RuntimeException::class)
         ->and($parser->done())->toBeFalse()
         ->and($parser->trailers())->toBeNull();
 })->with([
-    [[[':status', '200']], 0x5, false],
-    [[['content-length', '1']], 0x5, false],
-    [[['x-ok', 'yes']], 0x4, false],
-    [[['x-ok', 'yes']], 0x5, true],
+    [':status', '200', 0x5, false],
+    ['content-length', '1', 0x5, false],
+    ['x-ok', 'yes', 0x4, false],
+    ['x-ok', 'yes', 0x5, true],
 ]);
 
 it('rejects truncated H2 padding and self-dependent priority before delivering body bytes', function (): void {

@@ -139,3 +139,36 @@ it('wakes a paused connected H2 upload and releases its source observer on close
     expect($source->observing())->toBeFalse()
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('never publishes producer data or failures after a reentrant H2 stream cancellation', function (bool $throw): void {
+    $session = new Http2ClientMultiplexSession(2);
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $source = new Http2UploadProbe('discard');
+    $sibling = new Http2UploadProbe('keep');
+    $completed = [];
+    $reset = '';
+    $noop = static function (): void {};
+    $session->request(new ClientRequest('POST', 'https://example.test/first', body: $source), $noop, $noop,
+        static function (?Throwable $error) use (&$completed): void {
+            $completed[] = $error;
+        });
+    $session->request(new ClientRequest('POST', 'https://example.test/second', body: $sibling), $noop, $noop, $noop);
+    $source->onRead(static function () use ($session, &$reset, $throw): void {
+        $reset = $session->cancel(1);
+        if ($throw) {
+            throw new RuntimeException('Late producer failure.');
+        }
+    });
+    $parser = new FrameParser();
+    $next = $parser->push($session->nextUpload());
+    expect($parser->push($reset)[0]->knownType())->toBe(FrameType::RST_STREAM)
+        ->and($completed)->toHaveCount(1)
+        ->and($completed[0])->toBeInstanceOf(RuntimeException::class)
+        ->and($source->reads)->toBe(1)
+        ->and($next)->toHaveCount(1)
+        ->and($next[0]->streamId)->toBe(3)
+        ->and($next[0]->payload)->toBe('keep')
+        ->and($session->activeCount())->toBe(1);
+    $session->close();
+})->with([false, true]);

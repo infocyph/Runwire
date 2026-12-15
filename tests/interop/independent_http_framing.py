@@ -118,7 +118,7 @@ def h1_cases(port, rng):
         "invalid-coding-list": b"Transfer-Encoding: chunked,\r\n",
         "conflicting-framing": b"Transfer-Encoding: chunked\r\nContent-Length: 0\r\n",
         "duplicate-host": b"Host: other.test\r\n",
-        "invalid-host": b"Host: other.test:0\r\n",
+        "invalid-authority": b"",
     }
     sentinel = valid[0]
     evidence = []
@@ -127,7 +127,8 @@ def h1_cases(port, rng):
         reply = h1_exchange(port, wire, rng)
         assert reply.startswith(b"HTTP/1.1 200") and reply.endswith(b"ok"), reply[:300]
     for name, fields in malformed.items():
-        head = b"GET /benchmark HTTP/1.1\r\nHost: localhost\r\n" + fields + b"\r\n"
+        host = b"localhost:65536" if name == "invalid-authority" else b"localhost"
+        head = b"GET /benchmark HTTP/1.1\r\nHost: " + host + b"\r\n" + fields + b"\r\n"
         for _ in range(3):
             reply = h1_exchange(port, head + sentinel, rng)
             assert b"HTTP/1.1 200" not in reply, (name, reply[:300])

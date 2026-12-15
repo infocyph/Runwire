@@ -77,6 +77,9 @@ final class Http2ClientUploadFlow
     public function next(Http2ClientHandshake $handshake): ?array
     {
         foreach ($this->uploads as $stream => $upload) {
+            if (!$this->ownsUpload($stream, $upload)) {
+                continue;
+            }
             $result = $this->produce($stream, $upload, $handshake);
             if ($result !== null) {
                 return $result;
@@ -151,25 +154,21 @@ final class Http2ClientUploadFlow
      */
     private function produce(int $stream, Http2ClientUpload $upload, Http2ClientHandshake $handshake): ?array
     {
-        if (!$this->ownsUpload($stream, $upload)) {
-            return null;
-        }
+        $failure = null;
 
         try {
             $part = $upload->next($this->connectionWindow);
         } catch (Throwable $failure) {
-            if (!$this->ownsUpload($stream, $upload)) {
-                return null;
-            }
-            unset($this->uploads[$stream]);
-
-            return ['stream' => $stream, 'wire' => '', 'error' => $failure];
+            $part = null;
         }
 
         if (!$this->ownsUpload($stream, $upload)) {
             return null;
         }
         unset($this->uploads[$stream]);
+        if ($failure !== null) {
+            return ['stream' => $stream, 'wire' => '', 'error' => $failure];
+        }
         if ($part === null) {
             $this->uploads[$stream] = $upload;
 
