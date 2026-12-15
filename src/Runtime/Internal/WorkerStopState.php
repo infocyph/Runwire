@@ -38,6 +38,23 @@ final class WorkerStopState
     }
 
     /**
+     * Retire the grace deadline and stop an owned loop when the final session drains.
+     * @throws \Throwable
+     */
+    public function finishDrain(LoopInterface $loop): void
+    {
+        if (!$this->stopping) {
+            return;
+        }
+
+        try {
+            $this->cancelGrace($loop);
+        } finally {
+            $this->stopLoopIfStopping($loop);
+        }
+    }
+
+    /**
      * Reports whether worker shutdown has started.
      */
     public function isStopping(): bool

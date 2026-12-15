@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+W02-RUN12 / OPS/TYPE/FLOW-02: native HTTP final-session callback delegates live shutdown state, grace retirement and owned-loop stop to the existing mutable WorkerStopState owner; avoids treating pre-admission state as immutable across deferred callbacks. No published declaration changed. Exact-head verification pending.
+
 W02-RUN12 / TYPE/MEM/OPS/FLOW-02: model TCP/UDP native socket as nullable after close while keeping constructor resource-only; retire watcher only on successful cancel, preserve failed handle for retry. Existing real bind/rebind and injected rejection tests cover the boundary. Exact b1a80ee analyzer diagnostics addressed; candidate hosted evidence pending. No gate/dependency change.
 
 W02 RUN12/RUN01 / OPS/CORE/EXEC: portable startup stop latches before later attachments or loop admission; independent drain poll/deadline retirement, stale timer guards, rollback on registration rejection and forced stop across attachment owners. Startup-stop regression verifies only one boot and no later accepting listener. Canonical RUN12 reconciles supported source changes; exact-head CI and independent full dependency-order fault matrix remain pending.

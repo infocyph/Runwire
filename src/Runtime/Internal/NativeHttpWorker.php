@@ -293,12 +293,8 @@ final class NativeHttpWorker
             $http1Sampler?->remove($connection);
             unset($sessions[$id], $connections[$id]);
             $sampler->sample();
-            if ($sessions === [] && $state->isStopping()) {
-                try {
-                    $state->cancelGrace($loop);
-                } finally {
-                    $state->stopLoopIfStopping($loop);
-                }
+            if ($sessions === []) {
+                $state->finishDrain($loop);
             }
         });
     }
