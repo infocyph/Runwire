@@ -247,6 +247,36 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
     }
 
     /**
+     * Retire a one-shot or rearm a still-owned repeat, preserving its checked deadline.
+     * @throws \Throwable
+     */
+    private function finishTimer(int $id, bool $repeat, float $seconds, int $interval, int $deadline): int
+    {
+        if (!$repeat) {
+            unset($this->events[$id]);
+
+            return $deadline;
+        }
+        $event = $this->events[$id] ?? null;
+        if ($event === null) {
+            return $deadline;
+        }
+
+        try {
+            $next = MonotonicTime::addNanoseconds(MonotonicTime::nowNanoseconds(), $interval);
+            if (!$event->add($seconds)) {
+                throw new RuntimeException('Unable to rearm event-loop timer.');
+            }
+
+            return $next;
+        } catch (Throwable $error) {
+            $this->cancel($id);
+
+            throw $error;
+        }
+    }
+
+    /**
      * @throws \Throwable
      */
     private function invoke(Closure $callback, mixed ...$arguments): void
@@ -309,24 +339,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
                     throw $error;
                 }
 
-                $event = $this->events[$id] ?? null;
-                if (!$repeat) {
-                    unset($this->events[$id]);
-
-                    return;
-                }
-                if ($event !== null) {
-                    try {
-                        $deadline = MonotonicTime::addNanoseconds(MonotonicTime::nowNanoseconds(), $interval);
-                        if (!$event->add($seconds)) {
-                            throw new RuntimeException('Unable to rearm event-loop timer.');
-                        }
-                    } catch (Throwable $error) {
-                        $this->cancel($id);
-
-                        throw $error;
-                    }
-                }
+                $deadline = $this->finishTimer($id, $repeat, $seconds, $interval, $deadline);
             },
         );
         if (!$event->add($seconds)) {
