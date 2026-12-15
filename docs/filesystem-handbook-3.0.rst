@@ -106,6 +106,11 @@ hostile concurrent path mutation before the native open and hard links
 to otherwise authorized files are outside the restricted-root guarantee.
 
 A single binary read/write is limited to 1 MiB in the current facade.
+The executor retains at most 16 MiB of encoded request packets and at
+most 1,600,000 response-buffer bytes per configured worker between I/O
+turns (plus the bounded read chunk during a turn). Observe these distinct
+budgets through ``ProcessExecutor::resourceSnapshot()``. They are not an
+aggregate process RSS ceiling.
 Larger transfers must be chunked, not submitted as giant IPC messages.
 Do not keep all chunks in memory before forwarding them; respect
 downstream connection pressure and the actual file transfer quota.

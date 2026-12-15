@@ -126,7 +126,9 @@ It returns null after completion; terminal ``ProcessResult`` retains its
 existing duration and observed output statistics. Input acquisition is
 not proof of child consumption; inherited descriptors are not observed.
 ``ProcessExecutor::resourceSnapshot()`` exposes separate active/retiring
-worker occupancy, job capacity and retained encoded packet bytes.
+worker occupancy, job capacity, retained encoded request packet bytes,
+and the sum of live response buffers with their configured aggregate
+ceiling (worker limit times per-worker packet limit).
 These are on-demand observations, not extra per-chunk instrumentation.
 Portable PHP cannot attribute process-specific CPU/RSS/PSS reliably across
 concurrent child invocations; do not infer these from parent allocator

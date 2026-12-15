@@ -249,12 +249,16 @@ final class ProcessExecutor
 
     /**
      * Observe executor resource occupancy, including workers awaiting confirmed retirement.
-     * @return array{workers:int,retiring:int,workerLimit:int,jobs:int,jobLimit:int,retainedPacketBytes:int,packetLimitBytes:int}
+     * @return array{workers:int,retiring:int,workerLimit:int,jobs:int,jobLimit:int,retainedPacketBytes:int,packetLimitBytes:int,responseBufferBytes:int,responseBufferLimitBytes:int}
      * @throws \LogicException
      */
     public function resourceSnapshot(): array
     {
         $this->assertProcessOwner();
+        $responseBytes = 0;
+        foreach ($this->workers as $worker) {
+            $responseBytes += strlen($worker['outputBuffer']);
+        }
 
         return [
             'workers' => count($this->workers),
@@ -264,6 +268,8 @@ final class ProcessExecutor
             'jobLimit' => $this->maxWorkers + $this->maxQueue,
             'retainedPacketBytes' => $this->retainedPacketBytes,
             'packetLimitBytes' => self::MAX_RETAINED_PACKET_BYTES,
+            'responseBufferBytes' => $responseBytes,
+            'responseBufferLimitBytes' => $this->maxWorkers * self::MAX_PACKET_BYTES,
         ];
     }
 

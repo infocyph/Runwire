@@ -817,13 +817,16 @@ it('reports retained executor packet and worker occupancy without changing diagn
         $job = $executor->submit('sleep', ['milliseconds' => 500], static function (): void {});
         expect($executor->resourceSnapshot()['jobs'])->toBe(1)
             ->and($executor->resourceSnapshot()['retainedPacketBytes'])->toBeGreaterThan(0)
-            ->and($executor->resourceSnapshot()['jobLimit'])->toBe(3);
+            ->and($executor->resourceSnapshot()['jobLimit'])->toBe(3)
+            ->and($executor->resourceSnapshot()['responseBufferBytes'])->toBe(0)
+            ->and($executor->resourceSnapshot()['responseBufferLimitBytes'])->toBe(1_600_000);
         $loop->defer(static function () use ($executor, $job): void {
             $executor->cancel($job);
             $snapshot = $executor->resourceSnapshot();
             expect($snapshot['retiring'])->toBe(1)
                 ->and($snapshot['jobs'])->toBe(0)
-                ->and($snapshot['retainedPacketBytes'])->toBe(0);
+                ->and($snapshot['retainedPacketBytes'])->toBe(0)
+                ->and($snapshot['responseBufferBytes'])->toBe(0);
         });
         $executor->onDrained($executor->close(...));
         $loop->run();
