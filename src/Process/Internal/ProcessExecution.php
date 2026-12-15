@@ -69,6 +69,12 @@ final class ProcessExecution
         );
     }
 
+    /** Return elapsed monotonic execution time without altering supervision state. */
+    public function elapsedSeconds(): float
+    {
+        return (MonotonicTime::nowNanoseconds() - $this->startedAt) / MonotonicTime::NANOSECONDS_PER_SECOND;
+    }
+
     /**
      * @param array<int, resource> $pipes
      * @throws \Throwable
@@ -294,7 +300,7 @@ final class ProcessExecution
             stderrTruncated: $io->stderr->truncated(),
             terminationReason: $this->termination->reason(),
             terminationSignal: $signal === 0 ? null : $signal,
-            durationSeconds: (MonotonicTime::nowNanoseconds() - $this->startedAt) / MonotonicTime::NANOSECONDS_PER_SECOND,
+            durationSeconds: $this->elapsedSeconds(),
             interruptionSignal: $this->termination->reason() === TerminationReason::INTERRUPTED ? $this->signals?->received() : null,
         );
     }

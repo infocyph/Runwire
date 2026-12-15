@@ -1107,3 +1107,24 @@ PHP;
         fclose($source);
     }
 })->with([false, true]);
+
+it('observes native runner ownership and portable live process counters without changing execution', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $before = $runner->ownershipSnapshot();
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo stream_get_contents(STDIN);'])->stdin('accounted');
+    $handle = $runner->startAsync($loop, $command);
+    try {
+        expect($runner->ownershipSnapshot()['active'])->toBe($before['active'] + 1);
+        $sample = $handle->sampleResources();
+        expect($sample)->not->toBeNull()
+            ->and($sample['inputProducedBytes'] ?? -1)->toBe(0)
+            ->and($sample['openPipes'] ?? -1)->toBe(3);
+        $loop->run();
+        expect($handle->result()->stdoutBytes)->toBe(9)
+            ->and($handle->sampleResources())->toBeNull()
+            ->and($runner->ownershipSnapshot())->toBe($before);
+    } finally {
+        $handle->close();
+    }
+});

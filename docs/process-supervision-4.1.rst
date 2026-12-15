@@ -115,6 +115,24 @@ and async mode are restored.
 When termination begins, the runner closes piped stdin and discards any
 pending input. Stdout and stderr can still drain during shutdown.
 
+Portable resource accounting
+----------------------------
+
+``ProcessRunner::ownershipSnapshot()`` reports the process-local native
+runner active/reserved/detached counts and limit. ``AsyncProcess::sampleResources()``
+returns existing live monotonic elapsed time, bytes acquired from stdin,
+observed stdout/stderr bytes, retained capture bytes and open pipe count.
+It returns null after completion; terminal ``ProcessResult`` retains its
+existing duration and observed output statistics. Input acquisition is
+not proof of child consumption; inherited descriptors are not observed.
+``ProcessExecutor::resourceSnapshot()`` exposes separate active/retiring
+worker occupancy, job capacity and retained encoded packet bytes.
+These are on-demand observations, not extra per-chunk instrumentation.
+Portable PHP cannot attribute process-specific CPU/RSS/PSS reliably across
+concurrent child invocations; do not infer these from parent allocator
+memory or aggregate getrusage counters. Linux supervisor tree sampling is
+a separate optional capability, with its documented visibility bounds.
+
 Security boundaries
 -------------------
 

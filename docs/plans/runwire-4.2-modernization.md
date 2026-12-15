@@ -290,7 +290,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | PRC11 | P1 | IPC serialization and copying optimization | Partial: bounded packets, offset writes, idle FIFO compaction, exclusive session affinity and single-job descriptor copy; IPC profile pending |
 | PRC12 | P0 | Bounded executor crash recovery | Implemented bounded executor crash/cancellation/registration rollback and retirement capacity ownership, private response validation, no silent replay, explicit async shutdown and retryable bounded close. Failed reap registration retains ownership and stops admissions; actual worker failure and timer-rejection regressions. Exact-head and independent crash/churn matrix qualification pending. |
 | PRC13 | P2 | Native PTY support feasibility | Pending |
-| PRC14 | P1 | Portable process resource accounting | Pending |
+| PRC14 | P1 | Portable process resource accounting | Implemented on-demand native runner ownership counts, live async duration/source/output/retained bytes and pipe counts, terminal ProcessResult statistics, separate executor active/retiring/job/packet occupancy; no per-chunk added accounting, per-child CPU/RSS/PSS not falsely inferred from aggregate portable PHP metrics. Exact-head and platform qualification pending. |
 
 ### Filesystem (P11)
 
@@ -450,6 +450,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+PRC14 implementation closure: additive portable runner ownership and async live invocation resource snapshots from existing admission/I/O/clock owners, separate executor occupancy snapshot including retired slots and retained encoded bytes. No added per-chunk counters or kernel I/O, existing diagnostic/result declarations unchanged. Terminal result remains duration/output owner; per-child CPU/RSS/PSS unavailable portably, Linux supervisor probe remains separate. Regression covers launch/live/completion and executor admission/retirement/drain; docs updated. Exact-head and platform verification pending.
 
 PRC04/05/06/12 implementation closure: shared direct-child terminal-only reaping primitive used by executor and detached native registry, executor owns separately bounded IPC workers. Explicit close uses one bounded monotonic reap window rather than proc_close on live children; async retirement uses bounded timer window, retains capacity and fails closed on timer rejection/deadline, no blocking registration fallback. Retryable explicit close after failure; validate nonblocking worker pipe acquisition and preserve primary acquisition failure. Real loop timer-rejection regression and prior cancellation/drain/crash coverage, handbook updated. Canonical rows implemented for supported contracts; OS-uninterruptible/escaped descendants remain explicit platform boundaries, exact-head QA and independent fault/churn evidence pending. No dependencies/public declaration changes.
 

@@ -66,6 +66,12 @@ final class InputSource
         $this->eof = true;
     }
 
+    /** Return bytes acquired from the source, not a guarantee of child consumption. */
+    public function bytesProduced(): int
+    {
+        return $this->bytesProduced;
+    }
+
     /**
      * Restores the original blocking mode of a stream-backed source.
      */

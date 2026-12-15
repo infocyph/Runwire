@@ -65,6 +65,18 @@ final class ProcessHandle
     }
 
     /**
+     * Observe the process-local runner ownership budget without reaping or launching a child.
+     * @return array{active:int,reserved:int,detached:int,limit:int}
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public static function ownershipSnapshot(): array
+    {
+        self::registryOwner();
+
+        return ['active' => self::$active, 'reserved' => self::$reserved, 'detached' => count(self::$detached), 'limit' => self::MAX_OWNED_HANDLES];
+    }
+
+    /**
      * Reject new launches before a process can exceed bounded handle ownership.
      * @throws \Infocyph\Runwire\Exception\ProcessException
      * @throws \Infocyph\Runwire\Exception\ProcessStartException

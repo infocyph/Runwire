@@ -11,6 +11,7 @@ use Infocyph\Runwire\Process\Enum\IoMode;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
 use Infocyph\Runwire\Process\Internal\CommandValidator;
 use Infocyph\Runwire\Process\Internal\DetachedProcessReaper;
+use Infocyph\Runwire\Process\Internal\ProcessHandle;
 use Infocyph\Runwire\Process\Internal\ProcessInvocation;
 use Infocyph\Runwire\Process\Internal\ProcessLauncher;
 use Throwable;
@@ -31,6 +32,17 @@ final readonly class ProcessRunner
     {
         $this->policy = $policy ?? new ProcessPolicy();
         $this->validator = new CommandValidator($this->policy);
+    }
+
+    /**
+     * Observe process-local native runner ownership, including pending launches and detached children.
+     * All ProcessRunner instances in the current process share this budget.
+     * @return array{active:int,reserved:int,detached:int,limit:int}
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function ownershipSnapshot(): array
+    {
+        return ProcessHandle::ownershipSnapshot();
     }
 
     /**

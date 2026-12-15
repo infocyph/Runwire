@@ -809,3 +809,27 @@ it('allows synchronous executor close to finish pending asynchronous shutdown af
         $executor->close();
     }
 });
+
+it('reports retained executor packet and worker occupancy without changing diagnostic schema', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    try {
+        $job = $executor->submit('sleep', ['milliseconds' => 500], static function (): void {});
+        expect($executor->resourceSnapshot()['jobs'])->toBe(1)
+            ->and($executor->resourceSnapshot()['retainedPacketBytes'])->toBeGreaterThan(0)
+            ->and($executor->resourceSnapshot()['jobLimit'])->toBe(3);
+        $loop->defer(static function () use ($executor, $job): void {
+            $executor->cancel($job);
+            $snapshot = $executor->resourceSnapshot();
+            expect($snapshot['retiring'])->toBe(1)
+                ->and($snapshot['jobs'])->toBe(0)
+                ->and($snapshot['retainedPacketBytes'])->toBe(0);
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($executor->resourceSnapshot()['retiring'])->toBe(0)
+            ->and($executor->resourceSnapshot()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});

@@ -148,6 +148,22 @@ final class ProcessInvocation
         return min(0.01, max(0.0, ($this->retirementDeadline - MonotonicTime::nowNanoseconds()) / MonotonicTime::NANOSECONDS_PER_SECOND));
     }
 
+    /**
+     * Sample existing portable I/O and descriptor ownership counters without kernel probes.
+     * @return array{elapsedSeconds:float,inputProducedBytes:int,stdoutBytes:int,stderrBytes:int,retainedOutputBytes:int,openPipes:int}
+     */
+    public function sampleResources(): array
+    {
+        return [
+            'elapsedSeconds' => $this->execution->elapsedSeconds(),
+            'inputProducedBytes' => $this->input->bytesProduced(),
+            'stdoutBytes' => $this->io->stdout->bytes(),
+            'stderrBytes' => $this->io->stderr->bytes(),
+            'retainedOutputBytes' => strlen($this->io->stdout->capture()) + strlen($this->io->stderr->capture()),
+            'openPipes' => count($this->pipes),
+        ];
+    }
+
     private static function closure(?callable $consumer): ?Closure
     {
         return $consumer === null ? null : Closure::fromCallable($consumer);

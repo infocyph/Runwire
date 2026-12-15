@@ -154,6 +154,18 @@ final class AsyncProcess
     }
 
     /**
+     * Sample portable live invocation counters; null once terminal ownership is released.
+     * @return array{elapsedSeconds:float,inputProducedBytes:int,stdoutBytes:int,stderrBytes:int,retainedOutputBytes:int,openPipes:int}|null
+     * @throws \LogicException
+     */
+    public function sampleResources(): ?array
+    {
+        $this->assertOwner();
+
+        return $this->invocation?->sampleResources();
+    }
+
+    /**
      * @internal
      * @throws \Throwable
      */
