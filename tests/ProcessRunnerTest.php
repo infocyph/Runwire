@@ -87,11 +87,53 @@ it('truncates or terminates explicitly when output exceeds its ceiling', functio
     expect(processRunner()->run($terminate)->terminationReason)->toBe(TerminationReason::OUTPUT_LIMIT);
 });
 
-it('escalates a timed out process from TERM to KILL', function (): void {
-    $command = Command::executable(PHP_BINARY, ['-r', 'pcntl_async_signals(true);pcntl_signal(SIGTERM,SIG_IGN);while(true){usleep(100000);}'])
+it('terminates a process when its execution deadline expires', function (): void {
+    $command = Command::executable(PHP_BINARY, ['-r', 'while(true){usleep(100000);}'])
         ->timeout(0.15)->terminationGrace(0.05);
     $result = processRunner()->run($command);
-    expect($result->timedOut())->toBeTrue()->and($result->terminationSignal)->toBe(SIGKILL);
+    expect($result->terminationReason)->toBe(TerminationReason::TIMEOUT)
+        ->and($result->timedOut())->toBeTrue()
+        ->and($result->successful())->toBeFalse();
+});
+
+it('escalates a ready TERM-resistant child from TERM to KILL at the timeout and grace boundaries', function (): void {
+    $command = Command::executable(PHP_BINARY, ['-r', 'pcntl_async_signals(true);pcntl_signal(SIGTERM,SIG_IGN);fwrite(STDOUT,"ready\\n");fflush(STDOUT);while(true){usleep(100000);}'])
+        ->terminationGrace(0.05);
+    $child = proc_open(
+        [$command->executable, ...$command->arguments],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']],
+        $pipes,
+    );
+    \PHPUnit\Framework\Assert::assertIsResource($child);
+    $handle = new ProcessHandle($child);
+
+    try {
+        stream_set_timeout($pipes[1], 5);
+        expect(fgets($pipes[1]))->toBe("ready\n");
+        $deadline = hrtime(true);
+        $termination = new ProcessTermination(new ProcessPolicy(), $deadline);
+        $termination->observe($handle, $command, true, $deadline - 1);
+        expect($termination->reason())->toBe(TerminationReason::EXITED);
+        $termination->observe($handle, $command, true, $deadline);
+        expect($termination->reason())->toBe(TerminationReason::TIMEOUT)
+            ->and($handle->status()['running'])->toBeTrue();
+        $termination->observe($handle, $command, true, $deadline + 49_999_999);
+        expect($handle->status()['running'])->toBeTrue();
+        $termination->observe($handle, $command, true, $deadline + 50_000_000);
+        $handle->awaitStopped(2.0);
+        $status = $handle->status();
+        expect($status['running'])->toBeFalse()
+            ->and($status['signaled'])->toBeTrue()
+            ->and($status['termsig'])->toBe(SIGKILL)
+            ->and($termination->reason())->toBe(TerminationReason::TIMEOUT);
+    } finally {
+        fclose($pipes[1]);
+        if (!$handle->stopped()) {
+            $handle->abort();
+            $handle->awaitStopped(2.0);
+        }
+        $handle->close(wait: false);
+    }
 });
 
 it('enforces executable environment cwd and command resource policy', function (): void {
