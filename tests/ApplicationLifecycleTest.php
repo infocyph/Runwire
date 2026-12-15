@@ -687,3 +687,60 @@ it('reuses immutable overload feedback independently for HTTP/1 and HTTP/2 under
     expect($controller->admit(ProtocolVersion::HTTP_2))->toBeTrue();
     $controller->release(ProtocolVersion::HTTP_2);
 });
+
+it('rejects recursive startup without executing boot or warmup twice', function (): void {
+    $events = [];
+    $lifecycle = null;
+    $lifecycle = new ApplicationLifecycle(
+        static function (): void {},
+        RuntimeContext::standalone(),
+        hooks: new ApplicationLifecycleHooks(
+            boot: static function () use (&$lifecycle, &$events): void {
+                $events[] = 'boot';
+                \PHPUnit\Framework\Assert::assertInstanceOf(ApplicationLifecycle::class, $lifecycle);
+                $lifecycle->start();
+            },
+            warmup: static function () use (&$events): void {
+                $events[] = 'warmup';
+            },
+            shutdown: static function () use (&$events): void {
+                $events[] = 'shutdown';
+            },
+        ),
+    );
+    expect(fn() => $lifecycle->start())->toThrow(\Infocyph\Runwire\Exception\ApplicationStartupException::class)
+        ->and(fn() => $lifecycle->start())->toThrow(LogicException::class);
+    $lifecycle->shutdown();
+    expect($events)->toBe(['boot', 'shutdown']);
+});
+
+it('does not warm up after boot initiates shutdown and prevents recursive shutdown hooks', function (): void {
+    $events = [];
+    $lifecycle = null;
+    $lifecycle = new ApplicationLifecycle(
+        static function (): void {},
+        RuntimeContext::standalone(),
+        hooks: new ApplicationLifecycleHooks(
+            boot: static function () use (&$lifecycle, &$events): void {
+                $events[] = 'boot';
+                \PHPUnit\Framework\Assert::assertInstanceOf(ApplicationLifecycle::class, $lifecycle);
+                $lifecycle->shutdown();
+            },
+            warmup: static function () use (&$events): void {
+                $events[] = 'warmup';
+            },
+            drain: static function () use (&$lifecycle, &$events): void {
+                $events[] = 'drain';
+                \PHPUnit\Framework\Assert::assertInstanceOf(ApplicationLifecycle::class, $lifecycle);
+                $lifecycle->shutdown();
+            },
+            shutdown: static function () use (&$events): void {
+                $events[] = 'shutdown';
+            },
+        ),
+    );
+    expect(fn() => $lifecycle->start())->toThrow(\Infocyph\Runwire\Exception\ApplicationStartupException::class, 'startup interrupted')
+        ->and(fn() => $lifecycle->handle(lifecycleRequest(), lifecycleWriter()))->toThrow(LogicException::class);
+    $lifecycle->shutdown();
+    expect($events)->toBe(['boot', 'drain', 'shutdown']);
+});

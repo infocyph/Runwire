@@ -274,3 +274,9 @@ and forced startup/shutdown samples. Portable or closed workers without an
 open supervisor channel still update local loop/queue metrics, but no longer
 allocate an IPC snapshot or serialize a report that cannot be delivered.
 The actual supervised reporting overhead remains subject to frozen profiling.
+
+Boot and warmup are single-entry lifecycle phases. Recursive startup is
+rejected; drain or shutdown initiated by a startup hook prevents later
+warmup/readiness publication. Shutdown claims ownership before invoking
+its drain hook, so a recursive shutdown cannot run shutdown hooks twice.
+This applies to the common native and hosted application lifecycle.

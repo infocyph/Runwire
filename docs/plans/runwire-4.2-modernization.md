@@ -326,7 +326,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | RUN13 | P1 | Optional watchdog and reactor heartbeat | Pending |
 | RUN14 | P1 | Worker diagnostics sampling overhead | Implemented supported event-driven cadence and receiver-aware snapshot/serialization avoidance; local loop/queue accounting retained, forced reports and supervised cadence regressions added. Frozen overhead profiling pending; no throughput claim |
 | RUN15 | P0 | Control-socket authorization and lifecycle audit | Implemented supported filesystem authorization/path hardening: pre-bind permission restriction with restored umask, non-following device/inode ownership, confirmed-refused stale cleanup, identity-checked failure/close cleanup and real socket regressions; existing bounded control protocol and runtime-ID semantics retained. Requires trusted single-binder directory; no atomic hostile-directory guarantee. Exact-head and independent control/fork qualification pending. |
-| RUN16 | P1 | Startup and warmup resource optimization | Pending |
+| RUN16 | P1 | Startup and warmup resource optimization | Implemented shared single-entry boot/warmup, stop-interrupted startup rejection and recursive shutdown fencing, deterministic lifecycle regressions; cold/warm native and hosted profile qualification remains pending |
 
 ### Host-runtime interoperability (P13)
 
@@ -450,6 +450,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+W02 RUN16/RUN01 / CORE/OPS/EXEC: prevent reentrant boot/warmup and shutdown hooks, classify interrupted startup before later phases, preserve single shared lifecycle for native/host paths. Deterministic recursive startup, shutdown during boot and recursive drain shutdown regressions; no public signature change. Cold/warm startup profiling and hosted acceptance pending.
 
 W02 RUN14 / OBS/PERF/EXEC: keep existing monotonic reporting cadence, force reports and local metrics, avoid snapshot/serialization work when no supervisor channel exists; test portable and native socket-pair paths. Additive channel availability query, reviewed source inventory, no dependency or policy default change. Measured diagnostic overhead qualification pending.
 
