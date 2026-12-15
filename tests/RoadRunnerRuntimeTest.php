@@ -415,6 +415,8 @@ it('preserves RoadRunner final body accounting on a rejected host operation', fu
     $writer->start(200, Headers::fromArray(['content-length' => '3']));
     $writer->write('a');
 
+    expect(fn() => $writer->write('abc'))->toThrow(LogicException::class, 'exceeds declared Content-Length.')
+        ->and(fn() => $writer->end('b'))->toThrow(LogicException::class, 'shorter than declared Content-Length.');
     expect(fn() => $writer->end('bc'))->toThrow(RuntimeException::class, 'Host rejected final frame.')
         ->and($writer->isEnded())->toBeFalse();
 

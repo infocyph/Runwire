@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Runtime\Host;
 
-use Closure;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
@@ -118,7 +117,7 @@ final class RoadRunnerResponseWriter implements ResponseWriterInterface
     public function onDrain(callable $callback): ResponseWriterInterface
     {
         if (!$this->ended) {
-            Closure::fromCallable($callback)($this);
+            $callback($this);
         }
 
         return $this;
