@@ -473,26 +473,28 @@ PHP;
     $loop = new SelectLoop();
     $executor = new ProcessExecutor($loop, 1, 2);
     try {
-        stream_set_blocking($pipes[1], false);
-        $ready = '';
-        $deadline = hrtime(true) + 1_000_000_000;
-        do {
-            $bytes = fread($pipes[1], 64);
-            if (is_string($bytes)) {
-                $ready .= $bytes;
-            }
-            if ($ready === "ready\n") {
-                break;
-            }
-            usleep(5_000);
-        } while (hrtime(true) < $deadline);
-        expect($ready)->toBe("ready\n")
-            ->and(file_get_contents($stage))->toBe('partial')
-            ->and(proc_terminate($process, 9))->toBeTrue();
-        fclose($pipes[1]);
-        $pipes[1] = null;
-        proc_close($process);
-        $process = null;
+        try {
+            stream_set_blocking($pipes[1], false);
+            $ready = '';
+            $deadline = hrtime(true) + 1_000_000_000;
+            do {
+                $bytes = fread($pipes[1], 64);
+                if (is_string($bytes)) {
+                    $ready .= $bytes;
+                }
+                if ($ready === "ready\n") {
+                    break;
+                }
+                usleep(5_000);
+            } while (hrtime(true) < $deadline);
+            expect($ready)->toBe("ready\n")
+                ->and(file_get_contents($stage))->toBe('partial');
+        } finally {
+            $terminated = proc_terminate($process, 9);
+            fclose($pipes[1]);
+            proc_close($process);
+        }
+        expect($terminated)->toBeTrue();
 
         $result = null;
         $files = new AsyncFileSystem($executor, $root);
@@ -507,13 +509,6 @@ PHP;
             ->and(file_exists($journal))->toBeFalse();
     } finally {
         $executor->close();
-        if ($process !== null) {
-            proc_terminate($process, 9);
-            if ($pipes[1] !== null) {
-                fclose($pipes[1]);
-            }
-            proc_close($process);
-        }
         foreach ([$stage, $journal, $path] as $file) {
             if (is_file($file)) {
                 unlink($file);
