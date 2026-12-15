@@ -16,6 +16,7 @@ use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
@@ -119,35 +120,46 @@ final class Http2MultiplexConnection
         }
         $this->settled = true;
 
-        try {
+        $failure = ConnectionCallbackDispatcher::retire(null, function () use ($error): void {
             $this->session->close($error);
-        } finally {
-            foreach (array_keys($this->requestWatchers) as $streamId) {
+        });
+        foreach (array_keys($this->requestWatchers) as $streamId) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($streamId): void {
                 $this->releaseRequest($streamId);
-            }
-            if ($this->closeObserver !== null) {
-                $this->connection->unregisterCloseObserver($this->closeObserver);
-                $this->closeObserver = null;
-            }
-            if ($this->ownsCallbacks) {
-                $this->connection->releaseCallbacks($this);
-                $this->ownsCallbacks = false;
-            }
-            if ($error instanceof ConnectionError && $this->outgoing === '' && $this->connection->pendingWriteBytes() === 0) {
-                try {
-                    $this->connection->write(FrameWriter::encode(FrameWriter::goAway(0, $error->errorCode)));
-                } catch (Throwable) {
-                    // Best effort only: preserve the protocol error and abort even if the peer is gone.
+            });
+        }
+        $failure = ConnectionCallbackDispatcher::retire(
+            $failure,
+            function (): void {
+                if ($this->closeObserver !== null) {
+                    $this->connection->unregisterCloseObserver($this->closeObserver);
+                    $this->closeObserver = null;
                 }
-            }
-
+            },
+            function (): void {
+                if ($this->ownsCallbacks) {
+                    $this->connection->releaseCallbacks($this);
+                    $this->ownsCallbacks = false;
+                }
+            },
+        );
+        if ($error instanceof ConnectionError && $this->outgoing === '' && $this->connection->pendingWriteBytes() === 0) {
             try {
-                $this->connection->abort();
-            } finally {
-                $observer = $this->capacityObserver;
-                $this->capacityObserver = null;
-                $observer?->__invoke();
+                $this->connection->write(FrameWriter::encode(FrameWriter::goAway(0, $error->errorCode)));
+            } catch (Throwable) {
+                // Best effort only: preserve the protocol error and abort even if the peer is gone.
             }
+        }
+
+        $observer = $this->capacityObserver;
+        $this->capacityObserver = null;
+        $this->outgoing = '';
+        $failure = ConnectionCallbackDispatcher::retire($failure, $this->connection->abort(...));
+        if ($observer !== null) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, $observer);
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -200,8 +212,13 @@ final class Http2MultiplexConnection
                 $onHeaders,
                 $onBody,
                 function (?Throwable $error) use (&$streamId, $onComplete): void {
-                    $this->releaseRequest($streamId);
-                    $onComplete($error);
+                    $failure = ConnectionCallbackDispatcher::retire(null, function () use (&$streamId): void {
+                        $this->releaseRequest($streamId);
+                    });
+                    $onComplete($error ?? $failure);
+                    if ($failure !== null) {
+                        throw $failure;
+                    }
                 },
             );
         } catch (Throwable $error) {
@@ -410,11 +427,20 @@ final class Http2MultiplexConnection
         if ($watchers === null) {
             return;
         }
-        unset($this->requestWatchers[$streamId]);
         $watchers['subscription']?->unsubscribe();
+        $this->requestWatchers[$streamId]['subscription'] = null;
         if ($watchers['timer'] !== null) {
-            $this->loop->cancel($watchers['timer']);
+            try {
+                $this->loop->cancel($watchers['timer']);
+            } catch (Throwable $failure) {
+                try {
+                    $this->loop->cancel($watchers['timer']);
+                } catch (Throwable) {
+                    throw $failure;
+                }
+            }
         }
+        unset($this->requestWatchers[$streamId]);
     }
 
     /**

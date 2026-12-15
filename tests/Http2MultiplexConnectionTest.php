@@ -375,3 +375,43 @@ it('drains accepted H2 responses after GOAWAY and retires the transport without 
     expect($loop->diagnostics()->timersActive)->toBe(0)
         ->and($loop->diagnostics()->readWatchers)->toBe(0);
 });
+
+it('settles all H2 requests and aborts the socket when a native request timer deletion initially fails', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket, negotiatedProtocol: 'h2', encrypted: true);
+    VerifiedOutboundTlsPeers::register($connection, 'example.test');
+    $completed = [];
+    $owner = new Http2MultiplexConnection($loop, $connection, static function (): void {});
+    try {
+        $owner->start();
+        fwrite($peer, FrameWriter::encode(FrameWriter::settings()));
+        expect($reactor->fireReadable($socket))->toBeTrue();
+        foreach (['one', 'two'] as $path) {
+            $owner->request(
+                new ClientRequest('GET', 'https://example.test/' . $path),
+                static function (): void {},
+                static function (): void {},
+                static function (?Throwable $error) use (&$completed, $path): void {
+                    $completed[$path] = $error;
+                },
+            );
+        }
+        $reactor->rejectClearCount = 1;
+        $owner->close(new RuntimeException('test retirement'));
+        expect($completed)->toHaveCount(2)
+            ->and($owner->activeCount())->toBe(0)
+            ->and($owner->closed())->toBeTrue()
+            ->and($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $owner->close();
+        $connection->abort();
+        fclose($peer);
+    }
+});
