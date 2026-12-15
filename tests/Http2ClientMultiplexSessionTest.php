@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
+use Infocyph\Runwire\Http\Client\ClientResponseBodyObserver;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientMultiplexSession;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
@@ -672,5 +673,44 @@ it('ignores unknown HTTP2 extension frames after SETTINGS without losing stream 
     expect($session->receive($extension))->toBe('')
         ->and($session->receive(new Frame(0xF0, 0, 99, 'opaque')))->toBe('')
         ->and($session->activeCount())->toBe(1);
+    $session->close();
+});
+
+it('credits complete padded DATA wire bytes and isolates terminal trailer consumer failure from its sibling', function (): void {
+    $session = new Http2ClientMultiplexSession(2);
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $noop = static function (): void {};
+    $encoder = new Encoder();
+    $events = [];
+    $errors = [];
+    $observer = new ClientResponseBodyObserver(
+        static function (string $bytes) use (&$events): void {
+            $events[] = $bytes;
+        },
+        static function (Headers $trailers) use (&$events): void {
+            $events[] = $trailers->first('x-end');
+            throw new RuntimeException('Consumer rejected trailer.');
+        },
+    );
+    $session->request(new ClientRequest('GET', 'https://example.test/a'), $noop, $observer, static function (?Throwable $error) use (&$errors, &$events): void {
+        $events[] = 'complete';
+        $errors[] = $error;
+    });
+    $session->request(new ClientRequest('GET', 'https://example.test/b'), $noop, $noop, static function (?Throwable $error) use (&$errors): void {
+        $errors[] = $error;
+    });
+    $head = $encoder->encode([[':status', '200'], ['content-length', '1']]);
+    $session->receive(new Frame(FrameType::HEADERS->value, 0x4, 1, $head));
+    $credits = (new FrameParser())->push($session->receive(new Frame(FrameType::DATA->value, 0x8, 1, chr(2) . "a\0\0")));
+    expect($credits)->toHaveCount(2)
+        ->and($credits[0]->payload)->toBe(pack('N', 4))
+        ->and($credits[1]->payload)->toBe(pack('N', 4));
+    $session->receive(new Frame(FrameType::HEADERS->value, 0x5, 1, $encoder->encode([['x-end', 'yes']])));
+    $session->receive(new Frame(FrameType::HEADERS->value, 0x5, 3, $encoder->encode([[':status', '204']])));
+    expect($events)->toBe(['a', 'yes', 'complete'])
+        ->and($errors[0])->toBeInstanceOf(RuntimeException::class)
+        ->and($errors[1])->toBeNull()
+        ->and($session->activeCount())->toBe(0);
     $session->close();
 });

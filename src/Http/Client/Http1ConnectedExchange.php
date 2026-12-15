@@ -38,6 +38,8 @@ final class Http1ConnectedExchange
 
     private readonly Http1ClientResponseParser $parser;
 
+    private readonly ?ClientResponseBodyObserver $responseObserver;
+
     private readonly Http1ClientRequestWriter $writer;
 
     private ?int $closeObserver = null;
@@ -89,6 +91,7 @@ final class Http1ConnectedExchange
             }
         };
         $this->completion = Closure::fromCallable($onComplete);
+        $this->responseObserver = $onBody instanceof ClientResponseBodyObserver ? $onBody : null;
         $this->writer = new Http1ClientRequestWriter($request);
         $this->parser = new Http1ClientResponseParser($request->method === 'HEAD');
     }
@@ -218,6 +221,11 @@ final class Http1ConnectedExchange
         }
     }
 
+    private function deliverTrailers(?Throwable $error): ?Throwable
+    {
+        return $this->responseObserver === null ? $error : ClientResponseBodyObserver::complete($this->responseObserver, $this->parser->trailers(), $error);
+    }
+
     /**
      * @throws \LogicException
      * @throws \Throwable
@@ -265,13 +273,13 @@ final class Http1ConnectedExchange
             $this->connection->unregisterCloseObserver($this->closeObserver);
             $this->closeObserver = null;
         }
-        $canReuse = $error === null && $this->writer->done() && $this->parser->keepAlive()
-            && $this->connection->state() === ConnectionState::OPEN;
         if ($this->ownsCallbacks) {
             $this->connection->releaseCallbacks($this);
             $this->ownsCallbacks = false;
         }
-        $canReuse = $canReuse && $this->connection->isPoolIdleSafe();
+        $error = $this->deliverTrailers($error);
+        $canReuse = $error === null && $this->writer->done() && $this->parser->keepAlive()
+            && $this->connection->state() === ConnectionState::OPEN && $this->connection->isPoolIdleSafe();
         if (!$canReuse) {
             $this->connection->abort();
         }

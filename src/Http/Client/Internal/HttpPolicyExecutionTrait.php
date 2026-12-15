@@ -9,6 +9,7 @@ use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\ClientRedirectRetryPolicy;
+use Infocyph\Runwire\Http\Client\ClientResponseBodyObserver;
 use Infocyph\Runwire\Http\Client\Http1OutboundClient;
 use Infocyph\Runwire\Http\Client\HttpNegotiatingOutboundClient;
 use Infocyph\Runwire\Http\Headers;
@@ -20,7 +21,7 @@ use Throwable;
 /** @internal Owns redirect/retry state and transport selection for both policy client entrypoints. */
 trait HttpPolicyExecutionTrait
 {
-    private readonly Closure $bodyCallback;
+    private readonly Closure|ClientResponseBodyObserver $bodyCallback;
 
     private readonly Closure $completion;
 
@@ -50,6 +51,26 @@ trait HttpPolicyExecutionTrait
         if ($seconds >= RetryAfterPolicy::remaining($this->request, $this->dialOptions)) {
             throw new RuntimeException('HTTP Retry-After exceeds the remaining total deadline.');
         }
+    }
+
+    /** @return (Closure(string):void)|ClientResponseBodyObserver */
+    private function bodyForAttempt(Http1PolicyAttempt $attempt): Closure|ClientResponseBodyObserver
+    {
+        $body = function (string $bytes) use ($attempt): void {
+            if (!$attempt->suppressBody) {
+                ($this->bodyCallback)($bytes);
+            }
+        };
+        if (!$this->bodyCallback instanceof ClientResponseBodyObserver) {
+            return $body;
+        }
+        $observer = $this->bodyCallback;
+
+        return new ClientResponseBodyObserver($body, static function (Headers $trailers) use ($attempt, $observer): void {
+            if (!$attempt->suppressBody) {
+                $observer->trailers($trailers);
+            }
+        });
     }
 
     /**
@@ -202,11 +223,7 @@ trait HttpPolicyExecutionTrait
                 function (int $status, Headers $headers) use ($attempt): void {
                     $this->handleHeaders($attempt, $status, $headers);
                 },
-                function (string $bytes) use ($attempt): void {
-                    if (!$attempt->suppressBody) {
-                        ($this->bodyCallback)($bytes);
-                    }
-                },
+                $this->bodyForAttempt($attempt),
                 function (?Connection $ready, ?Throwable $error) use ($attempt): void {
                     $this->handleCompletion($attempt, $ready, $error);
                 },

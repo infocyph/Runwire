@@ -674,3 +674,16 @@ revoke the consumer on termination. Already connected exchanges also expose
 ``resumeUpload()``; an H2 multiplexer can resume a specific stream. No
 producer should poll or block the reactor. Independent H2 upload and sustained
 backpressure qualification remain release requirements.
+
+Response trailers
+-----------------
+
+Pass a ``ClientResponseBodyObserver`` as the existing body callback to receive
+validated terminal trailers separately from body bytes. The trailer callback
+runs before successful request completion, after the complete response framing
+and declared length have been validated. Redirect/retry intermediate trailers
+are not forwarded. A trailer callback failure is reported as request failure,
+not a retry or an unrelated sibling failure. Existing body-only callbacks are
+unchanged. HTTP/2 DATA padding consumes wire credit but is never delivered as
+application content. This callback contract does not yet implement pull-based
+consumer-controlled backpressure.

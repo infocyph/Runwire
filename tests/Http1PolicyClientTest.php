@@ -12,6 +12,7 @@ use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRedirectRetryPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
+use Infocyph\Runwire\Http\Client\ClientResponseBodyObserver;
 use Infocyph\Runwire\Http\Client\Http1PolicyClient;
 use Infocyph\Runwire\Http\Client\HttpPolicyClient;
 use Infocyph\Runwire\Http\Client\HttpSessionManager;
@@ -47,6 +48,7 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
     $requests = ['first' => '', 'second' => ''];
     $statuses = [];
     $body = '';
+    $trailers = [];
     $completed = null;
     $failed = null;
 
@@ -89,11 +91,11 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
                 if ($name === 'first') {
                     fwrite($client, "HTTP/1.1 302 Found\r\n"
                         . 'Location: http://' . $secondAddress . "/new\r\n"
-                        . "Content-Length: 0\r\n\r\n");
+                        . "Transfer-Encoding: chunked\r\n\r\n4\r\nskip\r\n0\r\nx-end: hidden\r\n\r\n");
 
                     return;
                 }
-                fwrite($client, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone");
+                fwrite($client, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\ndone\r\n0\r\nx-end: final\r\n\r\n");
             });
         });
     };
@@ -130,9 +132,14 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
         static function (int $status) use (&$statuses): void {
             $statuses[] = $status;
         },
-        static function (string $chunk) use (&$body): void {
-            $body .= $chunk;
-        },
+        new ClientResponseBodyObserver(
+            static function (string $chunk) use (&$body): void {
+                $body .= $chunk;
+            },
+            static function (Headers $fields) use (&$trailers): void {
+                $trailers[] = $fields->first('x-end');
+            },
+        ),
         static function (?Connection $connection, ?Throwable $error) use (&$completed, &$failed, $loop): void {
             $completed = $connection;
             $failed = $error;
@@ -150,6 +157,7 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
         expect($failed)->toBeNull()
             ->and($statuses)->toBe([200])
             ->and($body)->toBe('done')
+            ->and($trailers)->toBe(['final'])
             ->and($requests['first'])->toContain('authorization: Bearer private')
             ->and($requests['first'])->toContain('cookie: session=confidential')
             ->and($requests['second'])->toContain('GET /new HTTP/1.1')

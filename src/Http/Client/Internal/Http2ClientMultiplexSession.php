@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Http\Client\Internal;
 
 use Closure;
 use Infocyph\Runwire\Http\Client\ClientRequest;
+use Infocyph\Runwire\Http\Client\ClientResponseBodyObserver;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Http2\Enum\ErrorCode;
 use Infocyph\Runwire\Http\Http2\Enum\FrameType;
@@ -13,6 +14,7 @@ use Infocyph\Runwire\Http\Http2\Frame;
 use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Hpack\Decoder;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
+use Infocyph\Runwire\Http\Http2\Internal\FramePayload;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -48,7 +50,7 @@ final class Http2ClientMultiplexSession
     /**
      * @var array<int, array{
      *   response:Http2ClientResponseParser,
-     *   headers:Closure, body:Closure, complete:Closure
+     *   headers:Closure, body:Closure|ClientResponseBodyObserver, complete:Closure
      * }>
      */
     private array $streams = [];
@@ -237,7 +239,7 @@ final class Http2ClientMultiplexSession
                 headRequest: $request->method === 'HEAD',
             ),
             'headers' => Closure::fromCallable($onHeaders),
-            'body' => Closure::fromCallable($onBody),
+            'body' => ClientResponseBodyObserver::preserve($onBody),
             'complete' => Closure::fromCallable($onComplete),
         ];
 
@@ -331,6 +333,7 @@ final class Http2ClientMultiplexSession
         }
         unset($this->streams[$streamId]);
         $this->uploads->remove($streamId);
+        $error = ClientResponseBodyObserver::complete($slot['body'], $slot['response']->trailers(), $error);
         ($slot['complete'])($error);
     }
 
@@ -384,8 +387,11 @@ final class Http2ClientMultiplexSession
 
             return '';
         }
-        if ($frame->knownType() !== FrameType::DATA || ($frame->flags & ~0x1) !== 0) {
+        if ($frame->knownType() !== FrameType::DATA || ($frame->flags & ~0x9) !== 0) {
             throw new RuntimeException('H2 retired stream received an unsafe control/header frame.');
+        }
+        if ($frame->hasFlag(0x8)) {
+            FramePayload::paddedData($frame);
         }
         if ($frame->hasFlag(0x1)) {
             unset($this->retired[$frame->streamId]);

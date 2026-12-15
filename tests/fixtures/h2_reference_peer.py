@@ -24,7 +24,7 @@ negative_modes = {
     "wrong-stream": (b"", 0, 1, 1),
     "first-ack": (b"", 1, 0, 1),
 }
-modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", "redirect-h2", "retry-h2", "sni-h2", "upload-strict", "upload-auto", *negative_modes}
+modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", "redirect-h2", "retry-h2", "sni-h2", "upload-strict", "upload-auto", "response-trailers", *negative_modes}
 if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in modes):
     raise SystemExit("Expected certificate, private key and optional reference mode")
 mode = sys.argv[3] if len(sys.argv) == 4 else "default"
@@ -209,7 +209,11 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
                         ("content-type", "text/plain"),
                         ("x-reference-server", "hyper-h2"),
                     ])
-                    connection.send_data(event.stream_id, b"hyper-h2-reference", end_stream=True)
+                    if mode == "response-trailers":
+                        connection.send_data(event.stream_id, b"hyper-h2-reference", pad_length=7)
+                        connection.send_headers(event.stream_id, [("x-end", "yes")], end_stream=True)
+                    else:
+                        connection.send_data(event.stream_id, b"hyper-h2-reference", end_stream=True)
                     responded = True
                 pending = connection.data_to_send()
                 if pending:

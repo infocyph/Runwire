@@ -204,7 +204,7 @@ final class PooledHttp2Session
             : CancellationSource::linked($request->cancellation, $request->deadline);
         $handle = new OutboundHttpHandle($source);
         $id = $this->nextId++;
-        $waiter = new Http2PoolWaiter($request->withCancellation($source->token()), $handle, $onHeaders(...), $onBody(...), $completion(...), $this->poolMetrics?->start());
+        $waiter = new Http2PoolWaiter($request->withCancellation($source->token()), $handle, $onHeaders(...), ClientResponseBodyObserver::preserve($onBody), $completion(...), $this->poolMetrics?->start());
         $this->waiting[$id] = $waiter;
 
         try {

@@ -146,6 +146,12 @@ final class Http2ClientSession
         return $this->handshake->start();
     }
 
+    /** Validated terminal response trailers. */
+    public function trailers(): ?Headers
+    {
+        return $this->response->trailers();
+    }
+
     /**
      * @throws \RuntimeException
      * @throws \InvalidArgumentException

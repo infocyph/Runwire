@@ -36,6 +36,8 @@ final class Http2ConnectedExchange
 
     private readonly FrameParser $frames;
 
+    private readonly ?ClientResponseBodyObserver $responseObserver;
+
     private readonly Http2ClientSession $session;
 
     private ?int $closeObserver = null;
@@ -78,6 +80,7 @@ final class Http2ConnectedExchange
         $this->session = new Http2ClientSession($request, $onHeaders, $onBody);
         $this->frames = new FrameParser();
         $this->completion = Closure::fromCallable($onComplete);
+        $this->responseObserver = $onBody instanceof ClientResponseBodyObserver ? $onBody : null;
     }
 
     /**
@@ -205,6 +208,11 @@ final class Http2ConnectedExchange
         }
     }
 
+    private function deliverTrailers(?Throwable $error): ?Throwable
+    {
+        return $this->responseObserver === null ? $error : ClientResponseBodyObserver::complete($this->responseObserver, $this->session->trailers(), $error);
+    }
+
     /**
      * @throws \LogicException
      * @throws \Throwable
@@ -247,7 +255,7 @@ final class Http2ConnectedExchange
             }
         }
         $this->connection->abort();
-        ($this->completion)(null, $error);
+        ($this->completion)(null, $this->deliverTrailers($error));
     }
 
     private function isSettled(): bool

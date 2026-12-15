@@ -8,6 +8,7 @@ use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRedirectRetryPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
+use Infocyph\Runwire\Http\Client\ClientResponseBodyObserver;
 use Infocyph\Runwire\Http\Client\Http2OutboundClient;
 use Infocyph\Runwire\Http\Client\HttpNegotiatingOutboundClient;
 use Infocyph\Runwire\Http\Client\HttpPolicyClient;
@@ -34,6 +35,7 @@ require_once __DIR__ . '/Support/ReferenceUploadSource.php';
 
 foreach ([
     'strict H2 only' => 'strict-h2',
+    'independent padded H2 response and trailers' => 'response-trailers',
     'strict H2 upload with flow-credit replenishment and trailers' => 'upload-strict',
     'negotiated H2 upload with flow-credit replenishment and trailers' => 'upload-auto',
     'verified H2 with explicit H1 fallback permission' => 'auto-h2',
@@ -116,7 +118,7 @@ foreach ([
             $peerCommand = ['python3', '-u', $script, $cert, $keyFile];
             if ($fallbackH1 || $rejectH1) {
                 $peerCommand[] = $rejectH1 ? 'deny' : ($mode === 'informational-h1' ? $mode : 'http1');
-            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2', 'redirect-h2', 'retry-h2', 'sni-h2', 'upload-strict', 'upload-auto'], true)) {
+            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2', 'redirect-h2', 'retry-h2', 'sni-h2', 'upload-strict', 'upload-auto', 'response-trailers'], true)) {
                 $peerCommand[] = $mode;
             }
             $process = proc_open(
@@ -141,6 +143,7 @@ foreach ([
             $type = null;
             $reference = null;
             $body = '';
+            $trailers = [];
             $completed = 0;
             $failure = null;
             $watchdog = $loop->delay(5.0, static function () use ($loop): void {
@@ -167,9 +170,14 @@ foreach ([
                 $type = $headers->first('content-type');
                 $reference = $headers->first('x-reference-server');
             };
-            $onBody = static function (string $chunk) use (&$body): void {
-                $body .= $chunk;
-            };
+            $onBody = new ClientResponseBodyObserver(
+                static function (string $chunk) use (&$body): void {
+                    $body .= $chunk;
+                },
+                static function (Headers $fields) use (&$trailers): void {
+                    $trailers[] = $fields->first('x-end');
+                },
+            );
             $onComplete = static function (?Connection $unused, ?Throwable $error) use (&$completed, &$failure, $loop): void {
                 Assert::assertNull($unused);
                 $failure = $error;
@@ -206,6 +214,9 @@ foreach ([
                 Assert::assertSame('text/plain', $type);
                 Assert::assertSame($fallbackH1 ? 'hyper-h2-fallback' : 'hyper-h2', $reference);
                 Assert::assertSame($fallbackH1 ? 'hyper-h2-h1-fallback' : 'hyper-h2-reference', $body);
+                if ($mode === 'response-trailers') {
+                    Assert::assertSame(['yes'], $trailers);
+                }
             }
         } finally {
             if ($loop instanceof SelectLoop && $watchdog !== null) {

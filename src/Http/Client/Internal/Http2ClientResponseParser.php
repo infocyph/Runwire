@@ -8,7 +8,9 @@ use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Http2\Enum\FrameType;
 use Infocyph\Runwire\Http\Http2\Frame;
 use Infocyph\Runwire\Http\Http2\Hpack\Decoder;
+use Infocyph\Runwire\Http\Http2\Internal\FramePayload;
 use Infocyph\Runwire\Http\Internal\ContentLengthParser;
+use Infocyph\Runwire\Http\Internal\RequestHeaderValidator;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use InvalidArgumentException;
 use RuntimeException;
@@ -16,7 +18,7 @@ use Throwable;
 
 /**
  * @internal One bounded HTTP/2 response stream for an explicit odd client stream ID; transport and flow credit
- * remain the caller's responsibility. No trailers, padding or push support.
+ * remain the caller's responsibility. Server push is not supported.
  */
 final class Http2ClientResponseParser
 {
@@ -37,6 +39,8 @@ final class Http2ClientResponseParser
     private bool $headersSeen = false;
 
     private int $informationalCount = 0;
+
+    private ?Headers $trailers = null;
 
     /**
      * Create an independently bounded response-stream decoder and callback gate.
@@ -112,6 +116,12 @@ final class Http2ClientResponseParser
         };
     }
 
+    /** Validated trailing field section, available only after END_STREAM. */
+    public function trailers(): ?Headers
+    {
+        return $this->trailers;
+    }
+
     /**
      * @throws \RuntimeException
      */
@@ -133,6 +143,20 @@ final class Http2ClientResponseParser
         }
     }
 
+    /** @throws \RuntimeException */
+    private function assertDataLength(int $bytes): void
+    {
+        if ($this->headRequest && $bytes > 0) {
+            throw new RuntimeException('HTTP/2 HEAD response must not contain body bytes.');
+        }
+        if ($bytes > $this->maxBodyBytes - $this->bodyBytes) {
+            throw new RuntimeException('HTTP/2 response body exceeds configured memory limit.');
+        }
+        if ($this->expectedBodyBytes !== null && $bytes > $this->expectedBodyBytes - $this->bodyBytes) {
+            throw new RuntimeException('HTTP/2 response content exceeds its declared or permitted length.');
+        }
+    }
+
     /**
      * @param (callable(int,Headers):void)|null $onHeaders
      * @throws \RuntimeException
@@ -147,6 +171,22 @@ final class Http2ClientResponseParser
 
             return;
         }
+        if ($this->headersSeen) {
+            $this->completeTrailers($pairs);
+
+            return;
+        }
+        $this->completeResponseHead($pairs, $onHeaders);
+    }
+
+    /**
+     * @param list<array{0:string,1:string}> $pairs
+     * @param callable(int,Headers):void $onHeaders
+     * @throws \RuntimeException
+     * @throws \InvalidArgumentException
+     */
+    private function completeResponseHead(array $pairs, callable $onHeaders): void
+    {
         $status = null;
         $normal = [];
         $regularSeen = false;
@@ -181,6 +221,17 @@ final class Http2ClientResponseParser
         }
         $this->headersSeen = true;
         ($onHeaders)($status, $headers);
+    }
+
+    /**
+     * @param list<array{0:string,1:string}> $pairs
+     * @throws \RuntimeException
+     */
+    private function completeTrailers(array $pairs): void
+    {
+        $this->assertCompleteBody();
+        $this->trailers = new RequestHeaderValidator('HTTP/2')->trailers($pairs);
+        $this->done = true;
     }
 
     /**
@@ -232,25 +283,18 @@ final class Http2ClientResponseParser
      */
     private function data(Frame $frame, callable $onBody): void
     {
-        if (!$this->headersSeen || ($frame->flags & ~0x1) !== 0) {
+        if (!$this->headersSeen || ($frame->flags & ~0x9) !== 0) {
             throw new RuntimeException('HTTP/2 DATA requires complete headers and supported flags.');
         }
-        $bytes = strlen($frame->payload);
-        if ($this->headRequest && $bytes > 0) {
-            throw new RuntimeException('HTTP/2 HEAD response must not contain body bytes.');
-        }
-        if ($bytes > $this->maxBodyBytes - $this->bodyBytes) {
-            throw new RuntimeException('HTTP/2 response body exceeds configured memory limit.');
-        }
-        if ($this->expectedBodyBytes !== null && $bytes > $this->expectedBodyBytes - $this->bodyBytes) {
-            throw new RuntimeException('HTTP/2 response content exceeds its declared or permitted length.');
-        }
+        $data = $frame->hasFlag(0x8) ? FramePayload::paddedData($frame)[0] : $frame->payload;
+        $bytes = strlen($data);
+        $this->assertDataLength($bytes);
         $this->bodyBytes += $bytes;
         if ($frame->hasFlag(0x1)) {
             $this->assertCompleteBody();
         }
         if ($bytes > 0) {
-            ($onBody)($frame->payload);
+            ($onBody)($data);
         }
         if ($frame->hasFlag(0x1)) {
             $this->done = true;
@@ -264,11 +308,14 @@ final class Http2ClientResponseParser
      */
     private function headers(Frame $frame, ?callable $onHeaders): void
     {
-        if (($onHeaders !== null && $this->headersSeen) || $this->awaitingContinuation || ($frame->flags & ~0x5) !== 0) {
+        if ($this->awaitingContinuation || ($frame->flags & ~0x2D) !== 0) {
             throw new RuntimeException('HTTP/2 duplicate HEADERS or unsupported flags.');
         }
+        if ($onHeaders !== null && $this->headersSeen && !$frame->hasFlag(0x1)) {
+            throw new RuntimeException('HTTP/2 response trailers must end the stream.');
+        }
         $this->endStreamOnHeaders = $frame->hasFlag(0x1);
-        $this->appendHeader($frame->payload);
+        $this->appendHeader(FramePayload::headersFragment($frame));
         $this->awaitingContinuation = !$frame->hasFlag(0x4);
         if (!$this->awaitingContinuation) {
             $this->completeHeaders($onHeaders);

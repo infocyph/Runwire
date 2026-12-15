@@ -52,7 +52,7 @@ final class HttpPolicyClient
             throw new InvalidArgumentException('HTTP Retry-After delay must be between 0 and 300 seconds.');
         }
         $this->headCallback = $onHeaders(...);
-        $this->bodyCallback = $onBody(...);
+        $this->bodyCallback = $onBody instanceof ClientResponseBodyObserver ? $onBody : $onBody(...);
         $this->completion = $onComplete(...);
     }
 

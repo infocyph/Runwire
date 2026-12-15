@@ -41,7 +41,7 @@ final class Http1PolicyClient
         $this->http1Only = true;
         $this->maxRetryAfterSeconds = null;
         $this->headCallback = $onHeaders(...);
-        $this->bodyCallback = $onBody(...);
+        $this->bodyCallback = $onBody instanceof ClientResponseBodyObserver ? $onBody : $onBody(...);
         $this->completion = $onComplete(...);
     }
 
