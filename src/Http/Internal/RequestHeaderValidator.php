@@ -88,9 +88,8 @@ final readonly class RequestHeaderValidator
         }
         if (!in_array($name, [':method', ':scheme', ':authority', ':path'], true)) {
             throw new HeaderValidationException(sprintf(
-                'Unsupported %s pseudo-header "%s".',
+                'Unsupported %s pseudo-header.',
                 $this->protocol,
-                $name,
             ));
         }
         if (isset($pseudo[$name])) {

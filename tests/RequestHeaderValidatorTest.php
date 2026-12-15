@@ -176,3 +176,9 @@ it('retains exact duplicate length agreement and rejects conflicts in H1 and H2'
     expect(fn() => $h1->validate($conflict, 16))->toThrow(\Infocyph\Runwire\Http\Http1\Internal\ParseFailure::class)
         ->and(fn() => $h2->request([...$pseudo, ['content-length', '2'], ['content-length', '3']]))->toThrow(HeaderValidationException::class);
 });
+
+it('does not disclose arbitrary peer pseudo-header names in diagnostics', function (): void {
+    $validator = new RequestHeaderValidator('HTTP/2');
+    expect(fn() => $validator->request([[':private-token-marker', 'value']]))
+        ->toThrow(HeaderValidationException::class, 'Unsupported HTTP/2 pseudo-header.');
+});
