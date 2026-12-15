@@ -428,3 +428,42 @@ it('retires an unacknowledged idle descriptor close before reusing capacity', fu
         unlink($path);
     }
 });
+
+it('uses the same bounded regular-descriptor read semantics for path and persistent jobs', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-file-range-parity-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, "a\0b");
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $files = new AsyncFileSystem($executor);
+    $results = [];
+    $capture = static function (string $bytes, ?Throwable $error) use (&$results): void {
+        $results[] = [$bytes, $error];
+    };
+    try {
+        $files->read($path, 0, $capture, offset: 1);
+        $files->read($path, 2, $capture, offset: 10);
+        $files->read($path, 3, $capture, offset: 1);
+        $files->open($path, \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ, static function (?\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface $handle, ?Throwable $error) use ($capture): void {
+            expect($error)->toBeNull();
+            \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface::class, $handle);
+            $handle->read(0, static function (string $bytes, ?Throwable $error) use ($handle, $capture): void {
+                $capture($bytes, $error);
+                $handle->read(2, static function (string $bytes, ?Throwable $error) use ($handle, $capture): void {
+                    $capture($bytes, $error);
+                    $handle->read(3, static function (string $bytes, ?Throwable $error) use ($handle, $capture): void {
+                        $capture($bytes, $error);
+                        $handle->close();
+                    }, offset: 1);
+                }, offset: 10);
+            }, offset: 1);
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($results)->toBe([['', null], ['', null], ["\0b", null], ['', null], ['', null], ["\0b", null]])
+            ->and(file_get_contents($path))->toBe("a\0b");
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});

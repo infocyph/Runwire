@@ -97,6 +97,11 @@ Available operations
      - Cancel pending or queued work
      - Already dispatched worker operation may have side effects
 
+All path and persistent data reads/writes and copy endpoints use the same
+regular-descriptor open and post-open file-kind check. A path operation
+closes its descriptor after each job; this does not eliminate hostile
+concurrent path mutation before the native open.
+
 A single binary read/write is limited to 1 MiB in the current facade.
 Larger transfers must be chunked, not submitted as giant IPC messages.
 Do not keep all chunks in memory before forwarding them; respect

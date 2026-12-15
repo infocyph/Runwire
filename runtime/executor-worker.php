@@ -274,7 +274,16 @@ function readFileSession(array $args, ?array $session): string
         || !is_int($offset) || $offset < 0 || $offset > PHP_INT_MAX - $length) {
         throw new InvalidArgumentException('Invalid file session read range.');
     }
-    $stream = fileSessionStream($session, 'read');
+    return readFileBytes(fileSessionStream($session, 'read'), $length, $offset);
+}
+
+/**
+ * Read one validated range on an already checked regular descriptor.
+ * @param resource $stream
+ * @throws \RuntimeException
+ */
+function readFileBytes(mixed $stream, int $length, int $offset): string
+{
     if (fseek($stream, $offset, SEEK_SET) !== 0) {
         throw new RuntimeException('File session read offset cannot be positioned.');
     }
@@ -800,22 +809,21 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
                 return array_values(array_unique($addresses));
             })($arguments),
             'read' => (static function (array $args): string {
-                $path = guardFilePath($args, 'path');
                 $length = $args['length'] ?? null;
                 $offset = $args['offset'] ?? 0;
                 if (!is_int($length) || $length < 0 || $length > MAX_FILE_BYTES
                     || !is_int($offset) || $offset < 0 || $offset > PHP_INT_MAX - $length) {
                     throw new InvalidArgumentException('Invalid bounded file read.');
                 }
-                $data = file_get_contents($path, false, null, $offset, $length);
-                if ($data === false) {
-                    throw new RuntimeException('File read failed.');
-                }
+                $stream = createFileSession(['mode' => 'read'] + $args)['stream'];
 
-                return base64_encode($data);
+                try {
+                    return readFileBytes($stream, $length, $offset);
+                } finally {
+                    fclose($stream);
+                }
             })($arguments),
             'write' => (static function (array $args): int {
-                $path = guardFilePath($args, 'path');
                 $encoded = $args['data'] ?? null;
                 $offset = $args['offset'] ?? null;
                 if (!is_string($encoded) || strlen($encoded) > 1_400_000
@@ -826,10 +834,7 @@ while (($line = fgets(STDIN, MAX_MESSAGE_BYTES + 2)) !== false) {
                 if (!is_string($data) || strlen($data) > MAX_FILE_BYTES || $offset > PHP_INT_MAX - strlen($data)) {
                     throw new InvalidArgumentException('File write payload is invalid or exceeds the one-operation limit.');
                 }
-                $stream = fopen($path, 'c+b');
-                if ($stream === false) {
-                    throw new RuntimeException('File write could not open the destination.');
-                }
+                $stream = createFileSession(['mode' => 'write'] + $args)['stream'];
 
                 try {
                     return writeFileBytes($stream, $data, $offset);
