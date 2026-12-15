@@ -227,7 +227,7 @@ final class IdleConnectionPool
             if ($connection === null) {
                 continue;
             }
-            if ($connection->isPoolIdleSafe()) {
+            if ($connection->isPoolIdleSafe() && !$connection->hasIdleReadiness()) {
                 return $connection;
             }
             $failure = $this->retireConnection($id, $connection);

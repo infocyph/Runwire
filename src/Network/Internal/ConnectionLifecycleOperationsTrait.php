@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Network\Internal;
 
 use Closure;
 use Infocyph\Runwire\CancellationToken;
+use Infocyph\Runwire\Loop\Internal\SelectPoll;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Enum\WriteState;
@@ -69,6 +70,26 @@ trait ConnectionLifecycleOperationsTrait
         }
 
         TcpSocketTuner::applyExplicitKeepalive($this->stream, $enabled);
+    }
+
+    /**
+     * @internal Non-consuming, zero-time native readiness check for idle pool reuse.
+     * Treat unread kernel data, EOF and unsupported descriptor probes as unsafe.
+     */
+    public function hasIdleReadiness(): bool
+    {
+        if (!is_resource($this->stream)) {
+            return true;
+        }
+        $read = [$this->stream];
+        $write = [];
+        $warning = null;
+
+        try {
+            return SelectPoll::wait($read, $write, 0, 0, $warning) !== 0;
+        } catch (\RuntimeException) {
+            return true;
+        }
     }
 
     /**

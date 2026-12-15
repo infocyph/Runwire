@@ -192,3 +192,34 @@ it('closes every idle socket even when native expiry cancellation rejects retire
         fclose($peerB);
     }
 });
+
+it('rejects idle sockets with kernel-readable data or EOF before native event dispatch', function (bool $eof): void {
+    $loop = new SelectLoop();
+    $pool = new IdleConnectionPool($loop, 1);
+    $key = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-pool-pending-read.sock'), 'worker');
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$stream, $peer] = $pair;
+    $connection = new Connection($loop, $stream);
+
+    try {
+        expect($pool->store($key, $connection))->toBeTrue();
+        if ($eof) {
+            stream_socket_shutdown($peer, STREAM_SHUT_WR);
+        } else {
+            expect(fwrite($peer, 'unsolicited'))->toBe(11);
+        }
+        // Deliberately do not drive the loop: logical buffered bytes alone
+        // cannot prove that this transport is still safe to borrow.
+        expect($connection->receivedBytes())->toBe(0)
+            ->and($pool->take($key))->toBeNull()
+            ->and($connection->state())->toBe(ConnectionState::CLOSED)
+            ->and($pool->count())->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $pool->close();
+        $connection->abort();
+        fclose($peer);
+    }
+})->with([false, true]);

@@ -419,3 +419,10 @@ keys, including release callbacks. A failed idle retention does not prevent
 independent dispatch of queued acquisitions; the initiating failure remains
 primary. The pool does not guarantee equal per-tenant throughput under
 unequal arrival rates and lease durations.
+
+Idle borrowing also performs a non-consuming, zero-time native read
+readiness probe. A readable socket (including EOF), or a failed probe,
+is discarded rather than reused even when the loop has not dispatched its
+read event. TLS control traffic may conservatively cause a reuse miss;
+select descriptor limits also cause safe misses rather than unsafe reuse.
+This does not eliminate the race with traffic arriving after the probe.
