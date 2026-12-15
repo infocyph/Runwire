@@ -444,3 +444,24 @@ it('rejects invalid or excessive provisional H2 responses before final publicati
     'length' => ['100', 0x4, true, 1],
     'count' => ['100', 0x4, false, 17],
 ]);
+
+it('preserves encoded H2 representation bytes and their original content length', function (): void {
+    $parser = new Http2ClientResponseParser();
+    $coded = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xcb\x48\xcd\xc9\xc9\x07\x00\x86\xa6\x10\x36\x05\x00\x00\x00";
+    $body = '';
+    $head = static function (int $status, Headers $headers): void {
+        expect($status)->toBe(200)
+            ->and($headers->first('content-encoding'))->toBe('gzip')
+            ->and($headers->first('content-length'))->toBe('25');
+    };
+    $read = static function (string $chunk) use (&$body): void {
+        $body .= $chunk;
+    };
+    $block = new Encoder()->encode([[':status', '200'], ['content-encoding', 'gzip'], ['content-length', '25']]);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x4, 1, $block), $head, $read);
+    $parser->push(new Frame(FrameType::DATA->value, 0, 1, substr($coded, 0, 4)), $head, $read);
+    expect($parser->done())->toBeFalse();
+    $parser->push(new Frame(FrameType::DATA->value, 0x1, 1, substr($coded, 4)), $head, $read);
+    expect($body)->toBe($coded)
+        ->and($parser->done())->toBeTrue();
+});

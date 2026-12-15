@@ -474,3 +474,21 @@ negotiated cleartext tunnel can transfer its target port to verified TLS;
 remote proxy egress and routing are still trusted, and encrypted proxy
 nesting is still unsupported. Automatic proxy selection and pooled proxy
 routes are not provided by this lifecycle.
+
+HTTP content coding evaluation
+------------------------------
+
+Runwire's client exposes representation bytes after transfer framing, not
+implicitly decoded content. Content-Encoding and Content-Length remain
+about the received representation. Application-supplied encoded uploads
+and explicitly requested response codings remain possible; the transport
+must not add Accept-Encoding or silently inflate a response. PHP's
+``inflate_add()`` returns the output as a string without an output-length
+parameter (https://www.php.net/manual/en/function.inflate-add.php).
+A bounded streaming codec needs compressed and expanded byte budgets,
+work-per-turn caps, integrity/trailing-data checks, stream cancellation,
+and no silent replay of an advanced encoder. A post-allocation size check
+alone is insufficient. Under the frozen dependency/extension policy, the
+recommendation is no automatic compression in 4.2 until a measured bounded
+implementation exists. This evaluation is not a maintainer-approved
+unsupported disposition or a compression throughput claim.

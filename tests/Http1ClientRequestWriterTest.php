@@ -174,3 +174,10 @@ it('rejects spaces in HTTP1 request targets while preserving encoded spaces', fu
     $valid = new ClientRequest('GET', 'http://example.test/a%20b', protocol: $protocol);
     expect((new Http1ClientRequestWriter($valid))->next())->toStartWith("GET /a%20b HTTP/1.1\r\n");
 });
+
+it('does not implicitly negotiate content compression on outbound requests', function (): void {
+    $request = new ClientRequest('GET', 'http://example.test/', protocol: runwireHttp1ClientPolicy());
+    expect(strtolower(new Http1ClientRequestWriter($request)->next()))->not->toContain('accept-encoding:');
+    $encoded = new ClientRequest('GET', 'http://example.test/', Headers::fromArray(['accept-encoding' => 'gzip']), protocol: runwireHttp1ClientPolicy());
+    expect(strtolower(new Http1ClientRequestWriter($encoded)->next()))->toContain("accept-encoding: gzip\r\n");
+});

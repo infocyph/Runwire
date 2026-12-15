@@ -207,3 +207,23 @@ it('does not classify EOF after an informational H1 head as a pre-response trans
     expect(fn() => $parser->finish(static function (): void {}))
         ->toThrow(RuntimeException::class, 'complete framed response');
 });
+
+it('preserves content-coded representation bytes instead of transparently inflating them', function (): void {
+    $parser = new Http1ClientResponseParser();
+    $coded = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xcb\x48\xcd\xc9\xc9\x07\x00\x86\xa6\x10\x36\x05\x00\x00\x00";
+    $body = '';
+    $head = static function (int $status, Headers $headers): void {
+        expect($status)->toBe(200)
+            ->and($headers->first('content-encoding'))->toBe('gzip')
+            ->and($headers->first('content-length'))->toBe('25');
+    };
+    $read = static function (string $chunk) use (&$body): void {
+        $body .= $chunk;
+    };
+    $end = static function (): void {};
+    $parser->push("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 25\r\n\r\n" . substr($coded, 0, 4), $head, $read, $end);
+    expect($parser->done())->toBeFalse();
+    $parser->push(substr($coded, 4), $head, $read, $end);
+    expect($body)->toBe($coded)
+        ->and($parser->done())->toBeTrue();
+});
