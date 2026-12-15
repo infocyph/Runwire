@@ -49,9 +49,7 @@ final class CancellationWait
         $this->onCancelled = null;
         $this->subscription?->unsubscribe();
         $this->subscription = null;
-        if ($this->deadlineTimer !== null) {
-            $this->retireDeadlineTimer();
-        }
+        $this->retireDeadlineTimer();
     }
 
     /**
@@ -69,7 +67,7 @@ final class CancellationWait
         $this->started = true;
 
         try {
-            $this->subscription = $this->token->onCancel(function (CancellationToken $token): void {
+            $subscription = $this->token->onCancel(function (CancellationToken $token): void {
                 if ($this->closed) {
                     return;
                 }
@@ -84,7 +82,13 @@ final class CancellationWait
                     $callback?->__invoke($error);
                 }
             });
-            if (!$this->isClosed() && !$this->token->isCancelled()) {
+            if ($this->isClosed()) {
+                $subscription->unsubscribe();
+
+                return;
+            }
+            $this->subscription = $subscription;
+            if (!$this->token->isCancelled()) {
                 $this->scheduleDeadline();
             }
         } catch (Throwable $error) {
