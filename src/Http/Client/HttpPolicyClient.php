@@ -99,7 +99,10 @@ final class HttpPolicyClient
         }
         [$manager, $tenant] = $this->poolRoute;
         $manager->send(
-            $tenant, $this->request, $onHeaders, $onBody,
+            $tenant,
+            $this->request,
+            $onHeaders,
+            $onBody,
             static function (?Throwable $error) use ($onComplete): void {
                 $onComplete(null, $error);
             },

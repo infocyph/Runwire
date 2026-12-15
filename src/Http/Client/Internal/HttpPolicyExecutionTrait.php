@@ -64,8 +64,13 @@ trait HttpPolicyExecutionTrait
     {
         $transport = $this->http1Only ? Http1OutboundClient::class : HttpNegotiatingOutboundClient::class;
         $transport::connect(
-            $this->loop, $this->dialer, $this->request,
-            $onHeaders, $onBody, $onComplete, $this->dialOptions,
+            $this->loop,
+            $this->dialer,
+            $this->request,
+            $onHeaders,
+            $onBody,
+            $onComplete,
+            $this->dialOptions,
         );
     }
 
