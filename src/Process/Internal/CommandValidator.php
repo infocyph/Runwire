@@ -105,7 +105,7 @@ final readonly class CommandValidator
         }
         $resolved = realpath($cwd);
         if ($resolved === false || !is_dir($resolved)) {
-            throw new ProcessStartException(sprintf('Working directory "%s" does not exist.', $cwd));
+            throw new ProcessStartException('Working directory does not exist.');
         }
 
         foreach ($this->policy->allowedCwdRoots as $root) {
@@ -115,7 +115,7 @@ final readonly class CommandValidator
             }
         }
 
-        throw new ProcessStartException(sprintf('Working directory "%s" is outside allowed roots.', $cwd));
+        throw new ProcessStartException('Working directory is outside allowed roots.');
     }
 
     /**
@@ -161,7 +161,7 @@ final readonly class CommandValidator
             ? $this->resolveExecutable($executable)
             : $this->searchExecutable($executable);
         if ($resolved === null) {
-            throw new ProcessStartException(sprintf('Executable "%s" is unavailable or outside trusted search roots.', $executable));
+            throw new ProcessStartException('Executable is unavailable or outside trusted search roots.');
         }
 
         $allowed = $this->policy->allowedExecutables;
@@ -176,7 +176,7 @@ final readonly class CommandValidator
             }
         }
 
-        throw new ProcessStartException(sprintf('Executable "%s" is not allowed by process policy.', $executable));
+        throw new ProcessStartException('Executable is not allowed by process policy.');
     }
 
     /**
@@ -228,17 +228,16 @@ final readonly class CommandValidator
 
     private function resolveExecutable(string $path): ?string
     {
-        if (PHP_OS_FAMILY === 'Windows') {
-            $normalized = str_replace('\\', '/', $path);
-            $suffix = preg_match('~^[A-Za-z]:/~D', $normalized) === 1 ? substr($normalized, 2) : $normalized;
-            if (str_contains($suffix, ':') || !str_ends_with(strtolower($normalized), '.exe')) {
-                return null;
-            }
+        if (PHP_OS_FAMILY === 'Windows' && !self::windowsExecutablePath($path)) {
+            return null;
         }
 
         $resolved = realpath($path);
+        if ($resolved === false || (PHP_OS_FAMILY === 'Windows' && !self::windowsExecutablePath($resolved))) {
+            return null;
+        }
 
-        return $resolved !== false && is_file($resolved) && is_executable($resolved) ? $resolved : null;
+        return is_file($resolved) && is_executable($resolved) ? $resolved : null;
     }
 
     /** @throws \Infocyph\Runwire\Exception\ProcessStartException */
@@ -283,14 +282,23 @@ final readonly class CommandValidator
     private function validateEnvironmentEntry(string $name, string $value, array $allowed): void
     {
         if ($name === '' || str_contains($name, '=') || str_contains($name, "\0")) {
-            throw new ProcessStartException(sprintf('Invalid environment variable name "%s".', $name));
+            throw new ProcessStartException('Invalid environment variable name.');
         }
         if (!isset($allowed[$name])) {
-            throw new ProcessStartException(sprintf('Environment variable "%s" is not allowed.', $name));
+            throw new ProcessStartException('Environment variable is not allowed.');
         }
         if (str_contains($value, "\0") || strlen($value) > $this->policy->maxEnvironmentValueBytes) {
-            throw new ProcessStartException(sprintf('Environment variable "%s" exceeds policy.', $name));
+            throw new ProcessStartException('Environment variable exceeds policy.');
         }
+    }
+
+    private static function windowsExecutablePath(string $path): bool
+    {
+        $normalized = str_replace('\\', '/', $path);
+        $suffix = preg_match('~^[A-Za-z]:/~D', $normalized) === 1 ? substr($normalized, 2) : $normalized;
+
+        return !str_starts_with($normalized, '//?/') && !str_starts_with($normalized, '//./')
+            && !str_contains($suffix, ':') && str_ends_with(strtolower($normalized), '.exe');
     }
 
     private function validBasename(string $name): bool

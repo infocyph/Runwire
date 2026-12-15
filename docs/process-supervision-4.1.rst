@@ -145,6 +145,16 @@ canonical directories. Arguments are passed as argv, not shell strings.
 No ambient PATH or current-directory lookup is performed. Environment
 inheritance is opt-in and reads policy-selected keys from the local process
 environment. Validated explicit overlays take precedence.
+Executable search and explicit cwd grants are checked against canonical
+paths, including symlink targets. Windows admits only canonical executable
+paths ending in .exe, not command scripts, device namespaces or alternate
+streams. An omitted cwd inherits the caller's current directory; the root
+allowlist restricts explicit overrides, not the child's subsequent access.
+The policy is not a sandbox: use operator-controlled executable and cwd
+roots, trusted argv semantics and explicit environment grants. Concurrent
+hostile filesystem replacement between validation and launch is outside
+this portable contract. Rejection diagnostics do not echo caller-supplied
+paths or environment names or values.
 
 Result and migration
 --------------------

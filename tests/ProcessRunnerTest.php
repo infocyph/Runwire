@@ -155,6 +155,60 @@ it('enforces executable environment cwd and command resource policy', function (
         ->and(fn () => $runner->run($command->terminationGrace(1.0)))->toThrow(ProcessStartException::class);
 });
 
+
+it('rejects unauthorized process inputs without including raw command data in diagnostics', function (): void {
+    $runner = processRunner(['allowedExecutables' => [], 'allowedEnvironmentKeys' => []]);
+    expect(fn () => $runner->run(Command::executable(PHP_BINARY)))
+        ->toThrow(ProcessStartException::class, 'Executable is not allowed by process policy.');
+
+    $runner = processRunner(['allowedExecutables' => [PHP_BINARY]]);
+    $command = Command::executable(PHP_BINARY);
+    expect(fn () => $runner->run($command->environment(["DENIED\nPRIVATE" => 'secret'])))
+        ->toThrow(ProcessStartException::class, 'Environment variable is not allowed.')
+        ->and(fn () => $runner->run($command->cwd(sys_get_temp_dir())))
+        ->toThrow(ProcessStartException::class, 'Working directory is outside allowed roots.')
+        ->and(fn () => $runner->run($command->arguments(["bad\0argument"])))
+        ->toThrow(ProcessStartException::class, 'Process arguments cannot contain NUL bytes.');
+});
+
+it('rejects an executable search alias and cwd symlink escaping their granted roots', function (): void {
+    $root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'runwire-command-' . bin2hex(random_bytes(8));
+    $allowed = $root . DIRECTORY_SEPARATOR . 'allowed';
+    $outside = $root . DIRECTORY_SEPARATOR . 'outside';
+    $binary = $allowed . DIRECTORY_SEPARATOR . 'php-alias';
+    $directory = $allowed . DIRECTORY_SEPARATOR . 'cwd-alias';
+    \PHPUnit\Framework\Assert::assertTrue(mkdir($root, 0700));
+    try {
+        \PHPUnit\Framework\Assert::assertTrue(mkdir($allowed, 0700));
+        \PHPUnit\Framework\Assert::assertTrue(mkdir($outside, 0700));
+        \PHPUnit\Framework\Assert::assertTrue(symlink(PHP_BINARY, $binary));
+        \PHPUnit\Framework\Assert::assertTrue(symlink($outside, $directory));
+        $runner = processRunner([
+            'allowedExecutables' => [PHP_BINARY],
+            'executableSearchDirectories' => [$allowed],
+            'allowedCwdRoots' => [$allowed],
+        ]);
+        expect(fn () => $runner->run(Command::executable('php-alias')))
+            ->toThrow(ProcessStartException::class, 'Executable is unavailable or outside trusted search roots.')
+            ->and(fn () => $runner->run(Command::executable(PHP_BINARY)->cwd($directory)))
+            ->toThrow(ProcessStartException::class, 'Working directory is outside allowed roots.');
+    } finally {
+        if (is_link($binary)) {
+            unlink($binary);
+        }
+        if (is_link($directory)) {
+            unlink($directory);
+        }
+        if (is_dir($allowed)) {
+            rmdir($allowed);
+        }
+        if (is_dir($outside)) {
+            rmdir($outside);
+        }
+        rmdir($root);
+    }
+})->skip(PHP_OS_FAMILY === 'Windows', 'POSIX symlink fixture; native Windows path rules are qualified separately.');
+
 it('normalizes exit status and fails before spawn for invalid executable or oversized stdin', function (): void {
     $runner = processRunner(['maxStdinBytes' => 4]);
     expect($runner->run(Command::executable(PHP_BINARY, ['-r', 'exit(7);']))->exitCode)->toBe(7)
