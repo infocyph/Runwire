@@ -155,14 +155,13 @@ final class Http1Connection
      */
     public function backpressureSnapshot(): ?array
     {
-        if ($this->closed || $this->webSocketOwner?->active() === true) {
-            return null;
-        }
-
-        return [
-            'request_body_bytes' => $this->body?->bufferedBytes() ?? 0,
-            'pressured_request_bodies' => (int) $this->bodyPressured,
-        ];
+        return match (true) {
+            $this->closed, $this->webSocketOwner?->active() === true => null,
+            default => [
+                'request_body_bytes' => $this->body?->bufferedBytes() ?? 0,
+                'pressured_request_bodies' => (int) $this->bodyPressured,
+            ],
+        };
     }
 
     /**

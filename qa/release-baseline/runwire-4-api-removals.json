@@ -140,6 +140,7 @@
     "Infocyph\\Runwire\\Http\\Internal\\CallbackResponseWriter",
     "Infocyph\\Runwire\\Http\\Internal\\RequestHeaderValidator",
     "Infocyph\\Runwire\\Http\\Internal\\ResponseSemantics",
+    "Infocyph\\Runwire\\Http\\NativeHttpConnection",
     "Infocyph\\Runwire\\Http\\ResponseTransfer",
     "Infocyph\\Runwire\\Interop\\Psr\\PsrMessageBridge",
     "Infocyph\\Runwire\\Loop\\EventLoop",
