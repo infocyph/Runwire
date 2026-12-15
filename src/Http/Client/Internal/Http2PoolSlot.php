@@ -19,6 +19,8 @@ final class Http2PoolSlot
 
     public ?int $dial = null;
 
+    public bool $h1Busy = false;
+
     public ?Http2MultiplexConnection $mux = null;
 
     public bool $ready = false;
@@ -39,7 +41,19 @@ final class Http2PoolSlot
     /** Whether an established empty slot needs its idle timer. */
     public function idle(): bool
     {
-        return $this->timer === null && $this->mux !== null && !$this->mux->closed() && $this->mux->activeCount() === 0;
+        return $this->timer === null && $this->isIdle();
+    }
+
+    /** Whether the ready slot is safe to retire without interrupting a live request. */
+    public function isIdle(): bool
+    {
+        if (!$this->ready || $this->retiring) {
+            return false;
+        }
+
+        return $this->mux !== null
+            ? !$this->mux->closed() && $this->mux->activeCount() === 0
+            : !$this->h1Busy && $this->connection?->isPoolIdleSafe() === true;
     }
 
     /** @throws \Throwable */
@@ -72,6 +86,8 @@ final class Http2PoolSlot
     /** Whether the slot must finish retirement before releasing capacity. */
     public function retired(): bool
     {
-        return $this->retiring || $this->mux?->closed() === true;
+        return $this->retiring || $this->mux?->closed() === true
+            || ($this->ready && $this->mux === null && !$this->h1Busy
+                && $this->connection?->isPoolIdleSafe() !== true);
     }
 }

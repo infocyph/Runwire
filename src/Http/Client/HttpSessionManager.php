@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http\Client;
 
+use Infocyph\Runwire\Http\Client\Internal\HttpPoolCapacity;
+use Infocyph\Runwire\Http\Client\Internal\HttpPoolPartition;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\DialOptions;
@@ -16,25 +18,19 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Owns explicitly provisioned origin/tenant/protocol partitions over the
- * existing H1 and H2 pools. No implicit trust inheritance or fallback dial.
+ * Owns explicitly provisioned origin/tenant/protocol partitions with fixed
+ * reservations or dynamic physical admission. No implicit trust inheritance.
  */
 final class HttpSessionManager
 {
+    private readonly HttpPoolCapacity $capacity;
+
     private readonly int $ownerPid;
 
     private bool $closed = false;
 
-    /** @var array<string,int> */
-    private array $originReservations = [];
-
     /** @var array<string,PooledHttp1Session|PooledHttp2Session> */
     private array $routes = [];
-
-    /** @var array<string,int> */
-    private array $tenantReservations = [];
-
-    private int $totalReservations = 0;
 
     /**
      * Bound all retained partitions, including their idle and pending-dial slots.
@@ -45,8 +41,8 @@ final class HttpSessionManager
         private readonly LoopInterface $loop,
         private readonly HappyEyeballsDialer $dialer,
         private readonly int $maxConnections = 128,
-        private readonly int $maxPerTenant = 32,
-        private readonly int $maxPerOrigin = 32,
+        int $maxPerTenant = 32,
+        int $maxPerOrigin = 32,
     ) {
         if ($maxConnections < 1 || $maxConnections > 1024
             || $maxPerTenant < 1 || $maxPerTenant > $maxConnections
@@ -58,6 +54,7 @@ final class HttpSessionManager
             throw new RuntimeException('Unable to establish HTTP session manager process ownership.');
         }
         $this->ownerPid = $pid;
+        $this->capacity = new HttpPoolCapacity($maxConnections, $maxPerTenant, $maxPerOrigin);
     }
 
     /**
@@ -89,7 +86,7 @@ final class HttpSessionManager
 
         return [
             'routes' => count($this->routes),
-            'reserved_connections' => $this->totalReservations,
+            'reserved_connections' => $this->capacity->used(),
             'max_connections' => $this->maxConnections,
             'closed' => $this->closed,
         ];
@@ -112,21 +109,50 @@ final class HttpSessionManager
         $this->assertOpen();
         $authority = self::originIdentity($origin);
         $key = self::routeIdentity($tenant, $authority, $protocol);
-        if (isset($this->routes[$key])) {
-            throw new LogicException('HTTP session partition is already registered.');
-        }
+        $this->assertRouteAvailable($key);
         if ($maxConnections < 1 || $maxConnections > 64) {
             throw new InvalidArgumentException('HTTP partition connection limit must be between 1 and 64.');
         }
         $reservation = $protocol === ProtocolVersion::HTTP_1_1 ? $maxConnections + min($maxConnections, 16) : $maxConnections;
-        $this->assertCapacity($tenant, $authority, $reservation);
         $route = $protocol === ProtocolVersion::HTTP_1_1
             ? PooledHttp1Session::withoutMetrics($this->loop, $this->dialer, $origin, $tenant, $options, $tlsPolicyIdentity, $maxConnections)
             : new PooledHttp2Session($this->loop, $this->dialer, $origin, $tenant, $tlsPolicyIdentity ?? '', $options, $maxConnections);
+        $this->capacity->reserveFixed('tenant:' . $tenant, $authority, $reservation);
         $this->routes[$key] = $route;
-        $this->originReservations[$authority] = ($this->originReservations[$authority] ?? 0) + $reservation;
-        $this->tenantReservations['tenant:' . $tenant] = ($this->tenantReservations['tenant:' . $tenant] ?? 0) + $reservation;
-        $this->totalReservations += $reservation;
+    }
+
+    /**
+     * Register a trust route using shared physical capacity and an exact protocol offer.
+     * Plaintext requires explicit strict H1 opt-in and no TLS revision.
+     * @throws \Throwable
+     */
+    public function registerDynamic(
+        string $tenant,
+        string $origin,
+        ClientProtocolPolicy $protocol,
+        int $maxConnections = 4,
+        ?DialOptions $options = null,
+        ?string $tlsPolicyIdentity = null,
+    ): void {
+        $this->assertOpen();
+        $authority = self::originIdentity($origin);
+        $key = self::policyIdentity($tenant, $authority, $protocol);
+        $this->assertRouteAvailable($key);
+        $partition = new HttpPoolPartition($key, 'tenant:' . $tenant, $authority);
+        $route = new PooledHttp2Session(
+            $this->loop,
+            $this->dialer,
+            $origin,
+            $tenant,
+            $tlsPolicyIdentity ?? '',
+            $options,
+            $maxConnections,
+            negotiation: $protocol,
+            capacity: $this->capacity,
+            partition: $partition,
+        );
+        $this->capacity->register($partition);
+        $this->routes[$key] = $route;
     }
 
     /**
@@ -146,10 +172,7 @@ final class HttpSessionManager
         $this->assertOpen();
         $authority = self::originIdentity($request->uriForSend());
         $protocol = $request->protocol;
-        if ($protocol->allowFallback || $protocol->allowedVersions !== [$protocol->preferred]) {
-            throw new InvalidArgumentException('Pooled routing requires a strict single HTTP version.');
-        }
-        $route = $this->routes[self::routeIdentity($tenant, $authority, $protocol->preferred)] ?? null;
+        $route = $this->routes[self::policyIdentity($tenant, $authority, $protocol)] ?? null;
         if ($route === null) {
             throw new InvalidArgumentException('No authorized HTTP session partition for this request.');
         }
@@ -170,6 +193,17 @@ final class HttpSessionManager
     }
 
     /** @throws \InvalidArgumentException */
+    private static function policyIdentity(string $tenant, string $authority, ClientProtocolPolicy $policy): string
+    {
+        $strict = self::routeIdentity($tenant, $authority, $policy->preferred);
+        if (!$policy->allowFallback && $policy->allowedVersions === [$policy->preferred]) {
+            return $strict;
+        }
+
+        return hash('sha3-256', serialize([$strict, $policy->allowedVersions, $policy->allowFallback, $policy->allowPlaintext]));
+    }
+
+    /** @throws \InvalidArgumentException */
     private static function routeIdentity(string $tenant, string $authority, ProtocolVersion $protocol): string
     {
         if ($tenant === '' || strlen($tenant) > 256 || str_contains($tenant, "\0") || preg_match('//u', $tenant) !== 1) {
@@ -177,16 +211,6 @@ final class HttpSessionManager
         }
 
         return hash('sha3-256', serialize([$tenant, $authority, $protocol->value]));
-    }
-
-    /** @throws \OverflowException */
-    private function assertCapacity(string $tenant, string $authority, int $reservation): void
-    {
-        if ($reservation > $this->maxConnections - $this->totalReservations
-            || $reservation > $this->maxPerTenant - ($this->tenantReservations['tenant:' . $tenant] ?? 0)
-            || $reservation > $this->maxPerOrigin - ($this->originReservations[$authority] ?? 0)) {
-            throw new OverflowException('HTTP session reservation quota exceeded.');
-        }
     }
 
     /** @throws \LogicException */
@@ -203,6 +227,20 @@ final class HttpSessionManager
     {
         if (getmypid() !== $this->ownerPid) {
             throw new LogicException('HTTP session manager ownership cannot cross a fork.');
+        }
+    }
+
+    /**
+     * @throws \LogicException
+     * @throws \OverflowException
+     */
+    private function assertRouteAvailable(string $key): void
+    {
+        if (isset($this->routes[$key])) {
+            throw new LogicException('HTTP session partition is already registered.');
+        }
+        if (count($this->routes) >= 1024) {
+            throw new OverflowException('HTTP session partition count exceeded.');
         }
     }
 }

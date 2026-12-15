@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Infocyph\Runwire\Exception\RuntimeUnavailableException;
+use Infocyph\Runwire\Http\Client\Internal\ClientAlpnOffer;
 use Infocyph\Runwire\Http\Client\Internal\OutboundDial;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Loop\LoopInterface;
@@ -108,27 +109,6 @@ final readonly class HttpNegotiatingOutboundClient
     }
 
     /**
-     * Return an ordered, bounded ALPN offer without unsupported protocol IDs.
-     *
-     * @return list<string>
-     */
-    private static function offeredProtocols(ClientProtocolPolicy $policy): array
-    {
-        $offered = [$policy->preferred === ProtocolVersion::HTTP_2 ? 'h2' : 'http/1.1'];
-        if (!$policy->allowFallback) {
-            return $offered;
-        }
-        foreach ($policy->allowedVersions as $version) {
-            $alpn = $version === ProtocolVersion::HTTP_2 ? 'h2' : 'http/1.1';
-            if (!in_array($alpn, $offered, true)) {
-                $offered[] = $alpn;
-            }
-        }
-
-        return $offered;
-    }
-
-    /**
      * Start exactly one exchanged H1/H2 request after verified TLS negotiation.
      *
      * @param callable(int,\Infocyph\Runwire\Http\Headers):void $onHeaders
@@ -182,7 +162,7 @@ final readonly class HttpNegotiatingOutboundClient
         DialOptions $options,
         string $peer,
     ): DialOptions {
-        $offered = self::offeredProtocols($request->protocol);
+        $offered = ClientAlpnOffer::forPolicy($request->protocol);
         $tls = $options->tls ?? new TlsClientOptions($peer, alpnProtocols: $offered);
         if (strcasecmp($tls->peerName, $peer) !== 0 || $tls->alpnProtocols !== $offered) {
             throw new InvalidArgumentException('Negotiating HTTP TLS must preserve the original peer and exact offered ALPN policy.');

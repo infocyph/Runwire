@@ -11,27 +11,27 @@ use Infocyph\Runwire\Http\Client\Internal\Http2PoolMetrics;
 use Infocyph\Runwire\Http\Client\Internal\Http2PoolSlot;
 use Infocyph\Runwire\Http\Client\Internal\Http2PoolWaiter;
 use Infocyph\Runwire\Http\Client\Internal\Http2PoolWaiterLifecycleTrait;
-use Infocyph\Runwire\Http\Enum\ProtocolVersion;
+use Infocyph\Runwire\Http\Client\Internal\HttpPoolCapacity;
+use Infocyph\Runwire\Http\Client\Internal\HttpPoolNegotiatedTransportTrait;
+use Infocyph\Runwire\Http\Client\Internal\HttpPoolPartition;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
-use Infocyph\Runwire\Network\Internal\PoolTransportIdentity;
-use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Network\PoolIsolationKey;
-use Infocyph\Runwire\Network\TlsClientOptions;
 use InvalidArgumentException;
 use LogicException;
 use OverflowException;
 use RuntimeException;
 use Throwable;
 
-/** Explicit origin/tenant-scoped automatic H2 connection owner. */
+/** Origin/tenant-scoped physical owner: strict H2 by default, manager-negotiated H1/H2 when configured. */
 final class PooledHttp2Session
 {
     use Http2PoolWaiterLifecycleTrait;
+    use HttpPoolNegotiatedTransportTrait;
 
     private readonly DialEndpoint $endpoint;
 
@@ -57,6 +57,7 @@ final class PooledHttp2Session
 
     /**
      * Reserve an independent finite trust domain. Rotate the owner when trust changes.
+     * Dynamic negotiation and capacity parameters are manager-owned internal controls.
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
      */
@@ -73,13 +74,16 @@ final class PooledHttp2Session
         private readonly float $idleSeconds = 30.0,
         private readonly float $waitSeconds = 10.0,
         bool $enableMetrics = false,
+        private readonly ?ClientProtocolPolicy $negotiation = null,
+        private readonly ?HttpPoolCapacity $capacity = null,
+        private readonly ?HttpPoolPartition $partition = null,
     ) {
         $parts = parse_url($origin);
-        if (!is_array($parts) || strtolower($parts['scheme'] ?? '') !== 'https'
+        if (!is_array($parts) || !in_array(strtolower($parts['scheme'] ?? ''), $negotiation === null ? ['https'] : ['http', 'https'], true)
             || !isset($parts['host']) || isset($parts['user']) || isset($parts['pass'])
             || isset($parts['query']) || isset($parts['fragment'])
             || !in_array($parts['path'] ?? '', ['', '/'], true)) {
-            throw new InvalidArgumentException('H2 pool requires a credential-free HTTPS origin.');
+            throw new InvalidArgumentException('HTTP pool requires a credential-free authorized origin.');
         }
         if ($maxConnections < 1 || $maxConnections > 64 || $maxStreams < 1 || $maxStreams > 32
             || $maxWaiting < 1 || $maxWaiting > 4096
@@ -97,10 +101,9 @@ final class PooledHttp2Session
         $this->endpoint = DialEndpoint::parse('tcp://' . $this->origin[1] . ':' . $this->origin[2]);
         $options ??= new DialOptions();
         $peer = trim($this->origin[1], '[]');
-        $tls = $options->tls ?? new TlsClientOptions($peer, alpnProtocols: ['h2']);
-        if ($options->deadline !== null || $options->cancellation !== null
-            || strcasecmp($peer, $tls->peerName) !== 0 || $tls->alpnProtocols !== ['h2']) {
-            throw new InvalidArgumentException('H2 pool requires fixed verified origin TLS and request-owned controls.');
+        $tls = $this->verifiedTls($peer, $tlsPolicyIdentity, $options);
+        if (($capacity === null) !== ($partition === null)) {
+            throw new InvalidArgumentException('Dynamic pool capacity and partition must be provided together.');
         }
         $this->options = new DialOptions(
             $options->connectTimeoutSeconds,
@@ -109,7 +112,8 @@ final class PooledHttp2Session
             tls: $tls,
             addressPolicy: $options->addressPolicy,
         );
-        $this->key = new PoolIsolationKey($this->endpoint, $scope, $tls, $tlsPolicyIdentity, 'h2');
+        $this->key = new PoolIsolationKey($this->endpoint, $partition?->key ?? $scope, $tls, $tls === null ? null : $tlsPolicyIdentity, $negotiation === null ? 'h2' : null);
+        $partition?->observe($this->scheduleDrain(...));
     }
 
     /**
@@ -120,7 +124,11 @@ final class PooledHttp2Session
     {
         $this->assertOwner();
         $this->closed = true;
-        $failure = null;
+        $failure = ConnectionCallbackDispatcher::retire(null, function (): void {
+            if ($this->partition !== null) {
+                $this->capacity?->cancel($this->partition);
+            }
+        });
         if ($this->drainTimer !== null) {
             $failure = ConnectionCallbackDispatcher::retire($failure, function (): void {
                 if ($this->drainTimer !== null) {
@@ -147,6 +155,7 @@ final class PooledHttp2Session
         if ($failure !== null) {
             throw $failure;
         }
+        $this->partition?->retire();
     }
 
     /**
@@ -159,7 +168,7 @@ final class PooledHttp2Session
         $this->assertOwner();
         $streams = 0;
         foreach ($this->slots as $slot) {
-            $streams += $slot->mux?->activeCount() ?? 0;
+            $streams += $slot->mux?->activeCount() ?? (int) $slot->h1Busy;
         }
 
         return ['connections' => count($this->slots), 'waiting' => count($this->waiting), 'streams' => $streams];
@@ -243,6 +252,7 @@ final class PooledHttp2Session
                 $this->complete($waiter, $error);
             });
             $this->poolMetrics?->admit($slot);
+            $slot->admitted = true;
         } catch (Throwable $error) {
             $this->poolMetrics?->reject();
             $this->complete($waiter, $error);
@@ -269,6 +279,8 @@ final class PooledHttp2Session
         }
         if (!$this->isClosed() && $this->waiting !== [] && !$connecting && count($this->slots) < $this->maxConnections) {
             $this->open();
+        } elseif ($this->partition !== null) {
+            $this->capacity?->cancel($this->partition);
         }
     }
 
@@ -284,8 +296,7 @@ final class PooledHttp2Session
 
             return false;
         }
-        $mux = $slot->mux;
-        if (!$slot->ready || $mux === null) {
+        if (!$slot->ready) {
             if ($this->waiting === []) {
                 $this->retire($id);
 
@@ -294,14 +305,7 @@ final class PooledHttp2Session
 
             return true;
         }
-        $this->fill($slot, $mux);
-        if (!$this->isClosed() && $slot->idle()) {
-            $slot->timer = $this->loop->delay($this->idleSeconds, function () use ($id, $slot): void {
-                $slot->timer = null;
-                $this->retire($id);
-                $this->scheduleDrain();
-            });
-        }
+        $this->drainReady($id, $slot);
 
         return false;
     }
@@ -326,6 +330,9 @@ final class PooledHttp2Session
         if ($this->nextId === PHP_INT_MAX) {
             $this->rejectOldest(new OverflowException('H2 pool slot identities exhausted.'));
 
+            return;
+        }
+        if ($this->partition !== null && $this->capacity?->acquire($this->partition) !== true) {
             return;
         }
         $id = $this->nextId++;
@@ -357,7 +364,7 @@ final class PooledHttp2Session
                 $slot->connection = $connection;
 
                 try {
-                    $this->startMux($id, $slot, $connection);
+                    $this->startTransport($id, $slot, $connection);
                 } catch (Throwable $failure) {
                     $this->retire($id);
                     $this->rejectOldest($failure);
@@ -383,6 +390,9 @@ final class PooledHttp2Session
         }
         $slot->retire($this->loop, $this->dialer);
         unset($this->slots[$id]);
+        if ($this->partition !== null) {
+            $this->capacity?->release($this->partition);
+        }
     }
 
     /** @throws \Throwable */
@@ -397,37 +407,5 @@ final class PooledHttp2Session
                 $this->drain();
             }
         });
-    }
-
-    /** @throws \Throwable */
-    private function startMux(int $id, Http2PoolSlot $slot, Connection $connection): void
-    {
-        if (!$this->key->acceptsTransport($connection)
-            || VerifiedOutboundTlsPeers::peerName($connection) === null
-            || VerifiedOutboundTlsPeers::policyFingerprint($connection) === null
-            || VerifiedOutboundTlsPeers::port($connection) !== $this->endpoint->port) {
-            throw new RuntimeException('H2 pool requires complete native TLS origin provenance.');
-        }
-        PoolTransportIdentity::bind($connection, $this->key->id());
-        $slot->mux = new Http2MultiplexConnection($this->loop, $connection, function () use ($id, $slot): void {
-            if (($this->slots[$id] ?? null) === $slot && !$slot->retiring) {
-                $slot->clearTimer($this->loop);
-                $slot->ready = true;
-                $this->scheduleDrain();
-            }
-        }, $this->maxStreams);
-        $slot->mux->observeCapacity($this->scheduleDrain(...));
-        $slot->mux->start();
-    }
-
-    /** @throws \Throwable */
-    private function verifyRequest(ClientRequest $request): void
-    {
-        if (ClientRedirectRetryPolicy::origin($request->uriForSend()) !== $this->origin
-            || $request->protocol->negotiate('h2', true) !== ProtocolVersion::HTTP_2
-            || ($request->body === null && !in_array($request->method, ['GET', 'HEAD'], true))
-            || $request->method === 'CONNECT') {
-            throw new InvalidArgumentException('H2 pool requires an authorized same-origin request and supported method.');
-        }
     }
 }

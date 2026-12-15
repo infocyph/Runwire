@@ -8,14 +8,19 @@ use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\HttpSessionManager;
+use Infocyph\Runwire\Http\Client\Internal\HttpPoolCapacity;
+use Infocyph\Runwire\Http\Client\Internal\HttpPoolPartition;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Dialer;
+use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\Network\TcpListener;
 use InvalidArgumentException;
 use LogicException;
 use OverflowException;
+use Throwable;
 
 it('bounds registered HTTP trust partitions across tenants origins and protocol reservations before dialing', function (): void {
     $loop = new SelectLoop();
@@ -94,4 +99,122 @@ it('revokes failed H2 pool waiter ownership and retries remaining native handles
         $numeric->close();
         $executor->close();
     }
+});
+
+it('shares physical permits in eligible FIFO order without blocking unrelated quota domains', function (): void {
+    $capacity = new HttpPoolCapacity(2, 1, 2);
+    $a = new HttpPoolPartition('a', 'tenant-a', 'origin-a');
+    $b = new HttpPoolPartition('b', 'tenant-a', 'origin-b');
+    $c = new HttpPoolPartition('c', 'tenant-c', 'origin-c');
+    $d = new HttpPoolPartition('d', 'tenant-d', 'origin-d');
+    foreach ([$a, $b, $c, $d] as $partition) {
+        $capacity->register($partition);
+    }
+    expect($capacity->acquire($a))->toBeTrue()
+        ->and($capacity->acquire($b))->toBeFalse()
+        ->and($capacity->shouldYield($a))->toBeTrue()
+        ->and($capacity->acquire($c))->toBeTrue()
+        ->and($capacity->acquire($d))->toBeFalse()
+        ->and($capacity->used())->toBe(2);
+    $capacity->release($a);
+    expect($capacity->acquire($d))->toBeFalse()
+        ->and($capacity->acquire($b))->toBeTrue()
+        ->and($capacity->used())->toBe(2);
+    $capacity->release($b);
+    expect($capacity->acquire($d))->toBeTrue();
+    $capacity->release($d);
+    $capacity->release($c);
+    expect($capacity->used())->toBe(0);
+});
+
+it('registers independently authorized dynamic routes without reserving idle capacity or changing fixed quotas', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $numeric = new Dialer($loop);
+    $dialer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+    $manager = new HttpSessionManager($loop, $dialer, 2, 2, 2);
+    $h1 = ProtocolVersion::HTTP_1_1;
+    $h2 = ProtocolVersion::HTTP_2;
+    $mixed = new ClientProtocolPolicy($h2, [$h2, $h1], allowFallback: true);
+    $noop = static function (): void {};
+    try {
+        $manager->registerDynamic('tenant-a', 'https://example.test', $mixed, 2, tlsPolicyIdentity: 'revision-a');
+        $manager->registerDynamic('tenant-b', 'https://other.test', $mixed, 2, tlsPolicyIdentity: 'revision-b');
+        expect($manager->diagnostics()['reserved_connections'])->toBe(0)
+            ->and(fn() => $manager->registerDynamic('tenant-a', 'https://EXAMPLE.test:443/', $mixed, 2, tlsPolicyIdentity: 'revision-c'))->toThrow(LogicException::class)
+            ->and(fn() => $manager->send('tenant-b', new ClientRequest('GET', 'https://example.test', protocol: $mixed), $noop, $noop, $noop))->toThrow(InvalidArgumentException::class);
+        $manager->register('tenant-c', 'https://third.test', $h2, 2, tlsPolicyIdentity: 'revision-c');
+        expect($manager->diagnostics()['reserved_connections'])->toBe(2)
+            ->and($executor->diagnostics()['submitted'])->toBe(0);
+    } finally {
+        $manager->close();
+        $dialer->close();
+        $numeric->close();
+        $executor->close();
+    }
+});
+
+it('reuses a real H1 dynamic socket then yields its physical permit to another tenant', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $numeric = new Dialer($loop);
+    $dialer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+    $manager = new HttpSessionManager($loop, $dialer, 1, 1, 1);
+    $listener = TcpListener::bind('127.0.0.1:0');
+    $origin = 'http://' . $listener->address();
+    $policy = new ClientProtocolPolicy(ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true);
+    $accepted = 0;
+    $served = 0;
+    $errors = [];
+    $body = '';
+    $listener->start($loop, static function (Connection $connection) use (&$accepted, &$served): void {
+        ++$accepted;
+        $connection->onData(static function (Connection $owner) use (&$served): void {
+            $incoming = $owner->read();
+            if (str_contains($incoming, "\r\n\r\n")) {
+                ++$served;
+                $owner->write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            }
+        });
+    });
+    $watchdog = $loop->delay(2.0, $loop->stop(...));
+    $next = static function (string $tenant) use ($manager, $origin, $policy, &$body, &$errors, $loop): void {
+        $manager->send($tenant, new ClientRequest('GET', $origin, protocol: $policy),
+            static function (): void {},
+            static function (string $bytes) use (&$body): void {
+                $body .= $bytes;
+            },
+            static function (?Throwable $error) use (&$errors, $loop): void {
+                $errors[] = $error;
+                $loop->stop();
+            },
+        );
+    };
+
+    try {
+        $manager->registerDynamic('tenant-a', $origin, $policy, 1);
+        $manager->registerDynamic('tenant-b', $origin, $policy, 1);
+        foreach (['tenant-a', 'tenant-a', 'tenant-b'] as $tenant) {
+            $next($tenant);
+            $loop->run();
+            expect($manager->diagnostics()['reserved_connections'])->toBe(1);
+        }
+        expect($errors)->toBe([null, null, null])
+            ->and($accepted)->toBe(2)
+            ->and($served)->toBe(3)
+            ->and($body)->toBe('okokok');
+        $manager->close();
+        expect($manager->diagnostics()['reserved_connections'])->toBe(0);
+    } finally {
+        $manager->close();
+        $listener->abortConnections();
+        $listener->close();
+        $dialer->close();
+        $numeric->close();
+        $executor->close();
+        $loop->cancel($watchdog);
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0);
 });

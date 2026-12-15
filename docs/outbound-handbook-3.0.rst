@@ -687,3 +687,25 @@ not a retry or an unrelated sibling failure. Existing body-only callbacks are
 unchanged. HTTP/2 DATA padding consumes wire credit but is never delivered as
 application content. This callback contract does not yet implement pull-based
 consumer-controlled backpressure.
+
+Dynamic managed sessions
+------------------------
+
+``HttpSessionManager::registerDynamic()`` provisions an immutable tenant/origin
+route with an explicit ``ClientProtocolPolicy`` and (for HTTPS) a revisioned
+TLS policy identity. The requested ordered ALPN offer must match the configured
+TLS options exactly. The existing ``send()`` and ``HttpPolicyClient::startPooled()``
+use the registered route for every authorized request and redirect. A negotiated
+H1 socket is used exclusively for one request at a time, while H2 uses bounded
+multiplexed streams. Plaintext is allowed only for explicitly enabled strict H1.
+No redirect copies a source route's trust to another origin.
+
+Dynamic routes consume global, tenant and origin physical permits only before
+opening a socket, retaining them through dial, SETTINGS, use, idle and retirement.
+The oldest eligible queued partition obtains the next permit. An already served
+idle slot yields when another eligible partition needs its quota; active work
+finishes without forced eviction. Fixed registrations retain their existing
+conservative reservations and share the same quota ledger. Consequently those
+fixed reservations cannot be borrowed by dynamic routes. Close all sessions
+before rotating any certificate, trust or address-policy revision. No proxy
+connection pooling or cross-origin coalescing is implied by this contract.

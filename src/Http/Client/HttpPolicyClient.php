@@ -77,7 +77,8 @@ final class HttpPolicyClient
             throw new RuntimeException('HTTP policy client may start only once.');
         }
         if (!$manager->uses($this->loop, $this->dialer) || $this->dialOptions !== null
-            || ($this->http1Only && $this->request->protocol->preferred !== ProtocolVersion::HTTP_1_1)) {
+            || ($this->http1Only && ($this->request->protocol->preferred !== ProtocolVersion::HTTP_1_1
+                || $this->request->protocol->allowFallback || $this->request->protocol->allowedVersions !== [ProtocolVersion::HTTP_1_1]))) {
             throw new InvalidArgumentException('Pooled policy attempts require the same owner, registered dial policy and requested HTTP version.');
         }
         $this->poolRoute = [$manager, $tenant];
