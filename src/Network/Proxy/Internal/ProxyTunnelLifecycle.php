@@ -40,6 +40,14 @@ trait ProxyTunnelLifecycle
         $this->targetAddressPolicy->assertCandidate($target);
     }
 
+    /** @throws \RuntimeException */
+    private function assertTunnelWireStarted(): void
+    {
+        if (!$this->wireStarted) {
+            throw new RuntimeException('Proxy sent unsolicited data before negotiation started.');
+        }
+    }
+
     /** @throws \LogicException */
     private function assertVerifiedProxyPeer(string $protocol): void
     {
@@ -47,14 +55,6 @@ trait ProxyTunnelLifecycle
         if ($this->verifiedProxyPeerName === null || $verified === null
             || strcasecmp($this->verifiedProxyPeerName, $verified) !== 0) {
             throw new LogicException($protocol . ' credentials require a verified proxy TLS identity matching the configured peer.');
-        }
-    }
-
-    /** @throws \RuntimeException */
-    private function assertTunnelWireStarted(): void
-    {
-        if (!$this->wireStarted) {
-            throw new RuntimeException('Proxy sent unsolicited data before negotiation started.');
         }
     }
 

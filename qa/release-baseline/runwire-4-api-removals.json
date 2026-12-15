@@ -463,6 +463,7 @@
     "Infocyph\\Runwire\\Loop\\Internal\\LoopTiming",
     "Infocyph\\Runwire\\Loop\\Internal\\ReadinessRegistration",
     "Infocyph\\Runwire\\Loop\\Internal\\SelectPoll",
+    "Infocyph\\Runwire\\Metrics\\Internal\\RuntimeLatencySeries",
     "Infocyph\\Runwire\\Metrics\\RuntimeLatencyDistributions",
     "Infocyph\\Runwire\\Network\\Internal\\AdaptiveIoWindow",
     "Infocyph\\Runwire\\Network\\Internal\\AlpnProtocols",

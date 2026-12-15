@@ -270,10 +270,9 @@ final class PooledHttp2Session
         ($waiter->completion)($error);
     }
 
-    /** @param 'admissions'|'reuse_hits'|'fresh_streams'|'fresh_dial_slots'|'rejected'|'waiter_overflow' $key */
     private function countMetric(string $key): void
     {
-        if ($this->metricCounts !== null) {
+        if (isset($this->metricCounts[$key])) {
             $this->metricCounts[$key] += min(1, PHP_INT_MAX - $this->metricCounts[$key]);
         }
     }
