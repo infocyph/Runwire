@@ -460,3 +460,9 @@ readiness and escalation timers, and retains rejected handle ownership by
 record identity for final retry. A stale callback cannot operate on a later
 child that reused the PID. An unresolved retirement fault stops supervision
 rather than admitting a replacement with uncertain loop ownership.
+
+Crash-loop qualification includes a real repeated fork/reap regression with
+bounded exponential restart delays, exact attempts and exit reason counts,
+and zero retained child or loop handles after budget exhaustion. Scheduling
+jitter may extend restart intervals; the backoff is a minimum delay, not a
+hard real-time upper bound on actual process creation.
