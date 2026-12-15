@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Network;
 
+use Infocyph\Runwire\Network\Internal\PoolTransportIdentity;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use InvalidArgumentException;
 
@@ -97,7 +98,9 @@ final readonly class PoolIsolationKey
      */
     public function acceptsTransport(Connection $connection): bool
     {
-        if ($connection->isEncrypted() !== $this->requiresTls
+        if (!PoolTransportIdentity::matches($connection, $this->identity)
+            || VerifiedOutboundTlsPeers::tunnelPort($connection) !== null
+            || $connection->isEncrypted() !== $this->requiresTls
             || ($this->expectedAlpn !== null && $connection->negotiatedProtocol() !== $this->expectedAlpn)) {
             return false;
         }

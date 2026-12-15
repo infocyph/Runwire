@@ -17,6 +17,7 @@ use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use Infocyph\Runwire\Network\Internal\PoolTransportIdentity;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Network\PoolIsolationKey;
 use Infocyph\Runwire\Network\TlsClientOptions;
@@ -461,6 +462,7 @@ final class PooledHttp2Session
             || VerifiedOutboundTlsPeers::port($connection) !== $this->endpoint->port) {
             throw new RuntimeException('H2 pool requires complete native TLS origin provenance.');
         }
+        PoolTransportIdentity::bind($connection, $this->key->id());
         $slot->mux = new Http2MultiplexConnection($this->loop, $connection, function () use ($id, $slot): void {
             if (($this->slots[$id] ?? null) === $slot && !$slot->retiring) {
                 $slot->clearTimer($this->loop);

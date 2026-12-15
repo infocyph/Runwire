@@ -98,3 +98,55 @@ it('rejects native TLS pool provenance mismatches even with the same encryption 
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('retains immutable tenant and route provenance after an idle socket is borrowed', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $connection = new \Infocyph\Runwire\Network\Connection($loop, $socket);
+    $first = new \Infocyph\Runwire\Network\IdleConnectionPool($loop);
+    $second = new \Infocyph\Runwire\Network\IdleConnectionPool($loop);
+    $endpoint = DialEndpoint::parse('tcp://example.test:80');
+    $tenant = new PoolIsolationKey($endpoint, 'tenant-a');
+    $other = new PoolIsolationKey($endpoint, 'tenant-b');
+    $proxy = new PoolIsolationKey($endpoint, 'tenant-a', proxy: DialEndpoint::parse('tcp://proxy.test:3128'), proxyPolicyIdentity: 'revision-1');
+
+    try {
+        expect($first->store($tenant, $connection))->toBeTrue()
+            ->and($first->take($tenant))->toBe($connection)
+            ->and($tenant->acceptsTransport($connection))->toBeTrue()
+            ->and($other->acceptsTransport($connection))->toBeFalse()
+            ->and($proxy->acceptsTransport($connection))->toBeFalse()
+            ->and($second->store($tenant, $connection))->toBeTrue()
+            ->and($second->take($tenant))->toBe($connection)
+            ->and($second->store($other, $connection))->toBeFalse()
+            ->and($second->count())->toBe(0)
+            ->and($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED);
+    } finally {
+        $first->close();
+        $second->close();
+        $connection->abort();
+        fclose($peer);
+    }
+    expect($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('refuses pool admission for a raw negotiated proxy tunnel before origin TLS transfer', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $connection = new \Infocyph\Runwire\Network\Connection($loop, $socket);
+    $key = new PoolIsolationKey(DialEndpoint::parse('tcp://example.test:80'), 'tenant-a');
+    try {
+        \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::registerTunnelPort($connection, 80);
+        expect($key->acceptsTransport($connection))->toBeFalse();
+    } finally {
+        $connection->abort();
+        fclose($peer);
+    }
+});

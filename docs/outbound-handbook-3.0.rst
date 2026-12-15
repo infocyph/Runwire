@@ -607,3 +607,12 @@ on the same transferred socket is rejected before any credentials or
 request bytes are emitted. Cleartext tunnels can still perform the existing
 separate verified origin TLS handshake; arbitrary nested proxy chains are
 not supported by these single-hop adapters.
+
+The first successful pool admission binds the physical connection to its
+complete opaque partition identity for the rest of its lifetime. Borrowing
+a socket or transferring it to another pool does not reset this provenance.
+A different tenant, TLS revision, endpoint or proxy route cannot relabel it.
+Unpooled connections do not allocate identity entries. Raw negotiated
+proxy tunnels cannot be pooled before a separate verified origin transfer;
+first-time adopted socket provenance and explicit trust revisions remain
+caller responsibilities.

@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Network;
 
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use Infocyph\Runwire\Network\Internal\PoolTransportIdentity;
 use InvalidArgumentException;
 use LogicException;
 use RuntimeException;
@@ -149,6 +150,7 @@ final class IdleConnectionPool
             throw $error;
         }
 
+        PoolTransportIdentity::bind($connection, $key->id());
         $id = $this->nextId++;
         $this->entries[$id] = [
             'key' => $key->id(),
