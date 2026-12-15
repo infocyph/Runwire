@@ -474,6 +474,7 @@ trait ExecutorIpcTrait
         } catch (Throwable $error) {
             fclose($pipes[0]);
             fclose($pipes[1]);
+
             try {
                 $this->retireProcess($process);
             } catch (Throwable) {

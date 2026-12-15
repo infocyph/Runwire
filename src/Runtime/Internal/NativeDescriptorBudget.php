@@ -83,7 +83,8 @@ final class NativeDescriptorBudget
         $count = 0;
 
         try {
-            foreach (new FilesystemIterator('/proc/self/fd', FilesystemIterator::SKIP_DOTS | FilesystemIterator::CURRENT_AS_PATHNAME) as $entry) {
+            $entries = new FilesystemIterator('/proc/self/fd', FilesystemIterator::SKIP_DOTS | FilesystemIterator::CURRENT_AS_PATHNAME);
+            for (; $entries->valid(); $entries->next()) {
                 if (++$count > self::MAX_DESCRIPTOR_SCAN) {
                     return null;
                 }

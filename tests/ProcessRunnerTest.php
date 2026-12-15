@@ -1117,9 +1117,9 @@ it('observes native runner ownership and portable live process counters without 
     try {
         expect($runner->ownershipSnapshot()['active'])->toBe($before['active'] + 1);
         $sample = $handle->sampleResources();
-        expect($sample)->not->toBeNull()
-            ->and($sample['inputProducedBytes'] ?? -1)->toBe(0)
-            ->and($sample['openPipes'] ?? -1)->toBe(3);
+        \PHPUnit\Framework\Assert::assertNotNull($sample);
+        expect($sample['inputProducedBytes'])->toBe(0)
+            ->and($sample['openPipes'])->toBe(3);
         $loop->run();
         expect($handle->result()->stdoutBytes)->toBe(9)
             ->and($handle->sampleResources())->toBeNull()

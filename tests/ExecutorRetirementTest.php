@@ -13,7 +13,7 @@ use RuntimeException;
 use Throwable;
 
 /** Reject retirement timer registration while delegating other real loop work. */
-final readonly class RetirementTimerRejectingLoop implements LoopInterface
+final readonly class ExecutorRetirementTest implements LoopInterface
 {
     public function __construct(private SelectLoop $loop) {}
 
@@ -23,12 +23,18 @@ final readonly class RetirementTimerRejectingLoop implements LoopInterface
         return $this->loop->cancel($id);
     }
 
+    /**
+     * @throws \OverflowException
+     */
     #[\Override]
     public function defer(callable $callback): int
     {
         return $this->loop->defer($callback);
     }
 
+    /**
+     * @throws \RuntimeException
+     */
     #[\Override]
     public function delay(float $seconds, callable $callback): int
     {
@@ -41,24 +47,39 @@ final readonly class RetirementTimerRejectingLoop implements LoopInterface
         return $this->loop->now();
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
     #[\Override]
     public function onReadable(mixed $stream, callable $callback): int
     {
         return $this->loop->onReadable($stream, $callback);
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
     #[\Override]
     public function onWritable(mixed $stream, callable $callback): int
     {
         return $this->loop->onWritable($stream, $callback);
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
     #[\Override]
     public function repeat(float $interval, callable $callback): int
     {
         return $this->loop->repeat($interval, $callback);
     }
 
+    /**
+     * @throws \Throwable
+     */
     #[\Override]
     public function run(): void
     {
@@ -74,7 +95,7 @@ final readonly class RetirementTimerRejectingLoop implements LoopInterface
 
 it('retains executor retirement ownership on failed timer registration and closes explicitly', function (): void {
     $native = new SelectLoop();
-    $loop = new RetirementTimerRejectingLoop($native);
+    $loop = new ExecutorRetirementTest($native);
     $executor = new ProcessExecutor($loop, 1, 2);
     $retiring = new ReflectionProperty(ProcessExecutor::class, 'retiringProcesses');
     $seen = [];
