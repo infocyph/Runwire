@@ -199,3 +199,13 @@ such as cURL. Grant only that environment key in ProcessPolicy and use
 Command::inheritEnvironment() explicitly; the runner never inherits the
 whole ambient environment automatically. Signed Windows exit codes other
 than the native unavailable-status sentinel -1 are preserved as failures.
+
+Background coroutine shutdown
+-----------------------------
+
+A rejected shutdown grace timer stops the owning loop rather than leaving
+background work with an unbounded drain. Closing the scope attempts timer
+cancellation, cancellation propagation and scope cleanup independently;
+failed grace-timer cancellation retains the handle for explicit close retry.
+The original cleanup failure remains observable. This is not a guarantee
+that an uncooperative coroutine can be preempted.

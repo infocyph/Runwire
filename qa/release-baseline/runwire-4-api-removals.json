@@ -195,6 +195,7 @@
     "Infocyph\\Runwire\\Supervisor\\Internal\\SupervisorAutoscaler",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerActivitySignals",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerChildRuntime",
+    "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerCoroutineScope",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerLifecycleCoordinator",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerOwnedResourceCleanup",
     "Infocyph\\Runwire\\Supervisor\\PeriodicTaskHandle",

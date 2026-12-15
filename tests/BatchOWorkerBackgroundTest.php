@@ -8,9 +8,11 @@ use Infocyph\Runwire\Coroutine\Internal\FiberScheduler;
 use Infocyph\Runwire\Coroutine\Internal\Suspension;
 use Infocyph\Runwire\Coroutine\Task;
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Supervisor\Enum\ShutdownReason;
 use Infocyph\Runwire\Supervisor\Enum\WorkerRole;
 use Infocyph\Runwire\Supervisor\WorkerContext;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 
 /**
  * @return array{WorkerContext, resource}
@@ -156,3 +158,28 @@ function runwireBatchOWorkerBackgroundTestSocketPair(): array
 
     return [$pair[0], $pair[1]];
 }
+
+it('fails closed when background grace registration is rejected', function (): void {
+    [$context, $readyParent] = batchOWorkerContext();
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $context->attachLoop($loop, 0.1);
+    $context->spawnBackground(static function (CoroutineScope $scope): void {
+        $scope->sleep(60.0);
+    });
+    $loop->defer(static function () use ($context, $reactor): void {
+        $reactor->rejectNextAfter = true;
+        expect(fn() => $context->requestStop())->toThrow(RuntimeException::class, 'Injected host timer rejection.');
+    });
+
+    try {
+        $loop->run();
+        expect($context->stopping())->toBeTrue()
+            ->and($context->acceptingBackgroundWork())->toBeFalse();
+    } finally {
+        $context->close();
+        fclose($readyParent);
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0);
+});
