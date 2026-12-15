@@ -297,7 +297,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
             $elapsed = MonotonicTime::nowNanoseconds() - $started;
             $this->lastTickNanoseconds = $elapsed;
             $this->maxTickNanoseconds = max($this->maxTickNanoseconds, $elapsed);
-            if ($elapsed >= $this->callbackOverrunNanoseconds) {
+            if ($elapsed >= $this->callbackOverrunNanoseconds && $this->callbackOverrunsTotal < PHP_INT_MAX) {
                 ++$this->callbackOverrunsTotal;
             }
         }

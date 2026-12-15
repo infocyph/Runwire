@@ -306,3 +306,18 @@ inside a callback cannot receive readiness from an older polling pass.
 The optional ext-event and host-owned Swoole reactors retain their native
 scheduling and do not expose this Select-specific tick policy. This is a
 cooperative callback budget, not a CPU-time or hard-real-time guarantee.
+
+Passive reactor starvation diagnostics
+--------------------------------------
+
+All existing adapters expose observed timer lateness and callback overrun
+counters through LoopDiagnosticsSnapshot. Select samples every due timer
+at actual dispatch, including later timers delayed by an earlier callback.
+The Swoole bridge observes one-shot delay and repeating inter-delivery gaps
+against native millisecond intervals, plus Runwire callback durations
+(default 50 ms overrun threshold). Host callback durations are not a measure
+of the whole host reactor's tick or a proof of host-wide starvation. No
+extra watchdog timers, host ownership or idle wakeups are introduced.
+Counters saturate at the platform integer ceiling. Passive diagnostics
+cannot detect indefinitely blocked code until control returns, and timing
+overhead must be included in final matched workload measurements.

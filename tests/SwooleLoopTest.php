@@ -76,3 +76,20 @@ it('rolls back rejected host defer registration and can schedule again', functio
     expect($called)->toBeTrue()
         ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
 });
+
+it('reports observed host timer lateness and callback overruns without extra host registrations', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $loop->delay(0.001, static function (): void {
+        usleep(60_000);
+    });
+    usleep(20_000);
+    expect($reactor->fireNextTimer())->toBeTrue();
+    $sample = $loop->diagnostics();
+    expect($sample->maxLagNanoseconds)->toBeGreaterThanOrEqual(10_000_000)
+        ->and($sample->lastTickNanoseconds)->toBeGreaterThanOrEqual(50_000_000)
+        ->and($sample->maxTickNanoseconds)->toBeGreaterThanOrEqual(50_000_000)
+        ->and($sample->callbackOverrunsTotal)->toBe(1)
+        ->and($sample->timersActive)->toBe(0)
+        ->and($sample->deferredBacklog)->toBe(0);
+});

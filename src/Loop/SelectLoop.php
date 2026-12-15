@@ -366,6 +366,7 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      */
     private function fireTimer(int $id, array $timer): void
     {
+        $this->maxLagNanoseconds = max($this->maxLagNanoseconds, MonotonicTime::nowNanoseconds() - $timer['deadline']);
         if ($timer['interval'] === 0) {
             $this->timers->consumeOneShot($id);
         }
@@ -398,7 +399,7 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         try {
             $callback(...$arguments);
         } finally {
-            if (MonotonicTime::nowNanoseconds() - $started >= $this->callbackOverrunNanoseconds) {
+            if (MonotonicTime::nowNanoseconds() - $started >= $this->callbackOverrunNanoseconds && $this->callbackOverrunsTotal < PHP_INT_MAX) {
                 ++$this->callbackOverrunsTotal;
             }
         }
@@ -566,11 +567,6 @@ final class SelectLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         $tickStart = MonotonicTime::nowNanoseconds();
         $this->runDeferredBatch();
         if ($this->running) {
-            $now = MonotonicTime::nowNanoseconds();
-            $deadline = $this->timers->nextDeadline();
-            if ($deadline !== null && $deadline < $now) {
-                $this->maxLagNanoseconds = max($this->maxLagNanoseconds, $now - $deadline);
-            }
             $this->runDueTimers();
         }
         $this->lastTickNanoseconds = max(0, MonotonicTime::nowNanoseconds() - $tickStart);

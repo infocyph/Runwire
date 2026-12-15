@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Loop;
 
 use Closure;
+use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\Internal\NativeSwooleReactor;
 use Infocyph\Runwire\Loop\Internal\SwooleReactorInterface;
 use InvalidArgumentException;
@@ -22,7 +23,17 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
     private const int NANOS_PER_SECOND = 1_000_000_000;
 
+    private const int CALLBACK_OVERRUN_NANOSECONDS = 50_000_000;
+
     private readonly SwooleReactorInterface $reactor;
+
+    private int $callbackOverrunsTotal = 0;
+
+    private int $lastTickNanoseconds = 0;
+
+    private int $maxTickNanoseconds = 0;
+
+    private int $maxLagNanoseconds = 0;
 
     /** @var array<int, Closure> */
     private array $deferred = [];
@@ -122,15 +133,17 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
         $id = $this->allocateId();
         $closure = Closure::fromCallable($callback);
-        $nativeId = $this->reactor->after($milliseconds, function () use ($id, $closure): void {
+        $scheduledAt = MonotonicTime::nowNanoseconds();
+        $nativeId = $this->reactor->after($milliseconds, function () use ($id, $closure, $scheduledAt, $milliseconds): void {
             if (!isset($this->timers[$id])) {
                 return;
             }
 
             unset($this->timers[$id]);
+            $this->recordTimerLag($scheduledAt, $milliseconds);
 
             try {
-                $closure($id);
+                $this->invoke($closure, $id);
             } finally {
                 $this->scheduleIdleCheck();
             }
@@ -154,6 +167,10 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             deferredBacklog: count($this->deferred),
             readWatchers: count($this->readWatchers),
             writeWatchers: count($this->writeWatchers),
+            lastTickNanoseconds: $this->lastTickNanoseconds,
+            maxTickNanoseconds: $this->maxTickNanoseconds,
+            maxLagNanoseconds: $this->maxLagNanoseconds,
+            callbackOverrunsTotal: $this->callbackOverrunsTotal,
         );
     }
 
@@ -199,13 +216,16 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         $milliseconds = self::milliseconds($interval, false);
         $id = $this->allocateId();
         $closure = Closure::fromCallable($callback);
-        $nativeId = $this->reactor->repeat($milliseconds, function () use ($id, $closure): void {
+        $scheduledAt = MonotonicTime::nowNanoseconds();
+        $nativeId = $this->reactor->repeat($milliseconds, function () use ($id, $closure, $milliseconds, &$scheduledAt): void {
             if (!isset($this->timers[$id])) {
                 return;
             }
 
+            $scheduledAt = $this->recordTimerLag($scheduledAt, $milliseconds);
+
             try {
-                $closure($id);
+                $this->invoke($closure, $id);
             } catch (Throwable $error) {
                 $this->cancelTimer($id);
 
@@ -392,7 +412,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         unset($this->deferred[$id]);
 
         try {
-            $callback($id);
+            $this->invoke($callback, $id);
         } finally {
             $this->scheduleIdleCheck();
         }
@@ -410,7 +430,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             return;
         }
 
-        ($watcher['callback'])($watcher['stream'], $id);
+        $this->invoke($watcher['callback'], $watcher['stream'], $id);
     }
 
     private function hasReferences(): bool
@@ -421,10 +441,39 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             || $this->writeWatchers !== [];
     }
 
+    /** Measure only Runwire-owned callbacks, not the host reactor's entire tick. */
+    private function invoke(Closure $callback, mixed ...$arguments): void
+    {
+        $started = MonotonicTime::nowNanoseconds();
+
+        try {
+            $callback(...$arguments);
+        } finally {
+            $elapsed = MonotonicTime::nowNanoseconds() - $started;
+            $this->lastTickNanoseconds = $elapsed;
+            $this->maxTickNanoseconds = max($this->maxTickNanoseconds, $elapsed);
+            if ($elapsed >= self::CALLBACK_OVERRUN_NANOSECONDS && $this->callbackOverrunsTotal < PHP_INT_MAX) {
+                ++$this->callbackOverrunsTotal;
+            }
+        }
+    }
+
     /** Re-read the state modified by suspended host coroutines. */
     private function isStopRequested(): bool
     {
         return $this->stopRequested;
+    }
+
+    /** Measure positive observed timer-delivery lateness without duration multiplication overflow. */
+    private function recordTimerLag(int $scheduledAt, int $milliseconds): int
+    {
+        $now = MonotonicTime::nowNanoseconds();
+        $elapsed = $now - $scheduledAt;
+        if ($milliseconds <= intdiv($elapsed, 1_000_000)) {
+            $this->maxLagNanoseconds = max($this->maxLagNanoseconds, $elapsed - $milliseconds * 1_000_000);
+        }
+
+        return $now;
     }
 
     /**

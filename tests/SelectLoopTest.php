@@ -513,3 +513,16 @@ it('does not dispatch a replacement watcher against readiness from an earlier re
         fclose($writerB);
     }
 });
+
+it('records lateness for later due timers delayed by earlier callbacks in the same batch', function (): void {
+    $loop = new SelectLoop(0.005);
+    $loop->delay(0.0, static function (): void {
+        usleep(20_000);
+    });
+    $loop->delay(0.0, static function (): void {});
+    $loop->run();
+    $sample = $loop->diagnostics();
+    expect($sample->maxLagNanoseconds)->toBeGreaterThanOrEqual(10_000_000)
+        ->and($sample->callbackOverrunsTotal)->toBe(1)
+        ->and($sample->timersActive)->toBe(0);
+});
