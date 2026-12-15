@@ -13,6 +13,7 @@ final class ListenerSocketRetirement
     /**
      * Preserve the first failure while allowing rejected watcher retirement to retry.
      * @param resource|closed-resource|null $stream
+     * @param-out int|null $watcher
      * @param-out null $stream
      */
     public static function close(?LoopInterface $loop, ?int &$watcher, mixed &$stream): ?Throwable
@@ -21,6 +22,7 @@ final class ListenerSocketRetirement
 
         try {
             self::cancel($loop, $watcher);
+            $watcher = null;
         } catch (Throwable $error) {
             $failure = $error;
         }
@@ -32,6 +34,7 @@ final class ListenerSocketRetirement
         if ($failure !== null) {
             try {
                 self::cancel($loop, $watcher);
+                $watcher = null;
             } catch (Throwable) {
                 // The native socket is closed; the inert handle remains retryable.
             }
@@ -41,14 +44,12 @@ final class ListenerSocketRetirement
     }
 
     /**
-     * @param-out null $watcher
      * @throws \Throwable
      */
-    private static function cancel(?LoopInterface $loop, ?int &$watcher): void
+    private static function cancel(?LoopInterface $loop, ?int $watcher): void
     {
         if ($watcher !== null) {
             $loop?->cancel($watcher);
-            $watcher = null;
         }
     }
 }
