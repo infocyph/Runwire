@@ -27,6 +27,7 @@ final readonly class HttpOutboundDispatcher
         private HappyEyeballsDialer $dialer,
         private ?PooledHttp1Session $h1Session = null,
         private ?Http2MultiplexConnection $h2Session = null,
+        private ?PooledHttp2Session $h2Pool = null,
     ) {}
 
     /**
@@ -91,6 +92,15 @@ final readonly class HttpOutboundDispatcher
         callable $completion,
         ?DialOptions $options,
     ): void {
+        if ($this->h2Pool !== null && $request->protocol->preferred === ProtocolVersion::HTTP_2
+            && $request->protocol->allowedVersions === [ProtocolVersion::HTTP_2]) {
+            if ($options !== null || $this->h2Session !== null) {
+                throw new InvalidArgumentException('An H2 pool requires exclusive fixed session policy.');
+            }
+            $this->h2Pool->send($request, $onHeaders, $onBody, self::settle($handle, $completion));
+
+            return;
+        }
         if ($this->h2Session !== null && $request->protocol->preferred === ProtocolVersion::HTTP_2
             && $request->protocol->allowedVersions === [ProtocolVersion::HTTP_2]) {
             if ($options !== null) {

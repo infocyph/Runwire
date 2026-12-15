@@ -35,6 +35,9 @@ final class Http2MultiplexConnection
 
     private readonly Http2ClientMultiplexSession $session;
 
+    /** @var Closure():void|null */
+    private ?Closure $capacityObserver = null;
+
     private ?int $closeObserver = null;
 
     private string $outgoing = '';
@@ -94,9 +97,14 @@ final class Http2MultiplexConnection
         if ($this->isSettled()) {
             return;
         }
-        $this->queue($this->session->cancel($streamId));
-        $this->retireDrained();
-        $this->pump();
+
+        try {
+            $this->queue($this->session->cancel($streamId));
+            $this->retireDrained();
+            $this->pump();
+        } finally {
+            $this->capacityObserver?->__invoke();
+        }
     }
 
     /**
@@ -131,8 +139,33 @@ final class Http2MultiplexConnection
                     // Best effort only: preserve the protocol error and abort even if the peer is gone.
                 }
             }
-            $this->connection->abort();
+            try {
+                $this->connection->abort();
+            } finally {
+                $observer = $this->capacityObserver;
+                $this->capacityObserver = null;
+                $observer?->__invoke();
+            }
         }
+    }
+
+    /** Return whether the protocol owner has retired. */
+    public function closed(): bool
+    {
+        return $this->settled;
+    }
+
+    /**
+     * @internal Install a pool-owned wakeup before starting the connection.
+     * @param callable():void $observer
+     * @throws \LogicException
+     */
+    public function observeCapacity(callable $observer): void
+    {
+        if ($this->started || $this->capacityObserver !== null) {
+            throw new \LogicException('H2 capacity observer must be installed once before start.');
+        }
+        $this->capacityObserver = $observer(...);
     }
 
     /**
@@ -272,6 +305,8 @@ final class Http2MultiplexConnection
             $this->pump();
         } catch (Throwable $failure) {
             $this->close($failure);
+        } finally {
+            $this->capacityObserver?->__invoke();
         }
     }
 
@@ -305,6 +340,8 @@ final class Http2MultiplexConnection
             }
         } catch (Throwable $error) {
             $this->close($error);
+        } finally {
+            $this->capacityObserver?->__invoke();
         }
     }
 
@@ -341,6 +378,8 @@ final class Http2MultiplexConnection
             return;
         }
 
+        $pressured = $this->capacityObserver !== null && strlen($this->outgoing) > 240_000;
+
         try {
             for ($count = 0; $count < 8 && $this->outgoing !== ''; ++$count) {
                 $available = $this->connection->availableWriteBytes();
@@ -360,6 +399,10 @@ final class Http2MultiplexConnection
             }
         } catch (Throwable $error) {
             $this->close($error);
+        } finally {
+            if ($pressured && strlen($this->outgoing) <= 240_000) {
+                $this->capacityObserver?->__invoke();
+            }
         }
     }
 

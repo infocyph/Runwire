@@ -445,3 +445,18 @@ explicit caller-selected tunnel still relies on the caller's target-port
 binding; the outer proxy socket port is not the origin port. Externally
 adopted streams remain caller-verified. Automatic session management must
 require complete origin provenance rather than assume it for adopted sockets.
+
+Scoped automatic HTTP/2 pooling
+-------------------------------
+
+``PooledHttp2Session`` is an explicit same-origin, tenant-owned H2 pool.
+Configure the origin, opaque scope, revisioned TLS policy, physical socket
+limit, peer-bounded stream capacity, waiter limit, idle TTL and queue wait
+budget. No per-request TLS override or adopted socket enters this owner.
+Pass it as ``h2Pool`` to ``HttpOutboundDispatcher`` for strict H2 requests.
+The pool keeps FIFO admission, independently cancellable waiting requests,
+shared connection establishment, SETTINGS and GOAWAY-driven capacity,
+and idle retirement; callers must close the owner before dropping its loop.
+Only bodyless GET/HEAD is supported by the current shared H2 engine.
+Cross-origin/tenant global scheduling, negotiated fallback and policy-runner
+integration remain unfinished; do not treat this as the unified manager.
