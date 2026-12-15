@@ -23,9 +23,9 @@ final class SuspensionState
 
     private bool $settled = false;
 
-    private bool $signalled = false;
-
     private ?Throwable $signalError = null;
+
+    private bool $signalled = false;
 
     /** @var Closure(?Throwable): void|null */
     private ?Closure $wake = null;
@@ -87,6 +87,7 @@ final class SuspensionState
     public function retire(LoopInterface $loop): ?Throwable
     {
         $failure = ReadinessRegistration::cancel($loop, $this->loopHandles);
+
         try {
             $this->closeCancellation();
         } catch (Throwable $error) {

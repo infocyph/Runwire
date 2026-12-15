@@ -62,6 +62,7 @@ final class ReadinessRegistration
         foreach ($write as $stream) {
             $own($loop->onWritable($stream, $wake));
         }
+
         return $loop->delay($seconds, $wake);
     }
 }

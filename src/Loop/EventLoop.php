@@ -229,6 +229,12 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
         $this->running = false;
     }
 
+    /** A registered stream may be closed before its native callback fires. */
+    private static function isLiveStream(mixed $stream): bool
+    {
+        return is_resource($stream);
+    }
+
     /**
      * Keep the initiating callback or rearm failure primary on native retirement rejection.
      * @throws \Throwable
@@ -240,12 +246,6 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
         } finally {
             throw $error;
         }
-    }
-
-    /** A registered stream may be closed before its native callback fires. */
-    private static function isLiveStream(mixed $stream): bool
-    {
-        return is_resource($stream);
     }
 
     /**

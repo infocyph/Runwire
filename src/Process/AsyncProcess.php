@@ -106,6 +106,8 @@ final class AsyncProcess
         }
         if (!$this->isComplete()) {
             $this->settle(null, $this->retiringFailure ?? new ProcessException('Asynchronous process was explicitly closed before completion.'));
+        } elseif (($failure = ReadinessRegistration::cancel($this->loop, $this->handles)) !== null) {
+            throw $failure;
         }
     }
 
@@ -194,7 +196,12 @@ final class AsyncProcess
         if ($invocation === null || $this->advancing) {
             return;
         }
-        ReadinessRegistration::cancel($this->loop, $this->handles);
+        $cleanup = ReadinessRegistration::cancel($this->loop, $this->handles);
+        if ($cleanup !== null) {
+            $this->settle(null, $this->retiringFailure ?? $cleanup);
+
+            return;
+        }
         if ($this->retiringFailure !== null) {
             $this->pollRetirement($invocation, $this->retiringFailure);
 
@@ -236,6 +243,12 @@ final class AsyncProcess
     private function beginRetirement(ProcessInvocation $invocation, Throwable $failure): void
     {
         $this->retiringFailure = $failure;
+        ++$this->wakeGeneration;
+        if (ReadinessRegistration::cancel($this->loop, $this->handles) !== null) {
+            $this->settle(null, $failure);
+
+            return;
+        }
 
         try {
             $invocation->beginRetirement();
@@ -265,22 +278,31 @@ final class AsyncProcess
     private function schedule(ProcessInvocation $invocation): void
     {
         $wait = $invocation->readiness();
-        $this->handles = $wait['micros'] === 0
-            ? [$this->loop->defer($this->wakeCallback())]
-            : ReadinessRegistration::register(
-                $this->loop,
-                $wait['read'],
-                $wait['write'],
-                $wait['micros'] / 1_000_000,
-                $this->wakeCallback(),
-            );
+        if ($wait['micros'] === 0) {
+            $this->handles[] = $this->loop->defer($this->wakeCallback());
+
+            return;
+        }
+
+        $this->handles[] = ReadinessRegistration::register(
+            $this->loop,
+            $wait['read'],
+            $wait['write'],
+            $wait['micros'] / 1_000_000,
+            $this->wakeCallback(),
+            function (int $handle): void {
+                $this->handles[] = $handle;
+            },
+        );
     }
 
     /** @throws \Throwable */
     private function settle(?ProcessResult $result, ?Throwable $failure): void
     {
         $invocation = $this->invocation;
-        ReadinessRegistration::cancel($this->loop, $this->handles);
+        ++$this->wakeGeneration;
+        $cleanup = ReadinessRegistration::cancel($this->loop, $this->handles);
+        $failure ??= $cleanup;
 
         try {
             $invocation?->close($failure, false);
@@ -288,7 +310,11 @@ final class AsyncProcess
             $failure ??= $error;
         }
         if ($failure !== null) {
-            DetachedProcessReaper::schedule($this->loop);
+            try {
+                DetachedProcessReaper::schedule($this->loop);
+            } catch (Throwable) {
+                // The detached reaper retains process ownership; preserve the initiating failure.
+            }
         }
         $this->invocation = null;
         $this->result = $result;

@@ -120,6 +120,7 @@ final readonly class FutureSuspension implements Suspension
             },
         );
         $state->setCancellation($cancellation);
+
         try {
             $cancellation->start();
         } catch (Throwable $error) {
