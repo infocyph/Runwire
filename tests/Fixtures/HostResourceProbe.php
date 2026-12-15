@@ -121,6 +121,7 @@ final class HostResourceProbe
         return $ok && $connection->state() === ConnectionState::CLOSED
             && $diagnostics->readWatchers === 0
             && $diagnostics->writeWatchers === 0
-            && $diagnostics->timersActive === 0;
+            && $diagnostics->timersActive === 0
+            && $diagnostics->deferredBacklog === 0;
     }
 }
