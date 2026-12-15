@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Http\Http1\Internal;
 
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Internal\AuthorityValidator;
+use Infocyph\Runwire\Http\Internal\TrailerFieldPolicy;
 use InvalidArgumentException;
 
 /**
@@ -57,7 +58,7 @@ final class Http1Syntax
     public function trailerField(string $line): HeaderField
     {
         $field = $this->headerField($line);
-        if (in_array($field->name, ['content-length', 'transfer-encoding', 'host'], true)) {
+        if (!TrailerFieldPolicy::allows($field->name)) {
             throw new ParseFailure(400, 'Framing and routing fields are forbidden in trailers.');
         }
 

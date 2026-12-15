@@ -526,3 +526,20 @@ currently has no general streaming upload owner; adding a pseudo-field
 alone would not implement RFC 8441. Recommendation: retain the explicit
 H1-only mode until stream-owned bidirectional transport and independent
 qualification are available. No implicit downgrade or WebTransport.
+
+Trailer fidelity and limits
+---------------------------
+
+Native H1 chunked and H2 END_STREAM request trailers expose ordered,
+repeated end-to-end metadata through RequestBodyInterface::trailers()
+after body completion. Shared trailer validation rejects late routing,
+framing, authentication, cookie and content-processing fields on H1/H2
+inbound requests, H1 outbound uploads and H1 response parsing. Custom
+metadata is not merged into initial headers. The standalone H1 response
+parser exposes trailers; high-level client completion callbacks do not.
+The current H2 client response parser rejects trailing header blocks,
+while native response writers expose only final body chunks, not trailer
+emission. Hosted adapters do not claim native trailer fidelity. Never
+infer wire trailers from consumed host metadata or a Trailer declaration.
+Full outbound H2 and server response trailer support needs a separately
+qualified additive writer/stream contract. No silent reconstruction.

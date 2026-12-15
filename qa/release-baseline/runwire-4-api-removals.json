@@ -460,6 +460,7 @@
     "Infocyph\\Runwire\\Http\\HttpTransportCapabilities",
     "Infocyph\\Runwire\\Http\\InformationalResponseWriterInterface",
     "Infocyph\\Runwire\\Http\\Internal\\RequestExpectation",
+    "Infocyph\\Runwire\\Http\\Internal\\TrailerFieldPolicy",
     "Infocyph\\Runwire\\Loop\\Internal\\LoopTiming",
     "Infocyph\\Runwire\\Loop\\Internal\\ReadinessRegistration",
     "Infocyph\\Runwire\\Loop\\Internal\\SelectPoll",

@@ -227,3 +227,21 @@ it('preserves content-coded representation bytes instead of transparently inflat
     expect($body)->toBe($coded)
         ->and($parser->done())->toBeTrue();
 });
+
+it('retains ordered duplicate response trailers and refuses late authentication and content fields', function (): void {
+    $head = static function (): void {};
+    $data = static function (): void {};
+    $ended = [];
+    $end = static function (?Headers $trailers) use (&$ended): void {
+        $ended[] = $trailers?->all('x-proof');
+    };
+    $prefix = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n";
+    $parser = new Http1ClientResponseParser();
+    $parser->push($prefix . "X-Proof: first\r\nX-Proof: second\r\n\r\n", $head, $data, $end);
+    expect($ended)->toBe([['first', 'second']]);
+    foreach (['authorization', 'set-cookie', 'content-type', 'content-encoding', 'connection'] as $name) {
+        $parser = new Http1ClientResponseParser();
+        expect(fn() => $parser->push($prefix . $name . ": late\r\n\r\n", $head, $data, $end))->toThrow(RuntimeException::class);
+    }
+    expect($ended)->toBe([['first', 'second']]);
+});

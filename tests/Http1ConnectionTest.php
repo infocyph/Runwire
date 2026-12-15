@@ -533,3 +533,20 @@ it('writes native HTTP/1 informational responses without starting the final head
     expect($response)->toStartWith("HTTP/1.1 103 Early Hints\r\nlink: </style.css>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\n")
         ->and($response)->toEndWith("\r\n\r\nok");
 });
+
+it('preserves ordered duplicate request trailers and refuses late security or framing fields', function (): void {
+    $values = [];
+    $handler = static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$values): void {
+        expect($request->body->trailers())->toBeNull();
+        $request->body->onData(static function ($body): void { $body->read(); });
+        $request->body->onEnd(static function ($body) use (&$values, $writer): void {
+            $values[] = $body->trailers()?->all('x-proof');
+            $writer->end('finished');
+        });
+    };
+    $prefix = "POST /upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\na\r\n0\r\n";
+    expect(runwireHttpExchange($prefix . "X-Proof: first\r\nX-Proof: second\r\n\r\n", $handler))->toEndWith('finished')
+        ->and($values)->toBe([['first', 'second']]);
+    expect(runwireHttpExchange($prefix . "Authorization: late\r\n\r\n", $handler))->toStartWith('HTTP/1.1 400')
+        ->and($values)->toBe([['first', 'second']]);
+});

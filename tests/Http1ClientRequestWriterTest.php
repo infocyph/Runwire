@@ -181,3 +181,33 @@ it('does not implicitly negotiate content compression on outbound requests', fun
     $encoded = new ClientRequest('GET', 'http://example.test/', Headers::fromArray(['accept-encoding' => 'gzip']), protocol: runwireHttp1ClientPolicy());
     expect(strtolower(new Http1ClientRequestWriter($encoded)->next()))->toContain("accept-encoding: gzip\r\n");
 });
+
+it('rejects late upload security and content fields before emitting final framing', function (string $field): void {
+    $source = new class ($field) implements ClientBodySourceInterface {
+        public function __construct(private readonly string $field) {}
+
+        #[\Override]
+        public function eof(): bool
+        {
+            return true;
+        }
+
+        #[\Override]
+        public function read(int $maxBytes = PHP_INT_MAX): string
+        {
+            expect($maxBytes)->toBeGreaterThan(0);
+
+            return '';
+        }
+
+        /** @throws \InvalidArgumentException */
+        #[\Override]
+        public function trailers(): Headers
+        {
+            return Headers::fromArray([$this->field => 'late']);
+        }
+    };
+    $writer = new Http1ClientRequestWriter(new ClientRequest('POST', 'http://example.test/upload', body: $source, protocol: runwireHttp1ClientPolicy()));
+    expect($writer->next())->toContain("Transfer-Encoding: chunked\r\n")
+        ->and(fn() => $writer->next())->toThrow(RuntimeException::class, 'prohibited');
+})->with(['authorization', 'content-type', 'content-encoding', 'cookie', 'proxy-authorization', 'host']);

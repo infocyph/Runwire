@@ -144,3 +144,12 @@ it('does not advertise or accept HTTP/2 extended CONNECT while retaining ordinar
             [':method', 'CONNECT'], [':authority', 'example.test:443'], [':path', '/ws'],
         ]))->toThrow(HeaderValidationException::class);
 });
+
+it('preserves ordered H2 trailer metadata and rejects late routing authentication and content fields', function (): void {
+    $validator = new RequestHeaderValidator('HTTP/2');
+    $trailers = $validator->trailers([['x-proof', 'first'], ['x-proof', 'second']]);
+    expect($trailers->all('x-proof'))->toBe(['first', 'second']);
+    foreach (['authorization', 'cookie', 'content-type', 'content-encoding', 'trailer', 'te', 'host', 'content-length', ':path'] as $name) {
+        expect(fn() => $validator->trailers([[$name, 'late']]))->toThrow(HeaderValidationException::class);
+    }
+});

@@ -56,12 +56,12 @@ final readonly class RequestHeaderValidator
     {
         [, $regular] = $this->split($fields, false);
 
-        foreach (['content-length', 'host'] as $forbidden) {
-            if ($regular->has($forbidden)) {
+        foreach ($regular->fields() as $field) {
+            if (!TrailerFieldPolicy::allows($field->name)) {
                 throw new HeaderValidationException(sprintf(
                     '%s trailer field "%s" is not permitted.',
                     $this->protocol,
-                    $forbidden,
+                    $field->name,
                 ));
             }
         }

@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Http\Client;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\Internal\TrailerFieldPolicy;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -150,8 +151,12 @@ final class Http1ClientRequestWriter
     private function finalChunk(?Headers $trailers): string
     {
         $frame = "0\r\n";
-        foreach ($trailers?->fields() ?? [] as $field) {
-            if (in_array($field->name, ['content-length', 'transfer-encoding', 'host', 'trailer', 'connection', 'proxy-authorization', 'proxy-connection'], true)) {
+        $fields = $trailers?->fields() ?? [];
+        if (count($fields) > 100) {
+            throw new RuntimeException('HTTP/1.1 upload trailers exceed the field count limit.');
+        }
+        foreach ($fields as $field) {
+            if (!TrailerFieldPolicy::allows($field->name)) {
 
                 throw new RuntimeException('HTTP/1.1 upload trailer contains a prohibited framing or routing field.');
             }
