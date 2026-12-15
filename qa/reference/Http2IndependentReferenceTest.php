@@ -26,6 +26,8 @@ foreach ([
     'verified H1 fallback when TLS peer cannot negotiate H2' => 'fallback-h1',
     'strict H2 rejects H1-only peer without publishing request' => 'reject-h1',
     'omitted server push setting' => 'omit-push',
+    'independent H2 provisional heads before final response' => 'informational-h2',
+    'independent H1 provisional heads before final response' => 'informational-h1',
     'strict H2 rejects nonzero push' => 'push-one-strict',
     'negotiated H2 rejects nonzero push without downgrade' => 'push-one-auto',
     'malformed SETTINGS length' => 'malformed-settings',
@@ -39,7 +41,7 @@ foreach ([
             'malformed-settings' => ErrorCode::FRAME_SIZE_ERROR,
             default => null,
         };
-        $fallbackH1 = $mode === 'fallback-h1';
+        $fallbackH1 = in_array($mode, ['fallback-h1', 'informational-h1'], true);
         $rejectH1 = $mode === 'reject-h1';
         if (!function_exists('proc_open') || !extension_loaded('openssl')) {
             throw new RuntimeException('Independent H2 QA requires process and OpenSSL tooling.');
@@ -95,8 +97,8 @@ foreach ([
             $script = $root . '/tests/fixtures/h2_reference_peer.py';
             $peerCommand = ['python3', '-u', $script, $cert, $keyFile];
             if ($fallbackH1 || $rejectH1) {
-                $peerCommand[] = $rejectH1 ? 'deny' : 'http1';
-            } elseif ($expectedError !== null || $mode === 'omit-push') {
+                $peerCommand[] = $rejectH1 ? 'deny' : ($mode === 'informational-h1' ? $mode : 'http1');
+            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2'], true)) {
                 $peerCommand[] = $mode;
             }
             $process = proc_open(
@@ -117,6 +119,7 @@ foreach ([
             $dialer = new Dialer($loop);
             $race = new HappyEyeballsDialer($loop, $dialer, new AsyncDnsResolver($executor));
             $statusCode = null;
+            $publishedStatuses = [];
             $type = null;
             $reference = null;
             $body = '';
@@ -136,8 +139,9 @@ foreach ([
                 $loop,
                 $race,
                 new ClientRequest('GET', 'https://127.0.0.1:' . $port . '/independent', protocol: $policy),
-                static function (int $code, Headers $headers) use (&$statusCode, &$type, &$reference): void {
+                static function (int $code, Headers $headers) use (&$statusCode, &$type, &$reference, &$publishedStatuses): void {
                     $statusCode = $code;
+                    $publishedStatuses[] = $code;
                     $type = $headers->first('content-type');
                     $reference = $headers->first('x-reference-server');
                 },
@@ -172,6 +176,7 @@ foreach ([
             } else {
                 Assert::assertNull($failure);
                 Assert::assertSame(200, $statusCode);
+                Assert::assertSame([200], $publishedStatuses);
                 Assert::assertSame('text/plain', $type);
                 Assert::assertSame($fallbackH1 ? 'hyper-h2-fallback' : 'hyper-h2', $reference);
                 Assert::assertSame($fallbackH1 ? 'hyper-h2-h1-fallback' : 'hyper-h2-reference', $body);

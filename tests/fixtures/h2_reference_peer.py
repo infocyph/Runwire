@@ -23,11 +23,11 @@ negative_modes = {
     "wrong-stream": (b"", 0, 1, 1),
     "first-ack": (b"", 1, 0, 1),
 }
-modes = {"http1", "deny", "omit-push", *negative_modes}
+modes = {"http1", "deny", "omit-push", "informational-h1", "informational-h2", *negative_modes}
 if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in modes):
     raise SystemExit("Expected certificate, private key and optional reference mode")
 mode = sys.argv[3] if len(sys.argv) == 4 else "default"
-http1_mode = mode in ("http1", "deny")
+http1_mode = mode in ("http1", "deny", "informational-h1")
 deny_mode = mode == "deny"
 
 
@@ -112,6 +112,8 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
                 b"Content-Length: " + str(len(body)).encode() + b"\r\n"
                 b"Connection: close\r\n\r\n" + body
             )
+            if mode == "informational-h1":
+                stream.sendall(b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n")
             stream.sendall(response)
             time.sleep(0.25)
         else:
@@ -141,6 +143,9 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
                         raise RuntimeError("Unexpected H2 request headers")
                     if fields.get(":scheme") != "https" or fields.get(":authority") is None:
                         raise RuntimeError("Unverified H2 target pseudo headers")
+                    if mode == "informational-h2":
+                        connection.send_headers(event.stream_id, [(":status", "100")])
+                        connection.send_headers(event.stream_id, [(":status", "103"), ("link", "</style.css>; rel=preload")])
                     connection.send_headers(event.stream_id, [
                         (":status", "200"),
                         ("content-type", "text/plain"),
