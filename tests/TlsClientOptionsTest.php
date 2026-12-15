@@ -106,3 +106,11 @@ it('requires an explicit CA and bounded verification for mandatory client certif
         ->and($context['capture_peer_cert'])->toBeTrue()
         ->and($context['verify_depth'])->toBe(8);
 });
+
+it('accepts only DNS hostnames or unbracketed IP literals as TLS peer identities', function (string $name): void {
+    expect((new TlsClientOptions($name))->peerName)->toBe($name);
+})->with(['localhost', 'example.com', 'xn--bcher-kva.example', '127.0.0.1', '::1']);
+
+it('rejects wildcard, URI, port and invalid DNS identities before dialing', function (string $name): void {
+    expect(fn() => new TlsClientOptions($name))->toThrow(InvalidArgumentException::class);
+})->with(['*.example.com', 'https://example.com', 'example.com:443', 'bad/name', 'bad\\name', '-bad.example', 'bad..example', '[::1]']);

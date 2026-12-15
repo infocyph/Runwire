@@ -57,6 +57,10 @@ final class VerifiedOutboundTlsPeers
             $names = new WeakMap();
             self::$names = $names;
         }
-        self::$names[$connection] = $peerName;
+        $registered = self::$names[$connection] ?? null;
+        if ($registered !== null && strcasecmp($registered, $peerName) !== 0) {
+            throw new LogicException('Authenticated TLS peer identity cannot be replaced.');
+        }
+        self::$names[$connection] ??= $peerName;
     }
 }

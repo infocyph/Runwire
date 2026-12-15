@@ -164,6 +164,12 @@ function runwireOwnedTlsClientDialerTestCase01(): void
             ->and($connection->isEncrypted())->toBeTrue()
             ->and(\Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::peerName($connection))->toBe('localhost')
             ->and($accepted)->toBeTrue();
+        \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::assertOrigin($connection, 'https://LOCALHOST/');
+        expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::assertOrigin($connection, 'https://wrong.invalid/'))
+            ->toThrow(InvalidArgumentException::class);
+        expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::register($connection, 'wrong.invalid'))
+            ->toThrow(\LogicException::class)
+            ->and(\Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::peerName($connection))->toBe('localhost');
         $connection->abort();
     } finally {
         runwireRemoveClientTlsIdentity($identity);

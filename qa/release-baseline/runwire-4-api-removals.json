@@ -173,6 +173,7 @@
     "Infocyph\\Runwire\\Network\\SocketCapabilityProbe",
     "Infocyph\\Runwire\\Network\\StreamRelay",
     "Infocyph\\Runwire\\Network\\TcpListener",
+    "Infocyph\\Runwire\\Network\\TlsClientOptions",
     "Infocyph\\Runwire\\Network\\UnixListener",
     "Infocyph\\Runwire\\Process\\Command",
     "Infocyph\\Runwire\\Process\\Enum\\IoMode",

@@ -361,7 +361,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | --- | --- | --- | --- |
 | SEC01 | P0 | HTTP parser ambiguity and malformed-input audit | Partial: canonical length parser, outbound target/framing and host input/response length bounds; independent differential fuzz open; transient transport classification separated from unclassified parsing errors |
 | SEC02 | P0 | HTTP/2 resource-exhaustion qualification | Partial: HPACK synchronization, cursor/literal bounds, SETTINGS wire widths and control-credit overflow (P07-02–05); independent abuse matrix open |
-| SEC03 | P0 | TLS certificate and peer-identity verification audit | Pending |
+| SEC03 | P0 | TLS certificate and peer-identity verification audit | Supported native verification audit implemented: mandatory chain/name checks, TLS1.2/1.3, explicit trust roots, DNS/IP identity validation before dial, captured peer certificate required at handshake publication, immutable recorded identity and existing origin binding. Negative DNS/wildcard/URI identity tests and real trusted/untrusted/wrong-name TLS and relabel regression. Externally adopted transport remains caller-verified; exact-head and independent qualification pending. |
 | SEC04 | P0 | SNI and ALPN negotiation qualification | Pending |
 | SEC05 | P1 | Optional client-certificate/mTLS policy audit | Pending |
 | SEC06 | P0 | DNS rebinding and SSRF boundary qualification | Pending |

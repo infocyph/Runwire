@@ -409,3 +409,10 @@ points may span any fragment boundary; interleaved control frames do not
 alter text assembly. Invalid text triggers close 1007 without application
 delivery. Protocol failure and close initiation release retained fragment
 ownership, and subsequent data frames cannot reach the application.
+
+Verified outbound TLS accepts DNS hostnames (including IDNA A-labels) or
+unbracketed IP literals, not wildcard patterns, URI strings or port-bearing
+names. Native peer-chain and hostname verification remain mandatory. The
+handshake must expose a captured certificate before publishing a verified
+connection. Its recorded peer identity cannot be relabeled. Externally
+adopted sockets retain their explicit caller-verification contract.

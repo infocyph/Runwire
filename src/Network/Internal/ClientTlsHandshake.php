@@ -129,6 +129,14 @@ final class ClientTlsHandshake
             return;
         }
 
+        $ssl = stream_context_get_options($stream)['ssl'] ?? null;
+        $certificate = is_array($ssl) ? ($ssl['peer_certificate'] ?? null) : null;
+        if (!$certificate instanceof \OpenSSLCertificate) {
+            $this->fail(new RuntimeException('Verified TLS handshake did not expose its peer certificate.'));
+
+            return;
+        }
+
         $meta = stream_get_meta_data($stream);
         /** @var array<string, mixed>|null $crypto Native TLS metadata can include negotiated ALPN. */
         $crypto = $meta['crypto'] ?? null;
