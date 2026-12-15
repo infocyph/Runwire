@@ -1171,7 +1171,8 @@ it('retains a committed wake when defer and timer admission fail and allows expl
     $reactor = new BatchOSwooleReactor();
     $loop = new SwooleLoop($reactor);
     $runtime = new CoroutineRuntime($loop);
-    $holder = new \ArrayObject();
+    $holder = new \ArrayObject(['deferred' => null]);
+    /** @var \ArrayObject<string, \Infocyph\Runwire\Coroutine\Deferred|null> $holder */
     $task = $runtime->attachRequest(
         \Infocyph\Runwire\RequestContext::standalone('wake-recovery'),
         static function (CoroutineScope $scope) use ($holder): mixed {

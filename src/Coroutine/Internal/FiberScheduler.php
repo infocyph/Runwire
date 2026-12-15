@@ -208,6 +208,7 @@ final class FiberScheduler
      * Drive the underlying event loop until all scheduled tasks settle.
      * @throws \Infocyph\Runwire\Coroutine\Exception\CoroutineDeadlockException
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function drive(): void
     {
@@ -267,15 +268,6 @@ final class FiberScheduler
     }
 
     /**
-     * @internal
-     * @throws \LogicException
-     */
-    public function removeTaskLocal(TaskLocal $key): bool
-    {
-        return $this->requireCurrentTask()->taskLocalState()->remove($key);
-    }
-
-    /**
      * Re-arm owned ready work after a backend rejected both wake registrations.
      * Never drives or takes ownership of the host loop.
      * @throws \Throwable
@@ -285,6 +277,15 @@ final class FiberScheduler
         if (!$this->ready->isEmpty() && !$this->draining) {
             $this->scheduleDrain();
         }
+    }
+
+    /**
+     * @internal
+     * @throws \LogicException
+     */
+    public function removeTaskLocal(TaskLocal $key): bool
+    {
+        return $this->requireCurrentTask()->taskLocalState()->remove($key);
     }
 
     /**
@@ -622,6 +623,7 @@ final class FiberScheduler
         return $this->currentTask;
     }
 
+    /** @throws \Throwable */
     private function scheduleDrain(): void
     {
         if ($this->drainScheduled) {

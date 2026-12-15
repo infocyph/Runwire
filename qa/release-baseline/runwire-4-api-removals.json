@@ -159,6 +159,7 @@
     "Infocyph\\Runwire\\Network\\Internal\\TlsHandshakeReadiness",
     "Infocyph\\Runwire\\Network\\Internal\\VerifiedOutboundTlsPeers",
     "Infocyph\\Runwire\\Network\\OutboundAddressPolicy",
+    "Infocyph\\Runwire\\Network\\StreamRelay",
     "Infocyph\\Runwire\\Network\\TcpListener",
     "Infocyph\\Runwire\\Network\\UnixListener",
     "Infocyph\\Runwire\\Process\\Command",
