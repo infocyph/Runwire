@@ -31,9 +31,14 @@ final class DatagramListener
 
     private ?int $readWatcher = null;
 
+    private int $receiveBatchLimitHits = 0;
+
     private int $receivedDatagrams = 0;
 
     private int $rejectedDatagrams = 0;
+
+    /** @var array<string, int> */
+    private array $sendOutcomes = [];
 
     /** @param resource|null $stream */
     private function __construct(
@@ -168,6 +173,21 @@ final class DatagramListener
     }
 
     /**
+     * Observable UDP pressure, not a measurement of network or kernel loss.
+     * @return array{receivedDatagrams:int,rejectedDatagrams:int,receiveBatchLimitHits:int,sendOutcomes:array<string,int>,kernelDroppedDatagrams:null}
+     */
+    public function diagnostics(): array
+    {
+        return [
+            'receivedDatagrams' => $this->receivedDatagrams,
+            'rejectedDatagrams' => $this->rejectedDatagrams,
+            'receiveBatchLimitHits' => $this->receiveBatchLimitHits,
+            'sendOutcomes' => $this->sendOutcomes,
+            'kernelDroppedDatagrams' => null,
+        ];
+    }
+
+    /**
      * Determine whether the listener is closed.
      */
     public function isClosed(): bool
@@ -240,30 +260,37 @@ final class DatagramListener
     {
         $stream = $this->stream;
         if ($this->closed || !is_resource($stream)) {
-            return new DatagramWriteResult(DatagramWriteState::CLOSED);
+            return $this->writeResult(DatagramWriteState::CLOSED);
         }
         if (strlen($payload) > $this->options->maxDatagramBytes) {
-            return new DatagramWriteResult(DatagramWriteState::REJECTED_LIMIT);
+            return $this->writeResult(DatagramWriteState::REJECTED_LIMIT);
         }
 
-        $written = stream_socket_sendto($stream, $payload, 0, $peerAddress);
+        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
+
+        try {
+            $written = stream_socket_sendto($stream, $payload, 0, $peerAddress);
+        } finally {
+            restore_error_handler();
+        }
         if ($written === false) {
-            return new DatagramWriteResult(DatagramWriteState::ERROR);
+            return $this->writeResult(DatagramWriteState::ERROR);
         }
         if ($written === 0 && $payload !== '') {
-            return new DatagramWriteResult(DatagramWriteState::WOULD_BLOCK);
+            return $this->writeResult(DatagramWriteState::WOULD_BLOCK);
         }
         if ($written !== strlen($payload)) {
-            return new DatagramWriteResult(DatagramWriteState::ERROR, $written);
+            return $this->writeResult(DatagramWriteState::ERROR, $written);
         }
         $this->bytesWritten += $written;
 
-        return new DatagramWriteResult(DatagramWriteState::SENT, $written);
+        return $this->writeResult(DatagramWriteState::SENT, $written);
     }
 
     /**
      * @param callable(Datagram, self): void $callback
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function start(LoopInterface $loop, callable $callback): void
     {
@@ -276,7 +303,15 @@ final class DatagramListener
 
         $this->loop = $loop;
         $this->callback = Closure::fromCallable($callback);
-        $this->syncWatcher();
+
+        try {
+            $this->syncWatcher();
+        } catch (Throwable $error) {
+            $this->callback = null;
+            $this->loop = null;
+
+            throw $error;
+        }
     }
 
     /**
@@ -289,9 +324,11 @@ final class DatagramListener
         try {
             $callback($datagram, $this);
         } catch (Throwable $failure) {
-            $this->close();
-
-            throw $failure;
+            try {
+                $this->close();
+            } finally {
+                throw $failure;
+            }
         }
 
         return $this->closed || $this->paused || $this->stream !== $stream;
@@ -327,6 +364,9 @@ final class DatagramListener
                 break;
             }
         }
+        if ($count === $this->options->receiveBatchSize) {
+            ++$this->receiveBatchLimitHits;
+        }
     }
 
     /** @param resource $stream */
@@ -358,5 +398,13 @@ final class DatagramListener
             $loop->cancel($this->readWatcher);
             $this->readWatcher = null;
         }
+    }
+
+    private function writeResult(DatagramWriteState $state, int $written = 0): DatagramWriteResult
+    {
+        $key = $state->value;
+        $this->sendOutcomes[$key] = ($this->sendOutcomes[$key] ?? 0) + 1;
+
+        return new DatagramWriteResult($state, $written);
     }
 }

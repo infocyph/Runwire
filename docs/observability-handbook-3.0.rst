@@ -269,3 +269,15 @@ count, RSS and the first terminal failure. Run
 file/network fairness independently of production credentials.
 Observability is evidence for an operational decision, not a reason to
 relax queue or body limits.
+
+UDP pressure and loss
+---------------------
+
+The additive DatagramListener and DatagramClient diagnostics snapshots
+separate accepted datagrams, application size/metadata rejections, full
+receive batches and local send outcomes. A full batch signals work-budget
+saturation, not proven packet loss. A successful send reports local socket
+acceptance, not remote delivery. Portable PHP streams do not expose a
+verified per-socket kernel drop count; kernelDroppedDatagrams is therefore
+null, never an invented zero. Use protocol sequence numbers or qualified
+external host telemetry for loss measurement.

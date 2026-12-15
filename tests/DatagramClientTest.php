@@ -191,3 +191,20 @@ it('cancels its UDP deadline after the first real response without duplicate com
         ->and($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('rolls back rejected UDP deadline admission without retaining a receive watcher', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $client = DatagramClient::bind('127.0.0.1:0');
+
+    try {
+        $reactor->rejectNextAfter = true;
+        expect(fn() => $client->receiveOnce($loop, 1.0, static function (): void {}, static function (): void {}))
+            ->toThrow(RuntimeException::class, 'Injected host timer rejection.')
+            ->and($client->isClosed())->toBeTrue()
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $client->close();
+    }
+});

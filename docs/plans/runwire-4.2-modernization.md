@@ -223,7 +223,7 @@ The previous discussion labeled the feature/audit inventory 150, but the enumera
 | NET08 | P1 | TLS shutdown and close-notify qualification | Pending |
 | NET09 | P1 | TCP keepalive configuration audit | Pending |
 | NET10 | P1 | Socket tuning and native capability detection | Pending |
-| NET11 | P1 | Datagram overload and packet-loss diagnostics | Pending |
+| NET11 | P1 | Datagram overload and packet-loss diagnostics | Supported implementation complete: additive shared listener/client diagnostics expose full receive batches, accepted/rejected datagrams and bounded local send-outcome counters. Kernel loss explicitly unavailable (null), never inferred from batch pressure; warning containment and receive admission/deadline rollback preserve socket ownership. Burst, local-send and deadline-fault regression coverage added; exact-head CI and independent overload qualification pending. |
 | NET12 | P2 | Inherited listener/socket activation evaluation | Pending |
 | NET13 | P2 | Native nonblocking DNS backend evaluation | Pending |
 | NET14 | P0 | DNS TTL, cancellation and cache-isolation audit | Partial: admission rollback, exact cancellation reason, finite absolute deadline for success/failure, async DNS callback exactly-once fix (P06-01/02/05/05a/06/07); TTL, negative classification and tenant qualification open; expired and overflowing logical deadline before DNS, original cancellation reason preserved; logical race subscription overflow now releases timer and capacity; synchronous DNS completion never resurrects a settled handle, reentrant cancellation retains admission until the returned handle retires; broader cache qualification open |
@@ -462,6 +462,8 @@ One coherent batch per commit; tracker updated alongside code/tests/docs. EXEC-0
 Maintain stable IDs and per-ID dispositions, rule checklist, phase status, reviewed-file register, canonical implementation batches, source/loaded-code/resource deltas, native/host/OS support matrix, explicit breaks/upgrade decisions, commit/CI links and unresolved blockers. Reconcile all 154 candidates and 35 OPT before final readiness; no silent dropping. Preserve tracker until implementation and qualification complete and explicit cleanup authorization; Git history retains evidence.
 
 ### Current status snapshot (supersedes historical batch notes)
+
+NET11 CORE/OBS/MEM/TYPE/OPS: implemented portable UDP overload diagnostics and explicit unavailable kernel loss, shared by listener/client without mandatory native extension; bounded enum-key outcomes, batch saturation, send warning containment, failed watcher/deadline admission rollback and primary callback failure preservation. Tests cover exact burst saturation, local outcomes and failed deadline ownership. Supported implementation complete, verification pending. No fabricated kernel drop or delivery claims.
 
 NET07/NET01 CORE/MEM/OPS: bounded relay forwarding now owns one logical continuation per direction, pauses upstream admission while continuation work remains, fences stale native callbacks and independently cancels both handles and releases exclusive endpoint callbacks on terminal close. Deferred forwarding exceptions close both endpoints while preserving the initiating failure. Deterministic one-continuation and close-revocation regression added. NET07 supported source implementation reconciled; exact-head regression and independent native transport qualification remain pending.
 

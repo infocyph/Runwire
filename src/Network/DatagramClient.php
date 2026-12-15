@@ -72,6 +72,15 @@ final class DatagramClient
         return $this->socket->connectedPeer();
     }
 
+    /**
+     * Observable UDP pressure, not a measurement of network or kernel loss.
+     * @return array{receivedDatagrams:int,rejectedDatagrams:int,receiveBatchLimitHits:int,sendOutcomes:array<string,int>,kernelDroppedDatagrams:null}
+     */
+    public function diagnostics(): array
+    {
+        return $this->socket->diagnostics();
+    }
+
     /** Return whether this client has released its single owned UDP socket. */
     public function isClosed(): bool
     {
@@ -91,6 +100,7 @@ final class DatagramClient
      * @param callable(self):void $onTimeout
      * @throws \InvalidArgumentException
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function receiveOnce(
         LoopInterface $loop,
@@ -106,10 +116,19 @@ final class DatagramClient
             $onDatagram($packet, $this);
         });
         $this->deadlineLoop = $loop;
-        $this->deadlineTimer = $loop->delay($seconds, function () use ($onTimeout): void {
-            $this->close();
-            $onTimeout($this);
-        });
+
+        try {
+            $this->deadlineTimer = $loop->delay($seconds, function () use ($onTimeout): void {
+                $this->close();
+                $onTimeout($this);
+            });
+        } catch (\Throwable $error) {
+            try {
+                $this->close();
+            } finally {
+                throw $error;
+            }
+        }
     }
 
     /** Return datagrams rejected by invalid metadata or size limits. */
@@ -136,6 +155,7 @@ final class DatagramClient
     /**
      * Register one bounded receive callback on the shared datagram engine.
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function start(LoopInterface $loop, callable $completion): void
     {
