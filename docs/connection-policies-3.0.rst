@@ -326,3 +326,11 @@ budget before accepting connections, just as native HTTP workers do.
 This covers Runwire connection queues, not kernel buffers or arbitrary
 application memory. Direct listener users may explicitly supply a shared
 budget before start.
+
+When a shared receive budget is exhausted, a connection with locally
+buffered bytes retains its existing watermark pause/resume behavior.
+An empty receive queue has no local consumption path to restore shared
+capacity; it instead fails closed with READ_ERROR and records pressure.
+This is an explicit overload policy, not a global fairness scheduler. It
+avoids unbounded polling or an indefinitely disarmed connection and
+never consumes bytes charged to another connection.

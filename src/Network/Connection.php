@@ -688,15 +688,6 @@ final class Connection
         return $this->state === ConnectionState::CLOSED;
     }
 
-    private function pauseForPressure(): void
-    {
-        if (!$this->pressureReadPause) {
-            ++$this->backpressureEvents;
-        }
-        $this->pressureReadPause = true;
-        $this->syncReadWatcher();
-    }
-
     private function poolBuffersQuiescent(): bool
     {
         return !$this->manualReadPause

@@ -317,6 +317,26 @@ trait ConnectionLifecycleOperationsTrait
     }
 
     /**
+     * Local pressure can be resumed by consumption; an empty queue cannot
+     * release bytes owned by another connection. Reject overload rather than
+     * permanently disarm a reader with no local progress path.
+     * @throws \Throwable
+     */
+    private function pauseForPressure(): void
+    {
+        if (!$this->pressureReadPause) {
+            ++$this->backpressureEvents;
+        }
+        if ($this->receiveBuffer->isEmpty()) {
+            $this->finalize(CloseReason::READ_ERROR);
+
+            return;
+        }
+        $this->pressureReadPause = true;
+        $this->syncReadWatcher();
+    }
+
+    /**
      * Transfer an existing reservation across the raw socket's verified TLS upgrade.
      * @param resource $stream
      * @param callable(?self, ?Throwable): void $completion
