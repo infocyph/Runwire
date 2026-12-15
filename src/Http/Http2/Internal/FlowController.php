@@ -67,9 +67,6 @@ final class FlowController
      */
     public function consumeReceive(Http2Stream $stream, int $bytes): void
     {
-        if ($bytes < 0) {
-            throw new \InvalidArgumentException('HTTP/2 inbound flow-control bytes cannot be negative.');
-        }
         $this->consumeConnectionReceive($bytes);
         $stream->receiveWindow -= $bytes;
         if ($stream->receiveWindow < 0) {
@@ -104,7 +101,6 @@ final class FlowController
         if ($bytes > 0x7FFF_FFFF - $this->connectionReceiveWindow) {
             throw new ConnectionError(ErrorCode::FLOW_CONTROL_ERROR, 'HTTP/2 connection receive window credit overflow.');
         }
-        $this->connectionReceiveWindow += $bytes;
         $frames = [FrameWriter::windowUpdate(0, $bytes)];
         if ($stream !== null && $stream->state !== \Infocyph\Runwire\Http\Http2\Enum\StreamState::CLOSED) {
             if ($bytes > 0x7FFF_FFFF - $stream->receiveWindow) {
@@ -113,6 +109,7 @@ final class FlowController
             $stream->receiveWindow += $bytes;
             $frames[] = FrameWriter::windowUpdate($stream->id, $bytes);
         }
+        $this->connectionReceiveWindow += $bytes;
 
         return $frames;
     }

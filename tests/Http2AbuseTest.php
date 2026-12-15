@@ -345,3 +345,22 @@ it('ignores unknown extension frames within budget and bounds a sustained extens
             new Http2Limits(maxFramesPerTurn: 1, maxControlFramesPerSecond: 2),
         ))->toBe(ErrorCode::ENHANCE_YOUR_CALM->value);
 });
+
+it('does not commit connection receive credit when stream credit is rejected', function (): void {
+    $flow = new \Infocyph\Runwire\Http\Http2\Internal\FlowController();
+    $stream = new \Infocyph\Runwire\Http\Http2\Internal\Http2Stream(
+        1,
+        new StreamingRequestBody(0, 1, 8, static function (): void {}),
+        65_535,
+        0x7FFF_FFFF,
+    );
+    $stream->open(false);
+    $flow->creditReceive(null, 0x7FFF_FFFF - 65_535);
+    $flow->consumeConnectionReceive(1);
+    expect(fn() => $flow->creditReceive($stream, 1))->toThrow(\Infocyph\Runwire\Http\Http2\Internal\StreamError::class)
+        ->and($stream->receiveWindow)->toBe(0x7FFF_FFFF);
+    $frames = $flow->creditReceive(null, 1);
+    expect($frames)->toHaveCount(1)
+        ->and($frames[0]->streamId)->toBe(0)
+        ->and($frames[0]->payload)->toBe(pack('N', 1));
+});
