@@ -15,7 +15,6 @@ use Infocyph\Runwire\Network\WriteResult;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrameParser;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketHeartbeatTrait;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketMessageStreamTrait;
-use Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketReceiveTrait;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketWireCodec;
 use InvalidArgumentException;

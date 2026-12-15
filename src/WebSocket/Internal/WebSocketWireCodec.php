@@ -75,20 +75,6 @@ final readonly class WebSocketWireCodec
     }
 
     /**
-     * Encode a server data fragment or a complete control frame.
-     * @throws \InvalidArgumentException
-     */
-    public static function serverFragment(int $opcode, string $payload, bool $final): string
-    {
-        if (!in_array($opcode, [0x0, 0x1, 0x2, 0x8, 0x9, 0xA], true)
-            || ($opcode >= 0x8 && (!$final || strlen($payload) > 125))) {
-            throw new InvalidArgumentException('Invalid WebSocket fragment or control frame.');
-        }
-
-        return self::header(($final ? 0x80 : 0) + $opcode, strlen($payload), 0) . $payload;
-    }
-
-    /**
      * Decode and validate a peer close payload.
      *
      * @return array{0: int, 1: string}
@@ -118,6 +104,20 @@ final readonly class WebSocketWireCodec
         }
 
         return [$code, $reason];
+    }
+
+    /**
+     * Encode a server data fragment or a complete control frame.
+     * @throws \InvalidArgumentException
+     */
+    public static function serverFragment(int $opcode, string $payload, bool $final): string
+    {
+        if (!in_array($opcode, [0x0, 0x1, 0x2, 0x8, 0x9, 0xA], true)
+            || ($opcode >= 0x8 && (!$final || strlen($payload) > 125))) {
+            throw new InvalidArgumentException('Invalid WebSocket fragment or control frame.');
+        }
+
+        return self::header(($final ? 0x80 : 0) + $opcode, strlen($payload), 0) . $payload;
     }
 
     /** Validate complete text messages and close reasons with the same native UTF-8 rule. */

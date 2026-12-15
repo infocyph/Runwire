@@ -66,6 +66,13 @@ trait WebSocketMessageStreamTrait
         $this->streamTail = '';
     }
 
+    private function commitOutboundFragment(int $opcode, int $length, string $tail, bool $final): void
+    {
+        $this->outboundOpcode = $final ? null : $opcode;
+        $this->outboundBytes = $final ? 0 : $this->outboundBytes + $length;
+        $this->outboundTail = $final ? '' : $tail;
+    }
+
     /**
      * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
      * @throws \Throwable
@@ -190,10 +197,8 @@ trait WebSocketMessageStreamTrait
         }
         $tail = $binary ? '' : WebSocketUtf8Stream::tail($this->outboundTail, $payload, $final);
         $result = $this->sendFrame($this->outboundOpcode === null ? $opcode : 0x0, $payload, false, $final);
-        if ($result->accepted() && !$this->closed && !$this->closing) {
-            $this->outboundOpcode = $final ? null : $opcode;
-            $this->outboundBytes = $final ? 0 : $this->outboundBytes + $length;
-            $this->outboundTail = $final ? '' : $tail;
+        if ($result->accepted() && !$this->isClosing()) {
+            $this->commitOutboundFragment($opcode, $length, $tail, $final);
         }
 
         return $result;

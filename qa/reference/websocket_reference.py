@@ -102,13 +102,12 @@ def check_php_client(cert="", key=""):
                 failures.append(repr(exc))
             raise
 
-    uri = ("wss://" if cert else "ws://") + f"127.0.0.1:{port}/reference"
     with serve(handle, sock=listener, ssl=context, subprotocols=["reference"],
                compression=None, close_timeout=5, max_size=1 << 20) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            result = subprocess.run(php("client", uri, cert), capture_output=True,
+            result = subprocess.run(php("client", str(port), cert), capture_output=True,
                                     text=True, timeout=40)
             assert result.returncode == 0 and f"PASS {COUNT} {COUNT}" in result.stdout, (
                 result.stdout, result.stderr, failures)

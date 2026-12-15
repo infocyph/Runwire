@@ -25,6 +25,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 const REFERENCE_SESSIONS = 12;
 
+/** @throws RuntimeException */
 function requireReference(bool $condition, string $message): void
 {
     if (!$condition) {
@@ -32,6 +33,7 @@ function requireReference(bool $condition, string $message): void
     }
 }
 
+/** @throws RuntimeException */
 function verifyReferenceLoop(SelectLoop $loop): void
 {
     $diagnostics = $loop->diagnostics();
@@ -41,6 +43,39 @@ function verifyReferenceLoop(SelectLoop $loop): void
         && $diagnostics->timersActive === 0,
         'Reference WebSocket loop retained native registrations.',
     );
+}
+
+function watchReferenceClose(WebSocketSession $session, SelectLoop $loop, int &$closed, ?string &$failure): void
+{
+    $session->onClose(static function (WebSocketSession $owner, int $code, string $reason) use ($loop, &$closed, &$failure): void {
+        if (!$owner->isClosed() || $code !== 1000 || $reason !== 'reference done') {
+            $failure = 'Independent WebSocket close handshake did not complete normally.';
+        }
+        if (++$closed === REFERENCE_SESSIONS) {
+            $loop->stop();
+        }
+    });
+}
+
+/** @throws Throwable */
+function acceptReference(HttpRequest $request, ResponseWriterInterface $writer, SelectLoop $loop, int &$closed, int &$committed, ?string &$failure): void
+{
+    $session = WebSocketUpgrade::accept($request, $writer, subprotocol: 'reference');
+    if ($session === null) {
+        throw new RuntimeException('Independent client upgrade failed.');
+    }
+    $session->onMessageChunk(static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$committed, &$failure): void {
+        if (!$owner->sendMessageFragment($bytes, $binary, $final)->accepted()) {
+            $failure = 'Independent echo rejected a bounded fragment.';
+            $owner->close(1011, 'echo rejected');
+
+            return;
+        }
+        if ($final) {
+            ++$committed;
+        }
+    });
+    watchReferenceClose($session, $loop, $closed, $failure);
 }
 
 /** @throws Throwable */
@@ -55,31 +90,11 @@ function serveReference(SelectLoop $loop, ?TlsOptions $tls): void
     try {
         $listener->start($loop, static function (Connection $connection) use ($loop, &$closed, &$committed, &$failure): void {
             new Http1Connection($loop, $connection, new Http1Limits(), static function (HttpRequest $request, ResponseWriterInterface $writer) use ($loop, &$closed, &$committed, &$failure): void {
-                $session = WebSocketUpgrade::accept($request, $writer, subprotocol: 'reference');
-                requireReference($session !== null, 'Independent client upgrade failed.');
-                $session->onMessageChunk(static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$committed, &$failure): void {
-                    if (!$owner->sendMessageFragment($bytes, $binary, $final)->accepted()) {
-                        $failure = 'Independent echo rejected a bounded fragment.';
-                        $owner->close(1011, 'echo rejected');
-
-                        return;
-                    }
-                    if ($final) {
-                        ++$committed;
-                    }
-                });
-                $session->onClose(static function (WebSocketSession $owner, int $code, string $reason) use ($loop, &$closed, &$failure): void {
-                    if (!$owner->isClosed() || $code !== 1000 || $reason !== 'reference done') {
-                        $failure = 'Independent peer close handshake did not complete normally.';
-                    }
-                    if (++$closed === REFERENCE_SESSIONS) {
-                        $loop->stop();
-                    }
-                });
+                acceptReference($request, $writer, $loop, $closed, $committed, $failure);
             });
         });
-        echo $listener->address(), PHP_EOL;
-        flush();
+        fwrite(STDOUT, $listener->address() . PHP_EOL);
+        fflush(STDOUT);
         $loop->run();
         requireReference($failure === null && $closed === REFERENCE_SESSIONS && $committed === REFERENCE_SESSIONS * 2, $failure ?? 'Independent client churn was incomplete.');
     } finally {
@@ -88,7 +103,45 @@ function serveReference(SelectLoop $loop, ?TlsOptions $tls): void
         $listener->close();
     }
     verifyReferenceLoop($loop);
-    echo "PASS ", $closed, " ", $committed, PHP_EOL;
+    fwrite(STDOUT, sprintf('PASS %d %d', $closed, $committed) . PHP_EOL);
+}
+
+/** @throws Throwable */
+function receiveReferenceClient(WebSocketSession $owner, string $bytes, bool $binary, bool $final, string &$received, int &$committed, ?string &$failure): void
+{
+    $received .= $bytes;
+    if (!$final) {
+        return;
+    }
+    if (!$binary || $received !== str_repeat('b', 16_384)) {
+        $failure = 'Independent server returned invalid binary data.';
+        $owner->close(1011, 'bad echo');
+
+        return;
+    }
+    ++$committed;
+    $owner->close(1000, 'reference done');
+}
+
+/** @throws Throwable */
+function attachReferenceClient(?WebSocketSession $session, ?Throwable $error, SelectLoop $loop, int &$closed, int &$committed, ?string &$failure): void
+{
+    if ($session === null || $error !== null || $session->subprotocol() !== 'reference') {
+        $failure = $error?->getMessage() ?? 'Independent server upgrade failed.';
+        $loop->stop();
+
+        return;
+    }
+    $received = '';
+    $session->onMessageChunk(static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$received, &$committed, &$failure): void {
+        receiveReferenceClient($owner, $bytes, $binary, $final, $received, $committed, $failure);
+    });
+    watchReferenceClose($session, $loop, $closed, $failure);
+    if (!$session->sendMessageFragment(str_repeat('b', 8192), true, false)->accepted()
+        || !$session->sendMessageFragment(str_repeat('b', 8192), true, true)->accepted()) {
+        $failure = 'Independent upload fragment rejected.';
+        $session->close(1011, 'upload rejected');
+    }
 }
 
 /** @throws Throwable */
@@ -109,40 +162,7 @@ function connectReference(SelectLoop $loop, string $uri, ?TlsClientOptions $tls)
                 $dialer,
                 $uri,
                 static function (?WebSocketSession $session, ?Throwable $error) use ($loop, &$closed, &$committed, &$failure): void {
-                    if ($session === null || $error !== null || $session->subprotocol() !== 'reference') {
-                        $failure = $error?->getMessage() ?? 'Independent server upgrade failed.';
-                        $loop->stop();
-
-                        return;
-                    }
-                    $received = '';
-                    $session->onMessageChunk(static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$received, &$committed, &$failure): void {
-                        $received .= $bytes;
-                        if (!$final) {
-                            return;
-                        }
-                        if (!$binary || $received !== str_repeat('b', 16_384)) {
-                            $failure = 'Independent server returned invalid binary data.';
-                            $owner->close(1011, 'bad echo');
-
-                            return;
-                        }
-                        ++$committed;
-                        $owner->close(1000, 'reference done');
-                    });
-                    $session->onClose(static function (WebSocketSession $owner, int $code, string $reason) use ($loop, &$closed, &$failure): void {
-                        if (!$owner->isClosed() || $code !== 1000 || $reason !== 'reference done') {
-                            $failure = 'Independent server close handshake failed.';
-                        }
-                        if (++$closed === REFERENCE_SESSIONS) {
-                            $loop->stop();
-                        }
-                    });
-                    if (!$session->sendMessageFragment(str_repeat('b', 8192), true, false)->accepted()
-                        || !$session->sendMessageFragment(str_repeat('b', 8192), true, true)->accepted()) {
-                        $failure = 'Independent upload fragment rejected.';
-                        $session->close(1011, 'upload rejected');
-                    }
+                    attachReferenceClient($session, $error, $loop, $closed, $committed, $failure);
                 },
                 ['reference'],
                 new DialOptions(connectTimeoutSeconds: 5.0, tls: $tls),
@@ -157,7 +177,7 @@ function connectReference(SelectLoop $loop, string $uri, ?TlsClientOptions $tls)
         $executor->close();
     }
     verifyReferenceLoop($loop);
-    echo "PASS ", $closed, " ", $committed, PHP_EOL;
+    fwrite(STDOUT, sprintf('PASS %d %d', $closed, $committed) . PHP_EOL);
 }
 
 $loop = new SelectLoop();
@@ -166,7 +186,12 @@ $certificate = $argv[3] ?? '';
 if ($mode === 'server') {
     serveReference($loop, $certificate === '' ? null : new TlsOptions($certificate, $argv[4] ?? '', alpnProtocols: ['http/1.1']));
 } elseif ($mode === 'client') {
-    connectReference($loop, $argv[2] ?? '', $certificate === '' ? null : new TlsClientOptions('127.0.0.1', caFile: $certificate, alpnProtocols: ['http/1.1']));
+    $port = (int) ($argv[2] ?? '0');
+    if ($port < 1 || $port > 65_535) {
+        throw new InvalidArgumentException('Expected a local reference port.');
+    }
+    $uri = ($certificate === '' ? 'ws' : 'wss') . '://127.0.0.1:' . $port . '/reference';
+    connectReference($loop, $uri, $certificate === '' ? null : new TlsClientOptions('127.0.0.1', caFile: $certificate, alpnProtocols: ['http/1.1']));
 } else {
     throw new InvalidArgumentException('Expected independent reference server or client.');
 }
