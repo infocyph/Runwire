@@ -402,3 +402,10 @@ an idle session is checked no later than its idle deadline subject to
 reactor delivery latency. Closing revokes the heartbeat immediately;
 the independent close deadline owns the remaining handshake. No mandatory
 matched-PONG contract or default timeout change is introduced.
+
+Native WebSocket client and server sessions validate complete fragmented
+text messages and close reasons through one UTF-8 rule. Multi-byte code
+points may span any fragment boundary; interleaved control frames do not
+alter text assembly. Invalid text triggers close 1007 without application
+delivery. Protocol failure and close initiation release retained fragment
+ownership, and subsequent data frames cannot reach the application.

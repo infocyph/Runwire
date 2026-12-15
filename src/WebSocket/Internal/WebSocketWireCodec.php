@@ -34,7 +34,7 @@ final readonly class WebSocketWireCodec
      */
     public static function assertUtf8(string $value, string $label): void
     {
-        if ($value !== '' && preg_match('//u', $value) !== 1) {
+        if (!self::validUtf8($value)) {
             throw new InvalidArgumentException(sprintf('%s must contain valid UTF-8.', $label));
         }
     }
@@ -99,11 +99,17 @@ final readonly class WebSocketWireCodec
         }
 
         $reason = substr($payload, 2);
-        if ($reason !== '' && preg_match('//u', $reason) !== 1) {
+        if (!self::validUtf8($reason)) {
             throw new WebSocketProtocolException(1007, 'Peer sent an invalid UTF-8 WebSocket close reason.');
         }
 
         return [$code, $reason];
+    }
+
+    /** Validate complete text messages and close reasons with the same native UTF-8 rule. */
+    public static function validUtf8(string $value): bool
+    {
+        return $value === '' || preg_match('//u', $value) === 1;
     }
 
     /**

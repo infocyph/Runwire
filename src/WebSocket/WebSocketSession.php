@@ -350,7 +350,7 @@ final class WebSocketSession
      */
     private function deliver(int $opcode, string $payload): void
     {
-        if ($opcode === 0x1 && $payload !== '' && preg_match('//u', $payload) !== 1) {
+        if ($opcode === 0x1 && !WebSocketWireCodec::validUtf8($payload)) {
             throw new WebSocketProtocolException(1007, 'WebSocket text message contains invalid UTF-8.');
         }
         if (strlen($payload) > $this->options->maxMessageBytes) {
@@ -369,6 +369,9 @@ final class WebSocketSession
 
     private function dispatchFrame(WebSocketFrame $frame): void
     {
+        if ($this->closeSent && $frame->opcode < 0x8) {
+            return;
+        }
         $this->lastActivityAt = $this->loop->now();
 
         match ($frame->opcode) {
@@ -545,6 +548,9 @@ final class WebSocketSession
      */
     private function scheduleHeartbeat(float $seconds): void
     {
+        if ($this->isClosing()) {
+            return;
+        }
         $this->heartbeatTimer = $this->loop->delay(max(0.000_001, $seconds), function (int $handle): void {
             if ($this->heartbeatTimer !== $handle) {
                 return;
@@ -597,6 +603,8 @@ final class WebSocketSession
             return;
         }
 
+        $this->clearFragment();
+        $this->parser->discardBuffered();
         $reason = substr($reason, 0, 123);
 
         try {
@@ -689,6 +697,7 @@ final class WebSocketSession
         $this->closeSent = true;
         $this->closeCode = $code;
         $this->closeReason = $reason;
+        $this->clearFragment();
         try {
             $this->retireHeartbeat();
         } catch (Throwable $error) {
