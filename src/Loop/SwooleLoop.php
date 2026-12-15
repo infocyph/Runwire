@@ -289,11 +289,13 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         if ($seconds === 0.0) {
             return 0;
         }
-        if ($seconds > PHP_INT_MAX / self::MILLISECONDS_PER_SECOND) {
+        $milliseconds = ceil($seconds * (float) self::MILLISECONDS_PER_SECOND);
+        // PHP_INT_MAX rounds to 2^63 as a float; equality is already unsafe.
+        if ($milliseconds >= (float) PHP_INT_MAX) {
             throw new OverflowException('Timer duration exceeds the platform integer range.');
         }
 
-        return max(1, (int) ceil($seconds * (float) self::MILLISECONDS_PER_SECOND));
+        return max(1, (int) $milliseconds);
     }
 
     /**

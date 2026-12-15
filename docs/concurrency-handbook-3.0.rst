@@ -245,3 +245,15 @@ sleep calls still block PHP unless delegated to the supported off-loop
 executor or coroutine-aware operation.
 
 Read :doc:`coroutine-network-3.0` for scoped sockets and adoption.
+
+Timer precision and range
+-------------------------
+
+Native Select timers use checked integer monotonic nanoseconds. The optional
+ext-event adapter checks absolute deadlines before registration and rearm,
+and rounds positive sub-microsecond durations up to one microsecond.
+Swoole/OpenSwoole rounds positive delays up to native milliseconds and
+rejects integer conversion overflow before calling the reactor. Native
+host range and scheduling resolution remain backend-specific. A rejected
+ext-event repeat rearm retires the logical handle and propagates failure.
+No backend promises hard real-time delivery.

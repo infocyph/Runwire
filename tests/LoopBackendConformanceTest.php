@@ -10,6 +10,8 @@ use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Metrics\DiagnosticsPolicy;
 use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use InvalidArgumentException;
+use OverflowException;
 use RuntimeException;
 
 
@@ -81,5 +83,48 @@ it('dispatches one real socket read without a stale watcher on both native loop 
         expect($seen)->toBe(['hello']);
         fclose($reader);
         fclose($writer);
+    }
+});
+
+it('rejects invalid or overflowing timer deadlines without retaining handles across backends', function (): void {
+    $loops = [new SelectLoop(), new SwooleLoop(new BatchOSwooleReactor())];
+    if (EventLoop::supported()) {
+        $loops[] = new EventLoop();
+    } else {
+        expect(LoopFactory::native(new DiagnosticsPolicy()))->toBeInstanceOf(SelectLoop::class);
+    }
+
+    foreach ($loops as $loop) {
+        $callback = static function (): void {};
+        expect(fn() => $loop->delay(INF, $callback))->toThrow(InvalidArgumentException::class)
+            ->and(fn() => $loop->delay(-1.0, $callback))->toThrow(InvalidArgumentException::class)
+            ->and(fn() => $loop->repeat(0.0, $callback))->toThrow(InvalidArgumentException::class)
+            ->and(fn() => $loop->repeat(NAN, $callback))->toThrow(InvalidArgumentException::class);
+        $overflow = $loop instanceof SwooleLoop ? (float) PHP_INT_MAX / 1_000.0 : (float) PHP_INT_MAX / 1_000_000_000.0;
+        expect(fn() => $loop->delay($overflow, $callback))->toThrow(OverflowException::class)
+            ->and(fn() => $loop->repeat($overflow, $callback))->toThrow(OverflowException::class)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+        $id = $loop->delay(1.0, $callback);
+        expect($loop->cancel($id))->toBeTrue()->and($loop->diagnostics()->timersActive)->toBe(0);
+    }
+});
+
+it('preserves positive sub-native-resolution repeating timers without immediate rearm', function (): void {
+    $loops = [new SwooleLoop(new BatchOSwooleReactor())];
+    if (EventLoop::supported()) {
+        $loops[] = new EventLoop();
+    } else {
+        expect(LoopFactory::native(new DiagnosticsPolicy()))->toBeInstanceOf(SelectLoop::class);
+    }
+
+    foreach ($loops as $loop) {
+        $calls = 0;
+        $loop->repeat(0.0000000001, static function (int $id) use ($loop, &$calls): void {
+            ++$calls;
+            expect($loop->cancel($id))->toBeTrue();
+        });
+        $loop->run();
+        expect($calls)->toBe(1)->and($loop->diagnostics()->timersActive)->toBe(0);
     }
 });

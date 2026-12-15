@@ -107,6 +107,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
     /**
      * Queue a callback for the next event-loop turn.
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     #[\Override]
@@ -118,6 +119,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
     /**
      * Schedule a one-shot timer.
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     #[\Override]
@@ -183,6 +185,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
     /**
      * Schedule a repeating timer.
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     #[\Override]
@@ -272,6 +275,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
 
     /**
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     private function timer(float $seconds, callable $callback, bool $repeat): int
@@ -280,12 +284,16 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
             throw new InvalidArgumentException('Timer delay must be finite and non-negative.');
         }
 
+        // libevent's timeval resolution is microseconds; a positive repeat
+        // must not become an immediate zero-duration rearm.
+        $seconds = $seconds === 0.0 ? 0.0 : max(0.000001, $seconds);
+        $interval = MonotonicTime::secondsToNanoseconds($seconds, true);
+        $deadline = MonotonicTime::addNanoseconds(MonotonicTime::nowNanoseconds(), $interval);
         $id = $this->allocateId();
         $closure = Closure::fromCallable($callback);
-        $deadline = MonotonicTime::nowNanoseconds() + MonotonicTime::secondsToNanoseconds($seconds);
         $event = Event::timer(
             $this->base,
-            function () use ($id, $closure, $repeat, $seconds, &$deadline): void {
+            function () use ($id, $closure, $repeat, $seconds, $interval, &$deadline): void {
                 if (!isset($this->events[$id])) {
                     return;
                 }
@@ -308,8 +316,16 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
                     return;
                 }
                 if ($event !== null) {
-                    $deadline = MonotonicTime::nowNanoseconds() + MonotonicTime::secondsToNanoseconds($seconds);
-                    $event->add($seconds);
+                    try {
+                        $deadline = MonotonicTime::addNanoseconds(MonotonicTime::nowNanoseconds(), $interval);
+                        if (!$event->add($seconds)) {
+                            throw new RuntimeException('Unable to rearm event-loop timer.');
+                        }
+                    } catch (Throwable $error) {
+                        $this->cancel($id);
+
+                        throw $error;
+                    }
                 }
             },
         );
