@@ -496,6 +496,22 @@ final class WebSocketSession
         }
     }
 
+    private function retireTimers(): ?Throwable
+    {
+        return ConnectionCallbackDispatcher::retire(
+            null,
+            $this->retireHeartbeat(...),
+            function (): void {
+                $this->cancelTimer($this->closeTimer);
+                $this->closeTimer = null;
+            },
+            function (): void {
+                $this->cancelTimer($this->pumpHandle);
+                $this->pumpHandle = null;
+            },
+        );
+    }
+
     /**
      * @throws \LogicException
      * @throws \OverflowException
@@ -512,22 +528,6 @@ final class WebSocketSession
         }
 
         return $this->sendFrame($opcode, $payload, false);
-    }
-
-    private function retireTimers(): ?Throwable
-    {
-        return ConnectionCallbackDispatcher::retire(
-            null,
-            $this->retireHeartbeat(...),
-            function (): void {
-                $this->cancelTimer($this->closeTimer);
-                $this->closeTimer = null;
-            },
-            function (): void {
-                $this->cancelTimer($this->pumpHandle);
-                $this->pumpHandle = null;
-            },
-        );
     }
 
     /**
