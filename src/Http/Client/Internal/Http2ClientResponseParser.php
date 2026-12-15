@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http\Client\Internal;
 
+use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Http2\Enum\FrameType;
 use Infocyph\Runwire\Http\Http2\Frame;
@@ -202,13 +203,13 @@ final class Http2ClientResponseParser
                 throw new RuntimeException('HTTP/2 response contains invalid pseudo or connection headers.');
             }
             $regularSeen = true;
-            $normal[$name][] = $value;
+            $normal[] = new HeaderField($name, $value);
         }
         if ($status === null) {
             throw new RuntimeException('HTTP/2 response requires a :status pseudo-header.');
         }
 
-        $headers = Headers::fromArray($normal);
+        $headers = new Headers($normal);
         if ($status < 200) {
             ResponseSemantics::assertInformational($status, $headers, $this->endStreamOnHeaders, ++$this->informationalCount);
 

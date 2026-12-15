@@ -521,3 +521,16 @@ it('rejects truncated H2 padding and self-dependent priority before delivering b
         ->toThrow(RuntimeException::class, 'padding')
         ->and($parser->done())->toBeFalse();
 });
+
+it('preserves ordered H2 response fields including interleaved duplicates', function (): void {
+    $parser = new Http2ClientResponseParser();
+    $block = (new Encoder())->encode([
+        [':status', '200'], ['set-cookie', 'a=1'], ['x-trace', 'trace'], ['set-cookie', 'b=2'],
+    ]);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x5, 1, $block), static function (int $status, Headers $headers): void {
+        expect($status)->toBe(200)
+            ->and(array_map(static fn(\Infocyph\Runwire\Http\HeaderField $field): string => $field->name, $headers->fields()))->toBe(['set-cookie', 'x-trace', 'set-cookie'])
+            ->and($headers->all('set-cookie'))->toBe(['a=1', 'b=2']);
+    }, static function (): void {});
+    expect($parser->done())->toBeTrue();
+});
