@@ -130,22 +130,16 @@ final class HostRequestFactory
         $headers = [];
         $lengths = [];
         foreach ($server as $key => $value) {
-            if ($key === 'CONTENT_LENGTH' || $key === 'HTTP_CONTENT_LENGTH') {
+            $name = match (true) {
+                $key === 'CONTENT_LENGTH' => 'content-length',
+                $key === 'CONTENT_TYPE' => 'content-type',
+                str_starts_with($key, 'HTTP_') => str_replace('_', '-', strtolower(substr($key, 5))),
+                default => null,
+            };
+            if ($name === 'content-length') {
                 $lengths[] = self::lengthValue($value);
-
-                continue;
-            }
-            if (!is_string($value) && !is_int($value) && !is_float($value)) {
-                continue;
-            }
-            if (str_starts_with($key, 'HTTP_')) {
-                $headers[str_replace('_', '-', strtolower(substr($key, 5)))] = (string) $value;
-
-                continue;
-            }
-
-            if ($key === 'CONTENT_TYPE') {
-                $headers['content-type'] = (string) $value;
+            } elseif ($name !== null && (is_string($value) || is_int($value) || is_float($value))) {
+                $headers[$name] = (string) $value;
             }
         }
 

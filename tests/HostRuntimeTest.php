@@ -584,11 +584,14 @@ it('rejects conflicting exposed host body lengths before constructing a request'
         ['CONTENT_LENGTH' => '+2'],
         ['CONTENT_LENGTH' => '17'],
         ['CONTENT_LENGTH' => ['2']],
+        ['CONTENT_LENGTH' => '2', 'HTTP_content_length' => '3'],
+        ['HTTP_CONTENT-LENGTH' => '2', 'HTTP_content_length' => '3'],
+        ['CONTENT_LENGTH' => '2', 'HTTP_content_length' => ['2']],
     ] as $fields) {
         expect(fn() => $factory->fromServer($fields, 'ab', 16))->toThrow(InvalidArgumentException::class);
     }
-    $request = $factory->fromServer(['CONTENT_LENGTH' => '2', 'HTTP_CONTENT_LENGTH' => '02'], 'ab', 16);
-    expect($request->headers->all('content-length'))->toBe(['2', '02'])
+    $request = $factory->fromServer(['CONTENT_LENGTH' => '2', 'HTTP_CONTENT_LENGTH' => '02', 'HTTP_content_length' => '002'], 'ab', 16);
+    expect($request->headers->all('content-length'))->toBe(['2', '02', '002'])
         ->and($request->body->read())->toBe('ab');
     $request->context->complete();
 });
