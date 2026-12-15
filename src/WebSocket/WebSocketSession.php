@@ -460,7 +460,7 @@ final class WebSocketSession
         $this->connection->resumeReads();
         $this->schedulePump();
         $remaining = count($this->drainCallbacks);
-        while ($remaining-- > 0 && !$this->closed && !$this->connection->isWritePressured()) {
+        while ($remaining-- > 0 && !$this->isClosed() && !$this->connection->isWritePressured()) {
             $callback = array_shift($this->drainCallbacks);
             if ($callback === null) {
                 return;

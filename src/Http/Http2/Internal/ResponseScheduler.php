@@ -557,7 +557,7 @@ final class ResponseScheduler
 
             return;
         }
-        if ($stream->outbound->bytes() > $this->limits->responseLowWatermarkBytes) {
+        if (!$stream->writePressured || $stream->outbound->bytes() > $this->limits->responseLowWatermarkBytes) {
             return;
         }
         $stream->writePressured = false;
@@ -571,9 +571,7 @@ final class ResponseScheduler
             if ($this->blocked()) {
                 return;
             }
-            if (isset($this->pressuredStreams[$streamId])) {
-                $this->relieveStream($streamId);
-            }
+            $this->relieveStream($streamId);
         }
     }
 

@@ -57,7 +57,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
     private bool $stopRequested = false;
 
-    /** @var array<int, int> */
+    /** @var array<int, array{native:int, callback:Closure|null}> */
     private array $timers = [];
 
     private ?int $waitingCoroutineId = null;
@@ -134,10 +134,10 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         }
 
         $id = ReadinessRegistration::nextHandle($this->nextId);
-        $closure = Closure::fromCallable($callback);
         $scheduledAt = MonotonicTime::nowNanoseconds();
-        $nativeId = $this->reactor->after($milliseconds, function () use ($id, $closure, $scheduledAt, $milliseconds): void {
-            if (!isset($this->timers[$id])) {
+        $nativeId = $this->reactor->after($milliseconds, function () use ($id, $scheduledAt, $milliseconds): void {
+            $closure = $this->timers[$id]['callback'] ?? null;
+            if ($closure === null) {
                 return;
             }
 
@@ -150,7 +150,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
                 $this->scheduleIdleCheck();
             }
         });
-        $this->timers[$id] = $nativeId;
+        $this->timers[$id] = ['native' => $nativeId, 'callback' => $callback(...)];
 
         return $id;
     }
@@ -217,10 +217,10 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     {
         $milliseconds = self::milliseconds($interval, false);
         $id = ReadinessRegistration::nextHandle($this->nextId);
-        $closure = Closure::fromCallable($callback);
         $scheduledAt = MonotonicTime::nowNanoseconds();
-        $nativeId = $this->reactor->repeat($milliseconds, function () use ($id, &$closure, $milliseconds, &$scheduledAt): void {
-            if ($closure === null || !isset($this->timers[$id])) {
+        $nativeId = $this->reactor->repeat($milliseconds, function () use ($id, $milliseconds, &$scheduledAt): void {
+            $closure = $this->timers[$id]['callback'] ?? null;
+            if ($closure === null) {
                 return;
             }
 
@@ -229,7 +229,9 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             try {
                 $this->invoke($closure, $id);
             } catch (Throwable $error) {
-                $closure = null;
+                if (isset($this->timers[$id])) {
+                    $this->timers[$id]['callback'] = null;
+                }
 
                 try {
                     $this->cancelTimer($id);
@@ -238,7 +240,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
                 }
             }
         });
-        $this->timers[$id] = $nativeId;
+        $this->timers[$id] = ['native' => $nativeId, 'callback' => $callback(...)];
 
         return $id;
     }
@@ -329,7 +331,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      */
     private function cancelTimer(int $id): bool
     {
-        $nativeId = $this->timers[$id] ?? null;
+        $nativeId = $this->timers[$id]['native'] ?? null;
         if ($nativeId === null) {
             return false;
         }
