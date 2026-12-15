@@ -31,6 +31,8 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
 
     public int $rejectDeleteIn = 0;
 
+    public int $rejectDeleteCount = 0;
+
     private int $nextTimerId = 1;
 
     private bool $resumed = false;
@@ -123,6 +125,11 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     #[\Override]
     public function delete(mixed $stream): bool
     {
+        if ($this->rejectDeleteCount > 0) {
+            --$this->rejectDeleteCount;
+
+            return false;
+        }
         if (($this->rejectDeleteIn > 0 && --$this->rejectDeleteIn === 0) || !is_resource($stream)) {
             return false;
         }
@@ -145,6 +152,22 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
             unset($this->timers[$timerId]);
         }
         ($timer['callback'])();
+
+        return true;
+    }
+
+    /** Dispatch a still-native readable registration after a rejected deletion. */
+    public function fireReadable(mixed $stream): bool
+    {
+        if (!is_resource($stream)) {
+            return false;
+        }
+        $callback = $this->watchers[get_resource_id($stream)]['read'] ?? null;
+        if ($callback === null) {
+            return false;
+        }
+
+        $callback();
 
         return true;
     }

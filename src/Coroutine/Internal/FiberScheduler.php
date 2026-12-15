@@ -41,6 +41,7 @@ final class FiberScheduler
 
     private bool $driving = false;
 
+
     private int $failedTotal = 0;
 
     private int $nextTaskId = 1;
@@ -48,6 +49,9 @@ final class FiberScheduler
     private int $readyQueueMaxDepth = 0;
 
     private int $resumesTotal = 0;
+
+    /** @var array<int, SuspensionState> */
+    private array $retiringSuspensions = [];
 
     private int $spawnedTotal = 0;
 
@@ -68,6 +72,22 @@ final class FiberScheduler
     public function activeTaskCount(): int
     {
         return count($this->tasks);
+    }
+
+    /**
+     * Retry unresolved retirement before admitting another native suspension or task.
+     * @throws \Throwable
+     */
+    public function assertRetired(): void
+    {
+        $failure = null;
+        foreach ($this->retiringSuspensions as $state) {
+            $error = $this->retireSuspension($state);
+            $failure ??= $error;
+        }
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -272,6 +292,20 @@ final class FiberScheduler
         return $this->enqueueResume($task, null, $error, $ignoreCancellation);
     }
 
+    /** Preserve failed native ownership without retaining the terminal wake consumer. */
+    public function retireSuspension(SuspensionState $state): ?Throwable
+    {
+        $failure = $state->retire($this->loop);
+        $id = spl_object_id($state);
+        if ($failure === null) {
+            unset($this->retiringSuspensions[$id]);
+        } else {
+            $this->retiringSuspensions[$id] = $state;
+        }
+
+        return $failure;
+    }
+
     /**
      * @internal
      * @throws \LogicException
@@ -320,12 +354,14 @@ final class FiberScheduler
      * @internal
      * @throws \Infocyph\Runwire\Coroutine\Exception\CoroutineOverflowException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function spawn(
         callable $callback,
         CancellationSource $source,
         ?\Closure $onChange = null,
     ): Task {
+        $this->assertRetired();
         if (count($this->tasks) >= $this->policy->maxTasks) {
             throw new CoroutineOverflowException('Coroutine task limit exceeded.');
         }
@@ -465,7 +501,6 @@ final class FiberScheduler
 
         if ($task->isComplete()) {
             $this->recordTerminal($task);
-            unset($this->tasks[$task->id()]);
 
             return;
         }
@@ -554,6 +589,10 @@ final class FiberScheduler
             TaskState::FAILED => ++$this->failedTotal,
             default => null,
         };
+        unset($this->tasks[$task->id()]);
+        if ($this->driving && $this->tasks === [] && $this->retiringSuspensions !== []) {
+            $this->loop->stop();
+        }
     }
 
     /**

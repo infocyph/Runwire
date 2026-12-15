@@ -403,3 +403,17 @@ callback threshold; the Swoole host retains its native scheduling ownership.
 No native handles, callback timing semantics or adapter-specific readiness
 maps are merged when their actual contracts differ. Handles remain monotonic
 across timer, defer and stream registrations and are never recycled.
+
+Composite suspension retirement
+-------------------------------
+
+A composite stream wait records each successful registration before the
+next native registration is attempted. Settlement revokes the wake consumer
+before retiring independent watchers and deadline observers. A native
+retirement rejection retains only unresolved handles for scheduler-owned
+retry; it cannot re-dispatch a terminal task. New native suspensions and
+new tasks fail admission while those handles cannot be retired. Standalone
+execution stops its own drive if all tasks settle with unresolved handles;
+attached execution never stops the host reactor. The original registration
+or cancellation failure remains primary. A permanently rejecting backend
+still requires recovery; this is not a guarantee of native deregistration.

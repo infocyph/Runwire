@@ -210,7 +210,10 @@ final class CoroutineRuntime
             );
             $this->scheduler->drive();
 
-            return $root->result();
+            $result = $root->result();
+            $this->scheduler->assertRetired();
+
+            return $result;
         } finally {
             $scope->close();
             $this->running = false;

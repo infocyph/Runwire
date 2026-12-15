@@ -13,10 +13,10 @@ use Throwable;
 /** @internal */
 final readonly class LoopWaitSuspension implements Suspension
 {
-    /** @var Closure(Closure(): void): (int|list<int>) */
+    /** @var Closure(Closure(): void, Closure(int): void): (int|list<int>) */
     private Closure $register;
 
-    /** @param callable(Closure(): void): (int|list<int>) $register */
+    /** @param callable(Closure(): void, Closure(int): void): (int|list<int>) $register */
     public function __construct(
         private LoopInterface $loop,
         callable $register,
@@ -33,7 +33,7 @@ final readonly class LoopWaitSuspension implements Suspension
     {
         return new self(
             $loop,
-            static fn(Closure $wake): array => ReadinessRegistration::register($loop, $read, $write, $seconds, $wake),
+            static fn(Closure $wake, Closure $own): int => ReadinessRegistration::register($loop, $read, $write, $seconds, $wake, $own),
         );
     }
 
@@ -44,53 +44,37 @@ final readonly class LoopWaitSuspension implements Suspension
     #[\Override]
     public function arm(FiberScheduler $scheduler, Task $task): void
     {
+        $scheduler->assertRetired();
         $state = new SuspensionState();
-        /** @var list<int> $handles */
-        $handles = [];
-        $finish = function (?Throwable $error = null) use ($state, $scheduler, $task, &$handles): void {
+        $state->setWake(static function (?Throwable $error) use ($state, $scheduler, $task): void {
             if (!$state->beginSettlement()) {
                 return;
             }
 
-            ReadinessRegistration::cancel($this->loop, $handles);
-            $state->closeCancellation();
-            $error === null
+            $cleanup = $scheduler->retireSuspension($state);
+            $failure = $error ?? $cleanup;
+            $failure === null
                 ? $scheduler->resume($task)
-                : $scheduler->resumeException($task, $error);
-        };
-
-        $cancellation = new CancellationWait(
-            $this->loop,
-            $task->cancellation(),
-            static fn(Throwable $error) => $finish($error),
-        );
+                : $scheduler->resumeException($task, $failure);
+        });
+        $cancellation = new CancellationWait($this->loop, $task->cancellation(), $state->signal(...));
         $state->setCancellation($cancellation);
-        $cancellation->start();
-        if ($state->isSettled()) {
-            return;
-        }
 
         try {
-            $this->registerHandles($state, $handles, static fn() => $finish());
+            $cancellation->start();
+            if (!$state->signalled()) {
+                $registered = ($this->register)(static fn() => $state->signal(), $state->addLoopHandle(...));
+                foreach (is_int($registered) ? [$registered] : $registered as $handle) {
+                    $state->addLoopHandle($handle);
+                }
+            }
         } catch (Throwable $error) {
-            $state->closeCancellation();
+            $state->beginSettlement();
+            $scheduler->retireSuspension($state);
 
             throw $error;
         }
-    }
 
-    /**
-     * Retain registration results unless a custom loop settled during registration.
-     * @param list<int> $handles
-     * @param Closure(): void $wake
-     * @throws \Throwable
-     */
-    private function registerHandles(SuspensionState $state, array &$handles, Closure $wake): void
-    {
-        $registered = ($this->register)($wake);
-        $handles = is_int($registered) ? [$registered] : $registered;
-        if ($state->isSettled()) {
-            ReadinessRegistration::cancel($this->loop, $handles);
-        }
+        $state->activate();
     }
 }

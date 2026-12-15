@@ -88,9 +88,11 @@ final class CancellationWait
                 $this->scheduleDeadline();
             }
         } catch (Throwable $error) {
-            $this->close();
-
-            throw $error;
+            try {
+                $this->close();
+            } finally {
+                throw $error;
+            }
         }
     }
 

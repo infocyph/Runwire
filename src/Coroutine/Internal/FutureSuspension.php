@@ -36,27 +36,21 @@ final readonly class FutureSuspension implements Suspension
             return;
         }
 
+        if ($this->cancellable && $task->cancellation()->deadline()->monotonicNanoseconds !== null) {
+            $scheduler->assertRetired();
+        }
+
         $state = new SuspensionState();
         $finishFuture = function () use ($state, $scheduler, $task): void {
             if (!$this->settle($state)) {
                 return;
             }
-            $this->resumeFromFuture($scheduler, $task);
+            $cleanup = $scheduler->retireSuspension($state);
+            $this->resumeFromFuture($scheduler, $task, $cleanup);
         };
 
         if ($this->cancellable) {
-            $cancellation = new CancellationWait(
-                $scheduler->loop(),
-                $task->cancellation(),
-                function (Throwable $error) use ($state, $scheduler, $task): void {
-                    if (!$this->settle($state)) {
-                        return;
-                    }
-                    $scheduler->resumeException($task, $error);
-                },
-            );
-            $state->setCancellation($cancellation);
-            $cancellation->start();
+            $this->startCancellation($scheduler, $task, $state);
             if ($state->isSettled()) {
                 return;
             }
@@ -65,7 +59,8 @@ final readonly class FutureSuspension implements Suspension
         try {
             $waiterId = $this->future->subscribe($finishFuture);
         } catch (Throwable $error) {
-            $state->closeCancellation();
+            $this->settle($state);
+            $scheduler->retireSuspension($state);
 
             throw $error;
         }
@@ -79,15 +74,47 @@ final readonly class FutureSuspension implements Suspension
      * @throws \LogicException
      * @throws \Infocyph\Runwire\Coroutine\Exception\CoroutineOverflowException
      */
-    private function resumeFromFuture(FiberScheduler $scheduler, Task $task): void
+    private function resumeFromFuture(FiberScheduler $scheduler, Task $task, ?Throwable $cleanup = null): void
     {
         $ignoreCancellation = !$this->cancellable || $this->ignoreCancellationOnCompletion;
 
         try {
-            $scheduler->resume($task, $this->future->result(), $ignoreCancellation);
+            $value = $this->future->result();
+            if ($cleanup !== null && !$ignoreCancellation) {
+                throw $cleanup;
+            }
+            $scheduler->resume($task, $value, $ignoreCancellation);
         } catch (Throwable $error) {
             $scheduler->resumeException($task, $error, $ignoreCancellation);
         }
+    }
+
+    /**
+     * Register cancellation and retire partial observation on admission failure.
+     * @throws \Throwable
+     */
+    private function startCancellation(FiberScheduler $scheduler, Task $task, SuspensionState $state): void
+    {
+    $cancellation = new CancellationWait(
+        $scheduler->loop(),
+        $task->cancellation(),
+        function (Throwable $error) use ($state, $scheduler, $task): void {
+            if (!$this->settle($state)) {
+                return;
+            }
+            $scheduler->retireSuspension($state);
+            $scheduler->resumeException($task, $error);
+        },
+    );
+    $state->setCancellation($cancellation);
+    try {
+        $cancellation->start();
+    } catch (Throwable $error) {
+        $this->settle($state);
+        $scheduler->retireSuspension($state);
+
+        throw $error;
+    }
     }
 
     private function settle(SuspensionState $state): bool
@@ -99,7 +126,6 @@ final readonly class FutureSuspension implements Suspension
         if ($waiterId !== null) {
             $this->future->unsubscribe($waiterId);
         }
-        $state->closeCancellation();
 
         return true;
     }

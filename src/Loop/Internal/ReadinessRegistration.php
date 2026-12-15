@@ -12,13 +12,26 @@ use Throwable;
 /** @internal Owns logical loop handles and composite stream/deadline registration. */
 final class ReadinessRegistration
 {
-    /** @param list<int> $handles */
-    public static function cancel(LoopInterface $loop, array &$handles): void
+    /**
+     * Retire every independent handle, retaining only rejected native cancellations.
+     * @param list<int> $handles
+     * @param-out list<int> $handles
+     */
+    public static function cancel(LoopInterface $loop, array &$handles): ?Throwable
     {
+        $failed = [];
+        $failure = null;
         foreach ($handles as $handle) {
-            $loop->cancel($handle);
+            try {
+                $loop->cancel($handle);
+            } catch (Throwable $error) {
+                $failed[] = $handle;
+                $failure ??= $error;
+            }
         }
-        $handles = [];
+        $handles = $failed;
+
+        return $failure;
     }
 
     /**
@@ -38,27 +51,17 @@ final class ReadinessRegistration
      * @param list<resource> $read
      * @param list<resource> $write
      * @param Closure(): void $wake
-     * @return list<int>
+     * @param Closure(int): void $own
      * @throws \Throwable
      */
-    public static function register(LoopInterface $loop, array $read, array $write, float $seconds, Closure $wake): array
+    public static function register(LoopInterface $loop, array $read, array $write, float $seconds, Closure $wake, Closure $own): int
     {
-        $handles = [];
-
-        try {
-            foreach ($read as $stream) {
-                $handles[] = $loop->onReadable($stream, $wake);
-            }
-            foreach ($write as $stream) {
-                $handles[] = $loop->onWritable($stream, $wake);
-            }
-            $handles[] = $loop->delay($seconds, $wake);
-        } catch (Throwable $error) {
-            self::cancel($loop, $handles);
-
-            throw $error;
+        foreach ($read as $stream) {
+            $own($loop->onReadable($stream, $wake));
         }
-
-        return $handles;
+        foreach ($write as $stream) {
+            $own($loop->onWritable($stream, $wake));
+        }
+        return $loop->delay($seconds, $wake);
     }
 }

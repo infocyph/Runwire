@@ -1068,3 +1068,84 @@ it('reports cleanup failure when scope work itself succeeds and still runs sibli
         ->and($called)->toBeTrue()
         ->and($runtime->activeTaskCount())->toBe(0);
 });
+
+it('preserves the composite registration failure while retiring sibling watchers and fencing failed ownership', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $runtime = new CoroutineRuntime($loop);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$left, $right] = $pair;
+
+    try {
+        $reactor->rejectNextAfter = true;
+        $reactor->rejectDeleteCount = 1;
+        expect(fn() => $runtime->run(static function (CoroutineScope $scope) use ($left, $right): void {
+            $scope->waitStreams([$left, $right], [], 30.0);
+        }))->toThrow(RuntimeException::class, 'Injected host timer rejection.');
+        expect($runtime->activeTaskCount())->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(1)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+
+        expect($reactor->fireReadable($left))->toBeTrue()
+            ->and($runtime->activeTaskCount())->toBe(0);
+        $reactor->rejectDeleteCount = 1;
+        expect(fn() => $runtime->run(static fn(): int => 42))->toThrow(RuntimeException::class);
+        expect($runtime->activeTaskCount())->toBe(0);
+
+        $reactor->rejectDeleteCount = 0;
+        expect($runtime->run(static fn(): int => 42))->toBe(42)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($runtime->activeTaskCount())->toBe(0);
+    } finally {
+        fclose($left);
+        fclose($right);
+    }
+});
+
+it('delivers loop cancellation once when native timer retirement is rejected and allows later recovery', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $scheduler = new FiberScheduler($loop, new CoroutinePolicy());
+    $source = new CancellationSource();
+    $calls = 0;
+    $task = $scheduler->spawn(static function () use ($scheduler, &$calls): void {
+        try {
+            $scheduler->sleep(30.0);
+        } finally {
+            ++$calls;
+        }
+    }, $source);
+    $loop->defer(static function () use ($source, $reactor): void {
+        $reactor->rejectClearCount = 1;
+        $source->cancel(CancellationReason::HOST_CANCELLED);
+    });
+
+    $scheduler->drive();
+    expect($task->result(...))->toThrow(CancelledException::class);
+    expect($calls)->toBe(1)
+        ->and($scheduler->activeTaskCount())->toBe(0);
+    $scheduler->assertRetired();
+    expect($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($calls)->toBe(1);
+});
+
+it('preserves a committed future grant when deadline retirement fails and fences later admissions', function (): void {
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $scheduler = new FiberScheduler($loop, new CoroutinePolicy());
+    $source = new CancellationSource(RequestDeadline::afterSeconds(30.0, hrtime(true)));
+    $deferred = $scheduler->deferred();
+    $task = $scheduler->spawn(static fn(): mixed => $deferred->future()->awaitCommitted(), $source);
+    $loop->defer(static function () use ($deferred, $reactor): void {
+        $reactor->rejectClearCount = 2;
+        $deferred->resolve('committed');
+    });
+
+    $scheduler->drive();
+    expect($task->result())->toBe('committed')
+        ->and($scheduler->activeTaskCount())->toBe(0);
+    $scheduler->assertRetired();
+    expect($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($source->token()->subscriptionCount())->toBe(0);
+});
