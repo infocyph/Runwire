@@ -216,3 +216,10 @@ if the reactor refuses the shutdown timer. Restart cancellation attempts all
 owned handles and retains rejected cancellations for retry; stale restart
 callbacks cannot supersede newer timers. A failed shutdown is not reported
 as successful, even if child cleanup succeeds.
+
+IPC pipe watcher cancellation failure does not interrupt descriptor close,
+native process retirement or job settlement. Rejected loop handles remain
+owned until explicit close retries them; admissions and drain publication
+remain blocked while retirement handles are unresolved. A retired worker's
+callback cannot acquire a new generation. The first close failure remains
+observable even if subsequent cleanup succeeds.

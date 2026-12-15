@@ -159,7 +159,7 @@ final class ProcessExecutor
     public function close(): void
     {
         $this->assertProcessOwner();
-        if ($this->closing || ($this->closed && !$this->asynchronousClose && $this->retiringProcesses === [])) {
+        if ($this->closing || ($this->closed && !$this->asynchronousClose && !$this->hasPendingRetirement())) {
             return;
         }
         $this->asynchronousClose = false;
@@ -334,7 +334,7 @@ final class ProcessExecutor
         ?int $affinity,
     ): int {
         $this->assertProcessOwner();
-        if ($this->closed || $this->reapFailure !== null) {
+        if ($this->closed || $this->retirementFailure() !== null) {
             throw new LogicException('Executor is closed or has unresolved retirement failure.');
         }
         if (count($this->jobs) >= $this->maxWorkers + $this->maxQueue) {
@@ -516,6 +516,11 @@ final class ProcessExecutor
             if (!$this->asynchronousClose) {
                 $this->reapRetiredSynchronously();
             }
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
+        try {
+            $this->retryRetiringHandles();
             $this->notifyDrained();
         } catch (Throwable $error) {
             $failure ??= $error;
@@ -540,14 +545,14 @@ final class ProcessExecutor
 
     private function notifyDrained(): void
     {
-        if ($this->jobs !== [] || $this->retiringProcesses !== [] || $this->drainCallbacks === []) {
+        if ($this->jobs !== [] || $this->hasPendingRetirement() || $this->drainCallbacks === []) {
             return;
         }
         $callbacks = $this->drainCallbacks;
         $this->drainCallbacks = [];
         foreach ($callbacks as $callback) {
             $this->loop->defer(function () use ($callback): void {
-                if ($this->jobs !== [] || $this->retiringProcesses !== []) {
+                if ($this->jobs !== [] || $this->hasPendingRetirement()) {
                     $this->drainCallbacks[] = $callback;
 
                     return;
@@ -567,7 +572,7 @@ final class ProcessExecutor
     {
         $this->assertProcessOwner();
         $worker = $workerId > 0 ? array_search($workerId, $this->fileSessions, true) : false;
-        if ($worker === false || $this->closed || $this->reapFailure !== null) {
+        if ($worker === false || $this->closed || $this->retirementFailure() !== null) {
             throw new LogicException('Executor file session is closed or unavailable.');
         }
         if ($this->sessionBusy($worker)) {
@@ -589,7 +594,7 @@ final class ProcessExecutor
         $job['subscription']?->unsubscribe();
         $this->compactPendingQueue();
         if ($job['timer'] !== null) {
-            $this->loop->cancel($job['timer']);
+            $this->cancelRetiringHandle($job['timer']);
         }
     }
 
@@ -627,9 +632,8 @@ final class ProcessExecutor
             $this->compactPendingQueue();
         }
         $job['subscription']?->unsubscribe();
-        if ($job['timer'] !== null) {
-            $this->loop->cancel($job['timer']);
-        }
+        $timerFailure = $job['timer'] === null ? null : $this->cancelRetiringHandle($job['timer']);
+        $error ??= $timerFailure;
         if ($error instanceof CancelledException) {
             ++$this->cancelled;
         } elseif ($error !== null) {
@@ -639,7 +643,7 @@ final class ProcessExecutor
         }
 
         try {
-            ($job['callback'])($value, $error);
+            ($job['callback'])($error === null ? $value : null, $error);
         } finally {
             $this->notifyDrained();
             $this->schedulePump();

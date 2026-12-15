@@ -18,6 +18,9 @@ trait ExecutorIpcTrait
 
     private ?int $reapTimer = null;
 
+    /** @var array<int, Throwable> */
+    private array $retiringHandles = [];
+
     /** @var list<resource> */
     private array $retiringProcesses = [];
 
@@ -63,8 +66,9 @@ trait ExecutorIpcTrait
      */
     private function availableWorker(?int $affinity): ?int
     {
-        if ($this->reapFailure !== null) {
-            throw $this->reapFailure;
+        $failure = $this->retirementFailure();
+        if ($failure !== null) {
+            throw $failure;
         }
         if ($affinity !== null) {
             return isset($this->fileSessions[$affinity]) && $this->workers[$affinity]['job'] === null ? $affinity : null;
@@ -78,6 +82,23 @@ trait ExecutorIpcTrait
         }
 
         return $this->startWorker();
+    }
+
+    /**
+     * Retain rejected cancellations for explicit close.
+     */
+    private function cancelRetiringHandle(int $id): ?Throwable
+    {
+        try {
+            $this->loop->cancel($id);
+            unset($this->retiringHandles[$id]);
+
+            return null;
+        } catch (Throwable $error) {
+            $this->retiringHandles[$id] = $error;
+
+            return $error;
+        }
     }
 
     /** @throws \Throwable */
@@ -284,6 +305,12 @@ trait ExecutorIpcTrait
         $this->completeWorkerResponse($id, $jobId, $value, $error);
     }
 
+    /** Whether any native process or loop handle still requires retirement. */
+    private function hasPendingRetirement(): bool
+    {
+        return $this->retiringProcesses !== [] || $this->retiringHandles !== [];
+    }
+
     /** @throws \Throwable */
     private function reapRetired(): void
     {
@@ -319,7 +346,7 @@ trait ExecutorIpcTrait
     private function reapRetiredSynchronously(): void
     {
         if ($this->reapTimer !== null) {
-            $this->loop->cancel($this->reapTimer);
+            $this->cancelRetiringHandle($this->reapTimer);
             $this->reapTimer = null;
         }
         $deadline = MonotonicTime::deadlineAfterSeconds(MonotonicTime::nowNanoseconds(), 1.0);
@@ -360,9 +387,10 @@ trait ExecutorIpcTrait
             return;
         }
         unset($this->workers[$id], $this->fileSessions[$id]);
-        $this->loop->cancel($worker['readWatcher']);
+        $failure = $this->cancelRetiringHandle($worker['readWatcher']);
         if ($worker['writeWatcher'] !== null) {
-            $this->loop->cancel($worker['writeWatcher']);
+            $writeFailure = $this->cancelRetiringHandle($worker['writeWatcher']);
+            $failure ??= $writeFailure;
         }
         fclose($worker['input']);
         fclose($worker['output']);
@@ -381,6 +409,15 @@ trait ExecutorIpcTrait
             }
         }
         $this->schedulePump();
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /** First unresolved retirement failure, independently of native reaping progress. */
+    private function retirementFailure(): ?Throwable
+    {
+        return $this->reapFailure ?? $this->retiringHandles[array_key_first($this->retiringHandles)] ?? null;
     }
 
     /**
@@ -396,6 +433,19 @@ trait ExecutorIpcTrait
         ProcessTerminator::force($process);
         if (!$this->closed || $this->asynchronousClose) {
             $this->scheduleReap();
+        }
+    }
+
+    /** @throws \Throwable */
+    private function retryRetiringHandles(): void
+    {
+        $failure = null;
+        foreach (array_keys($this->retiringHandles) as $id) {
+            $error = $this->cancelRetiringHandle($id);
+            $failure ??= $error;
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -418,7 +468,11 @@ trait ExecutorIpcTrait
         }
 
         try {
-            $this->reapTimer = $this->loop->delay(0.01, function (): void {
+            $this->reapTimer = $this->loop->delay(0.01, function (int $timer): void {
+                if ($this->reapTimer !== $timer) {
+                    return;
+                }
+
                 $this->reapTimer = null;
                 $this->reapRetired();
             });
@@ -540,8 +594,14 @@ trait ExecutorIpcTrait
         $this->workers[$id]['inputBuffer'] = '';
         $this->workers[$id]['inputOffset'] = 0;
         if ($worker['writeWatcher'] !== null) {
+            try {
+                $this->loop->cancel($worker['writeWatcher']);
+            } catch (Throwable $error) {
+                $this->retire($id, $error);
+
+                return;
+            }
             $this->workers[$id]['writeWatcher'] = null;
-            $this->loop->cancel($worker['writeWatcher']);
         }
     }
 }

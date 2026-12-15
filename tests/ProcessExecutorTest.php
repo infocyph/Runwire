@@ -836,3 +836,35 @@ it('reports retained executor packet and worker occupancy without changing diagn
         $executor->close();
     }
 });
+
+it('retires native executor ownership despite a rejected pipe watcher cancellation', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $events = [];
+    $executor->submit('sleep', ['milliseconds' => 500], static function (mixed $value, ?Throwable $error) use (&$events): void {
+        expect($value)->toBeNull()->and($error)->toBeInstanceOf(CancelledException::class);
+        $events[] = 'cancelled';
+    });
+    $executor->onDrained(static function () use (&$events): void {
+        $events[] = 'drained';
+    });
+    $loop->defer(static function () use ($executor, $reactor): void {
+        expect($executor->diagnostics()['active'])->toBe(1);
+        $reactor->rejectDeleteIn = 1;
+        expect(fn() => $executor->close())->toThrow(RuntimeException::class);
+        $executor->close();
+        expect($executor->resourceSnapshot()['workers'])->toBe(0)
+            ->and($executor->resourceSnapshot()['retiring'])->toBe(0)
+            ->and($executor->resourceSnapshot()['jobs'])->toBe(0);
+    });
+    try {
+        $loop->run();
+        expect($events)->toBe(['cancelled', 'drained'])
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});

@@ -25,6 +25,8 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
 
     public int $rejectClearIn = 0;
 
+    public int $rejectDeleteIn = 0;
+
     private int $nextTimerId = 1;
 
     private bool $resumed = false;
@@ -111,7 +113,7 @@ final class BatchOSwooleReactor implements SwooleReactorInterface
     #[\Override]
     public function delete(mixed $stream): bool
     {
-        if (!is_resource($stream)) {
+        if (($this->rejectDeleteIn > 0 && --$this->rejectDeleteIn === 0) || !is_resource($stream)) {
             return false;
         }
 
