@@ -47,19 +47,14 @@ final class TcpListener
 
     private int $rejectedConnections = 0;
 
-    /** @var resource|null */
-    private mixed $stream;
-
-    /** @param resource $stream */
+    /** @param resource|null $stream */
     private function __construct(
-        mixed $stream,
+        private mixed $stream,
         private readonly string $address,
         private readonly ListenerOptions $options,
         private readonly ConnectionLimits $connectionLimits,
         private readonly ?TlsOptions $tls,
-    ) {
-        $this->stream = $stream;
-    }
+    ) {}
 
     /**
      * Binds a TCP listener to the supplied address.

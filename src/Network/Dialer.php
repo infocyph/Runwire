@@ -218,7 +218,10 @@ final class Dialer
         $options->addressPolicy->assertCandidate($endpoint->host ?? '');
     }
 
-    /** A pending stream can become closed while callbacks are in flight. */
+    /**
+     * A pending stream can become closed while callbacks are in flight.
+     * @psalm-assert-if-true resource $resource
+     */
     private static function isOpenResource(mixed $resource): bool
     {
         return is_resource($resource);

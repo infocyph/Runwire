@@ -35,18 +35,13 @@ final class DatagramListener
 
     private int $rejectedDatagrams = 0;
 
-    /** @var resource|null */
-    private mixed $stream;
-
-    /** @param resource $stream */
+    /** @param resource|null $stream */
     private function __construct(
-        mixed $stream,
+        private mixed $stream,
         private readonly string $address,
         private readonly DatagramOptions $options,
         private readonly ?string $connectedPeer = null,
-    ) {
-        $this->stream = $stream;
-    }
+    ) {}
 
     /**
      * Bind a non-blocking UDP listener to an address.

@@ -348,7 +348,8 @@ final class Runtime
     private static function closeBound(
         BoundServer|BoundStreamServer|BoundDatagramServer $target,
         bool $master,
-    ): void {
+    ): void
+    {
         if ($target instanceof BoundStreamServer && $target->listener instanceof UnixListener) {
             $target->listener->close($master);
 
@@ -366,17 +367,6 @@ final class Runtime
         };
     }
 
-    private static function serverGroupName(Server|StreamServer|DatagramServer $server): string
-    {
-        $prefix = match (true) {
-            $server instanceof Server => 'http',
-            $server instanceof StreamServer => $server->transport->value,
-            $server instanceof DatagramServer => 'udp',
-        };
-
-        return $prefix . ':' . $server->name;
-    }
-
     /**
      * @param array<string, BoundServer|BoundStreamServer|BoundDatagramServer> $bound
      * @return list<Throwable>
@@ -391,6 +381,17 @@ final class Runtime
         }
 
         return $failures;
+    }
+
+    private static function serverGroupName(Server|StreamServer|DatagramServer $server): string
+    {
+        $prefix = match (true) {
+            $server instanceof Server => 'http',
+            $server instanceof StreamServer => $server->transport->value,
+            $server instanceof DatagramServer => 'udp',
+        };
+
+        return $prefix . ':' . $server->name;
     }
 
     /**
