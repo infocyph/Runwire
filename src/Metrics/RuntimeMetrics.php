@@ -48,6 +48,8 @@ final class RuntimeMetrics implements MetricsProviderInterface
 
     private int $lastGcMemoryBytes;
 
+    private ?RuntimeLatencyDistributions $latencyDistributions = null;
+
     /** @var array<string, int> */
     private array $protocol;
 
@@ -109,6 +111,7 @@ final class RuntimeMetrics implements MetricsProviderInterface
             $this->connectionLifetimeHighWaterNanoseconds,
             max(0, $lifetimeNanoseconds),
         );
+        $this->latencyDistributions?->recordConnection($version, $lifetimeNanoseconds);
         $metric = self::connectionActiveMetric($version);
         $this->protocol[$metric->value] = max(0, $this->protocol[$metric->value] - 1);
     }
@@ -123,6 +126,21 @@ final class RuntimeMetrics implements MetricsProviderInterface
         $this->connectionsPeak = max($this->connectionsPeak, $this->connectionsActive);
         ++$this->protocol[self::connectionActiveMetric($version)->value];
         ++$this->protocol[self::connectionTotalMetric($version)->value];
+    }
+
+    /** Enable worker-local duration sampling; repeated calls retain the existing samples. */
+    public function enableLatencyDistributions(): void
+    {
+        $this->latencyDistributions ??= new RuntimeLatencyDistributions();
+    }
+
+    /**
+     * Return null when disabled; otherwise export a bounded immutable value snapshot.
+     * @return array{upper_bounds_ns:list<int>,series:array<string,array{counts:list<int>,count:int,sum_ns:int}>}|null
+     */
+    public function latencyDistributions(): ?array
+    {
+        return $this->latencyDistributions?->snapshot();
     }
 
     /**
@@ -255,6 +273,7 @@ final class RuntimeMetrics implements MetricsProviderInterface
 
         $duration = max(0, MonotonicTime::nowNanoseconds() - $context->startMonotonicNanoseconds);
         $this->requestLifetimeHighWaterNanoseconds = max($this->requestLifetimeHighWaterNanoseconds, $duration);
+        $this->latencyDistributions?->recordRequest($version, $duration);
         $memoryDelta = max(0, memory_get_usage(true) - max(0, $memoryAtStartBytes));
         $this->requestMemoryDeltaHighWaterBytes = max($this->requestMemoryDeltaHighWaterBytes, $memoryDelta);
         $this->completeProtocolRequest($version, $context);

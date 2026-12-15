@@ -82,6 +82,28 @@ For example, a native 120-second harness recorded low loop jitter
 and successful HTTP local-client p99 separately. Those measurements
 are staging diagnostics, not general production performance promises.
 
+Optional duration distributions
+-------------------------------
+
+Call ``RuntimeMetrics::enableLatencyDistributions()`` before serving traffic
+and sample ``latencyDistributions()`` on demand. Disabled collectors return
+null and allocate no histogram. Four fixed series distinguish HTTP/1.1 and
+HTTP/2 request completions and recorded connection closes. Samples include
+failed and cancelled completions. A nonpositive connection duration is
+unavailable under the existing close-counter contract and is not sampled;
+no extra clock reads, request identifiers
+or raw URLs are retained. The 16 ascending inclusive nanosecond bounds span
+100 microseconds to 60 seconds; the seventeenth bucket records longer samples.
+Counts are noncumulative; sum and counters saturate at the integer ceiling.
+Estimate percentile upper bounds by accumulating the buckets, not by claiming
+exact percentiles. The overflow bucket has no finite upper bound.
+A snapshot is a worker-local value copy; enabling twice does not reset it.
+Aggregate network and loop high-water observations cannot reconstruct event
+samples and are not added to these distributions. The existing versioned
+worker IPC snapshot is unchanged; hosts may explicitly export the optional
+worker-local histogram through their own metrics collector. This is not
+end-to-end outbound latency or a supervisor-wide histogram.
+
 Structured logging
 ------------------
 

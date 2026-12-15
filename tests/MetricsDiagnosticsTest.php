@@ -274,3 +274,39 @@ it('saturates aggregate error increments independently of the request failure co
         ->and($snapshot->errors[ApplicationErrorClass::HANDLER_EXCEPTION->value])->toBe(PHP_INT_MAX)
         ->and($snapshot->errors[ApplicationErrorClass::PROTOCOL_ERROR->value])->toBe(2);
 });
+
+it('collects fixed optional per-protocol duration buckets without altering the versioned metrics wire format', function (): void {
+    $metrics = new RuntimeMetrics();
+    $metrics->connectionClosed(ProtocolVersion::HTTP_1_1, lifetimeNanoseconds: 100_000);
+    expect($metrics->latencyDistributions())->toBeNull();
+    $metrics->enableLatencyDistributions();
+    $metrics->connectionClosed(ProtocolVersion::HTTP_1_1);
+    $metrics->connectionClosed(ProtocolVersion::HTTP_1_1, lifetimeNanoseconds: 100_000);
+    $metrics->connectionClosed(ProtocolVersion::HTTP_1_1, lifetimeNanoseconds: 100_001);
+    $metrics->connectionClosed(ProtocolVersion::HTTP_2, lifetimeNanoseconds: PHP_INT_MAX);
+    $metrics->connectionClosed(ProtocolVersion::HTTP_2, lifetimeNanoseconds: PHP_INT_MAX);
+    $metrics->enableLatencyDistributions();
+    $context = \Infocyph\Runwire\RequestContext::create(batchERuntimeContext($metrics));
+    $metrics->requestStarted(ProtocolVersion::HTTP_2);
+    $metrics->requestCompleted($context, ProtocolVersion::HTTP_2, 0, ApplicationErrorClass::HANDLER_EXCEPTION);
+    $sample = $metrics->latencyDistributions();
+    \PHPUnit\Framework\Assert::assertNotNull($sample);
+    $h1 = $sample['series']['http1_connection'];
+    $h2 = $sample['series']['http2_connection'];
+    expect($sample['upper_bounds_ns'])->toHaveCount(16)
+        ->and($sample['series'])->toHaveCount(4)
+        ->and($h1['counts'])->toHaveCount(17)
+        ->and($h1['counts'][0])->toBe(1)
+        ->and($h1['counts'][1])->toBe(1)
+        ->and($h1['count'])->toBe(2)
+        ->and($h1['sum_ns'])->toBe(200_001)
+        ->and($h2['counts'][16])->toBe(2)
+        ->and($h2['count'])->toBe(2)
+        ->and($h2['sum_ns'])->toBe(PHP_INT_MAX)
+        ->and($sample['series']['http2_request']['count'])->toBe(1)
+        ->and($sample['series']['http1_request']['count'])->toBe(0);
+    $metrics->connectionClosed(ProtocolVersion::HTTP_1_1, lifetimeNanoseconds: 100_000);
+    expect($sample['series']['http1_connection']['count'])->toBe(2)
+        ->and(array_key_exists('latency_distributions', $metrics->snapshot()->toArray()))->toBeFalse();
+    $context->complete();
+});
