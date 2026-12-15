@@ -159,6 +159,7 @@
     "Infocyph\\Runwire\\Network\\Internal\\TlsHandshake",
     "Infocyph\\Runwire\\Network\\Internal\\TlsHandshakeReadiness",
     "Infocyph\\Runwire\\Network\\Internal\\VerifiedOutboundTlsPeers",
+    "Infocyph\\Runwire\\Network\\Internal\\VerifiedTargetTlsUpgrade",
     "Infocyph\\Runwire\\Network\\OutboundAddressPolicy",
     "Infocyph\\Runwire\\Network\\SocketCapabilityProbe",
     "Infocyph\\Runwire\\Network\\StreamRelay",

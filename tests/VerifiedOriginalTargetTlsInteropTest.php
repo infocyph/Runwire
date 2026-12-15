@@ -75,7 +75,8 @@ function runwireVerifiedOriginalTargetInterop(bool $wrongHost): array
     $loop = new SelectLoop();
     $budget = new OutboundDescriptorBudget(1, 1, static fn(): array => ['limit' => 20, 'open' => 5]);
     $budget->refresh();
-    $dialer = (new Dialer($loop))->withDescriptorBudget($budget);
+    $byteBudget = new \Infocyph\Runwire\Network\Internal\ByteBudget(65_536);
+    $dialer = (new Dialer($loop))->withBufferBudget($byteBudget)->withDescriptorBudget($budget);
     $connection = null;
     $target = null;
     $error = null;
@@ -126,7 +127,8 @@ function runwireVerifiedOriginalTargetInterop(bool $wrongHost): array
         $loop->run();
         $target?->abort();
         $connection?->abort();
-        expect($budget->activeCount())->toBe(0);
+        expect($budget->activeCount())->toBe(0)
+            ->and($byteBudget->used())->toBe(0);
 
         $output = \Infocyph\Runwire\Tests\Support\awaitReferenceExit($proc, $pipes[1], 3.0);
         $peer = runwireOriginalTargetEvidence($output);
@@ -270,9 +272,14 @@ function runwireOriginalProxyCompletion(?Connection &$target, ?Throwable &$error
             handshakeTimeoutSeconds: 4.0,
         );
         $completion = runwireOriginalTlsCompletion($target, $error, $callbacks, $response, $verifiedPeer, $alpn, $loop);
+        $byteBudget = $tunneled->bufferBudget();
+        expect($byteBudget)->toBeInstanceOf(\Infocyph\Runwire\Network\Internal\ByteBudget::class);
         $tunneled->upgradeToVerifiedTls(
             $tls,
-            static function (?Connection $secured, ?Throwable $error) use ($completion, $budget): void {
+            static function (?Connection $secured, ?Throwable $error) use ($completion, $budget, $byteBudget): void {
+                if ($secured !== null) {
+                    expect($secured->bufferBudget())->toBe($byteBudget);
+                }
                 expect($budget->activeCount())->toBe($secured === null ? 0 : 1);
                 $completion($secured, $error);
             },

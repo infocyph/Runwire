@@ -54,6 +54,24 @@ final class VerifiedTargetTlsUpgrade
         ?bool $tcpNoDelayOverride,
         callable $completion,
     ): void {
+        self::startWithBudget($loop, $stream, $policy, $limits, $tcpTransport, $tcpNoDelayOverride, $completion, null);
+    }
+
+    /**
+     * Preserve the existing queued-byte owner across the verified TLS handoff.
+     * @param resource|closed-resource $stream
+     * @param callable(?Connection, ?Throwable):void $completion
+     */
+    public static function startWithBudget(
+        LoopInterface $loop,
+        mixed $stream,
+        TlsClientOptions $policy,
+        ConnectionLimits $limits,
+        bool $tcpTransport,
+        ?bool $tcpNoDelayOverride,
+        callable $completion,
+        ?ByteBudget $budget,
+    ): void {
         $notify = Closure::fromCallable($completion);
         if (!is_resource($stream)) {
             self::failed($stream, $notify, new LogicException('Original target TLS stream is no longer open.'));
@@ -74,13 +92,14 @@ final class VerifiedTargetTlsUpgrade
                     $tcpTransport,
                     $tcpNoDelayOverride,
                     $notify,
+                    $budget,
                 ): void {
                     if (!self::isLiveStream($stream)) {
                         self::failed($stream, $notify, new LogicException('Original target TLS stream closed during handshake.'));
 
                         return;
                     }
-                    self::verified($loop, $stream, $policy, $limits, $tcpTransport, $tcpNoDelayOverride, $notify, $alpn);
+                    self::verified($loop, $stream, $policy, $limits, $tcpTransport, $tcpNoDelayOverride, $notify, $alpn, $budget);
                 },
                 function (Throwable $error) use ($stream, $notify): void {
                     self::failed($stream, $notify, $error);
@@ -121,6 +140,7 @@ final class VerifiedTargetTlsUpgrade
         ?bool $tcpNoDelayOverride,
         Closure $notify,
         ?string $alpn,
+        ?ByteBudget $budget,
     ): void {
         try {
             $encrypted = ConnectionFactory::accepted(
@@ -129,6 +149,7 @@ final class VerifiedTargetTlsUpgrade
                 $limits,
                 negotiatedProtocol: $alpn,
                 encrypted: true,
+                bufferBudget: $budget,
                 tcpTransport: $tcpTransport,
                 tcpNoDelayOverride: $tcpNoDelayOverride,
                 strictTlsPeerEof: true,

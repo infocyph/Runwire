@@ -334,3 +334,15 @@ capacity; it instead fails closed with READ_ERROR and records pressure.
 This is an explicit overload policy, not a global fairness scheduler. It
 avoids unbounded polling or an indefinitely disarmed connection and
 never consumes bytes charged to another connection.
+
+Outbound queued-byte ownership
+------------------------------
+
+Configure a numeric Dialer with ``withBufferBudget($worker->bufferBudget)``
+before its first dial when it belongs to that worker's shared byte ceiling.
+Logical hostname races and proxy connections use the same underlying
+connector. Verified original-target TLS upgrade retains the same budget
+identity through the socket handoff. This is explicit for standalone and
+worker-owned dialers: merely registering shutdown ownership does not
+retroactively attach a budget to an already-established connection. The
+budget covers Runwire queues, not native TLS or application allocations.

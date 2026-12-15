@@ -539,7 +539,7 @@ final class Connection
         /** @var resource $stream */
         $stream = $this->stream;
         $completion = $this->retireForTlsUpgrade($stream, $completion);
-        VerifiedTargetTlsUpgrade::start(
+        VerifiedTargetTlsUpgrade::startWithBudget(
             $this->loop,
             $stream,
             $policy,
@@ -547,6 +547,7 @@ final class Connection
             $this->tcpTransport,
             $this->tcpNoDelayOverride,
             $completion,
+            $this->bufferBudget,
         );
     }
 

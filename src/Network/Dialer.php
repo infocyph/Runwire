@@ -9,6 +9,7 @@ use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\DialAttemptPhase;
+use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\ClientTlsHandshake;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\DialAttemptLifecycle;
@@ -30,6 +31,8 @@ use Throwable;
 final class Dialer
 {
     private readonly int $ownerPid;
+
+    private ?ByteBudget $bufferBudget = null;
 
     private bool $closed = false;
 
@@ -199,6 +202,21 @@ final class Dialer
         $this->assertProcessOwner();
 
         return $this->retiring !== [];
+    }
+
+    /**
+     * Share the queued-byte ceiling across subsequently established connections.
+     * @throws \LogicException
+     */
+    public function withBufferBudget(ByteBudget $budget): self
+    {
+        $this->assertProcessOwner();
+        if ($this->closed || $this->nextId !== 1 || $this->bufferBudget !== null) {
+            throw new LogicException('Buffer budget must be configured once before the first dial.');
+        }
+        $this->bufferBudget = $budget;
+
+        return $this;
     }
 
     /**
@@ -387,6 +405,7 @@ final class Dialer
                 limits: $job['options']->connectionLimits ?? new ConnectionLimits(),
                 negotiatedProtocol: $protocol,
                 encrypted: $job['options']->tls !== null,
+                bufferBudget: $this->bufferBudget,
                 tcpTransport: $job['tcp'],
                 tcpNoDelayOverride: $job['options']->tcpNoDelay,
                 strictTlsPeerEof: $job['options']->tls !== null,
