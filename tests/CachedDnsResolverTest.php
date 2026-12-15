@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\CancellationSource;
+use Infocyph\Runwire\Exception\DnsNoRecordsException;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\CachedDnsResolver;
@@ -96,7 +97,7 @@ it('bounds admissions and negative-caches only explicit DNS misses', function ()
     });
     expect(fn() => $resolver->resolve('other.invalid', static function (): void {}))
         ->toThrow(OverflowException::class);
-    $upstream->complete(1, [], new RuntimeException('DNS returned no A or AAAA addresses.'));
+    $upstream->complete(1, [], new DnsNoRecordsException('DNS returned no A or AAAA addresses.'));
     $resolver->resolve('missing.invalid', function ($ips, $failure) use (&$errors): void {
         expect($ips)->toBe([]);
         $errors[] = $failure;
@@ -109,7 +110,7 @@ it('bounds admissions and negative-caches only explicit DNS misses', function ()
         expect($ips)->toBe([]);
         $errors[] = $failure;
     });
-    $upstream->complete(2, [], new RuntimeException('transient worker failure'));
+    $upstream->complete(2, [], new RuntimeException('DNS returned no A or AAAA addresses.'));
     $resolver->resolve('other.invalid', function ($ips, $failure) use (&$errors): void {
         expect($ips)->toBe([]);
         $errors[] = $failure;
@@ -368,3 +369,44 @@ it('enforces caller deadlines before delivering late DNS results', function (boo
         ->and($loop->diagnostics()->timersActive)->toBe(0);
     $resolver->close();
 })->with([false, true]);
+
+it('expires positive cached DNS answers and keeps separate tenant cache owners isolated', function (): void {
+    $loop = new SelectLoop();
+    $upstream = cachedDnsFake();
+    $first = new CachedDnsResolver($loop, $upstream, ttl: 0.005);
+    $second = new CachedDnsResolver($loop, $upstream, ttl: 10.0);
+    $seen = new \ArrayObject(['first' => [], 'second' => [], 'fresh' => []]);
+
+    try {
+        $first->resolve('example.org', static function (array $addresses) use ($seen): void {
+            $seen['first'] = $addresses;
+        });
+        $second->resolve('example.org', static function (array $addresses) use ($seen): void {
+            $seen['second'] = $addresses;
+        });
+        expect($upstream->requests)->toBe(2);
+        $upstream->complete(1, ['192.0.2.1']);
+        $upstream->complete(2, ['192.0.2.2']);
+        $loop->delay(0.02, static function () use ($first, $seen): void {
+            $first->resolve('example.org', static function (array $addresses) use ($seen): void {
+                $seen['fresh'] = $addresses;
+            });
+        });
+        $loop->run();
+        expect($upstream->requests)->toBe(3);
+        $upstream->complete(3, ['192.0.2.3']);
+        expect($seen->getArrayCopy())->toBe([
+            'first' => ['192.0.2.1'],
+            'second' => ['192.0.2.2'],
+            'fresh' => ['192.0.2.3'],
+        ]);
+        $second->resolve('example.org', static function (array $addresses): void {
+            expect($addresses)->toBe(['192.0.2.2']);
+        });
+        $loop->run();
+        expect($upstream->requests)->toBe(3);
+    } finally {
+        $first->close();
+        $second->close();
+    }
+});

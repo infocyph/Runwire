@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Exception\DnsNoRecordsException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
@@ -226,7 +227,7 @@ final class CachedDnsResolver implements DnsResolverInterface
         $this->settle(
             $id,
             $negative ? [] : $addresses,
-            $negative ? new RuntimeException('DNS returned no A or AAAA addresses.') : null,
+            $negative ? new DnsNoRecordsException('DNS returned no A or AAAA addresses.') : null,
         );
     }
 
@@ -312,7 +313,7 @@ final class CachedDnsResolver implements DnsResolverInterface
     /** @param list<string> $addresses */
     private function rememberHost(string $host, array $addresses, ?Throwable $error): void
     {
-        $negative = $error !== null && $error->getMessage() === 'DNS returned no A or AAAA addresses.';
+        $negative = $error instanceof DnsNoRecordsException;
         $ttl = $error === null ? $this->ttl : ($negative ? $this->negativeTtl : 0.0);
         if ($ttl <= 0 || $this->closed) {
             return;

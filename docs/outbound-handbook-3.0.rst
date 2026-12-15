@@ -351,7 +351,11 @@ tenant/trust boundary; it does not replace outbound address checks.
 
 This is a real DNS request and requires that the host permit DNS and
 worker-process execution. The cache does not provide authoritative DNS
-TTL tracking or cross-worker synchronization. For deterministic
+TTL tracking or cross-worker synchronization. Negative caching requires
+an explicit ``DnsNoRecordsException`` from an upstream that can establish
+a negative answer. The portable worker's empty address result may also
+mean temporary resolver failure, so its generic failure is never negatively
+cached based on message text. For deterministic
 independent-cancellation and negative-cache tests run
 ``tests/CachedDnsResolverTest.php``. Enforce an address policy on each
 numeric peer even if a cached DNS answer was previously permitted.
