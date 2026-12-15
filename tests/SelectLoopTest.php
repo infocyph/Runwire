@@ -531,3 +531,34 @@ it('saturates shared callback counters and bounds native interval conversion', f
         ->and(LoopTiming::millisecondLag(5_000_000, PHP_INT_MAX))->toBe(0)
         ->and(LoopTiming::millisecondLag(5_000_000, 4))->toBe(1_000_000);
 });
+
+it('compacts cancelled timer churn in deadline order without retaining cancelled callback owners', function (): void {
+    $queue = new \Infocyph\Runwire\Loop\Internal\TimerQueue();
+    $owner = new stdClass();
+    $reference = WeakReference::create($owner);
+    $cancelled = static fn(): object => $owner;
+    $retained = static function (): void {};
+
+    for ($id = 1; $id <= 256; ++$id) {
+        $queue->addDelay($id, 0.0, $id % 2 === 0 ? $cancelled : $retained);
+    }
+    unset($cancelled, $owner);
+    for ($id = 2; $id <= 256; $id += 2) {
+        expect($queue->cancel($id))->toBeTrue();
+    }
+    expect($reference->get())->toBeNull()->and($queue->count())->toBe(128);
+    for ($id = 1; $id <= 255; $id += 2) {
+        expect($queue->takeNextDue())->toBe($id);
+        $queue->consumeOneShot($id);
+    }
+    expect($queue->count())->toBe(0)->and($queue->nextDeadline())->toBeNull();
+
+    for ($id = 257; $id <= 320; ++$id) {
+        $queue->addDelay($id, 60.0, $retained);
+        expect($queue->cancel($id))->toBeTrue()->and($queue->nextDeadline())->toBeNull();
+    }
+    $queue->addDelay(321, 0.0, $retained);
+    expect($queue->takeNextDue())->toBe(321);
+    $queue->consumeOneShot(321);
+    expect($queue->count())->toBe(0);
+});

@@ -328,3 +328,11 @@ not a promise that inherited file descriptor numbers fit FD_SETSIZE.
 Select does not silently retry a permanent descriptor failure or change
 backend ownership while running. Independent high-descriptor qualification
 remains required on each supported platform.
+
+Select timer compaction uses the existing live timer map and heap inventory
+rather than a separate cancellation counter. Empty queues discard all
+retired heap entries immediately. Under cancellation churn, retained heap
+entries are rebuilt bottom-up in linear time; a popped executing repeat
+is not reinserted until its normal rearm. Cancelled callbacks release their
+owner immediately, even before compaction. Final matched churn measurements
+remain required before claiming a performance improvement.

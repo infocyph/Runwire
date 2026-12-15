@@ -16,8 +16,6 @@ final class TimerQueue
 {
     private const int COMPACTION_FLOOR = 64;
 
-    private int $cancelledEntries = 0;
-
     /** @var array<int, array{id: int, deadline: int}> */
     private array $heap = [];
 
@@ -55,7 +53,6 @@ final class TimerQueue
         }
 
         unset($this->timers[$id]);
-        ++$this->cancelledEntries;
         $this->compactIfNeeded();
 
         return true;
@@ -67,6 +64,9 @@ final class TimerQueue
     public function consumeOneShot(int $id): void
     {
         unset($this->timers[$id]);
+        if ($this->timers === []) {
+            $this->heap = [];
+        }
     }
 
     /**
@@ -97,9 +97,6 @@ final class TimerQueue
             }
 
             $this->pop();
-            if ($timer === null && $this->cancelledEntries > 0) {
-                --$this->cancelledEntries;
-            }
         }
 
         return null;
@@ -148,10 +145,6 @@ final class TimerQueue
             if ($timer !== null && $timer['deadline'] === $entry['deadline']) {
                 return $entry['id'];
             }
-
-            if ($timer === null && $this->cancelledEntries > 0) {
-                --$this->cancelledEntries;
-            }
         }
 
         return null;
@@ -180,22 +173,32 @@ final class TimerQueue
 
     private function compactIfNeeded(): void
     {
+        if ($this->timers === []) {
+            $this->heap = [];
+
+            return;
+        }
         $heapSize = count($this->heap);
-        if ($this->cancelledEntries < self::COMPACTION_FLOOR
-            || $this->cancelledEntries * 2 < $heapSize) {
+        // A popped, executing timer remains in the live map until settlement.
+        // The difference is therefore conservative, never a phantom tombstone.
+        $stale = $heapSize - count($this->timers);
+        if ($stale < self::COMPACTION_FLOOR || $stale < intdiv($heapSize, 2)) {
             return;
         }
 
-        $heap = $this->heap;
-        $this->heap = [];
-        foreach ($heap as $entry) {
+        $live = [];
+        foreach ($this->heap as $entry) {
             $timer = $this->timers[$entry['id']] ?? null;
             if ($timer !== null && $timer['deadline'] === $entry['deadline']) {
-                $this->push($entry['id'], $entry['deadline']);
+                $live[] = $entry;
             }
         }
-
-        $this->cancelledEntries = 0;
+        $this->heap = $live;
+        unset($live);
+        // Bottom-up heapify is linear; do not reinsert every retained entry.
+        for ($index = intdiv(count($this->heap), 2) - 1; $index >= 0; --$index) {
+            $this->siftDown($this->heap[$index], $index);
+        }
     }
 
     /**
@@ -295,10 +298,9 @@ final class TimerQueue
     }
 
     /** @param array{id: int, deadline: int} $entry */
-    private function siftDown(array $entry): void
+    private function siftDown(array $entry, int $index = 0): void
     {
         $size = count($this->heap);
-        $index = 0;
 
         while (true) {
             $left = ($index * 2) + 1;
