@@ -121,11 +121,11 @@ final class RuntimeMetrics implements MetricsProviderInterface
      */
     public function connectionOpened(ProtocolVersion $version): void
     {
-        ++$this->connectionsActive;
-        ++$this->connectionsAcceptedTotal;
+        $this->connectionsActive += min(1, PHP_INT_MAX - $this->connectionsActive);
+        $this->connectionsAcceptedTotal += min(1, PHP_INT_MAX - $this->connectionsAcceptedTotal);
         $this->connectionsPeak = max($this->connectionsPeak, $this->connectionsActive);
-        ++$this->protocol[self::connectionActiveMetric($version)->value];
-        ++$this->protocol[self::connectionTotalMetric($version)->value];
+        $this->incrementProtocol(self::connectionActiveMetric($version));
+        $this->incrementProtocol(self::connectionTotalMetric($version));
     }
 
     /** Enable worker-local duration sampling; repeated calls retain the existing samples. */
@@ -245,7 +245,7 @@ final class RuntimeMetrics implements MetricsProviderInterface
      */
     public function recordRejectedConnection(): void
     {
-        ++$this->rejectedConnectionsTotal;
+        $this->rejectedConnectionsTotal += min(1, PHP_INT_MAX - $this->rejectedConnectionsTotal);
     }
 
     /**
@@ -294,7 +294,7 @@ final class RuntimeMetrics implements MetricsProviderInterface
         $this->workerBusySinceNanoseconds ??= MonotonicTime::nowNanoseconds();
 
         match ($version) {
-            ProtocolVersion::HTTP_1_1 => ++$this->protocol[ProtocolMetric::HTTP1_REQUESTS_TOTAL->value],
+            ProtocolVersion::HTTP_1_1 => $this->incrementProtocol(ProtocolMetric::HTTP1_REQUESTS_TOTAL),
             ProtocolVersion::HTTP_2 => $this->startStream(
                 ProtocolMetric::HTTP2_STREAMS_ACTIVE,
                 ProtocolMetric::HTTP2_STREAMS_TOTAL,
@@ -419,7 +419,7 @@ final class RuntimeMetrics implements MetricsProviderInterface
             ProtocolVersion::HTTP_2 => ProtocolMetric::HTTP2_RESETS_TOTAL,
         };
         if ($reset !== null) {
-            ++$this->protocol[$reset->value];
+            $this->incrementProtocol($reset);
         }
     }
 
@@ -429,10 +429,16 @@ final class RuntimeMetrics implements MetricsProviderInterface
             || ($policy->growthBytes > 0 && $memory - $this->lastGcMemoryBytes >= $policy->growthBytes);
     }
 
+    private function incrementProtocol(ProtocolMetric $metric): void
+    {
+        $key = $metric->value;
+        $this->protocol[$key] += min(1, PHP_INT_MAX - $this->protocol[$key]);
+    }
+
     private function startStream(ProtocolMetric $active, ProtocolMetric $total): void
     {
-        ++$this->protocol[$active->value];
-        ++$this->protocol[$total->value];
+        $this->incrementProtocol($active);
+        $this->incrementProtocol($total);
         $this->streamsPeak = max($this->streamsPeak, $this->protocol[$active->value]);
     }
 }

@@ -387,3 +387,20 @@ it('bounds direct diagnostic serialization and aggregation to the fixed metric t
         ->and($aggregate->protocol)->toHaveCount(count(ProtocolMetric::cases()))
         ->and($aggregate->errors)->toHaveCount(count(ApplicationErrorClass::cases()));
 });
+
+it('keeps seeded protocol and network counters within integer storage on admission', function (): void {
+    $metrics = new RuntimeMetrics();
+    $metrics->observeNetwork(PHP_INT_MAX, PHP_INT_MAX, 0, 0, PHP_INT_MAX);
+    foreach ([ProtocolMetric::HTTP2_CONNECTIONS_ACTIVE, ProtocolMetric::HTTP2_CONNECTIONS_TOTAL, ProtocolMetric::HTTP2_STREAMS_ACTIVE, ProtocolMetric::HTTP2_STREAMS_TOTAL] as $metric) {
+        $metrics->setProtocol($metric, PHP_INT_MAX);
+    }
+    $metrics->connectionOpened(ProtocolVersion::HTTP_2);
+    $metrics->recordRejectedConnection();
+    $metrics->requestStarted(ProtocolVersion::HTTP_2);
+    $snapshot = $metrics->snapshot();
+    expect($snapshot->connectionsActive)->toBe(PHP_INT_MAX)
+        ->and($snapshot->connectionsAcceptedTotal)->toBe(PHP_INT_MAX)
+        ->and($snapshot->rejectedConnectionsTotal)->toBe(PHP_INT_MAX)
+        ->and($snapshot->protocol[ProtocolMetric::HTTP2_STREAMS_TOTAL->value])->toBe(PHP_INT_MAX)
+        ->and($snapshot->protocol[ProtocolMetric::HTTP2_CONNECTIONS_TOTAL->value])->toBe(PHP_INT_MAX);
+});
