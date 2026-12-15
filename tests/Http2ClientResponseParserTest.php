@@ -84,6 +84,8 @@ function runwireOwnedHttp2ClientResponseParserTestCase03(): void
         [[':status', '200'], [':status', '204']],
         [[':status', '103']],
         [[':status', '200'], ['connection', 'close']],
+        [[':status', '200'], ['content-type', ' text/plain']],
+        [[':status', '200'], ['content-type', "text/plain\t"]],
     ];
     foreach ($failures as $headers) {
         $parser = new Http2ClientResponseParser();

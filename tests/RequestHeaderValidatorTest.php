@@ -153,3 +153,14 @@ it('preserves ordered H2 trailer metadata and rejects late routing authenticatio
         expect(fn() => $validator->trailers([[$name, 'late']]))->toThrow(HeaderValidationException::class);
     }
 });
+
+it('rejects HTTP/2 leading or trailing field whitespace before normalization', function (string $value): void {
+    $validator = new RequestHeaderValidator('HTTP/2');
+    $head = [
+        [':method', 'GET'], [':scheme', 'https'], [':authority', 'example.test'], [':path', '/'],
+    ];
+    expect(fn() => $validator->request([...$head, ['x-test', $value]]))->toThrow(HeaderValidationException::class)
+        ->and(fn() => $validator->trailers([['x-test', $value]]))->toThrow(HeaderValidationException::class)
+        ->and($validator->request([...$head, ['x-test', 'a b']])->headers->first('x-test'))->toBe('a b')
+        ->and($validator->request([...$head, ['x-test', '']])->headers->first('x-test'))->toBe('');
+})->with([" leading", "trailing ", "\tleading", "trailing\t"]);

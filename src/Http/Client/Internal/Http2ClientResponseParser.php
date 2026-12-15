@@ -197,7 +197,7 @@ final class Http2ClientResponseParser
 
                 continue;
             }
-            if (str_starts_with($name, ':') || $name !== strtolower($name)
+            if (str_starts_with($name, ':') || $name !== strtolower($name) || $value !== trim($value, " \t")
                 || in_array($name, ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'], true)) {
                 throw new RuntimeException('HTTP/2 response contains invalid pseudo or connection headers.');
             }

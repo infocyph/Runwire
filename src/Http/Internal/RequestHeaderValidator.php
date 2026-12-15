@@ -100,13 +100,6 @@ final readonly class RequestHeaderValidator
                 $name,
             ));
         }
-        if ($this->invalidValue($value)) {
-            throw new HeaderValidationException(sprintf(
-                'Invalid control character in %s pseudo-header value.',
-                $this->protocol,
-            ));
-        }
-
         $pseudo[$name] = $value;
     }
 
@@ -171,7 +164,7 @@ final readonly class RequestHeaderValidator
 
     private function invalidValue(string $value): bool
     {
-        return preg_match('/[\x00-\x08\x0A-\x1F\x7F]/', $value) === 1;
+        return preg_match('/^[ \t]|[ \t]$|[\x00-\x08\x0A-\x1F\x7F]/D', $value) === 1;
     }
 
     /**
@@ -218,7 +211,7 @@ final readonly class RequestHeaderValidator
                 $name,
             ));
         }
-        if ($name === 'te' && strtolower(trim($value)) !== 'trailers') {
+        if ($name === 'te' && strtolower($value) !== 'trailers') {
             throw new HeaderValidationException(sprintf(
                 '%s TE field may contain only "trailers".',
                 $this->protocol,
@@ -302,6 +295,9 @@ final readonly class RequestHeaderValidator
 
         foreach ($fields as [$name, $value]) {
             $this->validateName($name);
+            if ($this->invalidValue($value)) {
+                throw new HeaderValidationException(sprintf('Invalid whitespace or control character in %s field value.', $this->protocol));
+            }
             if (str_starts_with($name, ':')) {
                 $this->addPseudo($pseudo, $name, $value, $allowPseudo, $sawRegular);
 
