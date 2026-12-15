@@ -308,3 +308,10 @@ protocol-specific header rules and framing while avoiding temporary arrays
 of lengths and duplicate conflict scans. Diagnostics now use the same
 canonical error text on every writer; invalid input may fail at its first
 conflicting field instead of scanning later malformed fields.
+
+HTTP/1 parser continuations have one logical deferred handle per connection.
+New read readiness does not bypass an outstanding continuation; the parser
+resumes within its configured step budget. Closing the connection revokes
+and cancels that handle. Pipelined responses retain request order while
+other ready connections can run. Backend-specific fairness under native
+load remains part of independent qualification.

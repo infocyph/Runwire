@@ -82,9 +82,9 @@ final class Http1Connection
 
     private string $method = '';
 
-    private bool $pumping = false;
+    private ?int $pumpHandle = null;
 
-    private bool $pumpScheduled = false;
+    private bool $pumping = false;
 
     private int $remainingBody = 0;
 
@@ -132,7 +132,9 @@ final class Http1Connection
         $this->input = new Http1Input($connection);
         $this->syntax = new Http1Syntax();
         $connection->onData(function (): void {
-            $this->pump();
+            if ($this->pumpHandle === null) {
+                $this->pump();
+            }
         });
         $connection->onEof(function (): void {
             $this->handleEof();
@@ -216,6 +218,13 @@ final class Http1Connection
         $this->headerTimer ??= $this->loop->delay($this->limits->headerTimeoutSeconds, $this->handleHeaderTimeout(...));
     }
 
+    private function cancelPump(): void
+    {
+        $handle = $this->pumpHandle;
+        $this->pumpHandle = null;
+        $this->cancelTimer($handle);
+    }
+
     private function cancelTimer(?int $handle): void
     {
         if ($handle !== null) {
@@ -246,12 +255,20 @@ final class Http1Connection
 
     private function cleanup(): void
     {
-        $this->body?->cancel();
-        $this->input->clear();
         $this->closed = true;
-        $this->cancelTimer($this->headerTimer);
-        $this->cancelTimer($this->bodyTimer);
-        $this->headerTimer = $this->bodyTimer = null;
+        $this->input->clear();
+
+        try {
+            $this->body?->cancel();
+        } finally {
+            try {
+                $this->cancelPump();
+            } finally {
+                $this->cancelTimer($this->headerTimer);
+                $this->cancelTimer($this->bodyTimer);
+                $this->headerTimer = $this->bodyTimer = null;
+            }
+        }
     }
 
     private function configureRequestBody(RequestHead $head, StreamingRequestBody $body): void
@@ -726,11 +743,10 @@ final class Http1Connection
             return;
         }
         $this->pumping = true;
-        $this->pumpScheduled = false;
 
         try {
             for ($steps = 0; $steps < $this->limits->maxParserStepsPerTick; ++$steps) {
-                if (!$this->step()) {
+                if ($this->closed || !$this->step()) {
                     return;
                 }
             }
@@ -793,12 +809,14 @@ final class Http1Connection
 
     private function schedulePump(): void
     {
-        if ($this->closed || $this->pumpScheduled) {
+        if ($this->closed || $this->pumpHandle !== null) {
             return;
         }
-        $this->pumpScheduled = true;
-        $this->loop->defer(function (): void {
-            $this->pumpScheduled = false;
+        $this->pumpHandle = $this->loop->defer(function (int $handle): void {
+            if ($this->pumpHandle !== $handle) {
+                return;
+            }
+            $this->pumpHandle = null;
             $this->pump();
         });
     }
