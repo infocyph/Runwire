@@ -192,10 +192,7 @@ final class ClientTlsHandshake
         $meta = stream_get_meta_data($stream);
         /** @var array<string, mixed>|null $crypto Native TLS metadata can include negotiated ALPN. */
         $crypto = $meta['crypto'] ?? null;
-        $alpn = null;
-        if (is_array($crypto) && array_key_exists('alpn_protocol', $crypto)) {
-            $alpn = $crypto['alpn_protocol'];
-        }
+        $alpn = is_array($crypto) ? ($crypto['alpn_protocol'] ?? null) : null;
 
         if (is_string($alpn) && !in_array($alpn, $this->policy->alpnProtocols, true)) {
             throw new RuntimeException('TLS negotiated an unoffered ALPN protocol.');

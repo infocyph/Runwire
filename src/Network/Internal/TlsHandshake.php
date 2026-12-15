@@ -129,10 +129,7 @@ final class TlsHandshake
         $meta = stream_get_meta_data($stream);
         /** @var array<string, mixed>|null $crypto Native TLS metadata can include negotiated ALPN. */
         $crypto = $meta['crypto'] ?? null;
-        $protocol = null;
-        if (is_array($crypto) && array_key_exists('alpn_protocol', $crypto)) {
-            $protocol = $crypto['alpn_protocol'];
-        }
+        $protocol = is_array($crypto) ? ($crypto['alpn_protocol'] ?? null) : null;
 
         if (is_string($protocol) && !in_array($protocol, $this->options->alpnProtocols, true)) {
             $this->fail();

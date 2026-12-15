@@ -168,3 +168,14 @@ it('applies the entire verified TLS policy through the supported native bulk con
         fclose($peer);
     }
 });
+
+it('creates the native server TLS context once with complete verified policy options', function (): void {
+    $options = (new \Infocyph\Runwire\Network\TlsOptions(
+        __FILE__,
+        alpnProtocols: ['http/1.1'],
+        extraContext: ['cafile' => __FILE__],
+        requireClientCertificate: true,
+    ))->context();
+    $context = stream_context_create(['ssl' => $options]);
+    expect(stream_context_get_options($context))->toBe(['ssl' => $options]);
+});
