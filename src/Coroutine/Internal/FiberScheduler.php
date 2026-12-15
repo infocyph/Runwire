@@ -513,7 +513,9 @@ final class FiberScheduler
     {
         $task = $item->task;
         $this->currentTask = $task;
-        ++$this->resumesTotal;
+        if ($this->resumesTotal < PHP_INT_MAX) {
+            ++$this->resumesTotal;
+        }
 
         try {
             $signal = $task->dispatch($item);

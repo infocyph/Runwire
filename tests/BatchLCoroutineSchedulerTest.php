@@ -215,6 +215,53 @@ it('enforces the configured live task bound including the root task', function (
     })->toThrow(CoroutineOverflowException::class);
 });
 
+
+it('reports bounded scheduling pressure before suspension and after retirement', function (): void {
+    $runtime = new CoroutineRuntime(policy: new CoroutinePolicy(
+        maxTasks: 3,
+        maxReadyBacklog: 3,
+        maxResumesPerTick: 1,
+    ));
+
+    $runtime->run(function (CoroutineScope $scope) use ($runtime): void {
+        $deferred = $scope->deferred();
+        $left = $scope->spawn(static fn(): mixed => $deferred->future()->await());
+        $right = $scope->spawn(static fn(): mixed => $deferred->future()->await());
+
+        $queued = $runtime->diagnostics();
+        expect($queued->activeTasks)->toBe(3)
+            ->and($queued->runnableTasks)->toBe(3)
+            ->and($queued->readyQueueDepth)->toBe(2)
+            ->and($queued->maxTasks)->toBe(3)
+            ->and($queued->maxReadyBacklog)->toBe(3)
+            ->and($queued->maxResumesPerTick)->toBe(1);
+        expect(fn() => $scope->spawn(static function (): void {}))->toThrow(CoroutineOverflowException::class);
+
+        $scope->yieldNow();
+        $waiting = $runtime->diagnostics();
+        expect($waiting->activeTasks)->toBe(3)
+            ->and($waiting->suspendedTasks)->toBe(2)
+            ->and($waiting->runnableTasks)->toBe(1)
+            ->and($waiting->readyQueueDepth)->toBe(0)
+            ->and($waiting->readyQueueMaxDepth)->toBe(3);
+
+        $deferred->resolve('ready');
+        expect($left->await())->toBe('ready')
+            ->and($right->await())->toBe('ready')
+            ->and($queued->readyQueueDepth)->toBe(2);
+    });
+
+    $retired = $runtime->diagnostics();
+    expect($retired->activeTasks)->toBe(0)
+        ->and($retired->runnableTasks)->toBe(0)
+        ->and($retired->suspendedTasks)->toBe(0)
+        ->and($retired->readyQueueDepth)->toBe(0)
+        ->and($retired->readyQueueMaxDepth)->toBe(3)
+        ->and($retired->spawnedTotal)->toBe(3)
+        ->and($retired->completedTotal)->toBe(3)
+        ->and($retired->resumesTotal)->toBeGreaterThanOrEqual(6);
+});
+
 it('does not start a nested event loop on the same coroutine runtime', function (): void {
     $runtime = new CoroutineRuntime();
 

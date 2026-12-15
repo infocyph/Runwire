@@ -182,6 +182,16 @@ Observe scheduling
 
 `CoroutineDiagnosticsSnapshot` and loop diagnostics can help identify
 suspension count, runnable backlog and unexpectedly retained watchers.
+Sample ``CoroutineRuntime::diagnostics()`` on demand: active tasks versus
+``maxTasks`` measures admission pressure; ``readyQueueDepth`` versus
+``maxReadyBacklog`` measures queued resumption pressure. The lifetime
+``readyQueueMaxDepth`` remains visible after the queue drains, while
+``runnableTasks`` includes the running task and is not a queue length.
+Suspended tasks are distinct from queued work. ``resumesTotal`` counts
+scheduler dispatches, not completed requests, and saturates at the
+integer ceiling. Sampling scans only the bounded active task map; it does
+not register timers, retain tasks or collect per-task labels. No periodic
+sampling is enabled by this API.
 Track p99 *event-loop delay* separately from end-to-end request
 latency. High per-callback CPU may starve all tasks even when the
 network transport is nonblocking.
