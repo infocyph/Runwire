@@ -553,6 +553,7 @@ final class Supervisor
         return $this->restartCoordinator->cancel($key);
     }
 
+    /** @throws \Throwable */
     private function closeControlServer(): void
     {
         $this->controlServer?->close();
@@ -738,7 +739,7 @@ final class Supervisor
     }
 
     /**
-     * @throws \Infocyph\Runwire\Exception\SupervisorException
+     * @throws \Throwable
      */
     private function normalizeChildProcess(): void
     {
@@ -864,7 +865,7 @@ final class Supervisor
 
     /**
      * @param resource $childReady
-     * @throws \Infocyph\Runwire\Exception\SupervisorException
+     * @throws \Throwable
      */
     private function runChild(WorkerGroup $group, int $slot, int $generation, mixed $childReady): never
     {

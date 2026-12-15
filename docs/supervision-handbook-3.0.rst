@@ -466,3 +466,8 @@ bounded exponential restart delays, exact attempts and exit reason counts,
 and zero retained child or loop handles after budget exhaustion. Scheduling
 jitter may extend restart intervals; the backoff is a minimum delay, not a
 hard real-time upper bound on actual process creation.
+
+Control-server shutdown revokes supervisor command authority before closing
+the listener and attempting every active connection retirement. One rejected
+reactor cancellation cannot preserve the listening pathname or skip another
+connection. Failed close ownership remains available for retry.

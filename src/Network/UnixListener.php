@@ -88,8 +88,16 @@ final class UnixListener
      */
     public function abortConnections(): void
     {
+        $failure = null;
         foreach ($this->connections as $connection) {
-            $connection->abort();
+            try {
+                $connection->abort();
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -169,8 +177,16 @@ final class UnixListener
      */
     public function closeConnectionsGracefully(): void
     {
+        $failure = null;
         foreach ($this->connections as $connection) {
-            $connection->closeGracefully();
+            try {
+                $connection->closeGracefully();
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 

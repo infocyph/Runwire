@@ -125,8 +125,16 @@ final class TcpListener
     public function abortConnections(): void
     {
         $this->assertActiveProcessOwner();
+        $failure = null;
         foreach ($this->connections as $connection) {
-            $connection->abort();
+            try {
+                $connection->abort();
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -208,8 +216,16 @@ final class TcpListener
     public function closeConnectionsGracefully(): void
     {
         $this->assertActiveProcessOwner();
+        $failure = null;
         foreach ($this->connections as $connection) {
-            $connection->closeGracefully();
+            try {
+                $connection->closeGracefully();
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 

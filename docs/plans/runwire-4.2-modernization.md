@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+W02 RUN12/RUN15 / SEC/OPS/EXEC: revoke control command authority before listener retirement and independently abort all active connections; TCP/Unix connection collection shutdown attempts every owner even when a callback fails. Preserve primary control startup rollback failure and retained close owner. Real Unix listener reactor rejection regression checks path removal and zero read watchers. Hosted verification pending.
+
 W02 RUN10 / OPS/EXEC: add real five-child crash-loop regression exercising capped exponential backoff (20/40/80/80 ms), monotonic actual fork/reap intervals, typed exhaustion, exact per-attempt exit reasons and zero retained timers/children. Existing slot/group/reload/fatal tests retained. Canonical RUN10 implementation and regression scope reconciled; independent platform qualification and CI results not claimed.
 
 W02 RUN01 / CORE/OPS/COMPAT/EXEC: reconcile preboot retirement with factory failure ownership. Unbooted shutdown claims terminal state without invoking uninitialized resource hooks; explicit start rejects terminal state even after prior successful boot. Shared lifecycle and Swoole factory-failure regressions; RoadRunner acquisition regression now exercises terminal boundary. Behavioral tightening (old preboot shutdown was a no-op), no signature change. Independent real-host qualification pending.

@@ -13,11 +13,13 @@ use Infocyph\Runwire\Network\UnixListener;
 use Infocyph\Runwire\Network\UnixListenerOptions;
 use Infocyph\Runwire\Protocol\FramedConnection;
 use Infocyph\Runwire\Protocol\LineCodec;
+use Infocyph\Runwire\Supervisor\Internal\ShutdownCoordinator;
 use Infocyph\Runwire\Supervisor\Supervisor;
 use Infocyph\Runwire\Supervisor\SupervisorStatus;
 use Infocyph\Runwire\Supervisor\WorkerStatus;
 use JsonException;
 use LogicException;
+use Throwable;
 
 /** Exposes supervisor control operations over a bounded local Unix socket protocol. */
 final class ControlServer
@@ -33,17 +35,36 @@ final class ControlServer
     /** Creates a control server configured by the supplied control options. */
     public function __construct(private readonly ControlOptions $options) {}
 
-    /** Closes the listener and active control connections. */
+    /**
+     * Closes the listener and active control connections.
+     * @throws \Throwable
+     */
     public function close(bool $unlinkPath = true): void
     {
-        $this->listener?->abortConnections();
-        $this->listener?->close($unlinkPath);
-        $this->listener = null;
-        $this->loop = null;
+        $listener = $this->listener;
         $this->supervisor = null;
+        $this->loop = null;
+        if ($listener === null) {
+            return;
+        }
+
+        $failure = ShutdownCoordinator::cleanup(
+            null,
+            static function () use ($listener, $unlinkPath): void {
+                $listener->close($unlinkPath);
+            },
+            $listener->abortConnections(...),
+        );
+        if ($failure !== null) {
+            throw $failure;
+        }
+        $this->listener = null;
     }
 
-    /** Closes an inherited listener in a child process without unlinking the socket path. */
+    /**
+     * Closes an inherited listener in a child process without unlinking the socket path.
+     * @throws \Throwable
+     */
     public function closeInheritedInChild(): void
     {
         $this->close(false);
@@ -105,8 +126,8 @@ final class ControlServer
                     maxFramesPerTick: 8,
                 );
             });
-        } catch (\Throwable $error) {
-            $this->close();
+        } catch (Throwable $error) {
+            ShutdownCoordinator::cleanup($error, $this->close(...));
 
             throw $error;
         }
