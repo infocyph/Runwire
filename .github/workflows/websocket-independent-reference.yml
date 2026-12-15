@@ -1,0 +1,54 @@
+name: "WebSocket Independent Reference"
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
+    branches: [ "main", "master", "develop", "development" ]
+  workflow_dispatch:
+
+concurrency:
+  group: websocket-reference-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  websockets:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: [ "8.4", "8.5", "8.6" ]
+    steps:
+      - uses: actions/checkout@v7 # v7.0.1
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer:v2
+          extensions: openssl, pcntl, posix, sockets
+          coverage: none
+      - name: Install independent peer and Runwire dependencies
+        run: |
+          python3 -m venv .ci/websocket-reference
+          .ci/websocket-reference/bin/python -m pip install --disable-pip-version-check 'websockets==15.0.1'
+          composer install --prefer-dist --no-interaction --no-progress --ignore-platform-req=ext-event
+      - name: Verify bidirectional independent real ws/wss and churn
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p benchmark-results
+          material="$(mktemp -d)"
+          trap 'rm -rf "$material"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext subjectAltName=IP:127.0.0.1,DNS:localhost \
+            -keyout "$material/key.pem" -out "$material/cert.pem"
+          .ci/websocket-reference/bin/python qa/reference/websocket_reference.py \
+            "$material/cert.pem" "$material/key.pem" | tee benchmark-results/websocket-reference.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: websocket-reference-php-${{ matrix.php }}
+          path: benchmark-results/websocket-reference.log
+          retention-days: 90
