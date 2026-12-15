@@ -538,3 +538,45 @@ it('emits provisional HTTP/2 headers without END_STREAM before the final respons
         [[':status', '200'], ['content-length', '2']],
     ]);
 });
+
+it('automatically acknowledges supported HTTP/2 upload expectations and rejects unsupported ones before dispatch', function (string $expectation, int $expected, int $expectedCalls): void {
+    $encoder = new Encoder();
+    $block = $encoder->encode([
+        [':method', 'POST'],
+        [':scheme', 'https'],
+        [':authority', 'example.test'],
+        [':path', '/upload'],
+        ['expect', $expectation],
+        ['content-length', '1'],
+    ]);
+    $calls = 0;
+    $request = runwireH2ClientPrelude()
+        . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $block))
+        . FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, 1, 'x'));
+    [$wire] = runwireH2Exchange($request, static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$calls): void {
+        ++$calls;
+        $request->body->onData(static function ($body): void {
+            $body->read();
+        });
+        $request->body->onEnd(static function () use ($writer): void {
+            $writer->end('ok');
+        });
+    });
+    $decoder = new Decoder();
+    $statuses = [];
+    foreach (runwireH2Frames($wire) as $frame) {
+        if ($frame->knownType() === FrameType::HEADERS) {
+            foreach ($decoder->decode($frame->payload) as [$name, $value]) {
+                if ($name === ':status') {
+                    $statuses[] = $value;
+                }
+            }
+        }
+    }
+    expect($statuses)->toBe($expected === 100 ? ['100', '200'] : ['417'])
+        ->and($calls)->toBe($expectedCalls);
+})->with([
+    'continue' => ['100-Continue', 100, 1],
+    'unsupported' => ['unsupported', 417, 0],
+    'ambiguous' => ['100-continue, 100-continue', 417, 0],
+]);

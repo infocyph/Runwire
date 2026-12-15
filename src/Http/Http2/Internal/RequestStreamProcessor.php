@@ -16,6 +16,7 @@ use Infocyph\Runwire\Http\Http2\Http2Limits;
 use Infocyph\Runwire\Http\Http2\PeerSettings;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\HeaderValidationException;
+use Infocyph\Runwire\Http\Internal\RequestExpectation;
 use Infocyph\Runwire\Http\Internal\RequestHeaderValidator;
 use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Http\Internal\ValidatedRequestHead;
@@ -330,6 +331,27 @@ final class RequestStreamProcessor
             return;
         }
         $this->acceptBodyData($stream, $data, $flowBytes, $protocolConsumed);
+    }
+
+    /**
+     * @throws \Infocyph\Runwire\Http\Http2\Internal\StreamError
+     * @throws \Throwable
+     */
+    private function acceptExpectation(Http2Stream $stream, ValidatedRequestHead $head, \Infocyph\Runwire\Http\Http2\Http2ResponseWriter $writer): bool
+    {
+        $expect = RequestExpectation::status($head->headers);
+        if ($expect === 417) {
+            if (!$writer->start(417)->accepted() || !$writer->end()->accepted()) {
+                throw new StreamError($stream->id, ErrorCode::INTERNAL_ERROR, 'Unable to send HTTP/2 expectation rejection.');
+            }
+
+            return false;
+        }
+        if ($expect === 100 && $stream->remoteOpen() && $head->contentLength !== 0 && !$writer->informational(100)->accepted()) {
+            throw new StreamError($stream->id, ErrorCode::INTERNAL_ERROR, 'Unable to send HTTP/2 Continue.');
+        }
+
+        return true;
     }
 
     /**
@@ -651,7 +673,9 @@ final class RequestStreamProcessor
         $this->requestRotationIfPending();
         $writer = $this->output->writer($stream, $head->method, fn() => $this->handleResponseEnd($stream->id));
         $stream->writer = $writer;
-        $this->dispatch($stream, $head, $writer);
+        if ($this->acceptExpectation($stream, $head, $writer)) {
+            $this->dispatch($stream, $head, $writer);
+        }
 
         if ($pending->endStream && $this->stream($stream->id) !== null) {
             $this->finishRemote($stream);

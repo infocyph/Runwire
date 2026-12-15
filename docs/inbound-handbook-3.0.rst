@@ -374,3 +374,9 @@ the final response. Status 101 remains owned by protocol upgrade. At most
 16 accepted provisional heads are permitted, with the automatic HTTP/1
 100 Continue counted through the same writer. Hosted adapters do not
 advertise this capability until their real host supports provisional output.
+
+HTTP/1 and HTTP/2 share one strict Expect decision. A single
+``100-continue`` field is accepted case-insensitively; unsupported or
+ambiguous expectations receive 417 before application dispatch. Native H2
+sends 100 on an open request body and skips it for an ended or explicitly
+empty body. A rejected expectation retains normal stream flow accounting.

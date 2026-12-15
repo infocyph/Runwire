@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Http\Http1\Internal;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Internal\AuthorityValidator;
 use Infocyph\Runwire\Http\Internal\ContentLengthParser;
+use Infocyph\Runwire\Http\Internal\RequestExpectation;
 use InvalidArgumentException;
 use OverflowException;
 
@@ -41,15 +42,15 @@ final class RequestHeadValidator
             throw new ParseFailure(413, 'Request body exceeds configured limit.');
         }
 
-        $expect = $this->tokens($headers->all('expect'));
-        if ($expect !== [] && $expect !== ['100-continue']) {
+        $expect = RequestExpectation::status($headers);
+        if ($expect === 417) {
             throw new ParseFailure(417, 'Unsupported Expect header.');
         }
 
         return new RequestHead(
             contentLength: $length,
             chunked: $chunked,
-            expectContinue: $expect === ['100-continue'],
+            expectContinue: $expect === 100,
             closeRequested: in_array('close', $this->tokens($headers->all('connection')), true),
         );
     }
