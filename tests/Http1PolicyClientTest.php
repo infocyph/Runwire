@@ -13,6 +13,7 @@ use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRedirectRetryPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Http1PolicyClient;
+use Infocyph\Runwire\Http\Client\HttpPolicyClient;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Loop\SelectLoop;
@@ -24,7 +25,7 @@ use RuntimeException;
 use Throwable;
 
 
-it('follows one bounded independent H1 redirect without forwarding cross-origin credentials', function (): void {
+it('follows one bounded independent H1 redirect without forwarding cross-origin credentials', function (bool $negotiated): void {
     $first = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);
     $second = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);
     \PHPUnit\Framework\Assert::assertIsResource($first);
@@ -116,7 +117,8 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
             allowPlaintext: true,
         ),
     );
-    $client = new Http1PolicyClient(
+    $clientClass = $negotiated ? HttpPolicyClient::class : Http1PolicyClient::class;
+    $client = new $clientClass(
         $loop,
         $dialer,
         $request,
@@ -170,7 +172,7 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
-});
+})->with([false, true]);
 
 it('retries only an empty transient disconnect and preserves terminal response framing', function (string $response, ?int $expectedStatus, string $expectedBody): void {
     $listener = stream_socket_server('tcp://127.0.0.1:0', $code, $reason);

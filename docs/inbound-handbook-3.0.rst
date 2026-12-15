@@ -380,3 +380,9 @@ HTTP/1 and HTTP/2 share one strict Expect decision. A single
 ambiguous expectations receive 417 before application dispatch. Native H2
 sends 100 on an open request body and skips it for an ended or explicitly
 empty body. A rejected expectation retains normal stream flow accounting.
+
+The ``HttpPolicyClient`` uses the same redirect and retry decision owner as
+``Http1PolicyClient`` while negotiating the explicitly permitted H1/H2
+protocol on every attempt. Redirects consume the intermediate response,
+reauthorize the destination and enforce the existing origin/TLS trust
+policy. This is a one-shot connection policy runner, not a pool.
