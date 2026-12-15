@@ -122,6 +122,7 @@ final class Http2Connection
 
         $this->draining = true;
         $this->requests->setDraining(true);
+
         try {
             $this->armDrainTimer();
             if (!$this->output->sendControl(FrameWriter::goAway($this->requests->lastAcceptedStreamId(), ErrorCode::NO_ERROR))->accepted()) {

@@ -221,6 +221,7 @@
     "Infocyph\\Runwire\\Runtime\\Internal\\WorkerRecycleState",
     "Infocyph\\Runwire\\Runtime\\Internal\\WorkerStopState",
     "Infocyph\\Runwire\\Runtime\\RuntimeCapabilityResolver",
+    "Infocyph\\Runwire\\Runtime\\RuntimeDriverResolver",
     "Infocyph\\Runwire\\Runtime\\RuntimeEnvironment",
     "Infocyph\\Runwire\\Runtime\\RuntimeEnvironmentProbe",
     "Infocyph\\Runwire\\Server",

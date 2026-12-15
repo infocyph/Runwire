@@ -319,6 +319,7 @@ final class RequestStreamProcessor
         if ($frame->hasFlag(0x8)) {
             [$data, $flowBytes, $protocolConsumed] = $this->dataPayload($frame);
         }
+
         try {
             $this->flow->consumeReceive($stream, $flowBytes);
         } catch (StreamError $error) {
