@@ -59,25 +59,19 @@ final class Decoder
                 continue;
             }
 
-            if (($first & 0x40) !== 0) {
-                $name = $this->decodeName($block, $offset, 6, $headerBytes);
-                $value = $this->decodeString($block, $offset, $this->remainingHeaderBytes($headerBytes, strlen($name)));
-                $this->append($headers, $headerBytes, $name, $value);
-                $this->dynamic->add($name, $value);
-                $sawHeader = true;
-
-                continue;
-            }
-
-            if (($first & 0x20) !== 0) {
+            if (($first & 0x60) === 0x20) {
                 $this->updateDynamicTable($block, $offset, $sawHeader);
 
                 continue;
             }
 
-            $name = $this->decodeName($block, $offset, 4, $headerBytes);
+            $indexed = ($first & 0x40) !== 0;
+            $name = $this->decodeName($block, $offset, $indexed ? 6 : 4, $headerBytes);
             $value = $this->decodeString($block, $offset, $this->remainingHeaderBytes($headerBytes, strlen($name)));
             $this->append($headers, $headerBytes, $name, $value);
+            if ($indexed) {
+                $this->dynamic->add($name, $value);
+            }
             $sawHeader = true;
         }
 
