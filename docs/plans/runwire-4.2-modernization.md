@@ -451,6 +451,8 @@ Maintain stable IDs and per-ID dispositions, rule checklist, phase status, revie
 
 ### Current status snapshot (supersedes historical batch notes)
 
+W02 CI remediation / FLOW-02, STRUCT, TYPE, EXEC: exact 8d92c41 Security & Standards 49458435391 failed all nine analysis/QA lanes; sampled Pest passed; PHPStan two complexity findings, Psalm three recursive fixture narrowing findings, Pint IPC order, Rector Unix identity promotion. Move readiness deadline and retained executor ownership into existing coordinators; preserve sampler receiver fast path; use explicitly published fixture owner; reconcile method order and private promotion. Source Audit, Portable Native, packaging and Sphinx passed at predecessor. No gate or dependency changes; exact-head verification pending.
+
 W02 RUN16/RUN01 / CORE/OPS/EXEC: prevent reentrant boot/warmup and shutdown hooks, classify interrupted startup before later phases, preserve single shared lifecycle for native/host paths. Deterministic recursive startup, shutdown during boot and recursive drain shutdown regressions; no public signature change. Cold/warm startup profiling and hosted acceptance pending.
 
 W02 RUN14 / OBS/PERF/EXEC: keep existing monotonic reporting cadence, force reports and local metrics, avoid snapshot/serialization work when no supervisor channel exists; test portable and native socket-pair paths. Additive channel availability query, reviewed source inventory, no dependency or policy default change. Measured diagnostic overhead qualification pending.

@@ -80,6 +80,19 @@ final readonly class WorkerLifecycleCoordinator
         }
     }
 
+    /** Mark a still-starting owned child unhealthy and enforce its readiness deadline. */
+    public function readinessTimeout(?ChildRecord $record): void
+    {
+        if ($record === null || $record->state !== WorkerState::STARTING) {
+            return;
+        }
+
+        $record->state = WorkerState::UNHEALTHY;
+        $record->exitReason = WorkerExitReason::READINESS_TIMEOUT;
+        ($this->emitWorker)(SupervisorEventType::WORKER_UNHEALTHY, $record, null, null, null);
+        posix_kill($record->pid, SIGKILL);
+    }
+
     private static function nowNanoseconds(): int
     {
         $now = hrtime(true);

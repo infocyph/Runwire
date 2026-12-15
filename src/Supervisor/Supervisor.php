@@ -931,15 +931,7 @@ final class Supervisor
         $record->readyTimerId = $this->loop->delay(
             $timeout,
             function () use ($pid): void {
-                $record = $this->children[$pid] ?? null;
-                if ($record === null || $record->state !== WorkerState::STARTING) {
-                    return;
-                }
-
-                $record->state = WorkerState::UNHEALTHY;
-                $record->exitReason = WorkerExitReason::READINESS_TIMEOUT;
-                $this->emitWorker(SupervisorEventType::WORKER_UNHEALTHY, $record);
-                posix_kill($pid, SIGKILL);
+                $this->workerLifecycleCoordinator->readinessTimeout($this->children[$pid] ?? null);
             },
         );
         if ($setCurrent) {

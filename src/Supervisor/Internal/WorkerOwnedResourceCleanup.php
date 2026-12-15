@@ -47,6 +47,21 @@ final class WorkerOwnedResourceCleanup
         self::pools($pools);
     }
 
+    /**
+     * Preserve unresolved ownership after attempting every executor close.
+     * @param array<int, ProcessExecutor> $executors
+     * @param array<int, ProcessExecutor> $remaining
+     * @throws \RuntimeException
+     */
+    public static function retireExecutors(array $executors, array &$remaining): void
+    {
+        self::executors($executors);
+        $remaining = array_filter($executors, static fn(ProcessExecutor $executor): bool => $executor->retirementPending());
+        if ($remaining !== []) {
+            throw new \RuntimeException('Worker executor retirement remains unresolved; retry close.');
+        }
+    }
+
     /** @param array<int, Connection> $items */
     private static function connections(array $items): void
     {

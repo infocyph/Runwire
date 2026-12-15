@@ -440,6 +440,14 @@ trait ExecutorIpcTrait
         }
     }
 
+    /** First unresolved retirement failure, independently of native reaping progress. */
+    private function retirementFailure(): ?Throwable
+    {
+        $first = array_key_first($this->retiringHandles);
+
+        return $this->reapFailure ?? ($first === null ? null : $this->retiringHandles[$first]);
+    }
+
     /**
      * @param resource $process
      * @throws \Throwable
@@ -454,14 +462,6 @@ trait ExecutorIpcTrait
         if (!$this->closed || $this->asynchronousClose) {
             $this->scheduleReap();
         }
-    }
-
-    /** First unresolved retirement failure, independently of native reaping progress. */
-    private function retirementFailure(): ?Throwable
-    {
-        $first = array_key_first($this->retiringHandles);
-
-        return $this->reapFailure ?? ($first === null ? null : $this->retiringHandles[$first]);
     }
 
     /** @throws \Throwable */

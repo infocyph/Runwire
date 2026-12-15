@@ -15,9 +15,6 @@ use Throwable;
  */
 final class UnixListener
 {
-    /** @var array{dev:int,ino:int} */
-    private readonly array $socketIdentity;
-
     private int $acceptedConnections = 0;
 
     private bool $acceptPaused = false;
@@ -44,17 +41,16 @@ final class UnixListener
 
     /**
      * @param resource $stream
-     * @param array{dev:int,ino:int} $identity
+     * @param array{dev: int, ino: int} $socketIdentity
      */
     private function __construct(
         mixed $stream,
         private readonly string $path,
         private readonly UnixListenerOptions $options,
         private readonly ConnectionLimits $connectionLimits,
-        array $identity,
+        private readonly array $socketIdentity,
     ) {
         $this->stream = $stream;
-        $this->socketIdentity = $identity;
     }
 
     /**

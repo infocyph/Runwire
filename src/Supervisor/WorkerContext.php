@@ -481,9 +481,6 @@ final class WorkerContext
      */
     public function reportMetrics(RuntimeMetricsSnapshot $snapshot): void
     {
-        if (!$this->hasMetricsReceiver()) {
-            return;
-        }
         $json = json_encode($snapshot->toArray(), JSON_UNESCAPED_SLASHES);
         if (!is_string($json)) {
             return;
@@ -669,14 +666,7 @@ final class WorkerContext
     {
         $executors = $this->ownedExecutors;
         $this->ownedExecutors = [];
-        WorkerOwnedResourceCleanup::executors($executors);
-        $this->ownedExecutors = array_filter(
-            $executors,
-            static fn(ProcessExecutor $executor): bool => $executor->retirementPending(),
-        );
-        if ($this->ownedExecutors !== []) {
-            throw new RuntimeException('Worker executor retirement remains unresolved; retry close.');
-        }
+        WorkerOwnedResourceCleanup::retireExecutors($executors, $this->ownedExecutors);
     }
 
     private function closeOwnedNetworkResources(): void

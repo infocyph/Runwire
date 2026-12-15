@@ -690,13 +690,14 @@ it('reuses immutable overload feedback independently for HTTP/1 and HTTP/2 under
 
 it('rejects recursive startup without executing boot or warmup twice', function (): void {
     $events = [];
-    $lifecycle = null;
+    $owner = new \ArrayObject();
     $lifecycle = new ApplicationLifecycle(
         static function (): void {},
         RuntimeContext::standalone(),
         hooks: new ApplicationLifecycleHooks(
-            boot: static function () use (&$lifecycle, &$events): void {
+            boot: static function () use ($owner, &$events): void {
                 $events[] = 'boot';
+                $lifecycle = $owner['lifecycle'];
                 \PHPUnit\Framework\Assert::assertInstanceOf(ApplicationLifecycle::class, $lifecycle);
                 $lifecycle->start();
             },
@@ -708,6 +709,7 @@ it('rejects recursive startup without executing boot or warmup twice', function 
             },
         ),
     );
+    $owner['lifecycle'] = $lifecycle;
     expect(fn() => $lifecycle->start())->toThrow(\Infocyph\Runwire\Exception\ApplicationStartupException::class)
         ->and(fn() => $lifecycle->start())->toThrow(LogicException::class);
     $lifecycle->shutdown();
@@ -716,21 +718,23 @@ it('rejects recursive startup without executing boot or warmup twice', function 
 
 it('does not warm up after boot initiates shutdown and prevents recursive shutdown hooks', function (): void {
     $events = [];
-    $lifecycle = null;
+    $owner = new \ArrayObject();
     $lifecycle = new ApplicationLifecycle(
         static function (): void {},
         RuntimeContext::standalone(),
         hooks: new ApplicationLifecycleHooks(
-            boot: static function () use (&$lifecycle, &$events): void {
+            boot: static function () use ($owner, &$events): void {
                 $events[] = 'boot';
+                $lifecycle = $owner['lifecycle'];
                 \PHPUnit\Framework\Assert::assertInstanceOf(ApplicationLifecycle::class, $lifecycle);
                 $lifecycle->shutdown();
             },
             warmup: static function () use (&$events): void {
                 $events[] = 'warmup';
             },
-            drain: static function () use (&$lifecycle, &$events): void {
+            drain: static function () use ($owner, &$events): void {
                 $events[] = 'drain';
+                $lifecycle = $owner['lifecycle'];
                 \PHPUnit\Framework\Assert::assertInstanceOf(ApplicationLifecycle::class, $lifecycle);
                 $lifecycle->shutdown();
             },
@@ -739,6 +743,7 @@ it('does not warm up after boot initiates shutdown and prevents recursive shutdo
             },
         ),
     );
+    $owner['lifecycle'] = $lifecycle;
     expect(fn() => $lifecycle->start())->toThrow(\Infocyph\Runwire\Exception\ApplicationStartupException::class, 'startup interrupted')
         ->and(fn() => $lifecycle->handle(lifecycleRequest(), lifecycleWriter()))->toThrow(LogicException::class);
     $lifecycle->shutdown();
