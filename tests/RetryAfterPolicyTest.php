@@ -8,9 +8,10 @@ use Infocyph\Runwire\Http\Client\ClientRedirectRetryPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Internal\RetryAfterPolicy;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\RequestDeadline;
 
-it('admits only bounded unambiguous Retry-After values under a finite total deadline', function (array $values, ?int $expected): void {
+it('admits only bounded unambiguous Retry-After values under a finite total deadline', /** @param list<string> $values */ function (array $values, ?int $expected): void {
     $request = new ClientRequest('GET', 'https://example.test/', deadline: RequestDeadline::afterSeconds(60.0, hrtime(true)));
     expect(RetryAfterPolicy::seconds($request, new ClientRedirectRetryPolicy(), null, 0, 30, 503, Headers::fromArray(['retry-after' => $values]), 1_700_000_000))
         ->toBe($expected);
@@ -37,6 +38,7 @@ it('does not retry unsafe, disabled, exhausted or unlimited-deadline requests', 
     expect(RetryAfterPolicy::seconds($get, $policy, null, 0, null, 503, $headers, time()))->toBeNull()
         ->and(RetryAfterPolicy::seconds($post, $policy, null, 0, 10, 503, $headers, time()))->toBeNull()
         ->and(RetryAfterPolicy::seconds($unlimited, $policy, null, 0, 10, 503, $headers, time()))->toBeNull()
+        ->and(RetryAfterPolicy::seconds($unlimited, $policy, new DialOptions(deadline: $deadline), 0, 10, 503, $headers, time()))->toBeNull()
         ->and(RetryAfterPolicy::seconds($get, $policy, null, 1, 10, 503, $headers, time()))->toBeNull()
         ->and(RetryAfterPolicy::seconds($get, $policy, null, 0, 10, 200, $headers, time()))->toBeNull()
         ->and(RetryAfterPolicy::seconds($get, $policy, null, 0, 10, 429, Headers::fromArray(['retry-after' => '2']), time()))->toBeNull();

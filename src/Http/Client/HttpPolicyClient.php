@@ -51,6 +51,7 @@ final class HttpPolicyClient
      * @param callable(int,Headers):void $onHeaders
      * @param callable(string):void $onBody
      * @param callable(?Connection,?Throwable):void $onComplete
+     * @throws \InvalidArgumentException
      */
     public function __construct(
         private readonly LoopInterface $loop,
@@ -208,6 +209,11 @@ final class HttpPolicyClient
         }
     }
 
+    private function isSettled(): bool
+    {
+        return $this->settled;
+    }
+
     private function waitForRetry(int $seconds): void
     {
         try {
@@ -227,13 +233,18 @@ final class HttpPolicyClient
             };
             $this->retryTimer = $seconds === 0 ? $this->loop->defer($resume) : $this->loop->delay($seconds, $resume);
             foreach ([$this->request->cancellation, $this->dialOptions?->cancellation] as $token) {
+                if ($this->isSettled()) {
+                    break;
+                }
                 if ($token === null) {
                     continue;
                 }
                 $subscription = $token->onCancel(function (CancellationToken $cancelled): void {
                     $this->finish(null, new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
                 });
-                if ($subscription->active()) {
+                if ($this->isSettled()) {
+                    $subscription->unsubscribe();
+                } elseif ($subscription->active()) {
                     $this->retrySubscriptions[] = $subscription;
                 }
             }

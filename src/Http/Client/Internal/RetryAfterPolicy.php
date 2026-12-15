@@ -46,6 +46,10 @@ final readonly class RetryAfterPolicy
             || ($options?->cancellation?->isCancelled() ?? false)) {
             return null;
         }
+        if ($request->deadline?->monotonicNanoseconds === null
+            && $request->cancellation?->deadline()->monotonicNanoseconds === null) {
+            return null;
+        }
         $values = $headers->all('retry-after');
         if (count($values) !== 1) {
             return null;

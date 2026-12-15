@@ -127,7 +127,7 @@ final readonly class TlsClientOptions
      */
     private static function validateIdentity(string $peerName, ?string $caFile, ?string $caPath): void
     {
-        if (strlen($peerName) > 253
+        if ($peerName === '' || strlen($peerName) > 253 || preg_match('/[\x00-\x20\x7f]/', $peerName) === 1
             || (filter_var($peerName, FILTER_VALIDATE_IP) === false
                 && filter_var($peerName, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === false)) {
             throw new InvalidArgumentException('Client TLS peer hostname must be nonempty and valid.');
@@ -139,5 +139,4 @@ final readonly class TlsClientOptions
             throw new InvalidArgumentException('Client TLS CA directory must exist.');
         }
     }
-
-
+}

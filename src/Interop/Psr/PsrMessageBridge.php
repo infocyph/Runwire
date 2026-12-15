@@ -131,6 +131,7 @@ final readonly class PsrMessageBridge
         return $message;
     }
 
+    /** @throws \InvalidArgumentException */
     private static function assertRequestTarget(RequestInterface $request, string $uri): void
     {
         $parts = parse_url($uri);
@@ -154,7 +155,7 @@ final readonly class PsrMessageBridge
     {
         $map = [];
         foreach ($headers->fields() as $field) {
-            $map[strtolower($field->name)][] = $field->value;
+            $map[$field->name][] = $field->value;
         }
 
         return $map;
