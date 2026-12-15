@@ -757,3 +757,27 @@ it('does not warm up after boot initiates shutdown and prevents recursive shutdo
     $lifecycle->shutdown();
     expect($events)->toBe(['boot', 'drain', 'shutdown']);
 });
+
+it('retires an unbooted application without running hooks or allowing later startup', function (): void {
+    $events = [];
+    $lifecycle = new ApplicationLifecycle(
+        static function (): void {},
+        RuntimeContext::standalone(),
+        hooks: new ApplicationLifecycleHooks(
+            boot: static function () use (&$events): void {
+                $events[] = 'boot';
+            },
+            drain: static function () use (&$events): void {
+                $events[] = 'drain';
+            },
+            shutdown: static function () use (&$events): void {
+                $events[] = 'shutdown';
+            },
+        ),
+    );
+    $lifecycle->shutdown();
+    $lifecycle->shutdown();
+    expect($lifecycle->start(...))->toThrow(LogicException::class)
+        ->and(fn() => $lifecycle->handle(lifecycleRequest(), lifecycleWriter()))->toThrow(LogicException::class)
+        ->and($events)->toBe([]);
+});

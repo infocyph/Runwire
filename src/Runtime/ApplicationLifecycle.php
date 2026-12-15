@@ -159,11 +159,14 @@ final class ApplicationLifecycle
      */
     public function shutdown(?ShutdownReason $reason = null): void
     {
-        if ($this->shutdown || (!$this->started && !$this->booted)) {
+        if ($this->shutdown) {
             return;
         }
 
         $this->shutdown = true;
+        if (!$this->booted) {
+            return;
+        }
         if (!$this->draining) {
             $this->beginDrain($reason ?? $this->shutdownReason);
         }
@@ -197,11 +200,11 @@ final class ApplicationLifecycle
      */
     public function start(): void
     {
-        if ($this->started) {
-            return;
-        }
         if ($this->shutdown) {
             throw new LogicException('Application lifecycle cannot restart after shutdown.');
+        }
+        if ($this->started) {
+            return;
         }
         if ($this->startupFailed || $this->starting || $this->draining) {
             throw new LogicException('Application lifecycle startup is already active, interrupted or previously failed.');

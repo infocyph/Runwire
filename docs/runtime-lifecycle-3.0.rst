@@ -327,3 +327,9 @@ stop attempts all attached handles before reporting a shutdown failure.
 Host driver factory failure is included in the common application shutdown
 boundary, even before boot. RoadRunner session acquisition and Swoole server
 acquisition no longer bypass terminal application ownership on exception.
+
+Closing an application before boot is terminal but does not invoke boot,
+drain or shutdown hooks for resources that were never initialized. Both
+pre-boot and post-boot shutdown reject subsequent explicit startup; repeated
+shutdown remains idempotent. This protects factory-failure and stale-owner
+paths across host and native lifetimes.

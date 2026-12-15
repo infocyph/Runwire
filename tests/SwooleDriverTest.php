@@ -679,3 +679,21 @@ it('exercises the native fixture write and end rejection controls directly', fun
         ->and($response->end())->toBeFalse()
         ->and($response->chunks)->toBe(['first']);
 });
+
+it('retires a supplied Swoole application when server acquisition fails before boot', function (): void {
+    $primary = new RuntimeException('server factory failure');
+    $driver = new SwooleDriver(new SwooleOptions(), static function () use ($primary): never {
+        throw $primary;
+    });
+    $booted = false;
+    $application = new RuntimeApplication(
+        static function (): void {},
+        lifecycle: new ApplicationLifecycleHooks(boot: static function () use (&$booted): void {
+            $booted = true;
+        }),
+    );
+    expect(fn() => $driver->run($application))->toThrow(RuntimeException::class, 'server factory failure')
+        ->and($application->start(...))->toThrow(LogicException::class)
+        ->and($booted)->toBeFalse();
+    $driver->stop();
+});
