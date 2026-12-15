@@ -207,7 +207,9 @@ final class BoundedConnectionPool
         if ($this->closed || $this->nextId !== 1) {
             throw new LogicException('Metrics must be configured before pool admission.');
         }
-        $this->waitMetrics = null;
+        if ($this->enableMetrics) {
+            $this->waitMetrics = null;
+        }
     }
 
     /**
