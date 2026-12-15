@@ -390,7 +390,10 @@ final class Http2MultiplexConnection
         }
     }
 
-    /** Retire a GOAWAY/draining connection after its last accepted response settles. */
+    /**
+     * Retire a GOAWAY/draining connection after its last accepted response settles.
+     * @throws \Throwable
+     */
     private function retireDrained(): void
     {
         if (!$this->settled && $this->session->retiring() && $this->session->activeCount() === 0) {

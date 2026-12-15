@@ -16,11 +16,11 @@ use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackOwnership;
 use Infocyph\Runwire\Network\Internal\ConnectionCloseObserverTrait;
 use Infocyph\Runwire\Network\Internal\ConnectionLifecycleOperationsTrait;
+use Infocyph\Runwire\Network\Internal\ConnectionReadOperationsTrait;
 use Infocyph\Runwire\Network\Internal\ConnectionScopeOwnership;
 use Infocyph\Runwire\Network\Internal\ConnectionTimeouts;
 use Infocyph\Runwire\Network\Internal\StreamWriter;
 use Infocyph\Runwire\Network\Internal\TcpSocketTuner;
-use Infocyph\Runwire\Network\Internal\TlsStreamReader;
 use Infocyph\Runwire\Network\Internal\VerifiedTargetTlsUpgrade;
 use InvalidArgumentException;
 use RuntimeException;
@@ -33,6 +33,7 @@ final class Connection
 {
     use ConnectionCloseObserverTrait;
     use ConnectionLifecycleOperationsTrait;
+    use ConnectionReadOperationsTrait;
 
     private readonly ConnectionCallbackOwnership $callbackOwnership;
 
@@ -588,42 +589,6 @@ final class Connection
     }
 
     /**
-     * Reader callbacks can synchronously close the transport.
-     *
-     * @throws \Throwable
-     */
-    private function handleReadable(): void
-    {
-        if (($this->state !== ConnectionState::OPEN && $this->state !== ConnectionState::HALF_CLOSED)
-            || $this->isReadPaused() || $this->peerReadClosed) {
-            return;
-        }
-
-        $stream = $this->stream;
-        if (!is_resource($stream)) {
-            $this->finalize(CloseReason::READ_ERROR);
-
-            return;
-        }
-
-        $received = false;
-        $sawEof = false;
-        $this->readAvailable($stream, $received, $sawEof);
-
-        if ($received && !$this->isClosedState()) {
-            $this->invoke($this->dataCallback);
-        }
-        if ($sawEof && !$this->isClosedState()) {
-            if ($this->encrypted && $this->strictTlsPeerEof) {
-                // The PHP stream API cannot authenticate close_notify on bare EOF.
-                $this->finalize(CloseReason::TLS_UNVERIFIED_EOF);
-            } else {
-                $this->markPeerEof();
-            }
-        }
-    }
-
-    /**
      * @throws \LogicException
      * @throws \Throwable
      */
@@ -710,82 +675,6 @@ final class Connection
             && $this->eofCallback === null
             && $this->closeCallbacks === []
             && $this->callbackOwnership->unclaimed();
-    }
-
-    /**
-     * @param resource $stream
-     * @throws \Throwable
-     */
-    private function readAvailable(mixed $stream, bool &$received, bool &$sawEof): void
-    {
-        $readThisTick = 0;
-
-        while ($readThisTick < $this->limits->maxReadBytesPerTick) {
-            $capacity = min(
-                $this->limits->maxReceiveBufferBytes - $this->receiveBuffer->bytes(),
-                $this->receiveBuffer->budgetAvailable(),
-            );
-            if ($capacity <= 0) {
-                $this->pauseForPressure();
-
-                break;
-            }
-
-            $length = max(1, min(
-                $this->readWindow?->bytes() ?? $this->limits->readChunkBytes,
-                $this->limits->maxReadBytesPerTick - $readThisTick,
-                $capacity,
-            ));
-            $chunk = $this->encrypted ? TlsStreamReader::read($stream, $length) : fread($stream, $length);
-            if ($chunk === false) {
-                $this->finalize(CloseReason::READ_ERROR);
-
-                return;
-            }
-            $this->readWindow?->observe($length, strlen($chunk));
-            if ($chunk === '') {
-                $sawEof = feof($stream);
-
-                break;
-            }
-
-            $bytes = strlen($chunk);
-            $this->receiveBuffer->append($chunk);
-            $this->bytesRead += $bytes;
-            $readThisTick += $bytes;
-            $received = true;
-            $this->timeouts->touch();
-
-            if ($this->receiveBuffer->bytes() >= $this->limits->receiveHighWatermarkBytes) {
-                $this->pauseForPressure();
-
-                break;
-            }
-        }
-
-    }
-
-    private function syncReadWatcher(): void
-    {
-        $stream = $this->stream;
-        $shouldWatch = ($this->state === ConnectionState::OPEN || $this->state === ConnectionState::HALF_CLOSED)
-            && !$this->manualReadPause
-            && !$this->pressureReadPause
-            && !$this->peerReadClosed
-            && is_resource($stream);
-
-        if ($shouldWatch) {
-            $this->readWatcher ??= $this->loop->onReadable(
-                $stream,
-                function (): void {
-                    $this->handleReadable();
-                },
-            );
-
-            return;
-        }
-        $this->cancelWatcher($this->readWatcher);
-        $this->readWatcher = null;
     }
 
     private function syncWriteWatcher(): void

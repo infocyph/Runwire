@@ -154,6 +154,12 @@ final class Http2ClientHandshake
         return FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x5, $streamId, $block));
     }
 
+    /** Whether GOAWAY or an unpublished HPACK block permanently retired admission. */
+    public function retiring(): bool
+    {
+        return $this->closed;
+    }
+
     /**
      * Return the exact H2 client connection preface and first SETTINGS.
      * @throws \RuntimeException

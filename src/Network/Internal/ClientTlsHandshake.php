@@ -232,7 +232,6 @@ final class ClientTlsHandshake
             throw new RuntimeException('TLS negotiated an unoffered ALPN protocol.');
         }
 
-
         return is_string($alpn) ? $alpn : null;
     }
 }

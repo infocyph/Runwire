@@ -231,8 +231,7 @@ final class Http2ClientMultiplexSession
     /** True once admission is permanently retired, including GOAWAY or unsent HPACK state. */
     public function retiring(): bool
     {
-        return $this->closed || ($this->started && $this->handshake->peerGoAwayLastStreamId() !== null)
-            || ($this->lastStreamId > 0x7FFF_FFFD) || ($this->started && !$this->handshake->ready() && $this->lastStreamId >= 1);
+        return $this->closed || $this->handshake->retiring() || $this->lastStreamId > 0x7FFF_FFFD;
     }
 
     /**

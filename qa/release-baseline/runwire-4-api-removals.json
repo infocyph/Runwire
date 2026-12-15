@@ -459,6 +459,7 @@
     "Infocyph\\Runwire\\Loop\\Internal\\SelectPoll",
     "Infocyph\\Runwire\\Network\\Internal\\AdaptiveIoWindow",
     "Infocyph\\Runwire\\Network\\Internal\\AlpnProtocols",
+    "Infocyph\\Runwire\\Network\\Internal\\ConnectionReadOperationsTrait",
     "Infocyph\\Runwire\\Network\\Internal\\DnsRetirement",
     "Infocyph\\Runwire\\Network\\Internal\\ListenerSocketRetirement",
     "Infocyph\\Runwire\\Network\\Internal\\TlsStreamReader",
