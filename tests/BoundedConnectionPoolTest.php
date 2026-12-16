@@ -11,6 +11,7 @@ use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\PoolIsolationKey;
 use OverflowException;
+use RuntimeException;
 use Throwable;
 
 it('serializes active leases through a bounded FIFO queue and safely reuses a real idle socket', function (): void {
