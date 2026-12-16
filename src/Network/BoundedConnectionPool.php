@@ -32,8 +32,6 @@ final class BoundedConnectionPool
 
     private bool $closed = false;
 
-    private bool $collectMetrics;
-
     private bool $dispatching = false;
 
     /** @var array<string, int> */
@@ -51,6 +49,8 @@ final class BoundedConnectionPool
         'idle_retained' => 0,
         'idle_rejected' => 0,
     ];
+
+    private bool $metricsDisabled = false;
 
     private int $nextId = 1;
 
@@ -90,7 +90,6 @@ final class BoundedConnectionPool
         }
         $this->ownerPid = $pid;
         $this->idle = new IdleConnectionPool($loop, $maxIdle, $idleTtlSeconds);
-        $this->collectMetrics = $this->enableMetrics;
     }
 
     /**
@@ -109,7 +108,7 @@ final class BoundedConnectionPool
             throw new InvalidArgumentException('Pool is closed or waiter deadline/identity is invalid.');
         }
         $id = $this->nextId++;
-        if ($this->collectMetrics) {
+        if ($this->metricsEnabled()) {
             $this->waitMetrics ??= new PoolWaitMetrics();
             ++$this->metricCounts['acquisitions'];
         }
@@ -210,7 +209,7 @@ final class BoundedConnectionPool
         if ($this->closed || $this->nextId !== 1) {
             throw new LogicException('Metrics must be configured before pool admission.');
         }
-        $this->collectMetrics = false;
+        $this->metricsDisabled = true;
     }
 
     /**
@@ -235,7 +234,7 @@ final class BoundedConnectionPool
         $this->assertProcessOwner();
 
         return [
-            'enabled' => $this->collectMetrics,
+            'enabled' => $this->metricsEnabled(),
             ...$this->metricCounts,
             ...($this->waitMetrics?->snapshot() ?? ['wait_samples' => 0, 'wait_total_ns' => 0, 'wait_max_ns' => 0]),
             'active' => count($this->active),
@@ -426,6 +425,11 @@ final class BoundedConnectionPool
     private function hasActiveCapacity(): bool
     {
         return count($this->active) + count($this->retiringConnections) < $this->maxActive;
+    }
+
+    private function metricsEnabled(): bool
+    {
+        return $this->enableMetrics && !$this->metricsDisabled;
     }
 
     /** @throws \Throwable */

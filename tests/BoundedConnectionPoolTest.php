@@ -335,6 +335,8 @@ it('allocates H1 wait instrumentation only at an enabled first lease', function 
         expect($collector->getValue($pool) !== null)->toBe($enabled)
             ->and($pool->metrics()['enabled'])->toBe($enabled)
             ->and($pool->metrics()['acquisitions'])->toBe($enabled ? 1 : 0);
+        expect($pool->disableMetrics(...))->toThrow(\LogicException::class)
+            ->and($pool->metrics()['enabled'])->toBe($enabled);
         $pool->release($lease);
     } finally {
         $pool->close();
