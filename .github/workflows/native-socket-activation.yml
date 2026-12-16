@@ -49,6 +49,7 @@ jobs:
         shell: bash
         run: |
           extension="$PWD/native/runwire_native/modules/runwire_native.so"
+          php -d extension="$extension" -r 'exit(extension_loaded("runwire_native") && function_exists("runwire_native_activation_take") ? 0 : 1);'
           if php -r 'exit(PHP_ZTS ? 0 : 1);'; then
             php -d extension="$extension" qa/native/socket_activation.php unavailable
           else

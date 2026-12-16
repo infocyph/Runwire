@@ -58,7 +58,7 @@ final class SocketActivation
     /** Verify that the optional native activation entrypoint is actually available. */
     public static function supported(): bool
     {
-        return PHP_OS_FAMILY === 'Linux' && PHP_SAPI === 'cli' && PHP_ZTS === 0
+        return PHP_OS_FAMILY === 'Linux' && PHP_SAPI === 'cli' && !PHP_ZTS
             && extension_loaded('runwire_native') && function_exists('runwire_native_activation_take');
     }
 
