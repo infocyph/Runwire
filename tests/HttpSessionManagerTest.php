@@ -264,12 +264,14 @@ it('keeps a physical permit only while native pool timer retirement is outstandi
         $slot->connection = new Connection($loop, $socket);
         $slot->ready = true;
         (new \ReflectionProperty($pool, 'slots'))->setValue($pool, [1 => $slot]);
-        $drain = new \ReflectionMethod($pool, 'drain');
+        $drain = static function () use ($pool): void {
+            (new \ReflectionMethod($pool, 'drain'))->invoke($pool);
+        };
         if ($fault === 'setup') {
             $slot->ready = false;
             (new \ReflectionMethod($pool, 'armSlotTimer'))->invoke($pool, 1, $slot, 10.0);
             $reactor->rejectClearCount = 10;
-            expect(fn() => $drain->invoke($pool))->toThrow(\RuntimeException::class);
+            expect($drain)->toThrow(\RuntimeException::class);
             $protocol = new ClientProtocolPolicy(ProtocolVersion::HTTP_2, [ProtocolVersion::HTTP_2]);
             $noop = static function (): void {};
             $queued = $pool->send(new ClientRequest('GET', 'https://example.test/', protocol: $protocol), $noop, $noop, $noop);
@@ -280,9 +282,9 @@ it('keeps a physical permit only while native pool timer retirement is outstandi
             expect($queued->cancel())->toBeTrue();
         } elseif ($fault === 'arm') {
             $reactor->rejectNextAfter = true;
-            expect(fn() => $drain->invoke($pool))->toThrow(\RuntimeException::class, 'Injected host timer rejection.');
+            expect($drain)->toThrow(\RuntimeException::class, 'Injected host timer rejection.');
         } else {
-            $drain->invoke($pool);
+            $drain();
             expect($loop->diagnostics()->timersActive)->toBe(1);
             $reactor->rejectClearCount = 10;
             expect(fn() => $pool->close())->toThrow(\RuntimeException::class)
