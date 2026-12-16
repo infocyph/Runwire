@@ -124,6 +124,27 @@ final class TcpListener
     }
 
     /**
+     * Take a validated plaintext inherited listener without rebinding or changing socket options.
+     * @throws \Infocyph\Runwire\Exception\ListenerException
+     */
+    public static function fromActivation(
+        SocketActivation $activation,
+        int $index,
+        ?ListenerOptions $options = null,
+        ?ConnectionLimits $connectionLimits = null,
+        ?TlsOptions $tls = null,
+    ): self {
+        $options ??= new ListenerOptions();
+        $connectionLimits ??= new ConnectionLimits();
+        if ($tls !== null || $options->socketContext !== []) {
+            throw new ListenerException('Inherited TCP requires plaintext and service-manager-owned socket options.');
+        }
+        [$stream, $address] = $activation->take($index, 'tcp');
+
+        return new self($stream, $address, $options, $connectionLimits, null);
+    }
+
+    /**
      * Immediately aborts every active connection.
      * @throws \LogicException
      * @throws \Throwable

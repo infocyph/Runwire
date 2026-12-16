@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Infocyph\Runwire\Network;
+
+use Infocyph\Runwire\Exception\ListenerException;
+use Throwable;
+
+/** Explicit single-owner service-manager socket activation, without environment auto-discovery. */
+final class SocketActivation
+{
+    /**
+     * @param list<string> $expected
+     * @param array<int, resource> $sockets
+     */
+    private function __construct(
+        private readonly array $expected,
+        private array $sockets,
+        private readonly int $ownerPid,
+    ) {}
+
+    /** Prevent duplicating descriptor ownership. */
+    private function __clone(): void {}
+
+    /**
+     * Adopt the entire ordered LISTEN_FDS manifest before starting workers or children.
+     * @param list<string> $expected Canonical tcp://, udp:// or unix:// bound endpoints.
+     * @throws \Infocyph\Runwire\Exception\ListenerException
+     */
+    public static function fromEnvironment(array $expected): self
+    {
+        $adopt = 'runwire_native_activation_take';
+        $pid = getmypid();
+        if ($pid === false || !self::supported() || !is_callable($adopt)) {
+            throw new ListenerException('Socket activation requires the optional Linux Runwire native capability.');
+        }
+
+        try {
+            $streams = $adopt($expected);
+        } catch (Throwable $error) {
+            throw new ListenerException('Unable to adopt inherited listener descriptors.', previous: $error);
+        }
+        if (!is_array($streams) || !array_is_list($streams) || count($streams) !== count($expected)) {
+            throw new ListenerException('Native socket activation returned an invalid ownership manifest.');
+        }
+        $sockets = [];
+        foreach ($streams as $stream) {
+            if (!is_resource($stream) || get_resource_type($stream) !== 'stream' || !stream_set_blocking($stream, false)) {
+                throw new ListenerException('Native socket activation returned an unusable stream.');
+            }
+            $sockets[] = $stream;
+        }
+
+        return new self($expected, $sockets, $pid);
+    }
+
+    /** Verify that the optional native activation entrypoint is actually available. */
+    public static function supported(): bool
+    {
+        return PHP_OS_FAMILY === 'Linux' && PHP_SAPI === 'cli'
+            && extension_loaded('runwire_native') && function_exists('runwire_native_activation_take');
+    }
+
+    /** Retire all sockets that have not yet been transferred to a listener. */
+    public function close(): void
+    {
+        foreach ($this->sockets as $index => $socket) {
+            unset($this->sockets[$index]);
+            fclose($socket);
+        }
+    }
+
+    /** @internal Verify a still-unclaimed socket against its exact configured endpoint. */
+    public function matches(int $index, string $endpoint): bool
+    {
+        return getmypid() === $this->ownerPid && isset($this->sockets[$index]) && ($this->expected[$index] ?? null) === $endpoint;
+    }
+
+    /**
+     * @internal Transfer exactly one socket and its verified bound address.
+     * @return array{resource,string}
+     * @throws \Infocyph\Runwire\Exception\ListenerException
+     */
+    public function take(int $index, string $scheme): array
+    {
+        $socket = $this->sockets[$index] ?? null;
+        $endpoint = $this->expected[$index] ?? '';
+        $prefix = $scheme . '://';
+        if (getmypid() !== $this->ownerPid || !is_resource($socket) || !str_starts_with($endpoint, $prefix)) {
+            throw new ListenerException('Inherited socket index has the wrong transport or has already been transferred.');
+        }
+        unset($this->sockets[$index]);
+
+        return [$socket, substr($endpoint, strlen($prefix))];
+    }
+}

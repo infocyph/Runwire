@@ -518,6 +518,7 @@
     "Infocyph\\Runwire\\Network\\Internal\\TransientTransportException",
     "Infocyph\\Runwire\\Network\\OutboundDescriptorBudget",
     "Infocyph\\Runwire\\Network\\Proxy\\Internal\\ProxyTunnelLifecycle",
+    "Infocyph\\Runwire\\Network\\SocketActivation",
     "Infocyph\\Runwire\\Network\\SwooleDnsResolver",
     "Infocyph\\Runwire\\Process\\AsyncProcess",
     "Infocyph\\Runwire\\Process\\Internal\\DetachedProcessReaper",

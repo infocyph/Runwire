@@ -1,0 +1,49 @@
+name: "Native Socket Activation"
+
+on:
+  pull_request:
+    branches: ["main", "master", "develop", "development"]
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+concurrency:
+  group: native-activation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  activation:
+    runs-on: ubuntu-latest
+    container: "php:${{ matrix.php-version }}-cli"
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ["8.4", "8.5", "8.6"]
+    steps:
+      - name: Install compiler and fixture dependencies
+        shell: bash
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 $PHPIZE_DEPS
+      - uses: actions/checkout@v7
+      - name: Install Composer
+        shell: bash
+        run: |
+          php -r 'copy("https://getcomposer.org/installer", "/tmp/composer-setup.php");'
+          php /tmp/composer-setup.php --quiet --install-dir=/usr/local/bin --filename=composer
+          rm -f /tmp/composer-setup.php
+          composer dump-autoload --no-dev --classmap-authoritative --no-interaction
+      - name: Prove capability unavailable without extension
+        run: php -n qa/native/socket_activation.php unavailable
+      - name: Build optional Linux native extension
+        working-directory: native/runwire_native
+        shell: bash
+        run: |
+          phpize
+          ./configure --enable-runwire-native CFLAGS="-O2 -Werror=implicit-function-declaration"
+          make -j"$(nproc)"
+      - name: Prove real IPv4, IPv6, Unix and UDP activation plus descriptor cleanup
+        run: python3 qa/native/socket_activation.py native/runwire_native/modules/runwire_native.so

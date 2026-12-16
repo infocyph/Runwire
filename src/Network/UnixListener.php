@@ -81,6 +81,33 @@ final class UnixListener
     }
 
     /**
+     * Take a filesystem Unix listener while leaving its path and permissions with the service manager.
+     * @throws \Infocyph\Runwire\Exception\ListenerException
+     */
+    public static function fromActivation(
+        SocketActivation $activation,
+        int $index,
+        ?UnixListenerOptions $options = null,
+        ?ConnectionLimits $connectionLimits = null,
+    ): self {
+        $options ??= new UnixListenerOptions(unlinkOnClose: false);
+        $connectionLimits ??= new ConnectionLimits();
+        if ($options->unlinkOnClose || $options->removeStaleSocket || $options->permissions !== null
+            || $options->listener->socketContext !== []) {
+            throw new ListenerException('Inherited Unix socket path and socket options belong to the service manager.');
+        }
+        [$stream, $path] = $activation->take($index, 'unix');
+        $identity = self::socketIdentity($path);
+        if ($identity === null) {
+            fclose($stream);
+
+            throw new ListenerException('Inherited Unix path is no longer a filesystem socket.');
+        }
+
+        return new self($stream, $path, $options, $connectionLimits, $identity);
+    }
+
+    /**
      * Immediately aborts every active connection.
      * @throws \Throwable
      */
