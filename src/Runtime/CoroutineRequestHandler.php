@@ -91,7 +91,7 @@ final class CoroutineRequestHandler implements LoopAwareRequestHandlerInterface
                 throw new RuntimeUnavailableException('The handler requires an active host coroutine.');
             }
             $loop = new SwooleLoop($reactor);
-            (new CoroutineRuntime($loop, $policy))->runRequest($request->context, static function (CoroutineScope $scope) use ($handler, $request, $writer, $loop): void {
+            new CoroutineRuntime($loop, $policy)->runRequest($request->context, static function (CoroutineScope $scope) use ($handler, $request, $writer, $loop): void {
                 $handler($request, $writer, $scope, $loop);
             });
         };

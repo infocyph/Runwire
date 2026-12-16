@@ -103,6 +103,8 @@ Exact `3830d9bd1db0d7ffaf81eedfe6df361a18d8d86c`: [Source Audit](https://github.
 
 **Exact successor remediation (FLOW-02 / CORE-01 / OPS-05).** At 7fe0e1e [Security & Standards 49812905638](https://github.com/infocyph/Runwire/actions/runs/49812905638), all three analysis lanes failed; sampled PHP 8.4 PHPStan and Composer audit passed, Psalm reported one unused private Runtime::serverGroupName helper after the sole Runtime::recycle fixture call was moved to the control plane. Preserve the published method and helper: explicitly exercise and assert its synchronous reentrant rejection in the real mixed-runtime fixture, followed by the independently admitted control recycle. Sampled PHP 8.4 prefer-stable QA passed; remaining lanes were running. Exact successor verification pending. No production change, suppression, gate change or canonical closure.
 
+QA-lowest follow-up: both completed prefer-lowest lanes reported Rector NewMethodCallWithoutParenthesesRector in the hosted coroutine handler. Adopt the exact PHP 8.4+ syntax requested by PHPForge; retain the analyzer-verified typed reactor guard and unchanged request scope semantics. No canonical task credited; exact-head CI remains required.
+
 ### Active task checklist (one check = one commit)
 
 Source implementation checklist for the outstanding canonical rows. A check means the complete original source/test/documentation contract is implemented or a maintainer-approved disposition is recorded; exact-head acceptance is separate. Rows in sections 4–5 remain authoritative, and every change must synchronize both this checklist and the original row. The 135 previously source-advanced items are not new checks. Partial work, QA and independent evidence never count as a new canonical check.
