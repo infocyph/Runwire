@@ -14,9 +14,9 @@ use Throwable;
 /** Single-use gzip upload with bounded native input and explicit producer readiness. */
 final class ClientGzipUpload implements ClientBodyReadyInterface
 {
-    private ?DeflateContext $context;
-
     private bool $closed = false;
+
+    private ?DeflateContext $context;
 
     private bool $finished = false;
 
@@ -54,6 +54,7 @@ final class ClientGzipUpload implements ClientBodyReadyInterface
         $this->pending = '';
     }
 
+    /** Report whether all encoded bytes have been consumed. */
     #[\Override]
     public function eof(): bool
     {
@@ -121,6 +122,7 @@ final class ClientGzipUpload implements ClientBodyReadyInterface
         };
     }
 
+    /** Return source trailers only after the gzip representation ends. */
     #[\Override]
     public function trailers(): ?Headers
     {

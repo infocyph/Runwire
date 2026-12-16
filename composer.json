@@ -49,6 +49,7 @@
         "ext-sockets": "Enables optional low-level socket capabilities and transport tuning.",
         "ext-swoole": "Enables the Swoole host runtime and coroutine/event-loop integration.",
         "ext-zend-opcache": "Enables persistent bytecode caching for lower startup and runtime overhead.",
+        "ext-zlib": "Enables explicit streaming gzip request and response compression.",
         "psr/http-factory": "Optional PSR-17 factories for constructing PHP-FIG response metadata and outbound requests.",
         "psr/http-message": "Optional PSR-7 message interfaces for header and bodyless client request interoperability."
     },

@@ -23,6 +23,8 @@ final class ClientGzipResponse
 
     private const int NATIVE_INPUT_BYTES = 128;
 
+    private readonly bool $headRequest;
+
     /** @var Closure(string):void */
     private readonly Closure $onBody;
 
@@ -31,8 +33,6 @@ final class ClientGzipResponse
 
     /** @var Closure(Headers):void */
     private readonly Closure $onTrailers;
-
-    private readonly bool $headRequest;
 
     private ?InflateContext $context = null;
 
@@ -117,16 +117,21 @@ final class ClientGzipResponse
         }
 
         $length = strlen($bytes);
-        for ($offset = 0; $offset < $length && !$this->finished;) {
+        $offset = 0;
+        while ($offset < $length) {
             $slice = substr($bytes, $offset, self::NATIVE_INPUT_BYTES);
             [$output, $consumed] = $this->inflate($slice);
             $offset += $consumed;
-            $turnRemaining -= $this->deliver($output, $turnRemaining);
+            $delivered = $this->deliver($output, $turnRemaining);
+            if ($delivered === null) {
+                return;
+            }
+            $turnRemaining -= $delivered;
         }
     }
 
     /** @throws \RuntimeException */
-    private function deliver(string $bytes, int $turnRemaining): int
+    private function deliver(string $bytes, int $turnRemaining): ?int
     {
         $length = strlen($bytes);
         if ($length > min($turnRemaining, $this->maxDecodedBytes - $this->received)) {
@@ -137,7 +142,7 @@ final class ClientGzipResponse
             ($this->onBody)($bytes);
         }
 
-        return $length;
+        return $this->finished ? null : $length;
     }
 
     /**
@@ -166,7 +171,7 @@ final class ClientGzipResponse
         $context = $this->context ?? $this->newContext();
         $before = inflate_get_read_len($context);
         // Only the native malformed-input warning is handled; application callbacks run outside this scope.
-        set_error_handler(static fn (): bool => true, E_WARNING);
+        set_error_handler(static fn(): bool => true, E_WARNING);
 
         try {
             $output = inflate_add($context, $slice, ZLIB_SYNC_FLUSH);
