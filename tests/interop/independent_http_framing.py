@@ -149,6 +149,7 @@ def h1_cases(port, rng):
 @contextlib.contextmanager
 def h2_peer(port, cert):
     context = ssl.create_default_context(cafile=cert)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.set_alpn_protocols(["h2"])
     with socket.create_connection(("127.0.0.1", port), timeout=3) as raw:
         with context.wrap_socket(raw, server_hostname="localhost") as peer:
