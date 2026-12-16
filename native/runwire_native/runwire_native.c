@@ -6,9 +6,10 @@
 #include "php_network.h"
 #include "SAPI.h"
 #include "ext/spl/spl_exceptions.h"
+#include "Zend/zend_exceptions.h"
 
-#if !defined(__linux__) || defined(ZTS)
-# error "Runwire native capabilities currently require Linux, non-thread-safe PHP"
+#if !defined(__linux__)
+# error "Runwire native capabilities currently require Linux"
 #endif
 
 #include <errno.h>
@@ -137,6 +138,11 @@ PHP_FUNCTION(runwire_native_activation_take)
     ZEND_PARSE_PARAMETERS_START(1, 1)
         Z_PARAM_ARRAY_HT(expected)
     ZEND_PARSE_PARAMETERS_END();
+
+#ifdef ZTS
+    zend_throw_exception(spl_ce_RuntimeException, "Socket activation requires non-thread-safe CLI PHP.", 0);
+    RETURN_THROWS();
+#endif
 
     if (strcmp(sapi_module.name, "cli") != 0 || activation_taken
         || !read_positive("LISTEN_PID", INT_MAX, &pid) || pid != (unsigned long)getpid()

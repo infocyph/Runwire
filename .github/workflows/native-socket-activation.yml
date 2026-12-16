@@ -45,5 +45,12 @@ jobs:
           phpize
           ./configure --enable-runwire-native CFLAGS="-O2 -Werror=implicit-function-declaration"
           make -j"$(nproc)"
-      - name: Prove real IPv4, IPv6, Unix and UDP activation plus descriptor cleanup
-        run: python3 qa/native/socket_activation.py native/runwire_native/modules/runwire_native.so
+      - name: Prove supported activation or strict thread-safe rejection
+        shell: bash
+        run: |
+          extension="$PWD/native/runwire_native/modules/runwire_native.so"
+          if php -r 'exit(PHP_ZTS ? 0 : 1);'; then
+            php -d extension="$extension" qa/native/socket_activation.php unavailable
+          else
+            python3 qa/native/socket_activation.py "$extension"
+          fi
