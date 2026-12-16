@@ -98,7 +98,9 @@ it('expires a native operation without publishing late results or releasing its 
     $loop->run();
     expect($calls)->toBe(1)->and($resolver->pending())->toBe(1);
     $resolver->close();
-    $backend->release();
+    $backend->releaseOne();
+    expect($resolver->pending())->toBe(1)->and($calls)->toBe(1);
+    $backend->releaseOne();
     expect($calls)->toBe(1)
         ->and($resolver->pending())->toBe(0)
         ->and($backend->families)->toBe([])
@@ -234,5 +236,5 @@ it('binds native DNS only on an installed host with the required coroutine APIs'
 
         return;
     }
-    expect(new NativeSwooleDnsBackend())->toBeInstanceOf(NativeSwooleDnsBackend::class);
+    expect(fn() => new NativeSwooleDnsBackend())->not->toThrow(RuntimeUnavailableException::class);
 });

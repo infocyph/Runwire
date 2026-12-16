@@ -36,13 +36,10 @@ final class BatchOSwooleDnsBackend implements SwooleDnsBackendInterface
         return $this->answers[$family] ?? false;
     }
 
-    public function release(): void
+    public function releaseOne(): void
     {
-        $callbacks = $this->pending;
-        $this->pending = [];
-        foreach ($callbacks as $callback) {
-            $callback();
-        }
+        $callback = array_shift($this->pending);
+        $callback?->__invoke();
     }
 
     #[\Override]

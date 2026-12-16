@@ -24,9 +24,12 @@ final readonly class NativeSwooleDnsBackend implements SwooleDnsBackendInterface
     public function __construct()
     {
         foreach (['OpenSwoole', 'Swoole'] as $family) {
-            $coroutine = $family . '\\Coroutine';
-            $system = $coroutine . '\\System';
-            if (!extension_loaded(strtolower($family)) || !class_exists($coroutine) || !class_exists($system)) {
+            if (!extension_loaded(strtolower($family))) {
+                continue;
+            }
+            $coroutine = self::existingClass($family . '\\Coroutine');
+            $system = self::existingClass($family . '\\Coroutine\\System');
+            if ($coroutine === null || $system === null) {
                 continue;
             }
 
@@ -69,5 +72,11 @@ final readonly class NativeSwooleDnsBackend implements SwooleDnsBackendInterface
         $id = ($this->create)($callback);
 
         return is_int($id) && $id >= 0;
+    }
+
+    /** @return class-string|null */
+    private static function existingClass(string $class): ?string
+    {
+        return class_exists($class) ? $class : null;
     }
 }

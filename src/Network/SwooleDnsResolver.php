@@ -204,9 +204,9 @@ final class SwooleDnsResolver implements DnsResolverInterface
             }
             $this->jobs[$id]['subscription'] = $subscription;
         }
-        $this->jobs[$id]['deferred'] = $this->loop->defer(function () use ($id, $host): void {
+        $this->ownDeferred($id, $this->loop->defer(function () use ($id, $host): void {
             $this->start($id, $host);
-        });
+        }));
     }
 
     /** @throws \Throwable */
@@ -270,7 +270,7 @@ final class SwooleDnsResolver implements DnsResolverInterface
 
         return new RequestDeadline(min(
             $maximum,
-            $deadline?->monotonicNanoseconds ?? $maximum,
+            $deadline->monotonicNanoseconds ?? $maximum,
             $token?->deadline()->monotonicNanoseconds ?? $maximum,
         ));
     }
@@ -298,15 +298,19 @@ final class SwooleDnsResolver implements DnsResolverInterface
      */
     private function finishFamily(int $id, int $family, array $addresses, ?Throwable $failure): void
     {
-        --$this->jobs[$id]['running'];
-        if ($this->jobs[$id]['callback'] !== null) {
-            $this->jobs[$id]['results'][$family] = $addresses;
-            $this->jobs[$id]['failure'] ??= $failure;
-        }
-        if ($this->jobs[$id]['running'] > 0) {
+        $job = $this->jobs[$id] ?? null;
+        if ($job === null || $job['running'] <= 0) {
             return;
         }
-        $job = $this->jobs[$id];
+        --$job['running'];
+        if ($job['callback'] !== null) {
+            $job['results'][$family] = $addresses;
+            $job['failure'] ??= $failure;
+        }
+        $this->jobs[$id] = $job;
+        if ($job['running'] > 0) {
+            return;
+        }
         if ($job['callback'] === null) {
             unset($this->jobs[$id]);
 
@@ -324,6 +328,23 @@ final class SwooleDnsResolver implements DnsResolverInterface
         $this->queueResult($id, $result, $error);
     }
 
+    /** @throws \Throwable */
+    private function ownDeferred(int $id, int $handle): void
+    {
+        $job = $this->jobs[$id] ?? null;
+        if ($job !== null && $job['callback'] !== null) {
+            $job['deferred'] = $handle;
+            $this->jobs[$id] = $job;
+
+            return;
+        }
+        $this->retiring[] = $handle;
+        $failure = ReadinessRegistration::cancel($this->loop, $this->retiring);
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
     /**
      * @param list<string> $addresses
      * @throws \Throwable
@@ -331,10 +352,13 @@ final class SwooleDnsResolver implements DnsResolverInterface
     private function queueResult(int $id, array $addresses, ?Throwable $failure): void
     {
         try {
-            $this->jobs[$id]['deferred'] = $this->loop->defer(function () use ($id, $addresses, $failure): void {
+            $this->ownDeferred($id, $this->loop->defer(function () use ($id, $addresses, $failure): void {
+                if (!isset($this->jobs[$id]['callback'])) {
+                    return;
+                }
                 $this->jobs[$id]['deferred'] = null;
                 $this->settle($id, $addresses, $failure);
-            });
+            }));
         } catch (Throwable $error) {
             $this->settle($id, [], $error);
         }
@@ -356,6 +380,7 @@ final class SwooleDnsResolver implements DnsResolverInterface
         }
         $retirement = $this->detach($id);
         $failure ??= $retirement;
+
         try {
             $callback($failure === null ? $addresses : [], $failure);
         } catch (Throwable $error) {
@@ -395,6 +420,7 @@ final class SwooleDnsResolver implements DnsResolverInterface
             return;
         }
         $entered = false;
+
         try {
             $started = $this->backend->start(function () use ($id, $host, $family, &$entered): void {
                 $entered = true;
