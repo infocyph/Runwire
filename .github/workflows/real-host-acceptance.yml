@@ -50,10 +50,35 @@ jobs:
           container="runwire-frankenphp-${{ matrix.php-version }}-$GITHUB_RUN_ID"
           out="$(mktemp -d)"
           cleanup() {
+            status=$?
+            if [ "$status" != 0 ]; then
+              docker inspect "$container" --format 'state={{.State.Status}} exit={{.State.ExitCode}} failure={{.State.Error}}' >&2 || true
+              docker logs --tail 100 "$container" >&2 || true
+              for response in "$out"/*.json; do
+                [ -f "$response" ] || continue
+                printf '\n%s (first 4096 bytes):\n' "$(basename "$response")" >&2
+                head -c 4096 "$response" >&2
+                printf '\n' >&2
+              done
+            fi
             docker rm -f "$container" >/dev/null 2>&1 || true
             rm -rf "$out"
           }
           trap cleanup EXIT
+
+          # Exercise an explicit persistent-worker configuration rather than
+          # inheriting the image's evolving default Caddyfile and routes.
+          cat > "$out/Caddyfile" <<'CADDYFILE'
+          {
+            frankenphp {
+              worker /app/public/index.php 1
+            }
+          }
+          http://:80 {
+            root * /app/public
+            php_server
+          }
+          CADDYFILE
 
           port="$(php -r '
           $server = stream_socket_server("tcp://127.0.0.1:0", $code, $error);
@@ -69,8 +94,7 @@ jobs:
           docker image inspect "$image" --format 'entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}}'
           if ! docker run -d --name "$container" --entrypoint /usr/local/bin/frankenphp \
             -p "127.0.0.1:$port:80" \
-            -e "SERVER_NAME=:80" \
-            -e "FRANKENPHP_CONFIG=worker /app/public/index.php 1" \
+            -v "$out/Caddyfile:/etc/frankenphp/Caddyfile:ro" \
             -v "$PWD/tests/fixtures/frankenphp-live:/app/public:ro" \
             -v "$PWD:/runwire:ro" \
             "$image" run --config /etc/frankenphp/Caddyfile --adapter caddyfile \
@@ -86,6 +110,7 @@ jobs:
           ready=0
           for attempt in $(seq 1 120); do
             if curl -fsS --max-time 2 "http://127.0.0.1:$port/index.php?case=ready" >"$out/ready.json" 2>/dev/null; then
+              jq -e '.method == "GET" and .target == "/index.php?case=ready" and .fresh_context == true and (.pid | type) == "number" and .sequence >= 1 and .prior_cleanup == (.sequence - 1)' "$out/ready.json" >/dev/null
               ready=1
               break
             fi
