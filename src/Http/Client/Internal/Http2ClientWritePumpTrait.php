@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http\Client\Internal;
 
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use RuntimeException;
 
 /** @internal Shared bounded H2 transport writes and producer admission. */
 trait Http2ClientWritePumpTrait
 {
+    private ?int $consumeHandle = null;
+
     private ?int $pumpHandle = null;
 
     private bool $pumping = false;
@@ -58,6 +61,43 @@ trait Http2ClientWritePumpTrait
         } finally {
             $this->pumping = false;
         }
+    }
+
+    /** @throws \Throwable */
+    private function retireContinuations(): void
+    {
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            function (): void {
+                if ($this->consumeHandle !== null) {
+                    $this->loop->cancel($this->consumeHandle);
+                    $this->consumeHandle = null;
+                }
+            },
+            function (): void {
+                if ($this->pumpHandle !== null) {
+                    $this->loop->cancel($this->pumpHandle);
+                    $this->pumpHandle = null;
+                }
+            },
+        );
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /** @throws \Throwable */
+    private function scheduleConsume(): void
+    {
+        if ($this->isSettled() || ($this->connection->receivedBytes() === 0 && !$this->frames->hasCompleteFrame())) {
+            return;
+        }
+        $this->consumeHandle = $this->loop->defer(function (int $handle): void {
+            if ($this->consumeHandle === $handle) {
+                $this->consumeHandle = null;
+                $this->consume();
+            }
+        });
     }
 
     /**

@@ -45,8 +45,6 @@ final class Http2MultiplexConnection
 
     private bool $closing = false;
 
-    private ?int $consumeHandle = null;
-
     private string $outgoing = '';
 
     private bool $ownsCallbacks = false;
@@ -361,29 +359,6 @@ final class Http2MultiplexConnection
         $this->outgoing .= $bytes;
     }
 
-    /** @throws \Throwable */
-    private function retireContinuations(): void
-    {
-        $failure = ConnectionCallbackDispatcher::retire(
-            null,
-            function (): void {
-                if ($this->consumeHandle !== null) {
-                    $this->loop->cancel($this->consumeHandle);
-                    $this->consumeHandle = null;
-                }
-            },
-            function (): void {
-                if ($this->pumpHandle !== null) {
-                    $this->loop->cancel($this->pumpHandle);
-                    $this->pumpHandle = null;
-                }
-            },
-        );
-        if ($failure !== null) {
-            throw $failure;
-        }
-    }
-
     /**
      * Retire a GOAWAY/draining connection after its last accepted response settles.
      * @throws \Throwable
@@ -440,19 +415,5 @@ final class Http2MultiplexConnection
         if ($failure !== null) {
             throw $failure;
         }
-    }
-
-    /** @throws \Throwable */
-    private function scheduleConsume(): void
-    {
-        if ($this->isSettled() || ($this->connection->receivedBytes() === 0 && !$this->frames->hasCompleteFrame())) {
-            return;
-        }
-        $this->consumeHandle = $this->loop->defer(function (int $handle): void {
-            if ($this->consumeHandle === $handle) {
-                $this->consumeHandle = null;
-                $this->consume();
-            }
-        });
     }
 }

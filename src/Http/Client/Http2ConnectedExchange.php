@@ -18,11 +18,13 @@ use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
+use WeakReference;
 
 /**
  * Experimental single-request HTTP/2 exchange on verified TLS ALPN h2.
@@ -43,8 +45,6 @@ final class Http2ConnectedExchange
     private ?int $closeObserver = null;
 
     private string $outgoing = '';
-
-    private bool $ownsCallbacks = false;
 
     private bool $settled = false;
 
@@ -90,6 +90,14 @@ final class Http2ConnectedExchange
      */
     public function close(): void
     {
+        if ($this->settled) {
+            $failure = ConnectionCallbackDispatcher::retire(null, $this->retireLoopHandles(...), $this->connection->abort(...));
+            if ($failure !== null) {
+                throw $failure;
+            }
+
+            return;
+        }
         $this->finish(new RuntimeException('HTTP/2 exchange closed before response completion.'));
     }
 
@@ -136,7 +144,6 @@ final class Http2ConnectedExchange
             if ($this->isSettled()) {
                 return;
             }
-            $this->ownsCallbacks = true;
             $this->closeObserver = $this->connection->registerCloseObserver(function (): void {
                 $this->finish(new RuntimeException('HTTP/2 connection closed during response.'));
             });
@@ -157,8 +164,13 @@ final class Http2ConnectedExchange
         $token = $this->request->cancellation;
         $seconds = ClientExchangeDeadline::seconds($this->request, 'HTTP/2');
 
-        $this->timer = $this->loop->delay($seconds, function (): void {
-            $this->finish(new RuntimeException('HTTP/2 response deadline expired.'));
+        $owner = WeakReference::create($this);
+        $this->timer = $this->loop->delay($seconds, static function (int $handle) use ($owner): void {
+            $exchange = $owner->get();
+            if ($exchange instanceof self && $exchange->timer === $handle) {
+                $exchange->timer = null;
+                $exchange->finish(new RuntimeException('HTTP/2 response deadline expired.'));
+            }
         });
         $this->subscription = $token?->onCancel(function () use ($token): void {
             $this->finish(new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
@@ -181,7 +193,7 @@ final class Http2ConnectedExchange
      */
     private function consume(): void
     {
-        if ($this->settled) {
+        if ($this->isSettled() || $this->consumeHandle !== null) {
             return;
         }
 
@@ -198,11 +210,7 @@ final class Http2ConnectedExchange
                 }
             }
             $this->pump();
-            if ($this->connection->receivedBytes() > 0 || $this->frames->hasCompleteFrame()) {
-                $this->loop->defer(function (): void {
-                    $this->consume();
-                });
-            }
+            $this->scheduleConsume();
         } catch (Throwable $error) {
             $this->finish($error);
         }
@@ -223,29 +231,17 @@ final class Http2ConnectedExchange
             return;
         }
         $this->settled = true;
-        $this->session->abortUpload();
-        $wakeup = $this->uploadWakeup;
-        $this->uploadWakeup = null;
-
-        try {
-            $wakeup?->close();
-        } catch (Throwable $failure) {
-            $error ??= $failure;
-        }
         $this->subscription?->unsubscribe();
         $this->subscription = null;
-        if ($this->timer !== null) {
-            $this->loop->cancel($this->timer);
-            $this->timer = null;
+        $wakeup = $this->uploadWakeup;
+        $this->uploadWakeup = null;
+        $error = ConnectionCallbackDispatcher::retire($error, $this->session->abortUpload(...), function () use ($wakeup): void {
+            $wakeup?->close();
+        }, $this->retireLoopHandles(...));
+        if ($this->timer !== null || $this->consumeHandle !== null || $this->pumpHandle !== null) {
+            ConnectionCallbackDispatcher::retire($error, $this->retireLoopHandles(...));
         }
-        if ($this->closeObserver !== null) {
-            $this->connection->unregisterCloseObserver($this->closeObserver);
-            $this->closeObserver = null;
-        }
-        if ($this->ownsCallbacks) {
-            $this->connection->releaseCallbacks($this);
-            $this->ownsCallbacks = false;
-        }
+        $error = ConnectionCallbackDispatcher::retire($error, $this->retireCallbacks(...));
         // Not yet an active HTTP/2 connection pool: never advertise reuse.
         if ($error instanceof ConnectionError && $this->outgoing === '' && $this->connection->pendingWriteBytes() === 0) {
             try {
@@ -254,7 +250,8 @@ final class Http2ConnectedExchange
                 // Best effort only: preserve the protocol error and abort even if the peer is gone.
             }
         }
-        $this->connection->abort();
+        $this->outgoing = '';
+        $error = ConnectionCallbackDispatcher::retire($error, $this->connection->abort(...));
         ($this->completion)(null, $this->deliverTrailers($error));
     }
 
@@ -308,5 +305,31 @@ final class Http2ConnectedExchange
             throw new RuntimeException('HTTP/2 outbound control queue exceeded its memory budget.');
         }
         $this->outgoing .= $wire;
+    }
+
+    /** @throws \LogicException */
+    private function retireCallbacks(): void
+    {
+        if ($this->closeObserver !== null) {
+            $this->connection->unregisterCloseObserver($this->closeObserver);
+            $this->closeObserver = null;
+        }
+        if ($this->connection->callbacksOwnedBy($this)) {
+            $this->connection->releaseCallbacks($this);
+        }
+    }
+
+    /** @throws \Throwable */
+    private function retireLoopHandles(): void
+    {
+        $failure = ConnectionCallbackDispatcher::retire(null, $this->retireContinuations(...), function (): void {
+            if ($this->timer !== null) {
+                $this->loop->cancel($this->timer);
+                $this->timer = null;
+            }
+        });
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 }
