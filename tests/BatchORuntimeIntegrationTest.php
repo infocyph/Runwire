@@ -277,3 +277,24 @@ it('waits for real stream writability and unregisters the SelectLoop watcher', f
         fclose($right);
     }
 });
+
+it('rejects host coroutine handlers before dispatch on a foreign runtime or an inactive reactor', function (): void {
+    $handler = CoroutineRequestHandler::forSwoole(static function (): void {
+        throw new LogicException('A rejected handler cannot run.');
+    });
+    $request = batchORequest();
+    $writer = batchOWriter();
+    expect(fn() => $handler($request, $writer))->toThrow(\Infocyph\Runwire\Exception\RuntimeUnavailableException::class, 'request context');
+
+    $driver = \Infocyph\Runwire\Runtime\Enum\RuntimeDriver::SWOOLE;
+    $capabilities = (new \Infocyph\Runwire\Runtime\RuntimeCapabilityResolver())->resolve(
+        $driver,
+        new \Infocyph\Runwire\Runtime\RuntimeEnvironment('cli', availableDrivers: [$driver]),
+    );
+    $request->context->activate(\Infocyph\Runwire\RuntimeContext::fromCapabilities($capabilities, 'worker'), new RequestExecutionPolicy());
+    try {
+        expect(fn() => $handler($request, $writer))->toThrow(\Infocyph\Runwire\Exception\RuntimeUnavailableException::class);
+    } finally {
+        $request->context->complete();
+    }
+});

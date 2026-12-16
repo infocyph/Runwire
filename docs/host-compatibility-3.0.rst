@@ -317,3 +317,18 @@ workers also use CLI. An active hosted driver takes precedence, including for
 explicit native or Swoole listener selection. Existing hosted Swoole may be
 selected, but an installed extension cannot authorize a competing server in
 another host. Standalone CLI can still explicitly launch Swoole or native.
+
+Request-local Swoole coroutine handlers
+---------------------------------------
+
+Pass ``CoroutineRequestHandler::forSwoole($handler)`` to ``Runtime::serve()``
+with the Swoole driver selected. The callback receives the request, writer,
+coroutine scope and its Swoole loop. Use that loop for timers, the dialer and
+outbound transports. Each request owns its scheduler and registrations.
+The worker retains its reactor and owns the inbound transport. The handler
+rejects a foreign context or inactive host coroutine before application work.
+Close request-owned connections in a finally block. Do not retain this loop
+in a worker-wide pool or start a second reactor.
+
+FPM, FrankenPHP and RoadRunner keep their existing request and response
+adapters. They do not expose this coroutine reactor contract.

@@ -10,7 +10,6 @@ require_once dirname(__DIR__) . '/Support/SocketFixture.php';
 use InvalidArgumentException;
 use RuntimeException;
 
-use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Coroutine\Network\AsyncDialer;
 use Infocyph\Runwire\Executor\ProcessExecutor;
@@ -21,9 +20,10 @@ use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\Runtime;
 use Infocyph\Runwire\Runtime\CoroutineRequestHandler;
-use Infocyph\Runwire\Runtime\Driver\SwooleDriver;
-use Infocyph\Runwire\Runtime\Host\RuntimeApplication;
+use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
+use Infocyph\Runwire\RuntimeOptions;
 use Infocyph\Runwire\SwooleOptions;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -33,15 +33,13 @@ if ($port < 1 || $port > 65_535) {
     throw new InvalidArgumentException('A valid TCP port is required.');
 }
 
-$loop = new SwooleLoop();
-$runtime = new CoroutineRuntime($loop);
-$handler = new CoroutineRequestHandler(
-    $runtime,
+$handler = CoroutineRequestHandler::forSwoole(
     static function (
         HttpRequest $request,
         ResponseWriterInterface $writer,
         CoroutineScope $scope,
-    ) use ($loop): void {
+        SwooleLoop $loop,
+    ): void {
         if ($request->target === '/dial') {
             $listener = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
             if (!is_resource($listener)) {
@@ -124,10 +122,7 @@ $handler = new CoroutineRequestHandler(
         }
     },
 );
-$application = new RuntimeApplication($handler);
-$driver = new SwooleDriver(new SwooleOptions(
-    host: '127.0.0.1',
-    port: $port,
-    workerCount: 1,
-));
-$driver->run($application);
+Runtime::create(new RuntimeOptions(
+    driver: RuntimeDriver::SWOOLE,
+    swoole: new SwooleOptions(host: '127.0.0.1', port: $port, workerCount: 1),
+))->serve($handler);
