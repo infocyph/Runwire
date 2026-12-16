@@ -385,22 +385,46 @@ Do not interpret policy objects as opened sockets.
 ``tests/HttpOutboundDispatcherTest.php`` and the independent hyper-h2
 reference verify retained routing, peer and settlement contracts.
 
-Native DNS feasibility boundary
--------------------------------
+Native host DNS (opt-in)
+-------------------------
 
 The default resolver returns bounded numeric candidates through the
-existing cancellable worker executor; an optional bounded cache coalesces
-callers without sharing tenant ownership or extending individual deadlines.
-The native TCP dialer must still validate each candidate and actual peer.
-The PHP asynchronous-connect flag is not a standalone cancellable DNS API.
-Optional ext-event DNS connects through EventBufferEvent::connectHost;
-that path does not provide the existing pre-connect candidate policy and
-independent lookup/connection ownership contract. Hosted Swoole-family
-DNS APIs have distinct coroutine/build/timeout behavior and have not been
-qualified for independent bounded A/AAAA cancellation on Runwire Fibers.
-Do not enable global hooks or introduce a DNS wire implementation to
-replace the existing executor. No native resolver backend is promoted
-without independent native capability, failure and security evidence.
+cancellable worker executor. On Swoole/OpenSwoole hosts an explicit
+``SwooleDnsResolver`` uses the installed coroutine system
+``getaddrinfo`` API for A and AAAA concurrently, without global hooks,
+a worker subprocess, or synchronous fallback. Both families share a
+single logical caller deadline. It validates numeric family-specific
+answers, deduplicates them, and caps results at eight per family.
+
+.. code-block:: php
+
+   use Infocyph\Runwire\Network\Dialer;
+   use Infocyph\Runwire\Network\HappyEyeballsDialer;
+   use Infocyph\Runwire\Network\SwooleDnsResolver;
+
+   // $loop is the caller-owned SwooleLoop in a hosted request.
+   $resolver = new SwooleDnsResolver($loop, maxPending: 32, timeoutSeconds: 3.0);
+   $dialer = new HappyEyeballsDialer($loop, new Dialer($loop), $resolver);
+
+Keep resolver ownership within the host process and budget concurrently
+admitted instances. Each admitted name reserves at most two native
+coroutines. Cancellation or deadline expiry completes the caller once,
+drops its callback and observers, and prevents late delivery. Admission
+is retained until both native calls return: the host API cannot promise
+interrupting an operating-system resolver operation, so the logical
+deadline is enforced independently, not by prematurely releasing native
+admission after a host timeout. A permanently stuck native operation
+reduces available capacity instead of allowing unbounded replacement.
+Close the resolver when its owner ends; it does not stop the host or
+close unrelated DNS work. The worker resolver and optional cache are
+still available, including using the cache over the native resolver.
+
+The existing Happy Eyeballs numeric connect path applies the same
+pre-connect candidate and connected-peer address policy to either resolver.
+An ext-event DNS connect is not a substitute for this standalone lookup
+contract. The backend requires the relevant host extension and APIs;
+construction fails closed on unsupported hosts. Generic native/host
+qualification is still required for the release.
 
 References: https://www.php.net/manual/en/class.eventdnsbase.php,
 https://www.php.net/manual/en/eventbufferevent.connecthost.php and

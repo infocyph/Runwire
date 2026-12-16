@@ -75,6 +75,7 @@ jobs:
           vendor/bin/pest \
             --configuration=.phpforge-pest.xml \
             tests/SwooleLoopTest.php \
+            tests/SwooleDnsResolverTest.php \
             tests/SwooleDriverTest.php \
             tests/BatchORuntimeIntegrationTest.php
 
@@ -138,6 +139,14 @@ jobs:
             "http://127.0.0.1:$port/dial")"
           if [ "$dial_response" != 'runwire-swoole-dial-ok' ]; then
             echo "Unexpected hosted outgoing dial response: $dial_response"
+            cat "$logfile"
+            exit 1
+          fi
+
+          native_response="$(curl --fail --silent --show-error --max-time 5 \
+            "http://127.0.0.1:$port/native-dial")"
+          if [ "$native_response" != 'runwire-swoole-native-dial-ok' ]; then
+            echo "Unexpected hosted native DNS dial response: $native_response"
             cat "$logfile"
             exit 1
           fi

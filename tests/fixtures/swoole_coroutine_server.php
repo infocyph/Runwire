@@ -20,6 +20,7 @@ use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\Network\SwooleDnsResolver;
 use Infocyph\Runwire\Runtime;
 use Infocyph\Runwire\Runtime\CoroutineRequestHandler;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
@@ -40,13 +41,21 @@ $handler = CoroutineRequestHandler::forSwoole(
         CoroutineScope $scope,
         SwooleLoop $loop,
     ): void {
-        if ($request->target === '/dial') {
+        if ($request->target === '/dial' || $request->target === '/native-dial') {
             $listener = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
             if (!is_resource($listener)) {
                 throw \Infocyph\Runwire\Tests\Support\socketFailure($error, 'Socket operation failed.');
             }
-            $executor = new ProcessExecutor($loop, 1, 4);
+            $executor = null;
+            $native = null;
             try {
+                if ($request->target === '/native-dial') {
+                    $native = new SwooleDnsResolver($loop, 4, 3.0);
+                    $resolver = $native;
+                } else {
+                    $executor = new ProcessExecutor($loop, 1, 4);
+                    $resolver = new AsyncDnsResolver($executor);
+                }
                 $address = stream_socket_get_name($listener, false);
                 if (!is_string($address)) {
                     throw new RuntimeException('Hosted dial test could not resolve a listener address.');
@@ -56,7 +65,7 @@ $handler = CoroutineRequestHandler::forSwoole(
                     throw new RuntimeException('Hosted listener did not expose a TCP port.');
                 }
                 $port = (int) substr($address, $separator + 1);
-                $dialer = new HappyEyeballsDialer($loop, new Dialer($loop), new AsyncDnsResolver($executor));
+                $dialer = new HappyEyeballsDialer($loop, new Dialer($loop), $resolver);
                 $connection = (new AsyncDialer($dialer, $scope))->connect('tcp://localhost:' . $port);
                 $connection->abort();
                 $peer = stream_socket_accept($listener, 1.0);
@@ -64,11 +73,14 @@ $handler = CoroutineRequestHandler::forSwoole(
                     throw new RuntimeException('Hosted dial test did not accept the outgoing socket.');
                 }
                 fclose($peer);
-                $executor->close();
+                if ($native !== null && $native->pending() !== 0) {
+                    throw new RuntimeException('Hosted native DNS retained an operation after dialing.');
+                }
                 $writer->start(200, Headers::fromArray(['content-type' => 'text/plain']));
-                $writer->end('runwire-swoole-dial-ok');
+                $writer->end($native === null ? 'runwire-swoole-dial-ok' : 'runwire-swoole-native-dial-ok');
             } finally {
-                $executor->close();
+                $executor?->close();
+                $native?->close();
                 fclose($listener);
             }
 

@@ -99,7 +99,9 @@ AsyncDnsResolver delegates A/AAAA lookup to bounded ProcessExecutor PHP
 subprocesses so the reactor never falls back to blocking name resolution.
 HappyEyeballsDialer stages verified IPv4/IPv6 numeric candidates over
 the common Dialer, aborts losers and respects one caller timeout and
-cancellation owner.
+cancellation owner. An explicit ``SwooleDnsResolver`` is available on
+Swoole/OpenSwoole host reactors, with the same numeric dialing and
+address-policy boundary; see :doc:`outbound-handbook-3.0`.
 
 .. code-block:: php
 

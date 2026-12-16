@@ -37,7 +37,9 @@ Dialing and cancellation
 ========================
 
 The Fiber-facing ``AsyncDialer`` delegates to the common hostname
-racer, DNS process executor and TCP/TLS connector. A call-specific token
+racer, selected DNS resolver and TCP/TLS connector. Native Swoole-family
+hosts can explicitly opt into ``SwooleDnsResolver`` instead of a DNS process
+executor; see :doc:`outbound-handbook-3.0`. A call-specific token
 does not replace the containing scope's token: both are observed, and
 the earlier cancellation or deadline takes effect. A successful socket
 that arrives during cancellation is aborted instead of handed off.
@@ -165,7 +167,7 @@ Standalone native mode can own its ``SelectLoop`` or optional
          |
          +--> CoroutineScope --> child Task / Future
          |           |
-         |           +--> AsyncDialer --> DNS worker --> Dialer
+         |           +--> AsyncDialer --> DNS resolver --> Dialer
          |                                   |
          |                                   v
          |                              Connection

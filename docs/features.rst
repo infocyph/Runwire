@@ -63,8 +63,8 @@ Network, protocols and worker capabilities
      - OpenSSL for TLS
    * - Async DNS/Happy Eyeballs
      - Off-loop DNS and racing
-     - Bounded process executor
-     - proc_open/process pipes
+     - Bounded process executor or opt-in native host resolver
+     - proc_open/process pipes or Swoole-family native coroutine DNS APIs
    * - Pooled connections
      - Scoped bounded active leases, FIFO waiters, idle TTL and owner transfer
      - Outbound streams
