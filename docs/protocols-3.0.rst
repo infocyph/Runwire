@@ -221,3 +221,26 @@ other HTTP/2 streams retain their own independent lifetimes. The ceiling is
 retired at the end of the request upload and does not constrain a subsequent
 response. With the default null setting the existing idle/size protections
 remain unchanged. Host-owned ingress deadlines remain the host's responsibility.
+
+
+Explicit outbound gzip streaming
+--------------------------------
+
+Call ``ClientRequest::withGzipBody()`` for a single-use, uncoded streaming
+upload. Runwire adds the content coding without guessing an encoded length.
+The source's readiness notification and terminal trailers are retained; a
+cancelled encoder is retired rather than replayed. Existing manually coded
+body sources are unchanged. The optional native zlib extension is required.
+
+For a response, construct ``ClientGzipResponse`` with the request and the
+header, body and trailer callbacks, then pass its ``headers`` callable and
+``observer()`` to the existing outbound client. Explicitly set the request's
+Accept-Encoding header if negotiation is desired. The adapter accepts gzip
+or identity and preserves the original wire header fields (including encoded
+Content-Length). Decoded bytes are subject to configured total and per-turn
+limits, and bounded native input slices limit transient expansion. Gzip member
+integrity, including concatenated members, is verified before successful
+terminal completion; a corrupt or incomplete member fails the exchange.
+Streaming consumers must not treat an incomplete result as committed data.
+HTTP/1.1 and HTTP/2 framing, redirect and retry policy remain transport-owned.
+Independent sustained compression qualification remains a release gate.

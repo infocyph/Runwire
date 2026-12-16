@@ -70,6 +70,13 @@ trait HttpPolicyExecutionTrait
             if (!$attempt->suppressBody) {
                 $observer->trailers($trailers);
             }
+        }, static function (?Throwable $error) use ($attempt, $observer): void {
+            if ($attempt->responseStarted) {
+                $failure = ClientResponseBodyObserver::complete($observer, null, $error);
+                if ($error === null && $failure !== null) {
+                    throw $failure;
+                }
+            }
         });
     }
 

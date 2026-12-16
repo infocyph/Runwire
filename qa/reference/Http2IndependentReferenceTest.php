@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Executor\ProcessExecutor;
+use Infocyph\Runwire\Http\Client\ClientGzipResponse;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRedirectRetryPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
@@ -37,6 +38,8 @@ foreach ([
     'strict H2 only' => 'strict-h2',
     'independent padded H2 response and trailers' => 'response-trailers',
     'strict H2 upload with flow-credit replenishment and trailers' => 'upload-strict',
+    'independently gzip-coded H1 upload and response' => 'gzip-h1',
+    'independently gzip-coded H2 upload and response' => 'gzip-h2',
     'negotiated H2 upload with flow-credit replenishment and trailers' => 'upload-auto',
     'verified H2 with explicit H1 fallback permission' => 'auto-h2',
     'verified H1 fallback when TLS peer cannot negotiate H2' => 'fallback-h1',
@@ -55,13 +58,14 @@ foreach ([
 ] as $scenario => $mode) {
     it('interoperates over real verified TLS h2 with strict and explicitly negotiated client ALPN: ' . $scenario, function () use ($mode): void {
         $auto = !in_array($mode, ['strict-h2', 'push-one-strict', 'upload-strict'], true);
-        $upload = str_starts_with($mode, 'upload-');
+        $gzip = str_starts_with($mode, 'gzip-');
+        $upload = $gzip || str_starts_with($mode, 'upload-');
         $expectedError = match ($mode) {
             'push-one-strict', 'push-one-auto', 'wrong-stream', 'first-ack' => ErrorCode::PROTOCOL_ERROR,
             'malformed-settings' => ErrorCode::FRAME_SIZE_ERROR,
             default => null,
         };
-        $fallbackH1 = in_array($mode, ['fallback-h1', 'informational-h1'], true);
+        $fallbackH1 = in_array($mode, ['fallback-h1', 'informational-h1', 'gzip-h1'], true);
         $rejectH1 = $mode === 'reject-h1';
         if (!function_exists('proc_open') || !extension_loaded('openssl')) {
             throw new RuntimeException('Independent H2 QA requires process and OpenSSL tooling.');
@@ -117,8 +121,8 @@ foreach ([
             $script = $root . '/tests/fixtures/h2_reference_peer.py';
             $peerCommand = ['python3', '-u', $script, $cert, $keyFile];
             if ($fallbackH1 || $rejectH1) {
-                $peerCommand[] = $rejectH1 ? 'deny' : ($mode === 'informational-h1' ? $mode : 'http1');
-            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2', 'redirect-h2', 'retry-h2', 'sni-h2', 'upload-strict', 'upload-auto', 'response-trailers'], true)) {
+                $peerCommand[] = $rejectH1 ? 'deny' : (in_array($mode, ['informational-h1', 'gzip-h1'], true) ? $mode : 'http1');
+            } elseif ($expectedError !== null || in_array($mode, ['omit-push', 'informational-h2', 'redirect-h2', 'retry-h2', 'sni-h2', 'upload-strict', 'upload-auto', 'response-trailers', 'gzip-h2'], true)) {
                 $peerCommand[] = $mode;
             }
             $process = proc_open(
@@ -164,20 +168,28 @@ foreach ([
                 protocol: $policy,
                 deadline: $mode === 'retry-h2' ? \Infocyph\Runwire\RequestDeadline::afterSeconds(4.0, hrtime(true)) : null,
             );
+            if ($gzip) {
+                $request = $request->withGzipBody();
+            }
             $onHeaders = static function (int $code, Headers $headers) use (&$statusCode, &$type, &$reference, &$publishedStatuses): void {
                 $statusCode = $code;
                 $publishedStatuses[] = $code;
                 $type = $headers->first('content-type');
                 $reference = $headers->first('x-reference-server');
             };
-            $onBody = new ClientResponseBodyObserver(
-                static function (string $chunk) use (&$body): void {
-                    $body .= $chunk;
-                },
-                static function (Headers $fields) use (&$trailers): void {
-                    $trailers[] = $fields->first('x-end');
-                },
-            );
+            $consume = static function (string $chunk) use (&$body): void {
+                $body .= $chunk;
+            };
+            $observeTrailers = static function (Headers $fields) use (&$trailers): void {
+                $trailers[] = $fields->first('x-end');
+            };
+            if ($gzip) {
+                $response = new ClientGzipResponse($request, $onHeaders, $consume, $observeTrailers);
+                $onHeaders = $response->headers(...);
+                $onBody = $response->observer();
+            } else {
+                $onBody = new ClientResponseBodyObserver($consume, $observeTrailers);
+            }
             $onComplete = static function (?Connection $unused, ?Throwable $error) use (&$completed, &$failure, $loop): void {
                 Assert::assertNull($unused);
                 $failure = $error;
@@ -214,7 +226,7 @@ foreach ([
                 Assert::assertSame('text/plain', $type);
                 Assert::assertSame($fallbackH1 ? 'hyper-h2-fallback' : 'hyper-h2', $reference);
                 Assert::assertSame($fallbackH1 ? 'hyper-h2-h1-fallback' : 'hyper-h2-reference', $body);
-                if ($mode === 'response-trailers') {
+                if (in_array($mode, ['response-trailers', 'gzip-h2'], true)) {
                     Assert::assertSame(['yes'], $trailers);
                 }
             }

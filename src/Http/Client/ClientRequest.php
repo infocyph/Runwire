@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Http\Client;
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Http\Client\Internal\PendingOutboundUri;
 use Infocyph\Runwire\Http\Enum\OutboundUriSource;
+use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\RequestDeadline;
 use InvalidArgumentException;
@@ -108,6 +109,32 @@ final readonly class ClientRequest
             $this->body,
             $this->protocol,
             $cancellation,
+            $this->deadline,
+            $this->uriSource,
+        );
+    }
+
+    /**
+     * Opt in to bounded gzip upload; existing coding or encoded length is not rewritten.
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     */
+    public function withGzipBody(int $maxInputBytes = 16_777_216): self
+    {
+        if ($this->body === null || $this->body instanceof ClientGzipUpload
+            || $this->headers->has('content-encoding') || $this->headers->has('content-length')) {
+            throw new InvalidArgumentException('Gzip upload requires an uncoded streaming body without an encoded Content-Length.');
+        }
+        $fields = $this->headers->fields();
+        $fields[] = new HeaderField('content-encoding', 'gzip');
+
+        return new self(
+            $this->method,
+            $this->suppliedUri ?? new PendingOutboundUri($this->uri),
+            new Headers($fields),
+            new ClientGzipUpload($this->body, $maxInputBytes),
+            $this->protocol,
+            $this->cancellation,
             $this->deadline,
             $this->uriSource,
         );
