@@ -99,7 +99,7 @@ jobs:
           mkdir -p benchmark-results
           python3 benchmarks/mixed_native_lifecycle.py | tee benchmark-results/mixed-native-lifecycle.json
           jq -e '.correctness_passed == true and .events.reload_completed > 0
-            and .events.manual_recycle_requested > 0 and .simultaneous_h2_streams_per_wave == 8
+            and .events.manual_recycle_requested == 1 and .events.worker_recycle_started > 0 and .simultaneous_h2_streams_per_wave == 8
             and .cancelled_h2_streams_per_wave == 1 and .slow_receiver_delay_ms == 20
             and ([.waves[] | select(.http1 != 1 or .http2 != 8 or .tcp != 1 or .udp != 1
                 or .cancelled_h2_streams != 1)] | length) == 0' benchmark-results/mixed-native-lifecycle.json >/dev/null
