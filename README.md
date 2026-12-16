@@ -250,7 +250,7 @@ $server = Server::http(
 );
 ```
 
-Native WebSocket serving is intentionally HTTP/1.1-only in 4.0. Compression and HTTP/2 extended CONNECT are not advertised. Browser requests carrying `Origin` require an explicit application origin policy; that policy complements authentication rather than replacing it.
+Native WebSocket serving and outbound `WebSocketClient::connect()` support HTTP/1.1 ws/wss on qualified transports. Outbound wss requires a verified TLS policy. Compression and HTTP/2 extended CONNECT are not advertised. Browser requests carrying `Origin` require an explicit application origin policy; that policy complements authentication rather than replacing it.
 
 ## Framed TCP example
 

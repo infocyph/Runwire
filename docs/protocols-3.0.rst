@@ -74,14 +74,16 @@ release qualification requirement.
 
 Inbound HTTP/1.1 WebSocket upgrade validates request headers, masking,
 bounded fragmentation, UTF-8, ping/pong, close and session ownership.
-Runwire 4.0 also has an **experimental** outbound
+Runwire 4.2 supports outbound HTTP/1.1
 ``WebSocketClient::connect()`` for ws/wss over the verified nonblocking
 Happy Eyeballs dialer. It validates an HTTP/1.1 101 response and
 subprotocol, preserves coalesced frames, and uses the same WebSocket
-session lifecycle with client masking. Real independent WSS/close and 128 concurrent-peer fragmentation and
-heartbeat regression suites have passed the branch PHPForge matrices;
-host support and safe usage depend on the configured runtime and TLS policy.
-HTTP/2 extended CONNECT are not implemented.
+session lifecycle with client masking. Independent TCP and verified TLS
+peers exercise both roles, repeated fragmented messages, ping/pong, clean
+close and stalled-reader sibling progress. Supported operation depends on
+the configured runtime and TLS policy. Sustained release performance
+certification is separate. Compression and HTTP/2 extended CONNECT are
+not implied by this HTTP/1.1 support.
 For excluded protocols and retired protocol scope, see the limitations
 in :doc:`features`.
 

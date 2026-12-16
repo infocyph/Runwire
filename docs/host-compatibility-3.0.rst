@@ -103,8 +103,8 @@ Transport and workload features
      - Verified H1/H2 clients with independent protocol acceptance
      - Exact-source H2/WS paired comparison and full 1800s resource certification accepted; unified HTTP pooling remains separate
    * - WebSocket
-     - Inbound HTTP/1.1 upgrade and experimental outbound ws/wss TLS upgrade with shared masking, fragmentation and close
-     - Outbound ws/wss client tests pass on supported paths; H2 extended CONNECT remains unavailable
+     - Inbound HTTP/1.1 upgrade and supported outbound ws/wss upgrade with shared masking, fragmentation and close
+     - Independent TCP/TLS peer and churn tests pass on supported paths; sustained certification is separate; H2 extended CONNECT remains unavailable
    * - Asynchronous file I/O
      - Bounded off-loop operations, exclusive persistent worker handles, descriptor copy, opt-in same-directory replacement, native file fsync and scoped chunk adapters
      - Requires CLI/process pipes and qualified host filesystem; no race-free sandbox, directory durability, native kernel AIO or final throughput certification
