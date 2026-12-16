@@ -165,6 +165,8 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
                 ++$completed;
                 $failure ??= $error;
                 if ($completed === 2) {
+                    $loop->stop();
+                } elseif ($completed === 3) {
                     $loop->delay(0.15, static function () use ($loop): void { $loop->stop(); });
                 }
             };
@@ -182,13 +184,18 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
             expect($pool->diagnostics()['waiting'])->toBe(2);
             $loop->run();
             expect($first->settled())->toBeTrue()
-                ->and($second->settled())->toBeTrue()
+                ->and($second->settled())->toBeTrue();
+            expect($pool->diagnostics()['connections'])->toBe(1);
+            usleep(75_000);
+            $third = $dispatcher->send($request, $onHeaders, $onBody, $done);
+            $loop->run();
+            expect($third->settled())->toBeTrue()
                 ->and($pool->diagnostics())->toBe(['connections' => 0, 'waiting' => 0, 'streams' => 0]);
             $metrics = $pool->metrics();
             expect($metrics)->toMatchArray([
-                'enabled' => true, 'admissions' => 2, 'fresh_streams' => 1,
-                'reuse_hits' => 1, 'fresh_dial_slots' => 1, 'rejected' => 1,
-                'waiter_overflow' => 1, 'wait_samples' => 3,
+                'enabled' => true, 'admissions' => 3, 'fresh_streams' => 2,
+                'reuse_hits' => 1, 'fresh_dial_slots' => 2, 'rejected' => 1,
+                'waiter_overflow' => 1, 'wait_samples' => 4,
             ]);
             \PHPUnit\Framework\Assert::assertIsInt($metrics['wait_total_ns']);
             \PHPUnit\Framework\Assert::assertIsInt($metrics['wait_max_ns']);
@@ -210,12 +217,12 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
             );
             $loop->run();
         }
-        expect($completed)->toBe($pooled ? 2 : 1)
+        expect($completed)->toBe($pooled ? 3 : 1)
             ->and($failure)->toBeNull()
             ->and($status)->toBe(200)
-            ->and($body)->toBe($pooled ? 'h2-goodh2-good' : 'h2-good')
-            ->and($peers)->toHaveCount(1)
-            ->and($requests)->toHaveCount($pooled ? 2 : 1);
+            ->and($body)->toBe($pooled ? 'h2-goodh2-goodh2-good' : 'h2-good')
+            ->and($peers)->toHaveCount($pooled ? 2 : 1)
+            ->and($requests)->toHaveCount($pooled ? 3 : 1);
         foreach ($requests as $headers) {
             expect($headers)->toContain([':method', 'GET'], [':path', '/verified']);
         }

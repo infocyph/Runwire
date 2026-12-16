@@ -21,6 +21,8 @@ final class Http2PoolSlot
 
     public bool $h1Busy = false;
 
+    public ?float $idleExpires = null;
+
     public ?Http2MultiplexConnection $mux = null;
 
     public bool $ready = false;
@@ -38,6 +40,7 @@ final class Http2PoolSlot
             $loop->cancel($this->timer);
             $this->timer = null;
         }
+        $this->idleExpires = null;
     }
 
     /** Whether an established empty slot needs its idle timer. */
@@ -56,6 +59,14 @@ final class Http2PoolSlot
         return $this->mux !== null
             ? !$this->mux->closed() && $this->mux->activeCount() === 0
             : !$this->h1Busy && $this->connection?->isPoolIdleSafe() === true;
+    }
+
+    /** Start the monotonic idle interval on the final exchange completion. */
+    public function markIdle(LoopInterface $loop, float $seconds): void
+    {
+        if ($this->isIdle()) {
+            $this->idleExpires ??= $loop->now() + $seconds;
+        }
     }
 
     /** @throws \Throwable */
@@ -86,9 +97,10 @@ final class Http2PoolSlot
     }
 
     /** Whether the slot must finish retirement before releasing capacity. */
-    public function retired(): bool
+    public function retired(LoopInterface $loop): bool
     {
         return $this->retiring || $this->mux?->closed() === true
+            || ($this->idleExpires !== null && $this->idleExpires <= $loop->now())
             || ($this->ready && $this->mux === null && !$this->h1Busy
                 && $this->connection?->isPoolIdleSafe() !== true);
     }

@@ -154,7 +154,7 @@ it('registers independently authorized dynamic routes without reserving idle cap
     }
 });
 
-it('reuses a real H1 dynamic socket then yields its physical permit to another tenant', function (): void {
+it('reuses a clean H1 dynamic socket or retires unsolicited idle data before yielding its physical permit', function (bool $unsolicited): void {
     $loop = new SelectLoop();
     $executor = new ProcessExecutor($loop, 1, 1);
     $numeric = new Dialer($loop);
@@ -165,10 +165,12 @@ it('reuses a real H1 dynamic socket then yields its physical permit to another t
     $policy = new ClientProtocolPolicy(ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true);
     $accepted = 0;
     $served = 0;
+    $peers = [];
     $errors = [];
     $body = '';
-    $listener->start($loop, static function (Connection $connection) use (&$accepted, &$served): void {
+    $listener->start($loop, static function (Connection $connection) use (&$accepted, &$served, &$peers): void {
         ++$accepted;
+        $peers[] = $connection;
         $connection->onData(static function (Connection $owner) use (&$served): void {
             $incoming = $owner->read();
             if (str_contains($incoming, "\r\n\r\n")) {
@@ -194,13 +196,21 @@ it('reuses a real H1 dynamic socket then yields its physical permit to another t
     try {
         $manager->registerDynamic('tenant-a', $origin, $policy, 1);
         $manager->registerDynamic('tenant-b', $origin, $policy, 1);
-        foreach (['tenant-a', 'tenant-a', 'tenant-b'] as $tenant) {
+        $next('tenant-a');
+        $loop->run();
+        expect($manager->diagnostics()['reserved_connections'])->toBe(1);
+        if ($unsolicited) {
+            \PHPUnit\Framework\Assert::assertArrayHasKey(0, $peers);
+            expect($peers[0]->write("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nrogue")->accepted())->toBeTrue();
+            usleep(10_000);
+        }
+        foreach (['tenant-a', 'tenant-b'] as $tenant) {
             $next($tenant);
             $loop->run();
             expect($manager->diagnostics()['reserved_connections'])->toBe(1);
         }
         expect($errors)->toBe([null, null, null])
-            ->and($accepted)->toBe(2)
+            ->and($accepted)->toBe($unsolicited ? 3 : 2)
             ->and($served)->toBe(3)
             ->and($body)->toBe('okokok');
         $manager->close();
@@ -217,4 +227,4 @@ it('reuses a real H1 dynamic socket then yields its physical permit to another t
     expect($loop->diagnostics()->timersActive)->toBe(0)
         ->and($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0);
-});
+})->with([false, true]);

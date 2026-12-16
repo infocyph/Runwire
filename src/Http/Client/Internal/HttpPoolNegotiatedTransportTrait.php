@@ -28,6 +28,11 @@ trait HttpPoolNegotiatedTransportTrait
         if ($next === null || $slot->h1Busy) {
             return;
         }
+        if ($slot->admitted && $connection->hasIdleReadiness()) {
+            $this->retire($id);
+
+            return;
+        }
         $slot->clearTimer($this->loop);
         $waiter = $this->detach($next);
         if ($waiter === null || $waiter->handle->settled()) {
@@ -95,7 +100,8 @@ trait HttpPoolNegotiatedTransportTrait
             $this->admitH1($id, $slot, $slot->connection);
         }
         if (!$this->isClosed() && $slot->idle()) {
-            $slot->timer = $this->loop->delay($this->idleSeconds, function (int $handle) use ($id, $slot): void {
+            $slot->idleExpires ??= $this->loop->now() + $this->idleSeconds;
+            $slot->timer = $this->loop->delay(max(0.0, $slot->idleExpires - $this->loop->now()), function (int $handle) use ($id, $slot): void {
                 if ($slot->timer === $handle) {
                     $slot->timer = null;
                     $this->retire($id);
@@ -112,6 +118,7 @@ trait HttpPoolNegotiatedTransportTrait
         if ($idle === null || $idle !== $slot->connection || !$idle->isPoolIdleSafe()) {
             $slot->retiring = true;
         }
+        $slot->markIdle($this->loop, $this->idleSeconds);
 
         try {
             $this->complete($waiter, $error);

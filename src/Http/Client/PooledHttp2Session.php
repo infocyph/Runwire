@@ -276,7 +276,8 @@ final class PooledHttp2Session
         }
 
         try {
-            $mux->request($waiter->request, $waiter->headers, $waiter->body, function (?Throwable $error) use ($waiter): void {
+            $mux->request($waiter->request, $waiter->headers, $waiter->body, function (?Throwable $error) use ($waiter, $slot): void {
+                $slot->markIdle($this->loop, $this->idleSeconds);
                 $this->complete($waiter, $error);
             });
             $this->poolMetrics?->admit($slot);
@@ -315,7 +316,7 @@ final class PooledHttp2Session
     /** @throws \Throwable */
     private function drainSlot(int $id, Http2PoolSlot $slot): bool
     {
-        if ($slot->retired()) {
+        if ($slot->retired($this->loop)) {
             $failed = !$slot->ready && !$slot->retiring;
             $this->retire($id);
             if ($failed) {
