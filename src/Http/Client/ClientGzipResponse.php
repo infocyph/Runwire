@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Closure;
-use Infocyph\Runwire\Http\Headers;
 use InflateContext;
+use Infocyph\Runwire\Http\Headers;
 use InvalidArgumentException;
 use LogicException;
 use RuntimeException;
