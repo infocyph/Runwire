@@ -19,6 +19,7 @@ use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\RuntimeOptions;
 use Infocyph\Runwire\Server;
 use Infocyph\Runwire\StreamServer;
+use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
 use Infocyph\Runwire\Supervisor\SupervisorEvent;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -99,7 +100,7 @@ $runtime = Runtime::create(new RuntimeOptions(driver: RuntimeDriver::NATIVE))
     ->listen($udp)
     ->control(new ControlOptions($eventLog . '.sock'));
 
-$runtime->onEvent(static function (SupervisorEvent $event) use ($eventLog): void {
+$runtime->onEvent(static function (SupervisorEvent $event) use ($eventLog, $runtime): void {
     $record = json_encode([
         'type' => $event->type->value,
         'group' => $event->group,
@@ -111,5 +112,15 @@ $runtime->onEvent(static function (SupervisorEvent $event) use ($eventLog): void
         throw new RuntimeException('Could not persist native mixed listener lifecycle event.');
     }
 
+    if ($event->type === SupervisorEventType::RELOAD_COMPLETED) {
+        $result = json_encode([
+            'type' => 'reentrant_recycle',
+            'accepted' => $runtime->recycle('mixed-http', 0),
+            'time' => hrtime(true),
+        ], JSON_THROW_ON_ERROR);
+        if (file_put_contents($eventLog, $result . PHP_EOL, FILE_APPEND | LOCK_EX) === false) {
+            throw new RuntimeException('Could not persist reentrant recycle decision.');
+        }
+    }
 });
 $runtime->run();

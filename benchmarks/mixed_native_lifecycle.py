@@ -362,6 +362,12 @@ async def exercise():
                 lambda ev: any(e.get("type") == "reload_completed" for e in ev),
                 process, events_file, "native supervisor rolling reload", 25,
             )
+            records = await wait_until(
+                lambda ev: any(e.get("type") == "reentrant_recycle" for e in ev),
+                process, events_file, "reentrant recycle rejection", 10,
+            )
+            if not any(e.get("type") == "reentrant_recycle" and e.get("accepted") is False for e in records):
+                raise RuntimeError("Runtime admitted reentrant recycle during reload completion.")
             observed["after_reload"] = await complete_wave(tls_port, tcp_port, udp_port, process.pid)
             # Synchronous lifecycle listeners cannot reenter topology mutation.
             # Use the real runtime control boundary after completion notification.
