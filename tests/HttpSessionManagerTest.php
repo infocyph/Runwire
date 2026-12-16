@@ -60,15 +60,16 @@ it('bounds registered HTTP trust partitions across tenants origins and protocol 
     }
 });
 
-it('revokes failed H2 pool waiter ownership and retries remaining native handles without duplicate completion', function (): void {
+it('revokes failed H2 pool waiter ownership and retries remaining native handles without duplicate completion', function (bool $consumerThrows): void {
     $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
     $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
     $executor = new ProcessExecutor($loop, 1, 1);
     $numeric = new Dialer($loop);
     $dialer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
-    $pool = new \Infocyph\Runwire\Http\Client\PooledHttp2Session($loop, $dialer, 'https://example.test', 'tenant', 'trust', maxWaiting: 1);
+    $pool = new \Infocyph\Runwire\Http\Client\PooledHttp2Session($loop, $dialer, 'https://example.test', 'tenant', 'trust', maxWaiting: 2);
     $policy = new ClientProtocolPolicy(ProtocolVersion::HTTP_2, [ProtocolVersion::HTTP_2]);
     $calls = 0;
+    $siblingCalls = 0;
     $marker = new \stdClass();
     $reference = \WeakReference::create($marker);
     try {
@@ -78,19 +79,33 @@ it('revokes failed H2 pool waiter ownership and retries remaining native handles
                 $marker->called = true;
             },
             static function (): void {},
-            static function () use (&$calls): void {
+            static function (?Throwable $error) use (&$calls, $consumerThrows): void {
                 ++$calls;
+                expect($error)->toBeInstanceOf(\RuntimeException::class);
+                if ($consumerThrows) {
+                    throw new \RuntimeException('Injected consumer failure.');
+                }
+            },
+        );
+        $sibling = $pool->send(new ClientRequest('GET', 'https://example.test/', protocol: $policy),
+            static function (): void {}, static function (): void {},
+            static function (?Throwable $error) use (&$siblingCalls): void {
+                expect($error)->toBeInstanceOf(\RuntimeException::class);
+                ++$siblingCalls;
             },
         );
         unset($marker);
         $reactor->rejectClearCount = 1;
-        expect($pool->close(...))->toThrow(\RuntimeException::class)
+        expect($pool->close(...))->toThrow(\RuntimeException::class, 'Swoole/OpenSwoole failed to clear an active Runwire timer.')
             ->and($calls)->toBe(1)
+            ->and($siblingCalls)->toBe(1)
+            ->and($sibling->settled())->toBeTrue()
             ->and($handle->settled())->toBeTrue()
             ->and($pool->diagnostics()['waiting'])->toBe(0)
             ->and($reference->get())->toBeNull();
         $pool->close();
         expect($calls)->toBe(1)
+            ->and($siblingCalls)->toBe(1)
             ->and($loop->diagnostics()->timersActive)->toBe(0)
             ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
     } finally {
@@ -99,7 +114,7 @@ it('revokes failed H2 pool waiter ownership and retries remaining native handles
         $numeric->close();
         $executor->close();
     }
-});
+})->with([false, true]);
 
 it('shares physical permits in eligible FIFO order without blocking unrelated quota domains', function (): void {
     $capacity = new HttpPoolCapacity(2, 1, 2);

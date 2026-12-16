@@ -41,7 +41,9 @@ trait Http2PoolWaiterLifecycleTrait
         try {
             $this->retireWait($id);
         } catch (Throwable $error) {
-            $this->complete($waiter, $error);
+            ConnectionCallbackDispatcher::retire($error, function () use ($waiter, $error): void {
+                $this->complete($waiter, $error);
+            }, $this->scheduleDrain(...));
 
             throw $error;
         }
@@ -56,10 +58,11 @@ trait Http2PoolWaiterLifecycleTrait
         if ($waiter !== null) {
             $this->poolMetrics?->reject();
 
-            try {
+            $failure = ConnectionCallbackDispatcher::retire(null, function () use ($waiter, $error): void {
                 $this->complete($waiter, $error);
-            } finally {
-                $this->scheduleDrain();
+            }, $this->scheduleDrain(...));
+            if ($failure !== null) {
+                throw $failure;
             }
         }
     }
