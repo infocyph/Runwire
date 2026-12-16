@@ -19,6 +19,21 @@ spawn native worker processes. Review these boundaries independently:
 All controls must fail closed when a required capability is missing.
 Native HTTP/3 and WebTransport are unsupported; do not emulate either.
 
+HTTP framing boundaries
+-----------------------
+
+The native HTTP/1 request and response parsers share a chunk-size decoder.
+It checks the remaining body budget before accepting a chunk and validates
+extension names, tokens, quoted values and escapes. Applications receive
+only body bytes. A malformed chunk can follow a valid prefix, so commit
+side effects only after successful message completion. Never reuse a
+connection following a framing error.
+
+Only spaces and horizontal tabs are optional whitespace around decimal
+lengths. HTTP/2 additionally rejects surrounding whitespace in decoded
+field values. Hosted adapters can validate only the metadata exposed by
+the host. Raw framing remains the host's responsibility.
+
 Inbound defense in depth
 ------------------------
 

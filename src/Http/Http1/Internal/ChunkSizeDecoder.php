@@ -9,6 +9,17 @@ namespace Infocyph\Runwire\Http\Http1\Internal;
  */
 final class ChunkSizeDecoder
 {
+    // RFC 9112 section 7.1.1. Token and quoted-pair runs never backtrack.
+    private const string EXTENSIONS = <<<'REGEX'
+        @\G(?:
+            [ \t]*+ ; [ \t]*+ [!#$%&'*+.^_`|~0-9A-Za-z-]++
+            (?: [ \t]*+ = [ \t]*+ (?:
+                [!#$%&'*+.^_`|~0-9A-Za-z-]++
+                | " (?: [\x09\x20\x21\x23-\x5B\x5D-\x7E\x80-\xFF]++ | \\ [\x09\x20-\x7E\x80-\xFF] )*+ "
+            ))?
+        )++\z@x
+        REGEX;
+
     /**
      * Decode a chunk-size line while enforcing the remaining body limit.
      * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
@@ -16,16 +27,13 @@ final class ChunkSizeDecoder
     public function decode(string $line, int $maxBodyBytes, int $bodyReceived): int
     {
         $semicolon = strpos($line, ';');
-        $sizeText = $semicolon === false ? $line : substr($line, 0, $semicolon);
+        $sizeText = $semicolon === false ? $line : rtrim(substr($line, 0, $semicolon), " \t");
         if ($sizeText === '' || preg_match('/^[0-9A-Fa-f]+$/D', $sizeText) !== 1) {
             throw new ParseFailure(400, 'Malformed chunk size.');
         }
 
-        if ($semicolon !== false) {
-            $extension = substr($line, $semicolon + 1);
-            if (preg_match('/[\x00-\x1F\x7F]/', $extension) === 1) {
-                throw new ParseFailure(400, 'Malformed chunk extension.');
-            }
+        if ($semicolon !== false && preg_match(self::EXTENSIONS, $line, offset: $semicolon) !== 1) {
+            throw new ParseFailure(400, 'Malformed chunk extension.');
         }
 
         return $this->hexToInt($sizeText, $maxBodyBytes - $bodyReceived);

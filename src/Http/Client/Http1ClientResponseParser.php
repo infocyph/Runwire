@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\Http1\Internal\ChunkSizeDecoder;
+use Infocyph\Runwire\Http\Http1\Internal\ParseFailure;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use InvalidArgumentException;
@@ -21,6 +23,8 @@ final class Http1ClientResponseParser
     private int $bodyBytes = 0;
 
     private string $buffer = '';
+
+    private ?ChunkSizeDecoder $chunkSizeDecoder = null;
 
     private bool $done = false;
 
@@ -276,8 +280,8 @@ final class Http1ClientResponseParser
     {
         $end = strpos($this->buffer, "\r\n");
         if ($end === false) {
-            if (strlen($this->buffer) > 128) {
-
+            $bytes = strlen($this->buffer);
+            if ($bytes > 128 && ($bytes !== 129 || !str_ends_with($this->buffer, "\r"))) {
                 throw new RuntimeException('HTTP/1.1 chunk size line exceeds limit.');
             }
 
@@ -289,25 +293,16 @@ final class Http1ClientResponseParser
         }
         $line = substr($this->buffer, 0, $end);
         $this->buffer = substr($this->buffer, $end + 2);
-        $sizeText = explode(';', $line, 2)[0];
-        $extensionSeparator = strpos($line, ';');
-        if ($extensionSeparator !== false
-            && preg_match('/[\x00-\x1F\x7F]/', substr($line, $extensionSeparator + 1)) === 1) {
 
-            throw new RuntimeException('Malformed HTTP/1.1 chunk extension.');
-        }
-        if ($sizeText === '' || preg_match('/^[0-9a-fA-F]+$/D', $sizeText) !== 1) {
-
-            throw new RuntimeException('Malformed HTTP/1.1 chunk size.');
-        }
-        $value = 0;
-        foreach (str_split($sizeText) as $digit) {
-            $hex = (int) hexdec($digit);
-            if ($value > intdiv($this->maxBodyBytes - $this->bodyBytes - $hex, 16)) {
-
-                throw new RuntimeException('HTTP/1.1 chunk exceeds response byte budget.');
+        try {
+            $this->chunkSizeDecoder ??= new ChunkSizeDecoder();
+            $value = $this->chunkSizeDecoder->decode($line, $this->maxBodyBytes, $this->bodyBytes);
+        } catch (ParseFailure $error) {
+            if ($error->status === 413) {
+                throw new RuntimeException('HTTP/1.1 chunk exceeds response byte budget.', previous: $error);
             }
-            $value = $value * 16 + $hex;
+
+            throw $error;
         }
         $this->remaining = $value;
         $this->state = $value === 0 ? 'trailers' : 'chunk_data';

@@ -20,7 +20,7 @@ final readonly class ContentLengthParser
      */
     public static function parse(string $value): int
     {
-        $value = trim($value);
+        $value = trim($value, " \t");
         if ($value === '' || preg_match('/^[0-9]+$/D', $value) !== 1) {
             throw new InvalidArgumentException('Content-Length must be an unsigned decimal integer.');
         }

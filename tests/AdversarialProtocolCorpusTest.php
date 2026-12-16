@@ -102,3 +102,54 @@ function runwireOwnedAdversarialProtocolCorpusTestCase04(): void
             ->and(strlen($body))->toBe(1);
     }
 }
+
+it('applies identical chunk grammar and byte limits before delivering request or response data', function (): void {
+    $decoder = new \Infocyph\Runwire\Http\Http1\Internal\ChunkSizeDecoder();
+    $head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    $noop = static function (): void {};
+    $unexpected = static function (): void {
+        throw new \LogicException('Unexpected body delivery.');
+    };
+    $invalid = ['1;', '1;=v', '1;x=', '1;x="', '1;x="v"bad', '1;x=v,', '1;x;;y', '1;x="a\\'];
+    foreach ([...range(0, 8), ...range(10, 31), 127] as $byte) {
+        $invalid[] = '1;x="a' . chr($byte) . 'b"';
+        $invalid[] = '1;x="a\\' . chr($byte) . 'b"';
+        expect(fn() => \Infocyph\Runwire\Http\Internal\ContentLengthParser::parse(chr($byte) . '1'))
+            ->toThrow(\InvalidArgumentException::class);
+    }
+    foreach ($invalid as $line) {
+        expect(fn() => $decoder->decode($line, 1, 0))->toThrow(RuntimeException::class);
+        $parser = new Http1ClientResponseParser(maxBodyBytes: 1);
+        expect(fn() => $parser->push($head . $line . "\r\nA\r\n", $noop, $unexpected, $noop))
+            ->toThrow(RuntimeException::class);
+    }
+    for ($left = 0; $left < 15; ++$left) {
+        $line = dechex($left + 1);
+        expect(fn() => $decoder->decode($line, 15, 15 - $left))->toThrow(RuntimeException::class);
+        $parser = new Http1ClientResponseParser(maxBodyBytes: $left);
+        expect(fn() => $parser->push($head . $line . "\r\n", $noop, $unexpected, $noop))
+            ->toThrow(RuntimeException::class, 'byte budget');
+    }
+});
+
+it('decodes token and quoted extensions consistently across every chunk line split', function (): void {
+    $decoder = new \Infocyph\Runwire\Http\Http1\Internal\ChunkSizeDecoder();
+    $head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    $noop = static function (): void {};
+    foreach (['1;flag;x=token', "1 \t; key = \"a;\\\"b\";empty=\"\"", '1;' . str_repeat('x', 126)] as $line) {
+        expect($decoder->decode($line, 1, 0))->toBe(1);
+        $wire = $line . "\r\nX\r\n0;end\r\n\r\n";
+        for ($split = 0; $split <= strlen($wire); ++$split) {
+            $parser = new Http1ClientResponseParser(maxBodyBytes: 1);
+            $body = '';
+            $receive = static function (string $bytes) use (&$body): void {
+                $body .= $bytes;
+            };
+            $parser->push($head . substr($wire, 0, $split), $noop, $receive, $noop);
+            if ($split < strlen($wire)) {
+                $parser->push(substr($wire, $split), $noop, $receive, $noop);
+            }
+            expect($parser->done())->toBeTrue()->and($body)->toBe('X');
+        }
+    }
+});

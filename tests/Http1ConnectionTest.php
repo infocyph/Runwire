@@ -579,3 +579,14 @@ it('preserves bounded incremental fixed and chunked upload progress across many 
     expect($received)->toBe($payload)
         ->and($response)->toEndWith("\r\n\r\nok");
 })->with([false, true]);
+
+it('rejects malformed chunk extensions before exposing the chunk to a handler', function (string $line): void {
+    $wire = "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+    $received = '';
+    $response = runwireHttpExchange($wire . $line . "\r\nX\r\n0\r\n\r\n", static function (HttpRequest $request) use (&$received): void {
+        $request->body->onData(static function ($body) use (&$received): void {
+            $received .= $body->read();
+        });
+    });
+    expect($response)->toStartWith('HTTP/1.1 400')->and($received)->toBe('');
+})->with(['1;', '1;key=', '1;key="unterminated', '1;key="a"tail']);
