@@ -89,6 +89,30 @@ trait WebSocketReceiveTrait
         }
     }
 
+    /**
+     * A peer can send its close acknowledgement and EOF in the same read.
+     * Consume one bounded protocol turn before transport retirement in that case.
+     * @throws \Throwable
+     */
+    private function receiveReady(): void
+    {
+        if (!$this->closeSent) {
+            $this->schedulePump();
+
+            return;
+        }
+
+        try {
+            $this->cancelTimer($this->pumpHandle);
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, fn() => $this->connection->abort(CloseReason::LOCAL_ABORT));
+
+            throw $error;
+        }
+
+        $this->pump();
+    }
+
     private function schedulePump(): void
     {
         if ($this->closed || $this->pumpHandle !== null) {

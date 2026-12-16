@@ -124,3 +124,51 @@ it('keeps client streaming fragments masked and prevents invalid interleaving', 
         fclose($peer);
     }
 });
+
+it('settles a close response coalesced with peer EOF before retiring the transport', function (bool $acknowledged): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    stream_set_blocking($peer, false);
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $socket);
+    $session = new WebSocketSession($loop, $connection, clientMode: true);
+    $closed = [];
+    $session->onClose(static function (WebSocketSession $owner, int $code, string $reason) use (&$closed, $loop): void {
+        $closed[] = [$owner->isClosed(), $code, $reason];
+        $loop->stop();
+    });
+    $watchdog = $loop->delay(0.5, $loop->stop(...));
+
+    try {
+        expect($session->close(1000, 'reference done')->accepted())->toBeTrue();
+        $wire = fread($peer, 128);
+        \PHPUnit\Framework\Assert::assertIsString($wire);
+        $parser = new WebSocketFrameParser(new WebSocketOptions());
+        $parser->append($wire);
+        $frames = $parser->parse(1);
+        expect($frames)->toHaveCount(1)
+            ->and($frames[0]->opcode)->toBe(0x8);
+        if ($acknowledged) {
+            $reply = WebSocketWireCodec::frame(0x8, pack('n', 1000) . 'reference done');
+            expect(fwrite($peer, $reply))->toBe(strlen($reply));
+        }
+        fclose($peer);
+        $loop->run();
+
+        expect($closed)->toBe([$acknowledged
+            ? [true, 1000, 'reference done']
+            : [true, 1006, 'peer closed without WebSocket close frame']])
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+    } finally {
+        $loop->cancel($watchdog);
+        $connection->abort();
+        if (is_resource($peer)) {
+            fclose($peer);
+        }
+    }
+
+    expect($loop->diagnostics()->timersActive)->toBe(0);
+})->with([true, false]);

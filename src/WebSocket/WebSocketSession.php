@@ -88,7 +88,7 @@ final class WebSocketSession
         $connection->handoffCallbacks(
             $this,
             function (): void {
-                $this->schedulePump();
+                $this->receiveReady();
             },
             function (): void {
                 $this->notifyDrain();
