@@ -14,13 +14,14 @@ use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
-use Infocyph\Runwire\Network\Enum\ConnectionState;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
+use WeakReference;
 
 /**
  * Experimental one-request HTTP/1.1 exchange on an already verified socket.
@@ -43,8 +44,6 @@ final class Http1ConnectedExchange
     private readonly Http1ClientRequestWriter $writer;
 
     private ?int $closeObserver = null;
-
-    private bool $ownsCallbacks = false;
 
     private bool $pumping = false;
 
@@ -103,6 +102,11 @@ final class Http1ConnectedExchange
      */
     public function close(): void
     {
+        if ($this->settled) {
+            $this->retireTimer();
+
+            return;
+        }
         $this->finish(new RuntimeException('HTTP/1.1 exchange was closed before completion.'));
     }
 
@@ -144,7 +148,6 @@ final class Http1ConnectedExchange
                     $this->endOfInput();
                 },
             );
-            $this->ownsCallbacks = true;
             $this->closeObserver = $this->connection->registerCloseObserver(function (Connection $connection): void {
                 $message = 'HTTP/1.1 connection closed during response.';
                 $this->finish(match ($connection->closeReason()) {
@@ -152,6 +155,9 @@ final class Http1ConnectedExchange
                     default => new RuntimeException($message),
                 });
             });
+            if ($this->isSettled()) {
+                return;
+            }
             $this->armDeadline();
             $this->attachUploadWakeup();
             $this->pump();
@@ -169,8 +175,13 @@ final class Http1ConnectedExchange
         $token = $this->request->cancellation;
         $timeout = ClientExchangeDeadline::seconds($this->request, 'HTTP/1.1');
 
-        $this->timer = $this->loop->delay($timeout, function (): void {
-            $this->finish(new RuntimeException('HTTP/1.1 response deadline expired.'));
+        $owner = WeakReference::create($this);
+        $this->timer = $this->loop->delay($timeout, static function () use ($owner): void {
+            $exchange = $owner->get();
+            if ($exchange instanceof self) {
+                $exchange->timer = null;
+                $exchange->finish(new RuntimeException('HTTP/1.1 response deadline expired.'));
+            }
         });
         $this->subscription = $token?->onCancel(function () use ($token): void {
             $this->finish(new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
@@ -265,23 +276,22 @@ final class Http1ConnectedExchange
         }
         $this->subscription?->unsubscribe();
         $this->subscription = null;
+        $error = ConnectionCallbackDispatcher::retire($error, $this->retireTimer(...));
         if ($this->timer !== null) {
-            $this->loop->cancel($this->timer);
-            $this->timer = null;
+            ConnectionCallbackDispatcher::retire($error, $this->retireTimer(...));
         }
         if ($this->closeObserver !== null) {
             $this->connection->unregisterCloseObserver($this->closeObserver);
             $this->closeObserver = null;
         }
-        if ($this->ownsCallbacks) {
+        if ($this->connection->callbacksOwnedBy($this)) {
             $this->connection->releaseCallbacks($this);
-            $this->ownsCallbacks = false;
         }
         $error = $this->deliverTrailers($error);
         $canReuse = $error === null && $this->writer->done() && $this->parser->keepAlive()
-            && $this->connection->state() === ConnectionState::OPEN && $this->connection->isPoolIdleSafe();
+            && $this->connection->isPoolIdleSafe();
         if (!$canReuse) {
-            $this->connection->abort();
+            $error = ConnectionCallbackDispatcher::retire($error, $this->connection->abort(...));
         }
         ($this->completion)($canReuse ? $this->connection : null, $error);
     }
@@ -319,6 +329,15 @@ final class Http1ConnectedExchange
             $this->finish($error);
         } finally {
             $this->pumping = false;
+        }
+    }
+
+    /** Preserve a rejected native timer handle for bounded retry. @throws \Throwable */
+    private function retireTimer(): void
+    {
+        if ($this->timer !== null) {
+            $this->loop->cancel($this->timer);
+            $this->timer = null;
         }
     }
 
