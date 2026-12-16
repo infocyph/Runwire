@@ -37,33 +37,6 @@ final class CoroutineRequestHandler implements LoopAwareRequestHandlerInterface
     }
 
     /**
-     * Bind each hosted request to its own scheduler on the worker's existing reactor.
-     *
-     * @param callable(HttpRequest, ResponseWriterInterface, CoroutineScope, SwooleLoop): void $handler
-     * @return Closure(HttpRequest, ResponseWriterInterface): void
-     */
-    public static function forSwoole(callable $handler, ?CoroutinePolicy $policy = null): Closure
-    {
-        return static function (HttpRequest $request, ResponseWriterInterface $writer) use ($handler, $policy): void {
-            $host = $request->context->runtime();
-            if ($host->driver !== RuntimeDriver::SWOOLE || !$host->capabilities->hostNativeCoroutines) {
-                throw new RuntimeUnavailableException('The handler requires a Swoole/OpenSwoole request context.');
-            }
-
-            // Cache only immutable native method bindings, never a request or loop.
-            static $reactor = null;
-            $reactor ??= new NativeSwooleReactor();
-            if ($reactor->coroutineId() < 0) {
-                throw new RuntimeUnavailableException('The handler requires an active host coroutine.');
-            }
-            $loop = new SwooleLoop($reactor);
-            (new CoroutineRuntime($loop, $policy))->runRequest($request->context, static function (CoroutineScope $scope) use ($handler, $request, $writer, $loop): void {
-                $handler($request, $writer, $scope, $loop);
-            });
-        };
-    }
-
-    /**
      * Executes one HTTP request inside a coroutine scope.
      * @throws \Throwable
      */
@@ -93,6 +66,35 @@ final class CoroutineRequestHandler implements LoopAwareRequestHandlerInterface
 
             throw $error;
         }
+    }
+
+    /**
+     * Bind each hosted request to its own scheduler on the worker's existing reactor.
+     *
+     * @param callable(HttpRequest, ResponseWriterInterface, CoroutineScope, SwooleLoop): void $handler
+     * @return Closure(HttpRequest, ResponseWriterInterface): void
+     */
+    public static function forSwoole(callable $handler, ?CoroutinePolicy $policy = null): Closure
+    {
+        return static function (HttpRequest $request, ResponseWriterInterface $writer) use ($handler, $policy): void {
+            $host = $request->context->runtime();
+            if ($host->driver !== RuntimeDriver::SWOOLE || !$host->capabilities->hostNativeCoroutines) {
+                throw new RuntimeUnavailableException('The handler requires a Swoole/OpenSwoole request context.');
+            }
+
+            // Cache only immutable native method bindings, never a request or loop.
+            static $reactor = null;
+            if (!$reactor instanceof NativeSwooleReactor) {
+                $reactor = new NativeSwooleReactor();
+            }
+            if ($reactor->coroutineId() < 0) {
+                throw new RuntimeUnavailableException('The handler requires an active host coroutine.');
+            }
+            $loop = new SwooleLoop($reactor);
+            (new CoroutineRuntime($loop, $policy))->runRequest($request->context, static function (CoroutineScope $scope) use ($handler, $request, $writer, $loop): void {
+                $handler($request, $writer, $scope, $loop);
+            });
+        };
     }
 
     /**
