@@ -49,6 +49,10 @@ final class HostRequestFactory
     {
         /** @var array<string, mixed> $server */
         $server = $_SERVER;
+        // CGI/SAPI may expose a missing Content-Length as an empty metavariable.
+        if (($server['CONTENT_LENGTH'] ?? null) === '') {
+            unset($server['CONTENT_LENGTH']);
+        }
 
         return $this->fromServer($server, $this->readInput($maxBodyBytes), $maxBodyBytes);
     }

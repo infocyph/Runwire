@@ -575,6 +575,28 @@ it('rejects a host writer that never reaches terminal ownership', function (): v
     $application->shutdown();
 });
 
+it('distinguishes absent SAPI body length from explicitly exposed invalid headers', function (): void {
+    $previous = $_SERVER;
+    $factory = new HostRequestFactory();
+    try {
+        $_SERVER = ['CONTENT_LENGTH' => '', 'REQUEST_METHOD' => 'GET'];
+        $request = $factory->fromGlobals(16);
+        expect($request->headers->first('content-length'))->toBeNull();
+        $request->context->complete();
+
+        $_SERVER['CONTENT_LENGTH'] = '0';
+        $request = $factory->fromGlobals(16);
+        expect($request->headers->first('content-length'))->toBe('0');
+        $request->context->complete();
+
+        $_SERVER['CONTENT_LENGTH'] = '';
+        $_SERVER['HTTP_CONTENT_LENGTH'] = '';
+        expect(fn() => $factory->fromGlobals(16))->toThrow(InvalidArgumentException::class);
+    } finally {
+        $_SERVER = $previous;
+    }
+});
+
 it('rejects conflicting exposed host body lengths before constructing a request', function (): void {
     $factory = new HostRequestFactory();
     foreach ([
@@ -582,6 +604,8 @@ it('rejects conflicting exposed host body lengths before constructing a request'
         ['HTTP_CONTENT_LENGTH' => '3', 'CONTENT_LENGTH' => '2'],
         ['CONTENT_LENGTH' => '2, 3'],
         ['CONTENT_LENGTH' => '+2'],
+        ['CONTENT_LENGTH' => ''],
+        ['HTTP_CONTENT_LENGTH' => ''],
         ['CONTENT_LENGTH' => '17'],
         ['CONTENT_LENGTH' => ['2']],
         ['CONTENT_LENGTH' => '2', 'HTTP_content_length' => '3'],
