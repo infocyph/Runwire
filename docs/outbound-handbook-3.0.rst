@@ -459,12 +459,17 @@ Use ``HttpOutboundDispatcher::pooled()`` for strict H2 requests without
 changing the published dispatcher constructor. The factory returns a separate
 ``PooledHttpDispatcher``; non-strict H2 requests keep the legacy dispatch
 path and do not implicitly use the H2 pool.
-The pool keeps FIFO admission, independently cancellable waiting requests,
-shared connection establishment, SETTINGS and GOAWAY-driven capacity,
-and idle retirement; callers must close the owner before dropping its loop.
-Only bodyless GET/HEAD is supported by the current shared H2 engine.
-Cross-origin/tenant global scheduling, negotiated fallback and policy-runner
-integration remain unfinished; do not treat this as the unified manager.
+Each pool admits waiting requests in FIFO order with independent cancellation.
+GOAWAY stops new streams on that connection. Accepted streams at or below
+the peer's last stream ID can finish. Queued requests use available capacity
+on another connection. The pool does not replay a refused stream.
+
+With ``HttpSessionManager::registerDynamic()``, negotiated H1 and H2 sockets
+share physical quotas. The idle interval starts at final exchange settlement.
+Admission checks expiry even if the timer has not run yet. If the loop rejects
+an idle timer, the pool retires the socket and reports the failure. A failed
+native cancellation keeps its reservation until cleanup succeeds. Retry
+``close()`` after a cleanup failure before dropping the loop.
 
 Both proxy protocols share callback, deadline, cancellation and retirement
 ownership while retaining their distinct wire parsers. Terminal settlement

@@ -243,3 +243,71 @@ it('reuses a clean H1 dynamic socket or retires unsolicited idle data before yie
         ->and($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0);
 })->with([false, true]);
+
+it('keeps a physical permit only while native pool timer retirement is outstanding', function (string $fault): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $numeric = new Dialer($loop);
+    $dialer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+    $capacity = new HttpPoolCapacity(1, 1, 1);
+    $partition = new HttpPoolPartition('a', 'tenant', 'origin');
+    $capacity->register($partition);
+    $pool = new \Infocyph\Runwire\Http\Client\PooledHttp2Session($loop, $dialer, 'https://example.test', 'tenant', 'trust', capacity: $capacity, partition: $partition);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    try {
+        expect($capacity->acquire($partition))->toBeTrue();
+        $slot = new \Infocyph\Runwire\Http\Client\Internal\Http2PoolSlot();
+        $slot->connection = new Connection($loop, $socket);
+        $slot->ready = true;
+        (new \ReflectionProperty($pool, 'slots'))->setValue($pool, [1 => $slot]);
+        $drain = new \ReflectionMethod($pool, 'drain');
+        if ($fault === 'setup') {
+            $slot->ready = false;
+            (new \ReflectionMethod($pool, 'armSlotTimer'))->invoke($pool, 1, $slot, 10.0);
+            $reactor->rejectClearCount = 10;
+            expect(fn() => $drain->invoke($pool))->toThrow(\RuntimeException::class);
+            $protocol = new ClientProtocolPolicy(ProtocolVersion::HTTP_2, [ProtocolVersion::HTTP_2]);
+            $noop = static function (): void {};
+            $queued = $pool->send(new ClientRequest('GET', 'https://example.test/', protocol: $protocol), $noop, $noop, $noop);
+            expect($reactor->fireNextTimer())->toBeTrue()
+                ->and($queued->settled())->toBeFalse()
+                ->and($pool->diagnostics()['waiting'])->toBe(1);
+            $reactor->rejectClearCount = 0;
+            expect($queued->cancel())->toBeTrue();
+        } elseif ($fault === 'arm') {
+            $reactor->rejectNextAfter = true;
+            expect(fn() => $drain->invoke($pool))->toThrow(\RuntimeException::class, 'Injected host timer rejection.');
+        } else {
+            $drain->invoke($pool);
+            expect($loop->diagnostics()->timersActive)->toBe(1);
+            $reactor->rejectClearCount = 10;
+            expect(fn() => $pool->close())->toThrow(\RuntimeException::class)
+                ->and($capacity->used())->toBe(1)
+                ->and($pool->diagnostics()['connections'])->toBe(1)
+                ->and($loop->diagnostics()->readWatchers)->toBe(0);
+            if ($fault === 'late') {
+                expect($reactor->fireNextTimer())->toBeTrue();
+            } else {
+                $reactor->rejectClearCount = 0;
+                $pool->close();
+            }
+        }
+        expect($capacity->used())->toBe(0)
+            ->and($pool->diagnostics()['connections'])->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($reactor->fireNextTimer())->toBeFalse();
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $pool->close();
+        fclose($peer);
+        $dialer->close();
+        $numeric->close();
+        $executor->close();
+    }
+    expect($capacity->used())->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0);
+})->with(['arm', 'retry', 'late', 'setup']);

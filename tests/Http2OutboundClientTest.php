@@ -64,7 +64,7 @@ it('rejects H2 plaintext, origin substitution and disallowed ALPN before socket 
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
 
-it('runs real verified TLS h2 requests against a separate reference frame-speaking server', function (bool $pooled): void {
+it('runs real verified TLS h2 requests against a separate reference frame-speaking server', function (bool $pooled, bool $goAway): void {
     $directory = sys_get_temp_dir() . '/runwire-h2-peer-' . bin2hex(random_bytes(6));
     expect(mkdir($directory, 0700))->toBeTrue();
     $config = $directory . '/openssl.cnf';
@@ -115,14 +115,14 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
             new ConnectionLimits(),
             new TlsOptions($certFile, $keyFile, alpnProtocols: ['h2']),
         );
-        $listener->start($loop, static function (Connection $peer) use (&$peers, &$requests): void {
+        $listener->start($loop, static function (Connection $peer) use (&$peers, &$requests, $goAway): void {
             $peers[] = $peer;
             $buffer = '';
             $preface = false;
             $frames = new FrameParser();
             $decoder = new Decoder();
             $encoder = new Encoder();
-            $peer->onData(static function (Connection $server) use (&$buffer, &$preface, &$requests, $frames, $decoder, $encoder): void {
+            $peer->onData(static function (Connection $server) use (&$buffer, &$preface, &$requests, $frames, $decoder, $encoder, $goAway): void {
                 $buffer .= $server->read();
                 if (!$preface) {
                     if (strlen($buffer) < strlen(Http2Connection::CLIENT_PREFACE)) {
@@ -138,6 +138,9 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
                         continue;
                     }
                     $requests[] = $decoder->decode($frame->payload);
+                    if ($goAway && count($requests) === 1) {
+                        $server->write(FrameWriter::encode(FrameWriter::goAway($frame->streamId, \Infocyph\Runwire\Http\Http2\Enum\ErrorCode::NO_ERROR)));
+                    }
                     $head = $encoder->encode([[':status', '200'], ['content-type', 'text/plain']]);
                     $server->write(FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, $frame->streamId, $head))
                         . FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, $frame->streamId, 'h2-good')));
@@ -193,8 +196,8 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
                 ->and($pool->diagnostics())->toBe(['connections' => 0, 'waiting' => 0, 'streams' => 0]);
             $metrics = $pool->metrics();
             expect($metrics)->toMatchArray([
-                'enabled' => true, 'admissions' => 3, 'fresh_streams' => 2,
-                'reuse_hits' => 1, 'fresh_dial_slots' => 2, 'rejected' => 1,
+                'enabled' => true, 'admissions' => 3, 'fresh_streams' => $goAway ? 3 : 2,
+                'reuse_hits' => $goAway ? 0 : 1, 'fresh_dial_slots' => $goAway ? 3 : 2, 'rejected' => 1,
                 'waiter_overflow' => 1, 'wait_samples' => 4,
             ]);
             \PHPUnit\Framework\Assert::assertIsInt($metrics['wait_total_ns']);
@@ -221,7 +224,7 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
             ->and($failure)->toBeNull()
             ->and($status)->toBe(200)
             ->and($body)->toBe($pooled ? 'h2-goodh2-goodh2-good' : 'h2-good')
-            ->and($peers)->toHaveCount($pooled ? 2 : 1)
+            ->and($peers)->toHaveCount($goAway ? 3 : ($pooled ? 2 : 1))
             ->and($requests)->toHaveCount($pooled ? 3 : 1);
         foreach ($requests as $headers) {
             expect($headers)->toContain([':method', 'GET'], [':path', '/verified']);
@@ -245,7 +248,7 @@ it('runs real verified TLS h2 requests against a separate reference frame-speaki
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
-})->with([false, true]);
+})->with([[false, false], [true, false], [true, true]]);
 
 it('rejects pending PSR HTTP/2 destinations before DNS and TLS admission', function (): void {
     $loop = new SelectLoop();

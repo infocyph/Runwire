@@ -249,10 +249,8 @@ final class PooledHttp2Session
             return;
         }
         if ($connection === null || $error !== null) {
-            $connection?->abort();
-            $this->retire($id);
-            $this->rejectOldest($error ?? new RuntimeException('H2 pool dial returned no connection.'));
-            $this->scheduleDrain();
+            $slot->connection = $connection;
+            $this->failSlot($id, $error ?? new RuntimeException('H2 pool dial returned no connection.'));
 
             return;
         }
@@ -261,9 +259,7 @@ final class PooledHttp2Session
         try {
             $this->startTransport($id, $slot, $connection);
         } catch (Throwable $failure) {
-            $this->retire($id);
-            $this->rejectOldest($failure);
-            $this->scheduleDrain();
+            $this->failSlot($id, $failure);
         }
     }
 
@@ -317,24 +313,34 @@ final class PooledHttp2Session
     private function drainSlot(int $id, Http2PoolSlot $slot): bool
     {
         if ($slot->retired($this->loop)) {
-            $failed = !$slot->ready && !$slot->retiring;
-            $this->retire($id);
-            if ($failed) {
-                $this->rejectOldest(new RuntimeException('H2 connection closed before peer SETTINGS.'));
+            if (!$slot->ready && !$slot->retiring) {
+                $this->failSlot($id, new RuntimeException('H2 connection closed before peer SETTINGS.'));
+            } else {
+                $this->retire($id);
             }
 
             return false;
         }
         if (!$slot->ready) {
-            if ($this->waiting === []) {
-                $this->retire($id);
+            if ($this->waiting !== []) {
+                return true;
+            }
+            $this->retire($id);
 
-                return false;
+            return false;
+        }
+
+        try {
+            $this->drainReady($id, $slot);
+        } catch (Throwable $error) {
+            if ($slot->isIdle()) {
+                ConnectionCallbackDispatcher::retire($error, function () use ($id): void {
+                    $this->retire($id);
+                }, $this->scheduleDrain(...));
             }
 
-            return true;
+            throw $error;
         }
-        $this->drainReady($id, $slot);
 
         return false;
     }
@@ -369,12 +375,7 @@ final class PooledHttp2Session
         $this->poolMetrics?->dial();
 
         try {
-            $slot->timer = $this->loop->delay($this->options->connectTimeoutSeconds, function () use ($id, $slot): void {
-                $slot->timer = null;
-                $this->retire($id);
-                $this->rejectOldest(new RuntimeException('H2 pool connection or SETTINGS timeout.'));
-                $this->scheduleDrain();
-            });
+            $this->armSlotTimer($id, $slot, $this->options->connectTimeoutSeconds);
             $dial = $this->dialer->connect($this->endpoint, function (?Connection $connection, ?Throwable $error) use ($id, $slot): void {
                 $this->acceptDial($id, $slot, $connection, $error);
             }, $this->options);
@@ -382,9 +383,10 @@ final class PooledHttp2Session
                 $slot->dial = $dial;
             }
         } catch (Throwable $error) {
-            $this->retire($id);
-            $this->rejectOldest($error);
-            $this->scheduleDrain();
+            if ($slot->retiring) {
+                throw $error;
+            }
+            $this->failSlot($id, $error);
         }
     }
 

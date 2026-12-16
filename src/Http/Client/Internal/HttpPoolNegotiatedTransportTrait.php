@@ -11,6 +11,7 @@ use Infocyph\Runwire\Http\Client\Http2MultiplexConnection;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialOptions;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\PoolTransportIdentity;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Network\TlsClientOptions;
@@ -85,6 +86,24 @@ trait HttpPoolNegotiatedTransportTrait
     }
 
     /** @throws \Throwable */
+    private function armSlotTimer(int $id, Http2PoolSlot $slot, float $seconds): void
+    {
+        $slot->timer = $this->loop->delay($seconds, function (int $handle) use ($id, $slot): void {
+            if ($slot->timer !== $handle) {
+                return;
+            }
+            $slot->timer = null;
+            if (!$slot->ready && !$slot->retiring) {
+                $this->failSlot($id, new RuntimeException('H2 pool connection or SETTINGS timeout.'));
+
+                return;
+            }
+            $this->retire($id);
+            $this->scheduleDrain();
+        });
+    }
+
+    /** @throws \Throwable */
     private function drainReady(int $id, Http2PoolSlot $slot): void
     {
         if ($slot->admitted && $this->partition !== null && $this->capacity?->shouldYield($this->partition) === true) {
@@ -101,13 +120,20 @@ trait HttpPoolNegotiatedTransportTrait
         }
         if (!$this->isClosed() && $slot->idle()) {
             $slot->idleExpires ??= $this->loop->now() + $this->idleSeconds;
-            $slot->timer = $this->loop->delay(max(0.0, $slot->idleExpires - $this->loop->now()), function (int $handle) use ($id, $slot): void {
-                if ($slot->timer === $handle) {
-                    $slot->timer = null;
-                    $this->retire($id);
-                    $this->scheduleDrain();
-                }
-            });
+            $this->armSlotTimer($id, $slot, max(0.0, $slot->idleExpires - $this->loop->now()));
+        }
+    }
+
+    /** @throws \Throwable */
+    private function failSlot(int $id, Throwable $error): void
+    {
+        $failure = ConnectionCallbackDispatcher::retire(null, function () use ($id): void {
+            $this->retire($id);
+        }, function () use ($error): void {
+            $this->rejectOldest($error);
+        }, $this->scheduleDrain(...));
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
