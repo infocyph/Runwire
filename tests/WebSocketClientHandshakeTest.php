@@ -27,7 +27,9 @@ it('validates the RFC6455 example accept nonce and selected offered subprotocol'
         . "Sec-WebSocket-Protocol: chat\r\n\r\n";
     $key = 'dGhlIHNhbXBsZSBub25jZQ==';
 
-    expect(WebSocketClientHandshake::verify($response, $key, ['chat']))->toBe('chat');
+    expect(WebSocketClientHandshake::verify($response, $key, ['chat']))->toBe('chat')
+        ->and(fn() => WebSocketClientHandshake::verify($response, base64_encode(str_repeat('x', 16)), ['chat']))
+        ->toThrow(RuntimeException::class, 'mismatches the client nonce');
     expect(WebSocketClientHandshake::verify(
         str_replace("Sec-WebSocket-Protocol: chat\r\n", '', $response),
         $key,

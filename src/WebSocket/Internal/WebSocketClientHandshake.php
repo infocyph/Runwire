@@ -69,9 +69,12 @@ final readonly class WebSocketClientHandshake
             || !in_array('upgrade', array_map(trim(...), explode(',', strtolower($headers['connection'] ?? ''))), true)) {
             throw new RuntimeException('WebSocket Upgrade and Connection tokens are invalid.');
         }
-        // RFC 6455 mandates SHA-1 for the WebSocket handshake accept proof only.
+        // RFC 6455 section 4.2.2 hashes two public fields in order, without a MAC key.
         /** @psalm-suppress WeakHash */
-        $expected = base64_encode(sha1($key . self::ACCEPT_GUID, true));
+        $digest = hash_init('sha1');
+        hash_update($digest, $key);
+        hash_update($digest, self::ACCEPT_GUID);
+        $expected = base64_encode(hash_final($digest, true));
         if (!hash_equals($expected, $headers['sec-websocket-accept'] ?? '')) {
             throw new RuntimeException('WebSocket Sec-WebSocket-Accept mismatches the client nonce.');
         }

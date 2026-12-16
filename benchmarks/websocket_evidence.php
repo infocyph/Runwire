@@ -43,9 +43,12 @@ function wsConnect(int $port): mixed
         throw new WebSocketEvidenceProtocolFailure('Server rejected the WebSocket handshake.');
     }
 
-    // RFC 6455 mandates SHA-1 for the WebSocket handshake accept proof only.
+    // RFC 6455 section 4.2.2 hashes two public fields in order, without a MAC key.
     /** @psalm-suppress WeakHash */
-    $expected = base64_encode(sha1($key . '258EAFA5-E914-47DA-95CA-C5AB0DC85B11', true));
+    $digest = hash_init('sha1');
+    hash_update($digest, $key);
+    hash_update($digest, '258EAFA5-E914-47DA-95CA-C5AB0DC85B11');
+    $expected = base64_encode(hash_final($digest, true));
     $headers = [];
     foreach (explode("\r\n", $head) as $line) {
         $parts = explode(':', $line, 2);
