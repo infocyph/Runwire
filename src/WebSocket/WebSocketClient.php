@@ -38,7 +38,7 @@ final readonly class WebSocketClient
         ?WebSocketOptions $options = null,
     ): int {
         $options ??= new WebSocketOptions();
-        $request = WebSocketClientHandshake::build($uri, $subprotocols, $options->perMessageDeflate);
+        $request = WebSocketClientHandshake::buildNegotiation($uri, $subprotocols, $options->compressionEnabled());
         $dialOptions ??= new DialOptions();
         $dialOptions = self::verifiedDialOptions($request, $dialOptions);
         $endpoint = DialEndpoint::parse('tcp://' . $request['host'] . ':' . $request['port']);

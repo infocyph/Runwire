@@ -26,7 +26,7 @@ trait WebSocketReceiveTrait
             }
 
             $frame = $frames[0];
-            $compressedTurn = $frame->compressed || ($frame->opcode === 0x0 && $this->inflater !== null);
+            $compressedTurn = $frame->isCompressed() || ($frame->opcode === 0x0 && $this->inflater !== null);
             $this->dispatchFrame($frame);
             ++$processed;
             if ($this->isClosed()) {
@@ -37,14 +37,7 @@ trait WebSocketReceiveTrait
             }
         }
 
-        if (
-            !$this->connection->isWritePressured()
-            && (
-                $this->connection->receivedBytes() > 0
-                || $processed === $this->options->maxFramesPerTurn
-                || ($compressedTurn && $this->parser->bufferedBytes() > 0)
-            )
-        ) {
+        if (!$this->connection->isWritePressured() && $this->hasPendingFrames($processed, $compressedTurn)) {
             $this->schedulePump();
         }
     }
@@ -64,6 +57,13 @@ trait WebSocketReceiveTrait
             0xA => null,
             default => throw new WebSocketProtocolException(1002, 'Unsupported WebSocket opcode.'),
         };
+    }
+
+    private function hasPendingFrames(int $processed, bool $compressedTurn): bool
+    {
+        return $this->connection->receivedBytes() > 0
+            || $processed === $this->options->maxFramesPerTurn
+            || ($compressedTurn && $this->parser->bufferedBytes() > 0);
     }
 
     /**

@@ -19,7 +19,18 @@ final readonly class WebSocketClientHandshake
      * @return array{wire:string,key:string,secure:bool,host:string,port:int}
      * @throws \InvalidArgumentException
      */
-    public static function build(string $uri, array $protocols = [], bool $compression = false): array
+    public static function build(string $uri, array $protocols = []): array
+    {
+        return self::buildNegotiation($uri, $protocols, false);
+    }
+
+    /**
+     * Build a bounded upgrade request with optional explicit deflate negotiation.
+     * @param list<string> $protocols
+     * @return array{wire:string,key:string,secure:bool,host:string,port:int}
+     * @throws \InvalidArgumentException
+     */
+    public static function buildNegotiation(string $uri, array $protocols, bool $compression): array
     {
         $endpoint = self::parseEndpoint($uri);
         self::validateProtocols($protocols);
@@ -99,16 +110,7 @@ final readonly class WebSocketClientHandshake
         if (isset($headers['content-length']) || isset($headers['transfer-encoding'])) {
             throw new RuntimeException('WebSocket 101 response cannot declare HTTP body framing.');
         }
-        $extension = $headers['sec-websocket-extensions'] ?? null;
-        if ($extension !== null && (!$compression || !WebSocketDeflate::profile($extension))) {
-            throw new RuntimeException('Unsupported WebSocket extension negotiated.');
-        }
-        $selected = $headers['sec-websocket-protocol'] ?? null;
-        if ($selected !== null && !in_array($selected, $offered, true)) {
-            throw new RuntimeException('WebSocket peer selected an unoffered subprotocol.');
-        }
-
-        return [$selected, $extension !== null];
+        return self::selectedNegotiation($headers, $offered, $compression);
     }
 
     /**
@@ -189,6 +191,26 @@ final readonly class WebSocketClientHandshake
         }
 
         return $target;
+    }
+
+    /**
+     * @param array<string,string> $headers
+     * @param list<string> $offered
+     * @return array{?string,bool}
+     * @throws \RuntimeException
+     */
+    private static function selectedNegotiation(array $headers, array $offered, bool $compression): array
+    {
+        $extension = $headers['sec-websocket-extensions'] ?? null;
+        if ($extension !== null && (!$compression || !WebSocketDeflate::profile($extension))) {
+            throw new RuntimeException('Unsupported WebSocket extension negotiated.');
+        }
+        $selected = $headers['sec-websocket-protocol'] ?? null;
+        if ($selected !== null && !in_array($selected, $offered, true)) {
+            throw new RuntimeException('WebSocket peer selected an unoffered subprotocol.');
+        }
+
+        return [$selected, $extension !== null];
     }
 
     /**

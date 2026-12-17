@@ -21,7 +21,6 @@ use Infocyph\Runwire\WebSocket\Internal\WebSocketWireCodec;
 use InvalidArgumentException;
 use LogicException;
 use OverflowException;
-use RuntimeException;
 use Throwable;
 
 /**
@@ -154,7 +153,7 @@ final class WebSocketSession
     /** Report whether the no-context-takeover compression profile was negotiated. */
     public function compressionNegotiated(): bool
     {
-        return $this->options->perMessageDeflate;
+        return $this->options->compressionEnabled();
     }
 
     /**
@@ -614,7 +613,7 @@ final class WebSocketSession
         if ($this->closed || $this->closing) {
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
         }
-        if (!$this->options->perMessageDeflate || $this->outboundOpcode !== null) {
+        if (!$this->options->compressionEnabled() || $this->outboundOpcode !== null) {
             throw new LogicException('Compressed messages require negotiated deflate and no unfinished message.');
         }
         $this->assertOutboundMessage($payload, $opcode === 0x1);
@@ -637,7 +636,7 @@ final class WebSocketSession
         }
 
         $wire = $this->clientMode
-            ? WebSocketWireCodec::clientFrame($opcode, $payload, $final, $compressed)
+            ? WebSocketWireCodec::clientFragment($opcode, $payload, $final, $compressed)
             : ($final && !$compressed ? WebSocketWireCodec::frame($opcode, $payload) : WebSocketWireCodec::serverFragment($opcode, $payload, $final, $compressed));
         $result = $this->connection->write($wire);
         if ($result->pressured()) {

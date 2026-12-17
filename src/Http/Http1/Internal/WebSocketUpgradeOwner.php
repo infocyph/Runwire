@@ -101,7 +101,7 @@ final class WebSocketUpgradeOwner
             . "connection: Upgrade\r\n"
             . 'sec-websocket-accept: ' . $accept . "\r\n"
             . ($subprotocol === null ? '' : 'sec-websocket-protocol: ' . $subprotocol . "\r\n")
-            . ($options->perMessageDeflate ? 'sec-websocket-extensions: ' . WebSocketDeflate::OFFER . "\r\n" : '')
+            . ($options->compressionEnabled() ? 'sec-websocket-extensions: ' . WebSocketDeflate::OFFER . "\r\n" : '')
             . "\r\n";
         $result = $this->connection->write($wire);
         if (!$result->accepted()) {

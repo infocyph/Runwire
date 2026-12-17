@@ -126,7 +126,7 @@ final class WebSocketClientUpgrade
                 substr($this->head, 0, $end + 4),
                 $this->request['key'],
                 $this->subprotocols,
-                $this->options->perMessageDeflate,
+                $this->options->compressionEnabled(),
             );
             $session = new WebSocketSession(
                 $this->loop,

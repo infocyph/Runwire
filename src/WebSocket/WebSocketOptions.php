@@ -12,6 +12,9 @@ use InvalidArgumentException;
  */
 final readonly class WebSocketOptions
 {
+    /** Set only on the immutable copy returned by the explicit opt-in method. */
+    private ?bool $perMessageDeflate;
+
     /**
      * Create and validate native WebSocket limits.
      * @throws \InvalidArgumentException
@@ -25,11 +28,7 @@ final readonly class WebSocketOptions
         public float $heartbeatIntervalSeconds = 30.0,
         public float $idleTimeoutSeconds = 60.0,
         public float $closeTimeoutSeconds = 5.0,
-        public bool $perMessageDeflate = false,
     ) {
-        if ($perMessageDeflate && !WebSocketDeflate::supported()) {
-            throw new InvalidArgumentException('WebSocket deflate requires the optional native zlib capability.');
-        }
         self::validateIntegerLimits(
             $maxFramePayloadBytes,
             $maxMessageBytes,
@@ -44,17 +43,26 @@ final readonly class WebSocketOptions
         );
     }
 
+    /** Whether the explicitly selected native compression profile is enabled. */
+    public function compressionEnabled(): bool
+    {
+        return $this->perMessageDeflate ?? false;
+    }
+
     /**
      * Retain every transport limit while selecting the negotiated compression state.
      * @throws \InvalidArgumentException
      */
     public function withCompression(bool $enabled): self
     {
-        if ($enabled === $this->perMessageDeflate) {
+        if ($enabled === $this->compressionEnabled()) {
             return $this;
         }
 
-        return new self(
+        if ($enabled && !WebSocketDeflate::supported()) {
+            throw new InvalidArgumentException('WebSocket deflate requires the optional native zlib capability.');
+        }
+        $options = new self(
             $this->maxFramePayloadBytes,
             $this->maxMessageBytes,
             $this->maxBufferedBytes,
@@ -63,8 +71,12 @@ final readonly class WebSocketOptions
             $this->heartbeatIntervalSeconds,
             $this->idleTimeoutSeconds,
             $this->closeTimeoutSeconds,
-            $enabled,
         );
+        if ($enabled) {
+            $options->perMessageDeflate = true;
+        }
+
+        return $options;
     }
 
     /**

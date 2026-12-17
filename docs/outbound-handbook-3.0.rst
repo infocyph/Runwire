@@ -527,7 +527,7 @@ WebSocket compression
 
 Native HTTP/1 WebSocket clients and servers support explicit RFC 7692
 per-message deflate with the optional native zlib extension.
-Set ``WebSocketOptions(perMessageDeflate: true)`` on both roles to opt in.
+Set ``(new WebSocketOptions())->withCompression(true)`` on both roles to opt in.
 Only the profile with both ``server_no_context_takeover`` and
 ``client_no_context_takeover`` is selected; alternate window parameters
 and context takeover are not enabled. A server may decline an offer, in

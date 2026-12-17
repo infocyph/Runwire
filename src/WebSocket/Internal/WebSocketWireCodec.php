@@ -43,7 +43,16 @@ final readonly class WebSocketWireCodec
      * Encode a client-to-server frame with a fresh cryptographic masking key.
      * @throws \InvalidArgumentException
      */
-    public static function clientFrame(int $opcode, string $payload, bool $fin = true, bool $compressed = false): string
+    public static function clientFrame(int $opcode, string $payload, bool $fin = true): string
+    {
+        return self::clientFragment($opcode, $payload, $fin, false);
+    }
+
+    /**
+     * Encode a masked client data or control fragment with explicit RSV1 state.
+     * @throws \InvalidArgumentException
+     */
+    public static function clientFragment(int $opcode, string $payload, bool $fin, bool $compressed): string
     {
         if (!in_array($opcode, [0x0, 0x1, 0x2, 0x8, 0x9, 0xA], true)
             || ($compressed && !in_array($opcode, [0x1, 0x2], true))) {

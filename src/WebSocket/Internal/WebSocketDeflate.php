@@ -31,6 +31,7 @@ final class WebSocketDeflate
 
     /**
      * Create a single-message decoder with independent wire and decoded limits.
+     * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
      */
     public function __construct(
@@ -118,12 +119,14 @@ final class WebSocketDeflate
 
     /**
      * Decode one frame, preserving the dictionary only within this fragmented message.
+     * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
      */
     public function decode(string $payload, bool $final): string
     {
         if ($this->finished || strlen($payload) > $this->maxEncoded - $this->encoded) {
             $this->retireContext();
+
             throw new WebSocketProtocolException(1009, 'Compressed WebSocket message exceeds its wire budget.');
         }
         $this->encoded += strlen($payload);
@@ -138,10 +141,7 @@ final class WebSocketDeflate
                 [$chunk, $consumed] = $this->inflate(substr($wire, $offset, self::INPUT_SLICE));
                 $offset += $consumed;
                 $bytes = strlen($chunk);
-                if ($bytes > $this->maxDecoded - $this->decoded
-                    || ($this->budget !== null && !$this->budget->reserve($bytes))) {
-                    throw new WebSocketProtocolException(1009, 'Compressed WebSocket message exceeds its decoded byte budget.');
-                }
+                $this->reserveDecoded($bytes);
                 $reserved += $bytes;
                 $this->decoded += $bytes;
                 $decoded .= $chunk;
@@ -151,6 +151,7 @@ final class WebSocketDeflate
             }
         } catch (WebSocketProtocolException $error) {
             $this->retireContext();
+
             throw $error;
         } finally {
             $this->budget?->release($reserved);
@@ -200,6 +201,19 @@ final class WebSocketDeflate
         }
 
         return $this->context = $context;
+    }
+
+    /**
+     * @param non-negative-int $bytes
+     * @throws \InvalidArgumentException
+     * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
+     */
+    private function reserveDecoded(int $bytes): void
+    {
+        if ($bytes > $this->maxDecoded - $this->decoded
+            || ($this->budget !== null && !$this->budget->reserve($bytes))) {
+            throw new WebSocketProtocolException(1009, 'Compressed WebSocket message exceeds its decoded byte budget.');
+        }
     }
 
     private function retireContext(): void

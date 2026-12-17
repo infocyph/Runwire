@@ -68,7 +68,7 @@ final readonly class WebSocketUpgrade
         $accept = base64_encode(sha1($key . self::ACCEPT_GUID, true));
 
         $options ??= new WebSocketOptions();
-        $compression = $options->perMessageDeflate && WebSocketDeflate::offered($request->headers->all('sec-websocket-extensions'));
+        $compression = $options->compressionEnabled() && WebSocketDeflate::offered($request->headers->all('sec-websocket-extensions'));
 
         return $writer->upgradeWebSocket($accept, $subprotocol, $options->withCompression($compression));
     }

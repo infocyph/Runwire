@@ -62,33 +62,39 @@ function watchReferenceClose(WebSocketSession $session, SelectLoop $loop, int &$
 /** @throws Throwable */
 function acceptReference(HttpRequest $request, ResponseWriterInterface $writer, SelectLoop $loop, int &$closed, int &$committed, ?string &$failure, bool $compression): void
 {
-    $session = WebSocketUpgrade::accept($request, $writer, subprotocol: 'reference', options: new WebSocketOptions(perMessageDeflate: $compression));
+    $session = WebSocketUpgrade::accept($request, $writer, subprotocol: 'reference', options: (new WebSocketOptions())->withCompression($compression));
     if ($session === null || $session->compressionNegotiated() !== $compression) {
         throw new RuntimeException('Independent client upgrade failed.');
     }
     $message = '';
     $session->onMessageChunk(static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$committed, &$failure, &$message, $compression): void {
-        if ($compression) {
-            $message .= $bytes;
-            if (!$final) {
-                return;
-            }
-            $result = $binary ? $owner->sendCompressedBinary($message) : $owner->sendCompressedText($message);
-            $message = '';
-        } else {
-            $result = $owner->sendMessageFragment($bytes, $binary, $final);
-        }
-        if (!$result->accepted()) {
-            $failure = 'Independent echo rejected a bounded fragment.';
-            $owner->close(1011, 'echo rejected');
-
-            return;
-        }
-        if ($final) {
-            ++$committed;
-        }
+        echoReferenceChunk($owner, $bytes, $binary, $final, $compression, $message, $committed, $failure);
     });
     watchReferenceClose($session, $loop, $closed, $failure);
+}
+
+/** @throws Throwable */
+function echoReferenceChunk(WebSocketSession $owner, string $bytes, bool $binary, bool $final, bool $compression, string &$message, int &$committed, ?string &$failure): void
+{
+    if ($compression) {
+        $message .= $bytes;
+        if (!$final) {
+            return;
+        }
+        $result = $binary ? $owner->sendCompressedBinary($message) : $owner->sendCompressedText($message);
+        $message = '';
+    } else {
+        $result = $owner->sendMessageFragment($bytes, $binary, $final);
+    }
+    if (!$result->accepted()) {
+        $failure = 'Independent echo rejected a bounded fragment.';
+        $owner->close(1011, 'echo rejected');
+
+        return;
+    }
+    if ($final) {
+        ++$committed;
+    }
 }
 
 /** @throws Throwable */
@@ -182,7 +188,7 @@ function connectReference(SelectLoop $loop, string $uri, ?TlsClientOptions $tls,
                 },
                 ['reference'],
                 new DialOptions(connectTimeoutSeconds: 5.0, tls: $tls),
-                new WebSocketOptions(perMessageDeflate: $compression),
+                (new WebSocketOptions())->withCompression($compression),
             );
         }
         $loop->run();

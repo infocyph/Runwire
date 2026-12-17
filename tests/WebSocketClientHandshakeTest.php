@@ -2,8 +2,13 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\WebSocket\Internal\WebSocketClientHandshake;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
+use Infocyph\Runwire\WebSocket\WebSocketOptions;
+use InvalidArgumentException;
+use RuntimeException;
 
 it('builds secure independent origin-form upgrades with random nonce and bounded offers', function (): void {
     $one = WebSocketClientHandshake::build('wss://example.test:8443/chat?room=1', ['chat', 'superchat']);
@@ -112,7 +117,12 @@ it('rejects port zero before building an outbound upgrade', function (): void {
 });
 
 it('offers compression only explicitly and verifies the exact no-takeover profile', function (): void {
-    $request = WebSocketClientHandshake::build('ws://example.test', compression: true);
+    $options = new WebSocketOptions();
+    $enabled = $options->withCompression(true);
+    expect($options->compressionEnabled())->toBeFalse()
+        ->and($enabled->compressionEnabled())->toBeTrue()
+        ->and($enabled->withCompression(false)->compressionEnabled())->toBeFalse();
+    $request = WebSocketClientHandshake::buildNegotiation('ws://example.test', [], true);
     expect($request['wire'])->toContain('Sec-WebSocket-Extensions: ' . WebSocketDeflate::OFFER);
     $key = 'dGhlIHNhbXBsZSBub25jZQ==';
     $head = "HTTP/1.1 101 Switching Protocols\r\n"

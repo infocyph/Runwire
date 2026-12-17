@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Http\Http1\Http1Connection;
 use Infocyph\Runwire\Http\Http1\Http1Limits;
 use Infocyph\Runwire\Http\HttpRequest;
@@ -17,6 +19,8 @@ use Infocyph\Runwire\WebSocket\WebSocketMessage;
 use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Infocyph\Runwire\WebSocket\WebSocketUpgrade;
+use InvalidArgumentException;
+use RuntimeException;
 
 /**
  *
@@ -474,7 +478,7 @@ it('negotiates bounded deflate and handles a fragmented RFC message with interle
     $wire = runwireWsExchange(
         runwireWsHandshake('Sec-WebSocket-Extensions: ' . WebSocketDeflate::OFFER . "\r\n", $frames),
         static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$messages): void {
-            $session = WebSocketUpgrade::accept($request, $writer, options: new WebSocketOptions(perMessageDeflate: true));
+            $session = WebSocketUpgrade::accept($request, $writer, options: (new WebSocketOptions())->withCompression(true));
             \PHPUnit\Framework\Assert::assertInstanceOf(WebSocketSession::class, $session);
             expect($session->compressionNegotiated())->toBeTrue();
             $session->onMessage(static function (WebSocketSession $session, WebSocketMessage $message) use (&$messages): void {
@@ -487,14 +491,14 @@ it('negotiates bounded deflate and handles a fragmented RFC message with interle
     expect($messages)->toBe(['Hello'])->and($wire)->toContain('sec-websocket-extensions: ' . WebSocketDeflate::OFFER);
     $headEnd = strpos($wire, "\r\n\r\n");
     \PHPUnit\Framework\Assert::assertIsInt($headEnd);
-    $parser = new WebSocketFrameParser(new WebSocketOptions(perMessageDeflate: true), expectMasked: false);
+    $parser = new WebSocketFrameParser((new WebSocketOptions())->withCompression(true), expectMasked: false);
     $parser->append(substr($wire, $headEnd + 4));
     $frames = $parser->parse(8);
     expect($frames)->toHaveCount(3)
         ->and($frames[0]->opcode)->toBe(0xA)
-        ->and($frames[0]->compressed)->toBeFalse()
+        ->and($frames[0]->isCompressed())->toBeFalse()
         ->and($frames[1]->opcode)->toBe(0x1)
-        ->and($frames[1]->compressed)->toBeTrue()
+        ->and($frames[1]->isCompressed())->toBeTrue()
         ->and((new WebSocketDeflate(256, 512))->decode($frames[1]->payload, true))->toBe('echo:Hello')
         ->and($frames[2]->opcode)->toBe(0x8);
 });
@@ -509,7 +513,7 @@ it('accepts raw RFC BFINAL framing and rejects native inflate expansion or corru
 
 it('does not permit RSV1 on a continuation or control frame even with deflate enabled', function (): void {
     foreach ([0x0, 0x9] as $opcode) {
-        $parser = new WebSocketFrameParser(new WebSocketOptions(perMessageDeflate: true));
+        $parser = new WebSocketFrameParser((new WebSocketOptions())->withCompression(true));
         $wire = runwireWsClientFrame($opcode, 'x');
         $wire[0] = chr(ord($wire[0]) | 0x40);
         $parser->append($wire);

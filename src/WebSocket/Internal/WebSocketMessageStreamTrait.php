@@ -76,10 +76,13 @@ trait WebSocketMessageStreamTrait
         $this->outboundTail = $final ? '' : $tail;
     }
 
-    /** @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException */
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
+     */
     private function decodeFrame(WebSocketFrame $frame): string
     {
-        if ($frame->compressed) {
+        if ($frame->isCompressed()) {
             $this->inflater = new WebSocketDeflate(
                 $this->options->maxMessageBytes,
                 $this->options->maxMessageBytes + $this->options->maxFramePayloadBytes,
@@ -199,7 +202,7 @@ trait WebSocketMessageStreamTrait
         }
 
         $this->fragmentOpcode = $frame->opcode;
-        $this->appendFragment($frame->payload);
+        $this->appendFragment($decoded);
     }
 
     /**
