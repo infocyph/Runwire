@@ -56,6 +56,12 @@ final class Http2ResponseConsumer
         }
     }
 
+    /** Return the optional per-stream pull receive owner. */
+    public function receiveFlow(): ?ClientReceiveFlow
+    {
+        return $this->body instanceof ClientResponseBodyObserver ? $this->body->receiveFlow() : null;
+    }
+
     /** Deliver validated trailers only for a successful response. */
     public function terminal(?Headers $trailers, ?Throwable $error): ?Throwable
     {

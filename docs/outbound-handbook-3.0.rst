@@ -728,8 +728,7 @@ not a retry or an unrelated sibling failure. Multiplexed H2 header/body consumer
 failures likewise settle only their stream after wire validation, preserving shared
 HPACK state and connection receive credit. Existing body-only callbacks are
 unchanged. HTTP/2 DATA padding consumes wire credit but is never delivered as
-application content. This callback contract does not yet implement pull-based
-consumer-controlled backpressure.
+application content. Use the separate pull exchange below for consumer-controlled backpressure.
 
 Dynamic managed sessions
 ------------------------
@@ -752,3 +751,55 @@ conservative reservations and share the same quota ledger. Consequently those
 fixed reservations cannot be borrowed by dynamic routes. Close all sessions
 before rotating any certificate, trust or address-policy revision. No proxy
 connection pooling or cross-origin coalescing is implied by this contract.
+
+
+Pull-driven HTTP response streaming
+-----------------------------------
+
+Use ``ClientPullExchange`` inside the owning coroutine scope when the
+application must consume the response at its own pace. It implements
+``ClientExchangeInterface`` over the existing outbound dispatcher (including
+its explicitly configured H1 and H2 sessions and pooled dispatcher), or a
+registered session manager with an explicit tenant, and
+returns a ``ClientResponseInterface`` at the final response head. The body
+implements the same ``RequestBodyInterface`` used by inbound HTTP.
+
+.. code-block:: php
+
+    $exchange = new ClientPullExchange($scope, $dispatcher);
+    $response = $exchange->send($request);
+    try {
+        $body = $response->body();
+        $done = $scope->deferred();
+        $body->onData(static function (RequestBodyInterface $body) use ($sink): void {
+            $sink($body->read());
+        });
+        $body->onEnd(static function () use ($done): void {
+            $done->resolve(null);
+        });
+        $done->future()->await();
+        // eof() or read() reports a terminal transport error after buffered bytes.
+        $body->eof();
+        $trailers = $body->trailers();
+    } finally {
+        $response->close();
+    }
+
+All body reads are nonblocking: an empty read before EOF means more
+data may arrive. Register data/end notifications instead of polling.
+These notifications execute on the owning reactor and must not block or
+suspend it. The pull owner automatically closes abandoned responses when
+its scope shuts down. Explicit close discards unread data and cancels
+the owning exchange; it never cancels unrelated H2 streams.
+
+The per-response buffer is limited to 65,535 bytes. H1 stops socket reads
+at the high watermark and resumes below the low watermark, preserving
+the existing bounded transport queue. H2 returns connection credit for
+validated wire bytes, including padding, while stream credit is returned
+only for padding and bytes the caller has consumed. Slower streams do
+not consume another stream's advertised receive window. Terminal errors
+are observable through body reads/EOF after already-buffered bytes drain;
+trailers are only published on successful framing. The returned version
+is the negotiated protocol. The callback streaming and explicit gzip
+adapters remain available, and no transparent HTTP retry or decompression
+is introduced by the pull owner.

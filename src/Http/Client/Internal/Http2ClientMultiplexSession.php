@@ -427,6 +427,9 @@ final class Http2ClientMultiplexSession
             $this->uploads->credit($frame);
         }
 
+        $flow = $frame->knownType() === FrameType::DATA ? $slot['consumer']->receiveFlow() : null;
+        $flow?->beginFrame($frame);
+
         try {
             $slot['response']->push($frame, $slot['headers'], $slot['body']);
         } catch (RuntimeException $error) {
@@ -439,7 +442,14 @@ final class Http2ClientMultiplexSession
         }
         $reset = $this->settleFrame($frame->streamId, $slot['response'], $slot['consumer']);
 
-        return $reset . self::credit($frame, isset($this->streams[$frame->streamId]));
+        $streamOpen = isset($this->streams[$frame->streamId]);
+        if ($flow === null) {
+            return $reset . self::credit($frame, $streamOpen);
+        }
+        $streamCredit = $flow->finishFrame($streamOpen);
+
+        return $reset . self::credit($frame, false)
+            . ($streamCredit > 0 ? FrameWriter::encode(FrameWriter::windowUpdate($frame->streamId, $streamCredit)) : '');
     }
 
     /** Never allow sibling frames to interleave an incomplete header block. */

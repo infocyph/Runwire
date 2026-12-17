@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Closure;
+use Infocyph\Runwire\Http\Client\Internal\ClientReceiveFlow;
 use Infocyph\Runwire\Http\Headers;
 use Throwable;
 
@@ -25,7 +26,7 @@ final readonly class ClientResponseBodyObserver
      * @param callable(Headers):void $onTrailers
      * @param (callable(?Throwable):void)|null $onTerminal
      */
-    public function __construct(callable $onBody, callable $onTrailers, ?callable $onTerminal = null)
+    public function __construct(callable $onBody, callable $onTrailers, ?callable $onTerminal = null, private ?ClientReceiveFlow $flow = null)
     {
         $this->body = $onBody(...);
         $this->trailerCallback = $onTrailers(...);
@@ -49,6 +50,8 @@ final readonly class ClientResponseBodyObserver
             return $error;
         }
 
+        $body->flow?->retire();
+
         try {
             $body->terminalCallback?->__invoke($error);
             if ($error === null && $trailers !== null) {
@@ -69,6 +72,12 @@ final readonly class ClientResponseBodyObserver
     public static function preserve(callable $body): Closure|self
     {
         return $body instanceof self ? $body : $body(...);
+    }
+
+    /** @internal Receive-credit owner for an explicitly pull-driven response. */
+    public function receiveFlow(): ?ClientReceiveFlow
+    {
+        return $this->flow;
     }
 
     /** Publish a validated terminal trailer field section. */

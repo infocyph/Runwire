@@ -204,6 +204,11 @@ final class Http2MultiplexConnection
         $this->requestWatchers[$streamId] = $watchers;
 
         try {
+            if ($onBody instanceof ClientResponseBodyObserver) {
+                $onBody->receiveFlow()?->attachH2(function (int $bytes) use ($streamId): void {
+                    $this->resumeReceiveCredit($streamId, $bytes);
+                });
+            }
             $this->queue($result['wire']);
         } catch (Throwable $error) {
             // HPACK state has advanced; the transport cannot safely skip the block.
@@ -357,6 +362,23 @@ final class Http2MultiplexConnection
             throw new RuntimeException('H2 multiplex transport control queue exceeded its memory budget.');
         }
         $this->outgoing .= $bytes;
+    }
+
+    /** @throws \Throwable */
+    private function resumeReceiveCredit(int $streamId, int $bytes): void
+    {
+        if ($this->settled) {
+            return;
+        }
+
+        try {
+            $this->queue(FrameWriter::encode(FrameWriter::windowUpdate($streamId, $bytes)));
+            $this->pump();
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, fn() => $this->close($error));
+
+            throw $error;
+        }
     }
 
     /**

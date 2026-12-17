@@ -68,6 +68,12 @@ final readonly class HttpOutboundDispatcher
         return $handle;
     }
 
+    /** Verify that a coroutine pull owner uses this dispatcher's reactor. */
+    public function usesLoop(LoopInterface $loop): bool
+    {
+        return $this->loop === $loop;
+    }
+
     /**
      * @param callable(?Throwable):void $completion
      * @return \Closure(?Throwable):void

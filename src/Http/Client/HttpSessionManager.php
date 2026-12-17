@@ -186,6 +186,12 @@ final class HttpSessionManager
         return $loop === $this->loop && $dialer === $this->dialer;
     }
 
+    /** Verify that a coroutine pull owner uses this manager's reactor. */
+    public function usesLoop(LoopInterface $loop): bool
+    {
+        return $loop === $this->loop;
+    }
+
     /** @throws \InvalidArgumentException */
     private static function originIdentity(string $uri): string
     {

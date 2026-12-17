@@ -129,6 +129,7 @@ final class Http2ConnectedExchange
         $this->outgoing = $this->session->start();
 
         try {
+            $this->responseObserver?->receiveFlow()?->attachH2($this->resumeReceiveCredit(...));
             $this->connection->handoffCallbacks(
                 $this,
                 function (): void {
@@ -305,6 +306,23 @@ final class Http2ConnectedExchange
             throw new RuntimeException('HTTP/2 outbound control queue exceeded its memory budget.');
         }
         $this->outgoing .= $wire;
+    }
+
+    /** @throws \Throwable */
+    private function resumeReceiveCredit(int $bytes): void
+    {
+        if ($this->settled) {
+            return;
+        }
+
+        try {
+            $this->queue(FrameWriter::encode(FrameWriter::windowUpdate(1, $bytes)));
+            $this->pump();
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, fn() => $this->finish($error));
+
+            throw $error;
+        }
     }
 
     /** @throws \LogicException */

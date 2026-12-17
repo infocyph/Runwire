@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\Internal\ClientExchangeDeadline;
+use Infocyph\Runwire\Http\Client\Internal\ClientReceiveFlow;
 use Infocyph\Runwire\Http\Client\Internal\ClientUploadWakeup;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
@@ -39,6 +40,8 @@ final class Http1ConnectedExchange
 
     private readonly Http1ClientResponseParser $parser;
 
+    private readonly ?ClientReceiveFlow $receiveFlow;
+
     private readonly ?ClientResponseBodyObserver $responseObserver;
 
     private readonly Http1ClientRequestWriter $writer;
@@ -46,6 +49,8 @@ final class Http1ConnectedExchange
     private ?int $closeObserver = null;
 
     private bool $pumping = false;
+
+    private bool $receivePaused = false;
 
     private bool $settled = false;
 
@@ -91,6 +96,7 @@ final class Http1ConnectedExchange
         };
         $this->completion = Closure::fromCallable($onComplete);
         $this->responseObserver = $onBody instanceof ClientResponseBodyObserver ? $onBody : null;
+        $this->receiveFlow = $this->responseObserver?->receiveFlow();
         $this->writer = new Http1ClientRequestWriter($request);
         $this->parser = new Http1ClientResponseParser($request->method === 'HEAD');
     }
@@ -136,6 +142,7 @@ final class Http1ConnectedExchange
         $this->started = true;
 
         try {
+            $this->receiveFlow?->attachH1($this->resumeReceive(...));
             $this->connection->handoffCallbacks(
                 $this,
                 function (): void {
@@ -204,7 +211,7 @@ final class Http1ConnectedExchange
      */
     private function consume(): void
     {
-        if ($this->settled) {
+        if ($this->settled || $this->receivePaused) {
             return;
         }
 
@@ -221,14 +228,26 @@ final class Http1ConnectedExchange
                         $this->finish(null);
                     },
                 );
+                if ($this->receiveFlow !== null && $this->pauseReceive()) {
+                    return;
+                }
             }
-            if (!$this->isSettled() && $this->connection->receivedBytes() > 0) {
-                $this->loop->defer(function (): void {
-                    $this->consume();
-                });
-            }
+            $this->continueReceive();
         } catch (Throwable $error) {
             $this->finish($error);
+        }
+    }
+
+    /** @throws \Throwable */
+    private function continueReceive(): void
+    {
+        if ($this->isSettled()) {
+            return;
+        }
+        if ($this->connection->receivedBytes() > 0) {
+            $this->loop->defer($this->consume(...));
+        } elseif ($this->receiveFlow !== null && $this->connection->peerReadClosed()) {
+            $this->endOfInput();
         }
     }
 
@@ -244,6 +263,13 @@ final class Http1ConnectedExchange
     private function endOfInput(): void
     {
         if ($this->settled) {
+            return;
+        }
+
+        if ($this->receiveFlow !== null && $this->connection->receivedBytes() > 0) {
+            $this->connection->preservePeerEof();
+            $this->consume();
+
             return;
         }
 
@@ -301,6 +327,18 @@ final class Http1ConnectedExchange
         return $this->settled;
     }
 
+    /** @throws \Throwable */
+    private function pauseReceive(): bool
+    {
+        if ($this->isSettled() || $this->receiveFlow?->body->pressured() !== true) {
+            return false;
+        }
+        $this->receivePaused = true;
+        $this->connection->pauseReads();
+
+        return true;
+    }
+
     /**
      * @throws \LogicException
      * @throws \Throwable
@@ -329,6 +367,24 @@ final class Http1ConnectedExchange
             $this->finish($error);
         } finally {
             $this->pumping = false;
+        }
+    }
+
+    /** @throws \Throwable */
+    private function resumeReceive(): void
+    {
+        if ($this->settled || !$this->receivePaused) {
+            return;
+        }
+        $this->receivePaused = false;
+
+        try {
+            $this->connection->resumeReads();
+            $this->consume();
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, fn() => $this->finish($error));
+
+            throw $error;
         }
     }
 

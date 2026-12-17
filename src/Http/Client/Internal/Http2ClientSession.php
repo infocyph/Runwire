@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Http\Client\Internal;
 
 use Closure;
 use Infocyph\Runwire\Http\Client\ClientRequest;
+use Infocyph\Runwire\Http\Client\ClientResponseBodyObserver;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Http2\Enum\ErrorCode;
@@ -26,6 +27,8 @@ final class Http2ClientSession
     private readonly Http2ClientHandshake $handshake;
 
     private readonly Closure $headersCallback;
+
+    private readonly ?ClientReceiveFlow $receiveFlow;
 
     private readonly Http2ClientResponseParser $response;
 
@@ -54,6 +57,7 @@ final class Http2ClientSession
         }
         $this->headersCallback = Closure::fromCallable($onHeaders);
         $this->bodyCallback = Closure::fromCallable($onBody);
+        $this->receiveFlow = $onBody instanceof ClientResponseBodyObserver ? $onBody->receiveFlow() : null;
         $this->handshake = new Http2ClientHandshake();
         $this->uploads = $request->body === null ? null : new Http2ClientUploadFlow();
         $this->response = new Http2ClientResponseParser(headRequest: $request->method === 'HEAD');
@@ -114,15 +118,20 @@ final class Http2ClientSession
         if ($frame->knownType() === FrameType::WINDOW_UPDATE) {
             $this->uploads?->credit($frame);
         }
+        $flow = $frame->knownType() === FrameType::DATA ? $this->receiveFlow : null;
+        $flow?->beginFrame($frame);
         $this->response->push($frame, $this->headersCallback, $this->bodyCallback);
         if ($this->response->done()) {
             $this->uploads?->remove(1);
         }
 
-        return !$this->response->done() && $frame->knownType() === FrameType::DATA && strlen($frame->payload) > 0
-            ? FrameWriter::encode(FrameWriter::windowUpdate(0, strlen($frame->payload)))
-                . FrameWriter::encode(FrameWriter::windowUpdate(1, strlen($frame->payload)))
-            : '';
+        $streamCredit = $flow?->finishFrame(!$this->response->done()) ?? strlen($frame->payload);
+        if ($this->response->done() || $frame->knownType() !== FrameType::DATA || $frame->payload === '') {
+            return '';
+        }
+
+        return FrameWriter::encode(FrameWriter::windowUpdate(0, strlen($frame->payload)))
+            . ($streamCredit > 0 ? FrameWriter::encode(FrameWriter::windowUpdate(1, $streamCredit)) : '');
     }
 
     /** Reenable one temporarily starved producer. */

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
+use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\DialOptions;
 use InvalidArgumentException;
 
@@ -40,5 +41,11 @@ final readonly class PooledHttpDispatcher
         }
 
         return $this->h2Pool->send($request, $onHeaders, $onBody, $completion);
+    }
+
+    /** Verify that a coroutine pull owner uses this dispatcher's reactor. */
+    public function usesLoop(LoopInterface $loop): bool
+    {
+        return $this->dispatcher->usesLoop($loop);
     }
 }
