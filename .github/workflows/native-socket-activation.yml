@@ -27,7 +27,7 @@ jobs:
         shell: bash
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git python3 $PHPIZE_DEPS
+          apt-get install -y --no-install-recommends ca-certificates git openssl python3 $PHPIZE_DEPS
       - uses: actions/checkout@v7
       - name: Install Composer
         shell: bash
@@ -61,3 +61,16 @@ jobs:
           fi
           php -d extension="$extension" -r 'require "vendor/autoload.php"; exit(\Infocyph\Runwire\Process\TerminalOptions::supported() === !PHP_ZTS ? 0 : 1);'
           php -d extension="$extension" qa/native/terminal.php
+      - name: Certify inherited TLS in the prefork supervisor
+        shell: bash
+        run: |
+          if php -r 'exit(PHP_ZTS ? 0 : 1);'; then
+            exit 0
+          fi
+          if ! php -r 'exit(function_exists("pcntl_fork") ? 0 : 1);'; then
+            docker-php-ext-install pcntl
+          fi
+          if ! php -r 'exit(function_exists("posix_kill") ? 0 : 1);'; then
+            docker-php-ext-install posix
+          fi
+          python3 qa/native/socket_activation.py "$PWD/native/runwire_native/modules/runwire_native.so" prefork

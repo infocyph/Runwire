@@ -12,6 +12,7 @@ use Infocyph\Runwire\Network\Datagram;
 use Infocyph\Runwire\Network\DatagramListener;
 use Infocyph\Runwire\Network\SocketActivation;
 use Infocyph\Runwire\Network\TcpListener;
+use Infocyph\Runwire\Network\TlsOptions;
 use Infocyph\Runwire\Network\UnixListener;
 use Infocyph\Runwire\Network\UnixListenerOptions;
 use Infocyph\Runwire\Protocol\FramedConnection;
@@ -95,8 +96,9 @@ $tcpPort = (int) ($arguments[3] ?? 0);
 $udpPort = (int) ($arguments[4] ?? 0);
 $fixturePid = (int) ($arguments[5] ?? 0);
 checkActivation($tcpPort > 0 && $tcpPort <= 65_535 && $udpPort > 0 && $udpPort <= 65_535 && $fixturePid > 1, 'Invalid fixture manifest.');
+$tlsMode = in_array($mode, ['tls', 'runtime-tls', 'prefork-tls'], true);
 $expected = [
-    'tcp://' . $host . ':' . $tcpPort,
+    ($tlsMode ? 'tls://' : 'tcp://') . $host . ':' . $tcpPort,
     'udp://' . $host . ':' . $udpPort,
     'unix:///tmp/runwire-activation-' . $fixturePid . '-' . $family . '/service.sock',
 ];
@@ -111,16 +113,24 @@ $bad = [$expected[1], $expected[0], $expected[2]];
 rejectActivation(static fn() => SocketActivation::fromEnvironment($bad));
 rejectActivation(static fn() => SocketActivation::fromEnvironment(array_slice($expected, 0, 2)));
 $activation = SocketActivation::fromEnvironment($expected);
-if ($mode === 'runtime') {
-    checkActivation(!function_exists('pcntl_fork'), 'Managed fixture needs the portable native runtime.');
+$tls = $tlsMode ? new TlsOptions(
+    '/tmp/runwire-activation-' . $fixturePid . '-' . $family . '/cert.pem',
+    '/tmp/runwire-activation-' . $fixturePid . '-' . $family . '/key.pem',
+    handshakeTimeoutSeconds: 1.0,
+) : null;
+if (in_array($mode, ['runtime', 'runtime-tls', 'prefork-tls'], true)) {
+    $prefork = $mode === 'prefork-tls';
+    checkActivation(function_exists('pcntl_fork') === $prefork, 'Managed fixture must use its declared topology.');
     $runtime = Runtime::create(new RuntimeOptions(driver: RuntimeDriver::NATIVE));
     $runtime->listenActivated(Server::http(substr($expected[0], 6), static function (HttpRequest $request, ResponseWriterInterface $writer): void {
         unset($request);
         $writer->end('runtime-http');
-    }), $activation, 0);
-    $runtime->listenActivated(DatagramServer::udp(substr($expected[1], 6), static function (Datagram $packet, DatagramListener $listener) use ($runtime): void {
+    })->withTls($tls)->withWorkers($prefork ? 2 : 1), $activation, 0);
+    $runtime->listenActivated(DatagramServer::udp(substr($expected[1], 6), static function (Datagram $packet, DatagramListener $listener) use ($runtime, $prefork): void {
         checkActivation($listener->sendTo('runtime-udp', $packet->peerAddress)->sent(), 'Managed UDP reply failed.');
-        $runtime->stop();
+        if (!$prefork) {
+            $runtime->stop();
+        }
     }), $activation, 1);
     $runtime->listenActivated(StreamServer::unix(
         substr($expected[2], 7),
@@ -138,10 +148,13 @@ rejectActivation(static fn() => SocketActivation::fromEnvironment($expected));
 rejectActivation(static fn() => UnixListener::fromActivation($activation, 0));
 rejectActivation(static fn() => UnixListener::fromActivation($activation, 2, new UnixListenerOptions()));
 
-$tcp = TcpListener::fromActivation($activation, 0);
+if ($tlsMode) {
+    rejectActivation(static fn() => TcpListener::fromActivation($activation, 0));
+}
+$tcp = TcpListener::fromActivation($activation, 0, tls: $tls);
 $udp = DatagramListener::fromActivation($activation, 1);
 $unix = UnixListener::fromActivation($activation, 2);
-rejectActivation(static fn() => TcpListener::fromActivation($activation, 0));
+rejectActivation(static fn() => TcpListener::fromActivation($activation, 0, tls: $tls));
 $activation->close();
 verifyExecIsolation(array_slice($arguments, 6));
 
@@ -152,12 +165,30 @@ $echo = static function (Connection $connection): void {
         $connection->closeGracefully();
     });
 };
-$tcp->start($loop, $echo);
+if ($tlsMode) {
+    $tcp->start($loop, static function (Connection $connection) use ($echo): void {
+        checkActivation($connection->isEncrypted() && $connection->negotiatedProtocol() === 'h2', 'TLS listener lost encryption or negotiated ALPN.');
+        $echo($connection);
+    });
+} else {
+    $tcp->start($loop, $echo);
+}
 $unix->start($loop, $echo);
 $udp->start($loop, static function (Datagram $packet, DatagramListener $listener): void {
     checkActivation($listener->sendTo('echo:' . $packet->payload, $packet->peerAddress)->sent(), 'UDP reply failed.');
 });
 
+if ($tlsMode) {
+    $loop->delay(3.0, static function () use ($loop): void {
+        $loop->stop();
+    });
+    $loop->run();
+    checkActivation($tcp->acceptedConnections() === 2 && $tcp->rejectedConnections() === 1, 'TLS listener accepted plaintext or lost the valid handshake.');
+    $tcp->close();
+    $udp->close();
+    $unix->close();
+    exit(0);
+}
 $clients = [];
 foreach ($expected as $endpoint) {
     $client = stream_socket_client($endpoint, $errno, $error, 1.0);

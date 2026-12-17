@@ -26,7 +26,7 @@ final class SocketActivation
 
     /**
      * Adopt the entire ordered LISTEN_FDS manifest before starting workers or children.
-     * @param list<string> $expected Canonical tcp://, udp:// or unix:// bound endpoints.
+     * @param list<string> $expected Canonical tcp://, tls://, udp:// or unix:// bound endpoints.
      * @throws \Infocyph\Runwire\Exception\ListenerException
      */
     public static function fromEnvironment(array $expected): self

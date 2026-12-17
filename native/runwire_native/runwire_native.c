@@ -67,6 +67,64 @@ static bool socket_option(int fd, int option, int want)
         && size == sizeof(value) && value == want;
 }
 
+/* The OpenSSL factory uses the public php_netstream_data_t prefix in the
+ * supported PHP 8.4–8.6 ABI (its own stat and plain socket operations delegate
+ * to php_stream_socket_ops). Never synthesize the private SSL state or install
+ * SSL ops on an allocation made by a different factory. */
+static bool tls_available(void)
+{
+#if defined(ZTS) || PHP_VERSION_ID < 80400 || PHP_VERSION_ID >= 80700
+    return false;
+#else
+    HashTable *transports = php_stream_xport_get_hash();
+    void *tls = zend_hash_str_find_ptr(transports, "tls", sizeof("tls") - 1);
+    return zend_hash_str_exists(&module_registry, "openssl", sizeof("openssl") - 1)
+        && tls && tls == zend_hash_str_find_ptr(transports, "tcp", sizeof("tcp") - 1);
+#endif
+}
+
+/* Allocate the native TCP/SSL transport without connecting or binding. */
+static php_stream *activation_tls_stream(int fd)
+{
+    static const char endpoint[] = "tcp://127.0.0.1:0";
+    php_stream *stream;
+    php_netstream_data_t *socket;
+    php_socket_t actual = 0;
+    zend_string *error = NULL;
+
+    if (!tls_available()) {
+        return NULL;
+    }
+    stream = php_stream_xport_create(endpoint, sizeof(endpoint) - 1, 0,
+        STREAM_XPORT_SERVER, NULL, NULL, NULL, &error, NULL);
+    if (error) {
+        zend_string_release(error);
+    }
+    if (!stream) {
+        return NULL;
+    }
+    if (!stream->abstract || !stream->ops || !stream->ops->cast
+        || strcmp(stream->ops->label, "tcp_socket/ssl") != 0
+        || stream->ops->cast(stream, PHP_STREAM_AS_SOCKETD, (void **)&actual) != SUCCESS
+        || actual != (php_socket_t)-1) {
+        php_stream_close(stream);
+        return NULL;
+    }
+    socket = (php_netstream_data_t *)stream->abstract;
+    if (socket->socket != actual) {
+        php_stream_close(stream);
+        return NULL;
+    }
+    socket->socket = fd;
+    if (stream->ops->cast(stream, PHP_STREAM_AS_SOCKETD, (void **)&actual) != SUCCESS || actual != fd) {
+        socket->socket = -1;
+        php_stream_close(stream);
+        return NULL;
+    }
+    stream->flags |= PHP_STREAM_FLAG_NO_IO;
+    return stream;
+}
+
 /* Validate the actual kernel address, protocol and listening/peer state. */
 static bool match_socket(int fd, zend_string *spec)
 {
@@ -82,6 +140,12 @@ static bool match_socket(int fd, zend_string *spec)
         return false;
     }
     tcp = memcmp(expected, "tcp://", 6) == 0;
+    if (memcmp(expected, "tls://", 6) == 0) {
+        if (!tls_available()) {
+            return false;
+        }
+        tcp = true;
+    }
     udp = memcmp(expected, "udp://", 6) == 0;
     local = length > 7 && memcmp(expected, "unix://", 7) == 0;
 
@@ -187,23 +251,28 @@ PHP_FUNCTION(runwire_native_activation_take)
 
     /* A failed allocation retires only temporary duplicates, leaving protected originals untouched. */
     array_init_size(return_value, (uint32_t)count);
-    for (index = 0; index < count; ++index) {
+    index = 0;
+    ZEND_HASH_FOREACH_VAL(expected, spec) {
         int fd = fcntl(RW_ACTIVATION_FIRST_FD + (int)index, F_DUPFD_CLOEXEC, RW_ACTIVATION_FIRST_FD);
         php_stream *stream;
         zval resource;
         if (fd < 0) {
             goto transfer_failed;
         }
-        stream = php_stream_sock_open_from_socket(fd, NULL);
+        bool tls = memcmp(Z_STRVAL_P(spec), "tls://", 6) == 0;
+        stream = tls ? activation_tls_stream(fd) : php_stream_sock_open_from_socket(fd, NULL);
         if (!stream) {
             close(fd);
             goto transfer_failed;
         }
         /* Same exported transport ops PHP itself uses for inherited socket streams. */
-        stream->ops = &php_stream_socket_ops;
+        if (!tls) {
+            stream->ops = &php_stream_socket_ops;
+        }
         php_stream_to_zval(stream, &resource);
         add_next_index_zval(return_value, &resource);
-    }
+        ++index;
+    } ZEND_HASH_FOREACH_END();
 
     activation_taken = true;
     for (index = 0; index < count; ++index) {
@@ -432,7 +501,7 @@ zend_module_entry runwire_native_module_entry = {
     "runwire_native",
     runwire_native_functions,
     NULL, NULL, NULL, NULL, NULL,
-    "0.1.0",
+    "0.2.0",
     STANDARD_MODULE_PROPERTIES
 };
 

@@ -156,13 +156,14 @@ final class Runtime
     public function listenActivated(Server|StreamServer|DatagramServer $server, SocketActivation $activation, int $index): self
     {
         $scheme = match (true) {
-            $server instanceof Server => 'tcp',
-            $server instanceof StreamServer => $server->transport->value,
+            $server instanceof Server => $server->tls === null ? 'tcp' : 'tls',
+            $server instanceof StreamServer => $server->tls === null ? $server->transport->value : 'tls',
             $server instanceof DatagramServer => 'udp',
         };
-        $endpoint = str_starts_with($server->address, $scheme . '://')
-            ? $server->address
-            : $scheme . '://' . $server->address;
+        $address = $scheme === 'tls' && str_starts_with($server->address, 'tcp://')
+            ? substr($server->address, 6)
+            : $server->address;
+        $endpoint = str_starts_with($address, $scheme . '://') ? $address : $scheme . '://' . $address;
         if (!$activation->matches($index, $endpoint)) {
             throw new LogicException('Activated listener must match the configured server endpoint.');
         }

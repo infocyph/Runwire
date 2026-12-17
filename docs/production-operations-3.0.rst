@@ -243,17 +243,22 @@ the connection accept path. Host-owned drivers must use their own limits.
 Externally activated listener descriptors
 -----------------------------------------
 
-The supported native topology binds its own listener before forking and
-attaches that listener to a child-owned loop. This is not systemd socket
-activation. Runwire 4.2 does not automatically consume LISTEN_PID,
-LISTEN_FDS or LISTEN_FDNAMES, or adopt arbitrary php://fd resources.
-A future externally activated listener must prove descriptor identity,
-TCP listening versus connected state, address/family and permissions,
-close-on-exec and transfer semantics, and Unix path ownership without
-unlinking service-manager-owned sockets. A PHP file-descriptor wrapper
-and a successful socket import alone do not establish these contracts.
-The current bind/reload/prefork path remains supported; externally
-activated descriptor adoption is not enabled by this release candidate.
+Runwire can bind its own listeners or explicitly adopt an ordered socket
+activation manifest using the optional Linux NTS CLI native extension.
+``SocketActivation::fromEnvironment()`` validates the entire manifest against
+LISTEN_PID/FDS, bound addresses, families, socket identities and listening
+state, protects descriptors against exec, and transfers ownership exactly
+once. No environment auto-discovery or arbitrary php://fd adoption occurs.
+
+Use canonical tcp://, tls://, udp:// or filesystem unix:// endpoints and
+register each index using ``Runtime::listenActivated()`` or a corresponding
+listener factory. A tls:// manifest entry requires a TCP listener plus the
+native PHP OpenSSL transport and explicit TlsOptions; it cannot be claimed
+as plaintext and cannot silently downgrade. The service manager owns socket
+options and Unix paths. Runwire will not rebind or unlink those paths.
+Unclaimed descriptors retire before workers fork. The optional extension
+rejects threaded PHP and unsupported TLS transport ABIs before adopting
+descriptors.
 
 References: https://www.php.net/manual/en/wrappers.php.php and
 https://www.freedesktop.org/software/systemd/man/latest/sd_listen_fds.html

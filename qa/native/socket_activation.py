@@ -4,12 +4,15 @@ import fcntl
 import os
 import socket
 import shutil
+import signal
+import ssl
+import subprocess
 import time
 from pathlib import Path
 import sys
 
 
-def launch(extension, descriptors, parameters, mode="exchange", wrong_pid=False, exercise_parent=None):
+def launch(extension, descriptors, parameters, mode="exchange", wrong_pid=False, exercise_parent=None, stop_after=False):
     identities = [f"socket:[{os.fstat(fd).st_ino}]" for fd in descriptors]
     duplicates = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 100) for fd in descriptors]
     pid = os.fork()
@@ -31,6 +34,8 @@ def launch(extension, descriptors, parameters, mode="exchange", wrong_pid=False,
     if exercise_parent is not None:
         try:
             exercise_parent()
+            if stop_after:
+                os.kill(pid, signal.SIGTERM)
         except BaseException:
             os.kill(pid, 9)
             os.waitpid(pid, 0)
@@ -48,12 +53,17 @@ def launch(extension, descriptors, parameters, mode="exchange", wrong_pid=False,
     raise TimeoutError("activation fixture exceeded its deadline")
 
 
-def exercise(extension, family, host):
+def exercise(extension, family, host, prefork=False):
     family_tag = 6 if family == socket.AF_INET6 else 4
     tmp = Path(f"/tmp/runwire-activation-{os.getpid()}-{family_tag}")
     tmp.mkdir(mode=0o700)
     try:
         path = str(tmp / "service.sock")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+                        "-keyout", str(tmp / "key.pem"), "-out", str(tmp / "cert.pem")],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        tls_context = ssl.create_default_context(cafile=str(tmp / "cert.pem"))
         with socket.socket(family, socket.SOCK_STREAM) as tcp, \
                 socket.socket(family, socket.SOCK_DGRAM) as udp, \
                 socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as unix:
@@ -66,15 +76,47 @@ def exercise(extension, family, host):
             parameters = [str(family_tag), str(tcp.getsockname()[1]),
                           str(udp.getsockname()[1]), str(os.getpid())]
             descriptors = [tcp.fileno(), udp.fileno(), unix.fileno()]
-            launch(extension, descriptors, parameters, "reject", wrong_pid=True)
-            launch(extension, [tcp.fileno(), tcp.fileno(), unix.fileno()],
-                   parameters, "duplicate")
-            with open(os.devnull, "r") as ordinary:
-                launch(extension, [ordinary.fileno(), udp.fileno(), unix.fileno()], parameters, "reject")
-            launch(extension, descriptors, parameters)
+            if not prefork:
+                launch(extension, descriptors, parameters, "reject", wrong_pid=True)
+                launch(extension, [tcp.fileno(), tcp.fileno(), unix.fileno()],
+                       parameters, "duplicate")
+                with open(os.devnull, "r") as ordinary:
+                    launch(extension, [ordinary.fileno(), udp.fileno(), unix.fileno()], parameters, "reject")
+                launch(extension, descriptors, parameters)
 
-            def managed_exchange():
-                with socket.create_connection((host, tcp.getsockname()[1]), timeout=3) as client:
+            def secure_socket(alpn):
+                tls_context.set_alpn_protocols([alpn])
+                raw = socket.create_connection((host, tcp.getsockname()[1]), timeout=3)
+                try:
+                    client = tls_context.wrap_socket(raw, server_hostname="localhost")
+                    if client.selected_alpn_protocol() != alpn:
+                        client.close()
+                        raise RuntimeError("inherited TLS lost ALPN")
+                    return client
+                except BaseException:
+                    raw.close()
+                    raise
+
+            def tls_exchange():
+                with socket.create_connection((host, tcp.getsockname()[1]), timeout=3) as clear:
+                    clear.sendall(b"not a TLS handshake\r\n")
+                    try:
+                        if clear.recv(128):
+                            raise RuntimeError("TLS activation sent plaintext response")
+                    except ConnectionResetError:
+                        pass
+                with secure_socket("h2") as client:
+                    client.sendall(b"hello")
+                    reply = b""
+                    while chunk := client.recv(128):
+                        reply += chunk
+                        if len(reply) > 128:
+                            raise RuntimeError("unexpected TLS echo response size")
+                    if reply != b"echo:hello":
+                        raise RuntimeError("inherited TLS echo failed")
+
+            def managed_exchange(encrypted=False):
+                with (secure_socket("http/1.1") if encrypted else socket.create_connection((host, tcp.getsockname()[1]), timeout=3)) as client:
                     client.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
                     response = b""
                     while chunk := client.recv(4096):
@@ -95,7 +137,14 @@ def exercise(extension, family, host):
                     if client.recv(128) != b"runtime-udp":
                         raise RuntimeError("managed inherited UDP response failed")
 
-            launch(extension, descriptors, parameters, "runtime", exercise_parent=managed_exchange)
+            if prefork:
+                launch(extension, descriptors, parameters, "prefork-tls",
+                       exercise_parent=lambda: managed_exchange(True), stop_after=True)
+            else:
+                launch(extension, descriptors, parameters, "runtime", exercise_parent=managed_exchange)
+                launch(extension, descriptors, parameters, "tls", exercise_parent=tls_exchange)
+                launch(extension, descriptors, parameters, "runtime-tls",
+                       exercise_parent=lambda: managed_exchange(True))
             if not Path(path).is_socket():
                 raise RuntimeError("inherited Unix path was removed by Runwire")
     finally:
@@ -104,5 +153,6 @@ def exercise(extension, family, host):
 
 if __name__ == "__main__":
     extension = str(Path(sys.argv[1]).resolve(strict=True))
-    exercise(extension, socket.AF_INET, "127.0.0.1")
-    exercise(extension, socket.AF_INET6, "::1")
+    prefork = len(sys.argv) > 2 and sys.argv[2] == "prefork"
+    exercise(extension, socket.AF_INET, "127.0.0.1", prefork)
+    exercise(extension, socket.AF_INET6, "::1", prefork)

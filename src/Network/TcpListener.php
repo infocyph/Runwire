@@ -124,7 +124,7 @@ final class TcpListener
     }
 
     /**
-     * Take a validated plaintext inherited listener without rebinding or changing socket options.
+     * Take a validated inherited listener with explicit plaintext or TLS ownership, without rebinding.
      * @throws \Infocyph\Runwire\Exception\ListenerException
      */
     public static function fromActivation(
@@ -136,12 +136,28 @@ final class TcpListener
     ): self {
         $options ??= new ListenerOptions();
         $connectionLimits ??= new ConnectionLimits();
-        if ($tls !== null || $options->socketContext !== []) {
-            throw new ListenerException('Inherited TCP requires plaintext and service-manager-owned socket options.');
+        if ($options->socketContext !== []) {
+            throw new ListenerException('Inherited TCP requires service-manager-owned socket options.');
         }
-        [$stream, $address] = $activation->take($index, 'tcp');
+        [$stream, $address] = $activation->take($index, $tls === null ? 'tcp' : 'tls');
+        if ($tls !== null) {
+            try {
+                if (!extension_loaded('openssl') || stream_get_meta_data($stream)['stream_type'] !== 'tcp_socket/ssl'
+                    || !stream_context_set_options($stream, ['ssl' => $tls->context()])) {
+                    throw new ListenerException('Inherited TLS requires a verified native OpenSSL transport.');
+                }
+            } catch (Throwable $error) {
+                try {
+                    fclose($stream);
+                } catch (Throwable) {
+                    // Preserve the TLS setup failure.
+                }
 
-        return new self($stream, $address, $options, $connectionLimits, null);
+                throw new ListenerException('Unable to configure inherited TLS listener.', previous: $error);
+            }
+        }
+
+        return new self($stream, $address, $options, $connectionLimits, $tls);
     }
 
     /**
