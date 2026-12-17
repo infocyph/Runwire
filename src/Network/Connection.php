@@ -23,6 +23,7 @@ use Infocyph\Runwire\Network\Internal\StreamWriter;
 use Infocyph\Runwire\Network\Internal\TcpSocketTuner;
 use Infocyph\Runwire\Network\Internal\VerifiedTargetTlsUpgrade;
 use InvalidArgumentException;
+use LogicException;
 use RuntimeException;
 use Throwable;
 
@@ -34,8 +35,6 @@ final class Connection
     use ConnectionCloseObserverTrait;
     use ConnectionLifecycleOperationsTrait;
     use ConnectionReadOperationsTrait;
-
-    private readonly ConnectionCallbackOwnership $callbackOwnership;
 
     private readonly int $id;
 
@@ -52,6 +51,8 @@ final class Connection
     private int $bytesRead = 0;
 
     private int $bytesWritten = 0;
+
+    private ?ConnectionCallbackOwnership $callbackOwnership = null;
 
     private ?CloseReason $closeReason = null;
 
@@ -125,7 +126,6 @@ final class Connection
         $this->startedAtNanoseconds = self::nowNanoseconds();
         $this->receiveBuffer = new ByteQueue($bufferBudget);
         $this->sendBuffer = new ByteQueue($bufferBudget);
-        $this->callbackOwnership = new ConnectionCallbackOwnership();
         if (!stream_set_blocking($stream, false)) {
             throw new RuntimeException('Unable to configure connection stream as non-blocking.');
         }
@@ -209,7 +209,7 @@ final class Connection
     /** Only the current protocol adapter may release or abort its claimed callbacks. */
     public function callbacksOwnedBy(object $owner): bool
     {
-        return $this->callbackOwnership->ownedBy($owner);
+        return $this->callbackOwnership !== null && $this->callbackOwnership->ownedBy($owner);
     }
 
     /**
@@ -226,7 +226,7 @@ final class Connection
         callable $onDrain,
         callable $onEof,
     ): void {
-        $this->callbackOwnership->claim(
+        ($this->callbackOwnership ??= new ConnectionCallbackOwnership())->claim(
             $owner,
             $this->dataCallback !== null || $this->drainCallback !== null || $this->eofCallback !== null,
             $this->state === ConnectionState::CLOSED,
@@ -280,7 +280,7 @@ final class Connection
         callable $onDrain,
         callable $onEof,
     ): void {
-        $this->callbackOwnership->handoff(
+        ($this->callbackOwnership ??= new ConnectionCallbackOwnership())->handoff(
             $owner,
             $this->state === ConnectionState::CLOSED,
         );
@@ -497,7 +497,8 @@ final class Connection
      */
     public function releaseCallbacks(object $owner): void
     {
-        $this->callbackOwnership->release($owner);
+        $ownership = $this->callbackOwnership ?? throw new LogicException('Only the exclusive callback owner may release connection callback slots.');
+        $ownership->release($owner);
         $this->dataCallback = null;
         $this->drainCallback = null;
         $this->eofCallback = null;
@@ -578,7 +579,7 @@ final class Connection
      */
     private function assertCallbackSlotsUnclaimed(): void
     {
-        $this->callbackOwnership->assertUnclaimed();
+        $this->callbackOwnership?->assertUnclaimed();
     }
 
     private function cancelWatcher(?int $id): void
@@ -674,7 +675,7 @@ final class Connection
             && $this->drainCallback === null
             && $this->eofCallback === null
             && $this->closeCallbacks === []
-            && $this->callbackOwnership->unclaimed();
+            && ($this->callbackOwnership === null || $this->callbackOwnership->unclaimed());
     }
 
     private function syncWriteWatcher(): void
