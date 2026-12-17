@@ -75,8 +75,11 @@ it('returns final H1 headers before the body, applies consumer backpressure and 
         });
     });
 
+    $watchdog = $loop->delay(5.0, $loop->stop(...));
+
     try {
-        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($dispatcher, $uri, $policy, &$peers, $consume, $mode): void {
+        new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($loop, $dispatcher, $uri, $policy, &$peers, $consume, $mode): void {
+            $scope->registerShutdown($loop->stop(...));
             $response = new ClientPullExchange($scope, $dispatcher, tenant: $mode === 'managed' ? 'pull-test' : '')->send(new ClientRequest('GET', $uri . '/test', protocol: $policy, deadline: RequestDeadline::afterSeconds(3.0, hrtime(true))));
             $body = $response->body();
             expect($response->status())->toBe(200)
@@ -123,6 +126,7 @@ it('returns final H1 headers before the body, applies consumer backpressure and 
             expect($body->bufferedBytes())->toBe(0)->and($body->eof())->toBeTrue();
         });
     } finally {
+        $loop->cancel($watchdog);
         $manager?->close();
         $pool?->close();
         $dialer->close();
@@ -260,6 +264,7 @@ it('returns actual H2 stream credit over the shared socket when a pull consumer 
     $watchdog = $loop->delay(4.0, $loop->stop(...));
     try {
         new CoroutineRuntime($loop)->run(static function (CoroutineScope $scope) use ($loop, $connection, $dialer, &$streamCredit): void {
+            $scope->registerShutdown($loop->stop(...));
             $ready = $scope->deferred();
             $owner = new Http2MultiplexConnection($loop, $connection, static function () use ($ready): void {
                 $ready->resolve(null);
