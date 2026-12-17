@@ -62,7 +62,7 @@ function watchReferenceClose(WebSocketSession $session, SelectLoop $loop, int &$
 /** @throws Throwable */
 function acceptReference(HttpRequest $request, ResponseWriterInterface $writer, SelectLoop $loop, int &$closed, int &$committed, ?string &$failure, bool $compression): void
 {
-    $session = WebSocketUpgrade::accept($request, $writer, subprotocol: 'reference', options: (new WebSocketOptions())->withCompression($compression));
+    $session = WebSocketUpgrade::accept($request, $writer, subprotocol: 'reference', options: new WebSocketOptions()->withCompression($compression));
     if ($session === null || $session->compressionNegotiated() !== $compression) {
         throw new RuntimeException('Independent client upgrade failed.');
     }
@@ -188,7 +188,7 @@ function connectReference(SelectLoop $loop, string $uri, ?TlsClientOptions $tls,
                 },
                 ['reference'],
                 new DialOptions(connectTimeoutSeconds: 5.0, tls: $tls),
-                (new WebSocketOptions())->withCompression($compression),
+                new WebSocketOptions()->withCompression($compression),
             );
         }
         $loop->run();
