@@ -30,11 +30,16 @@ final class ProcessHandle
 
     private readonly bool $processGroup;
 
+    private int $nextTerminalScan = 0;
+
     /** @var resource|null */
     private mixed $resource;
 
+    private bool $terminalGroup = false;
+
     /** @var array{command: string, pid: int, running: bool, signaled: bool, stopped: bool, exitcode: int, termsig: int, stopsig: int}|null */
     private ?array $terminalStatus = null;
+
 
     /** @var array<int, string> */
     private array $trackedDescendants = [];
@@ -171,7 +176,7 @@ final class ProcessHandle
         return ProcessTerminator::signalOwned(
             $this->resource,
             $this->pid,
-            $this->processGroup,
+            $this->processGroup || $this->terminalGroup,
             true,
             $this->trackedDescendants,
             fn(): bool => $this->status()['running'],
@@ -214,7 +219,7 @@ final class ProcessHandle
                 self::$detached[] = [
                     'resource' => $resource,
                     'pid' => $this->pid,
-                    'process_group' => $this->processGroup,
+                    'process_group' => $this->processGroup || $this->terminalGroup,
                     'tracked' => $this->trackedDescendants,
                 ];
                 $this->resource = null;
@@ -230,6 +235,17 @@ final class ProcessHandle
     }
 
     /**
+     * Mark a native PTY child whose helper establishes its own controlling session.
+     * Never call setpgid before setsid; termination still verifies the actual group identity.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function enableTerminalGroup(): void
+    {
+        $this->assertOwner();
+        $this->terminalGroup = true;
+    }
+
+    /**
      * Reports whether a previously identified descendant remains live.
      * @throws \Infocyph\Runwire\Exception\ProcessException
      */
@@ -239,6 +255,13 @@ final class ProcessHandle
 
         return ProcessTerminator::hasLiveDescendants($this->trackedDescendants);
     }
+
+    /** Whether this handle owns a native terminal session. */
+    public function isTerminal(): bool
+    {
+        return $this->terminalGroup;
+    }
+
 
     /**
      * @return resource
@@ -299,12 +322,28 @@ final class ProcessHandle
         return ProcessTerminator::signalOwned(
             $this->resource,
             $this->pid,
-            $this->processGroup,
+            $this->processGroup || $this->terminalGroup,
             false,
             $this->trackedDescendants,
             fn(): bool => $this->status()['running'],
         );
     }
+
+
+    /**
+     * Refresh terminal descendant identities at bounded intervals, before shell exit can reparent jobs.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function trackTerminalDescendants(int $now): void
+    {
+        $this->assertOwner();
+        if (!$this->terminalGroup || $this->pid === null || $now < $this->nextTerminalScan) {
+            return;
+        }
+        $this->nextTerminalScan = $now + 50_000_000;
+        ProcessTerminator::track($this->pid, $this->trackedDescendants, fn(): bool => $this->status()['running']);
+    }
+
 
     /** @throws \Infocyph\Runwire\Exception\ProcessException */
     private static function registryOwner(): int

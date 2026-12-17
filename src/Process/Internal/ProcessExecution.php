@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Process\Internal;
 
 use Infocyph\Runwire\Coroutine\CoroutineScope;
+use Infocyph\Runwire\Exception\ProcessException;
+use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
@@ -133,11 +135,20 @@ final class ProcessExecution
         $status = $this->process->status();
         $running = $status['running'];
         $now = $this->observeControls($running, $now);
+        $io->checkTerminalStartup($pipes, $this->termination->reason() === TerminationReason::EXITED);
+        if ($running && $this->process->isTerminal()) {
+            $this->process->trackTerminalDescendants($now);
+        }
         $treeActive = !$running && $this->process->hasLiveDescendants();
+        $this->observeTerminalDescendants($treeActive, $now);
         $this->termination->observe($this->process, $this->command, $running || $treeActive, $now);
         $idleDeadline = $this->observeIdle($io->lastActivityAt, $running, $now);
         $this->closeFinishedPipes($pipes, $io, $running, $treeActive, $now);
         if ($this->finished($running || $treeActive, $pipes, $this->postExitDeadline, $now)) {
+            if (isset($pipes[3])) {
+                throw new ProcessStartException('Native terminal startup did not complete.');
+            }
+
             return $this->result($status, $io);
         }
 
@@ -245,6 +256,20 @@ final class ProcessExecution
         }
 
         return $deadline;
+    }
+
+    /**
+     * On normal terminal leader exit, retire identified live jobs rather than orphaning them.
+     * @throws \Throwable
+     */
+    private function observeTerminalDescendants(bool $treeActive, int $now): void
+    {
+        if (!$treeActive || !$this->process->isTerminal() || $this->termination->reason() !== TerminationReason::EXITED) {
+            return;
+        }
+        if (($this->postExitDeadline !== null && $now >= $this->postExitDeadline) || !$this->process->abort()) {
+            throw new ProcessException('Unable to retire owned native terminal jobs within the drain budget.');
+        }
     }
 
     private function pollMicros(int $now, ?int ...$deadlines): int

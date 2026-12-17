@@ -142,6 +142,17 @@ final class AsyncProcess
     }
 
     /**
+     * Resize a live native terminal without introducing a separate process owner.
+     * @throws \Throwable
+     */
+    public function resizeTerminal(int $rows, int $columns): void
+    {
+        $this->assertOwner();
+        $invocation = $this->invocation ?? throw new LogicException('Native terminal is no longer live.');
+        $invocation->resizeTerminal($rows, $columns);
+    }
+
+    /**
      * Return the terminal result or throw its stored failure.
      * @throws \Throwable
      */

@@ -85,6 +85,29 @@ final readonly class ProcessRunner
         return $handle;
     }
 
+    /**
+     * Launch an opt-in native controlling terminal with merged stdout/stderr and bounded input.
+     * Configure the command with a captured or streamed stdout and NULL stderr (merged, not discarded).
+     * @throws \Throwable
+     */
+    public function startTerminal(LoopInterface $loop, Command $command, TerminalOptions $options, ?callable $stdoutConsumer = null, ?ProcessControl $control = null): AsyncProcess
+    {
+        $this->validateAsync($command, $control);
+        if (!TerminalOptions::supported() || $command->stderrMode !== IoMode::NULL
+            || !in_array($command->stdoutMode, [IoMode::CAPTURE, IoMode::STREAM, IoMode::CAPTURE_AND_STREAM], true)) {
+            throw new ProcessStartException('Native terminal requires the optional capability and explicit merged output.');
+        }
+        ProcessLauncher::ensureProcessFunctions();
+        $prepared = $this->validator->validate($command);
+        $this->validateControl($command, $stdoutConsumer, null, $control);
+        $handle = $control?->isCancelled() === true
+            ? new AsyncProcess($loop, null, self::cancelledResult())
+            : new AsyncProcess($loop, ProcessInvocation::openTerminal($prepared, $this->policy, $options, $stdoutConsumer, $control, $loop));
+        $handle->start();
+
+        return $handle;
+    }
+
     private static function cancelledResult(): ProcessResult
     {
         return new ProcessResult(
