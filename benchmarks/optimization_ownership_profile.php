@@ -28,6 +28,7 @@ function profileConnections(): array
     $peers = [];
     $heap = memory_get_usage(false);
     $start = hrtime(true);
+
     try {
         for ($i = 0; $i < 128; ++$i) {
             $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
@@ -36,12 +37,14 @@ function profileConnections(): array
             }
             [$stream, $peer] = $pair;
             $peers[] = $peer;
+
             try {
                 $connections[] = new Connection($loop, $stream);
             } catch (Throwable $failure) {
                 if (is_resource($stream)) {
                     fclose($stream);
                 }
+
                 throw $failure;
             }
         }
@@ -96,7 +99,13 @@ final class DnsProfileCompletion
 
     private ?Throwable $failure = null;
 
-    public function __construct(private readonly SelectLoop $loop) {}
+    public function __construct(private readonly SelectLoop $loop)
+    {}
+
+    public function isComplete(): bool
+    {
+        return $this->completed === 32;
+    }
 
     /** @param list<string> $addresses */
     public function receive(array $addresses, ?Throwable $error): void
@@ -107,11 +116,6 @@ final class DnsProfileCompletion
         if (++$this->completed === 32) {
             $this->loop->stop();
         }
-    }
-
-    public function isComplete(): bool
-    {
-        return $this->completed === 32;
     }
 
     /** @throws Throwable */
@@ -129,6 +133,7 @@ function profileDnsRound(SelectLoop $loop, CachedDnsResolver $resolver): int
     $completion = new DnsProfileCompletion($loop);
     $watchdog = $loop->delay(10.0, $loop->stop(...));
     $start = hrtime(true);
+
     try {
         for ($i = 0; $i < 32; ++$i) {
             $resolver->resolve('localhost', $completion->receive(...));
@@ -153,6 +158,7 @@ function profileDns(): array
     $loop = new SelectLoop();
     $executor = new ProcessExecutor($loop, 1, 4);
     $resolver = new CachedDnsResolver($loop, new AsyncDnsResolver($executor), ttl: 30.0);
+
     try {
         $cold = profileDnsRound($loop, $resolver);
         $warm = profileDnsRound($loop, $resolver);

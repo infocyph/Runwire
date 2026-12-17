@@ -28,6 +28,7 @@ try {
         stream_set_timeout($stream, 5);
         if (fread($stream, 1) !== 'r') {
             fclose($stream);
+
             throw new RuntimeException('Queue profile peer did not send request.');
         }
         $loop = new SelectLoop();
@@ -36,6 +37,7 @@ try {
             $loop->stop();
         });
         $watchdog = $loop->delay(5.0, $loop->stop(...));
+
         try {
             if (!$connection->write(str_repeat('x', 20))->accepted()) {
                 throw new RuntimeException('Initial profile write rejected.');
