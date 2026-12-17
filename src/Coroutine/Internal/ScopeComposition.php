@@ -128,7 +128,8 @@ final class ScopeComposition
             throw new \InvalidArgumentException('Coroutine race requires 1 to 1024 callbacks.');
         }
 
-        return $scope->group(static function (CoroutineScope $scope) use ($callbacks): mixed {
+        /** @var TResult $result */
+        $result = $scope->group(static function (CoroutineScope $scope) use ($callbacks): mixed {
             $winner = $scope->deferred();
             foreach ($callbacks as $callback) {
                 $scope->spawn(static function () use ($winner, $callback): void {
@@ -144,6 +145,8 @@ final class ScopeComposition
                 $scope->cancelChildren(CancellationReason::HOST_CANCELLED);
             }
         });
+
+        return $result;
     }
 
     /**

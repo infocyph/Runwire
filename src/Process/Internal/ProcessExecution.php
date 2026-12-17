@@ -87,16 +87,6 @@ final class ProcessExecution
     }
 
     /**
-     * Drive the same bounded execution state without blocking the coroutine loop.
-     * @param array<int, resource> $pipes
-     * @throws \Throwable
-     */
-    public function executeCooperatively(array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr, CoroutineScope $scope): ProcessResult
-    {
-        return $this->executeIo($pipes, $this->createIo($input, $stdout, $stderr), $scope);
-    }
-
-    /**
      * Drive a prepared invocation with the blocking or coroutine driver.
      * @param array<int, resource> $pipes
      * @throws \Throwable

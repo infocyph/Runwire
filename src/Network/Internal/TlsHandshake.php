@@ -97,10 +97,10 @@ final class TlsHandshake
         if (!$this->options->requireClientCertificate) {
             return true;
         }
-        $ssl = stream_context_get_options($stream)['ssl'] ?? null;
-        $certificate = is_array($ssl) ? ($ssl['peer_certificate'] ?? null) : null;
+        $options = stream_context_get_options($stream);
 
-        return $certificate instanceof \OpenSSLCertificate;
+        return is_array($options['ssl'] ?? null)
+            && ($options['ssl']['peer_certificate'] ?? null) instanceof \OpenSSLCertificate;
     }
 
     /** @throws \Throwable */
@@ -129,9 +129,9 @@ final class TlsHandshake
         $meta = stream_get_meta_data($stream);
         /** @var array<string, mixed>|null $crypto Native TLS metadata can include negotiated ALPN. */
         $crypto = $meta['crypto'] ?? null;
-        $protocol = is_array($crypto) ? ($crypto['alpn_protocol'] ?? null) : null;
+        $protocol = is_string($crypto['alpn_protocol'] ?? null) ? $crypto['alpn_protocol'] : null;
 
-        if (is_string($protocol) && !in_array($protocol, $this->options->alpnProtocols, true)) {
+        if ($protocol !== null && !in_array($protocol, $this->options->alpnProtocols, true)) {
             $this->fail();
 
             return;
@@ -146,7 +146,7 @@ final class TlsHandshake
         }
         $this->finished = true;
         $this->stream = null;
-        ($this->onSuccess)($stream, is_string($protocol) ? $protocol : null);
+        ($this->onSuccess)($stream, $protocol);
     }
 
     /**

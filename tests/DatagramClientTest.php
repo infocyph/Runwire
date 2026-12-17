@@ -38,8 +38,12 @@ it('round trips real connected IPv4 UDP through the same inbound datagram engine
     if (!$response instanceof Datagram) {
         throw new \RuntimeException('Datagram client callback did not deliver its expected response.');
     }
+    $diagnostics = $client->diagnostics();
     expect($response->payload)->toBe('pong')
         ->and($response->peerAddress)->toBe($server->address())
+        ->and($diagnostics['receivedDatagrams'])->toBe(1)
+        ->and($diagnostics['rejectedDatagrams'])->toBe(0)
+        ->and($diagnostics['kernelDroppedDatagrams'])->toBeNull()
         ->and($loop->diagnostics()->readWatchers)->toBe(0);
 });
 

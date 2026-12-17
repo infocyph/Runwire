@@ -344,7 +344,8 @@ it('owns a stable file session in the scope and revokes it even when the caller 
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
             $handle = $files->open($path, \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ_WRITE);
             $scope->registerShutdown($executor->close(...));
-            expect($files->rename($path, $moved))->toBeTrue()
+            expect($handle->mode())->toBe(\Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ_WRITE)
+                ->and($files->rename($path, $moved))->toBeTrue()
                 ->and($files->write($path, 'new'))->toBe(3)
                 ->and($handle->read(8))->toBe('original')
                 ->and($handle->write('XX', 1))->toBe(2)
@@ -444,6 +445,7 @@ it('releases a reserved descriptor if scope cleanup registration cannot be acqui
             $scope->registerShutdown($executor->close(...));
             $files = new ScopedFiles(new AsyncFileSystem($executor), $scope);
             $nextShutdownId = new \ReflectionProperty($scope, 'nextShutdownId');
+            /** @var int $previous */
             $previous = $nextShutdownId->getValue($scope);
             $nextShutdownId->setValue($scope, PHP_INT_MAX);
             try {

@@ -58,6 +58,7 @@ final class Connection
 
     private ?Closure $dataCallback = null;
 
+    /** @var (Closure(): void)|null */
     private ?Closure $descriptorRelease = null;
 
     private ?Closure $drainCallback = null;

@@ -945,6 +945,7 @@ it('does not retain a closed structured scope through a retained completed child
 it('releases the attached completion consumer even when a completed task handle is retained', function (): void {
     $loop = new SelectLoop();
     $runtime = new CoroutineRuntime($loop);
+    /** @var ArrayObject<string, int> $consumer */
     $consumer = new ArrayObject(['calls' => 0]);
     $reference = WeakReference::create($consumer);
     $calls = 0;

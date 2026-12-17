@@ -183,21 +183,20 @@ final class ClientTlsHandshake
      */
     private function verifiedProtocol(mixed $stream): ?string
     {
-        $ssl = stream_context_get_options($stream)['ssl'] ?? null;
-        $certificate = is_array($ssl) ? ($ssl['peer_certificate'] ?? null) : null;
-        if (!$certificate instanceof \OpenSSLCertificate) {
+        $options = stream_context_get_options($stream);
+        if (!is_array($options['ssl'] ?? null) || !($options['ssl']['peer_certificate'] ?? null) instanceof \OpenSSLCertificate) {
             throw new RuntimeException('Verified TLS handshake did not expose its peer certificate.');
         }
 
         $meta = stream_get_meta_data($stream);
         /** @var array<string, mixed>|null $crypto Native TLS metadata can include negotiated ALPN. */
         $crypto = $meta['crypto'] ?? null;
-        $alpn = is_array($crypto) ? ($crypto['alpn_protocol'] ?? null) : null;
+        $alpn = is_string($crypto['alpn_protocol'] ?? null) ? $crypto['alpn_protocol'] : null;
 
-        if (is_string($alpn) && !in_array($alpn, $this->policy->alpnProtocols, true)) {
+        if ($alpn !== null && !in_array($alpn, $this->policy->alpnProtocols, true)) {
             throw new RuntimeException('TLS negotiated an unoffered ALPN protocol.');
         }
 
-        return is_string($alpn) ? $alpn : null;
+        return $alpn;
     }
 }

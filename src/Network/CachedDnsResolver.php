@@ -39,7 +39,7 @@ final class CachedDnsResolver implements DnsResolverInterface
 
     private int $registering = 0;
 
-    /** @var array<int,array{host:string,callback:Closure,subscription:?CancellationSubscription,timer:?int,deferred:?int,deadline:?int}> */
+    /** @var array<int,array{host:string,callback:Closure(list<string>,?Throwable):void,subscription:?CancellationSubscription,timer:?int,deferred:?int,deadline:?int}> */
     private array $waiters = [];
 
     /**

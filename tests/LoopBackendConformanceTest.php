@@ -144,6 +144,7 @@ it('does not touch native registrations for inactive handles or affect a replace
         $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         \PHPUnit\Framework\Assert::assertIsArray($pair);
         [$stream, $peer] = $pair;
+        /** @var \ArrayObject<string, bool> $owner */
         $owner = new \ArrayObject(['called' => false]);
         $reference = \WeakReference::create($owner);
         $old = $loop->onReadable($stream, static function () use ($owner): void {

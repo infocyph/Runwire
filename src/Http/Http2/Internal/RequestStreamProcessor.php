@@ -44,6 +44,7 @@ final class RequestStreamProcessor
 
     private readonly Closure $streamFailure;
 
+    /** @var Closure(): void */
     private readonly Closure $streamRemoved;
 
     private readonly RequestHeaderValidator $validator;

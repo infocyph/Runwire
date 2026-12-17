@@ -17,7 +17,7 @@ final class TraceScope
 {
     private readonly int $pid;
 
-    /** @var WeakMap<object, mixed>|null */
+    /** @var WeakMap<object, TraceContext>|null */
     private ?WeakMap $fibers = null;
 
     private ?TraceContext $root = null;
@@ -101,9 +101,7 @@ final class TraceScope
         if ($fiber === null) {
             return $this->root;
         }
-        $context = $this->fibers[$fiber] ?? null;
-
-        return $context instanceof TraceContext ? $context : null;
+        return $this->fibers[$fiber] ?? null;
     }
 
     /**
