@@ -48,7 +48,11 @@ final readonly class RequestDeadline
     {
         static $unlimited = null;
 
-        return $unlimited ??= new self(null);
+        if (!$unlimited instanceof self) {
+            $unlimited = new self(null);
+        }
+
+        return $unlimited;
     }
 
     /**
