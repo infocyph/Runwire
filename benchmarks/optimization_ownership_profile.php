@@ -99,8 +99,7 @@ final class DnsProfileCompletion
 
     private ?Throwable $failure = null;
 
-    public function __construct(private readonly SelectLoop $loop)
-    {}
+    public function __construct(private readonly SelectLoop $loop) {}
 
     public function isComplete(): bool
     {

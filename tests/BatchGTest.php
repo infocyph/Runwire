@@ -250,7 +250,9 @@ it('routes development file changes through the existing rolling reload path', f
                 $supervisor->stop();
             }
         });
-        $watchdog = $loop->delay(5.0, $supervisor->stop(...));
+        $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
+            $supervisor->stop();
+        });
 
         try {
             $supervisor->run();
