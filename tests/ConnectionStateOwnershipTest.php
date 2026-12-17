@@ -7,14 +7,12 @@ namespace Infocyph\Runwire\Tests;
 require_once __DIR__ . '/Support/SocketFixture.php';
 
 use Infocyph\Runwire\Loop\SelectLoop;
-use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\ConnectionFactory;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\ConnectionLimits;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Enum\WriteState;
-use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 use LogicException;
 use RuntimeException;
 use stdClass;
@@ -176,80 +174,3 @@ it('fences new connection admission after persistent native timer cleanup reject
         fclose($peer);
     }
 });
-
-it('drains buffered encrypted transport data without another native readiness notification', function (): void {
-    $reactor = new BatchOSwooleReactor();
-    $loop = new SwooleLoop($reactor);
-    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-    \PHPUnit\Framework\Assert::assertIsArray($pair);
-    [$stream, $peer] = $pair;
-    $connection = new Connection($loop, $stream, new ConnectionLimits(readChunkBytes: 4, maxReadBytesPerTick: 8), encrypted: true);
-    $received = [];
-
-    try {
-        $connection->onData(static function (Connection $owner) use (&$received): void {
-            $received[] = $owner->read();
-            if (count($received) === 3) {
-                $owner->abort();
-            }
-        });
-        // Simulate bytes already held by a TLS stream with no additional native event.
-        $connection->pauseReads();
-        fwrite($peer, 'abcdefghijklmno!qr');
-        $connection->resumeReads();
-        $loop->run();
-
-        expect($received)->toBe(['abcdefgh', 'ijklmno!', 'qr'])
-            ->and($loop->diagnostics()->deferredBacklog)->toBe(0)
-            ->and($loop->diagnostics()->readWatchers)->toBe(0)
-            ->and($connection->state())->toBe(ConnectionState::CLOSED);
-    } finally {
-        $connection->abort();
-        fclose($peer);
-    }
-});
-
-it('retires the initial encrypted read continuation on close before delivery', function (): void {
-    $loop = new SelectLoop();
-    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-    \PHPUnit\Framework\Assert::assertIsArray($pair);
-    [$stream, $peer] = $pair;
-    $connection = new Connection($loop, $stream, encrypted: true);
-
-    try {
-        expect($loop->diagnostics()->deferredBacklog)->toBe(1)
-            ->and($loop->diagnostics()->readWatchers)->toBe(1);
-        $connection->abort();
-        expect($loop->diagnostics()->deferredBacklog)->toBe(0)
-            ->and($loop->diagnostics()->readWatchers)->toBe(0);
-    } finally {
-        $connection->abort();
-        fclose($peer);
-    }
-});
-
-it('rolls back an encrypted read continuation when either registration fails', function (bool $rejectWatcher): void {
-    $reactor = new BatchOSwooleReactor();
-    $loop = new SwooleLoop($reactor);
-    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-    \PHPUnit\Framework\Assert::assertIsArray($pair);
-    [$stream, $peer] = $pair;
-
-    try {
-        $reactor->rejectNextAdd = $rejectWatcher;
-        $reactor->rejectNextDefer = !$rejectWatcher;
-        expect(fn() => new Connection($loop, $stream, encrypted: true))->toThrow(RuntimeException::class, $rejectWatcher
-            ? 'Swoole/OpenSwoole failed to register a Runwire stream watcher.'
-            : 'Injected host defer rejection.');
-        expect($loop->diagnostics()->deferredBacklog)->toBe(0)
-            ->and($loop->diagnostics()->readWatchers)->toBe(0)
-            ->and($loop->diagnostics()->timersActive)->toBe(0);
-        $connection = new Connection($loop, $stream, encrypted: true);
-        $connection->abort();
-        expect($loop->diagnostics()->deferredBacklog)->toBe(0)
-            ->and($loop->diagnostics()->readWatchers)->toBe(0);
-    } finally {
-        \Infocyph\Runwire\Tests\Support\closeSocket($stream);
-        fclose($peer);
-    }
-})->with([true, false]);

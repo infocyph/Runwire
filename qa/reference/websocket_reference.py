@@ -1,18 +1,15 @@
 """Real RFC 6455 peer qualification against upstream websockets, not Runwire codecs."""
-from concurrent.futures import ThreadPoolExecutor
+import asyncio
 from pathlib import Path
 import selectors
-import socket
 import ssl
 import subprocess
 import sys
-import threading
-import time
 
 from websockets.exceptions import ConnectionClosedOK
 from websockets.extensions.permessage_deflate import ClientPerMessageDeflateFactory, ServerPerMessageDeflateFactory
-from websockets.sync.client import connect
-from websockets.sync.server import serve
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "qa/reference/websocket_reference.php"
@@ -38,40 +35,48 @@ def check_php_server(cert="", key="", compression=False):
         if not address.startswith("127.0.0.1:"):
             raise RuntimeError(f"Unexpected listener address: {address!r}")
         uri = ("wss://" if cert else "ws://") + address + "/reference"
-        slow_ready = threading.Event()
-        sibling_done = threading.Event()
 
-        extensions = ([ClientPerMessageDeflateFactory(server_no_context_takeover=True,
-                                                   client_no_context_takeover=True,
-                                                   client_max_window_bits=None)] if compression else None)
+        async def exercise_peers():
+            slow_ready = asyncio.Event()
+            sibling_done = asyncio.Event()
+            slots = asyncio.Semaphore(4)
+            extensions = ([ClientPerMessageDeflateFactory(server_no_context_takeover=True,
+                                                       client_no_context_takeover=True,
+                                                       client_max_window_bits=None)] if compression else None)
 
-        def exercise(index):
-            with connect(uri, **({"ssl": context} if context else {}), subprotocols=["reference"], compression=None, extensions=extensions,
-                         open_timeout=5, close_timeout=5, max_size=1 << 20) as peer:
-                assert peer.subprotocol == "reference"
-                assert bool(peer.protocol.extensions) == compression
-                peer.send(["reference-", "€", str(index)])
-                assert peer.recv(timeout=5) == f"reference-€{index}"
-                peer.send([b"a" * 8192, b"b" * 8192])
-                if index == 0:
-                    slow_ready.set()
-                    assert sibling_done.wait(5), "Stalled reader blocked another peer"
-                assert peer.recv(timeout=5) == b"a" * 8192 + b"b" * 8192
-                assert peer.ping(b"reference").wait(5), "Missing peer PONG"
-                if index != 0:
-                    sibling_done.set()
-                peer.close(code=1000, reason="reference done")
-
-        with ThreadPoolExecutor(max_workers=4) as workers:
-            slow = workers.submit(exercise, 0)
-            assert slow_ready.wait(5)
-            siblings = [workers.submit(exercise, i) for i in range(1, COUNT)]
-            slow.result(timeout=15)
-            for index, future in enumerate(siblings, start=1):
+            async def exercise(index):
                 try:
-                    future.result(timeout=15)
+                    async with slots, connect(uri, **({"ssl": context} if context else {}), subprotocols=["reference"],
+                                              compression=None, extensions=extensions, open_timeout=5, close_timeout=5,
+                                              max_size=1 << 20) as peer:
+                        assert peer.subprotocol == "reference"
+                        assert bool(peer.protocol.extensions) == compression
+                        await peer.send(["reference-", "€", str(index)])
+                        assert await asyncio.wait_for(peer.recv(), 5) == f"reference-€{index}"
+                        await peer.send([b"a" * 8192, b"b" * 8192])
+                        if index == 0:
+                            slow_ready.set()
+                            try:
+                                await asyncio.wait_for(sibling_done.wait(), 5)
+                            except TimeoutError as error:
+                                raise AssertionError("Stalled reader blocked another peer") from error
+                        assert await asyncio.wait_for(peer.recv(), 5) == b"a" * 8192 + b"b" * 8192
+                        await asyncio.wait_for(await peer.ping(b"reference"), 5)
+                        if index != 0:
+                            sibling_done.set()
+                        await peer.close(code=1000, reason="reference done")
                 except Exception as error:
                     raise RuntimeError(f"Independent server peer {index} failed: {uri}, compression={compression}") from error
+
+            # asyncio serializes each TLS transport's I/O on one loop. The
+            # upstream threaded peer reads and writes SSLSocket concurrently.
+            async with asyncio.TaskGroup() as peers:
+                peers.create_task(asyncio.wait_for(exercise(0), 15))
+                await asyncio.wait_for(slow_ready.wait(), 5)
+                for index in range(1, COUNT):
+                    peers.create_task(asyncio.wait_for(exercise(index), 15))
+
+        asyncio.run(exercise_peers())
         out, err = process.communicate(timeout=10)
         assert process.returncode == 0 and f"PASS {COUNT} {COUNT * 2}" in out, (out, err)
     except BaseException:
@@ -86,68 +91,67 @@ def check_php_server(cert="", key="", compression=False):
             process.communicate(timeout=5)
 
 
-def check_php_client(cert="", key="", compression=False):
+async def check_php_client(cert="", key="", compression=False):
     context = None
     if cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(cert, key)
         context.set_alpn_protocols(["http/1.1"])
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(32)
-    port = listener.getsockname()[1]
     completed = []
     failures = []
-    lock = threading.Lock()
+    loop = asyncio.get_running_loop()
 
-    def handle(peer):
+    async def handle(peer):
         try:
             assert peer.subprotocol == "reference"
             assert bool(peer.protocol.extensions) == compression
-            assert peer.recv(timeout=8) == b"b" * 16384
-            assert peer.ping(b"reference").wait(5), "Missing Runwire PONG"
-            peer.send([b"b" * 8192, b"b" * 8192])
+            assert await asyncio.wait_for(peer.recv(), 8) == b"b" * 16384
+            await asyncio.wait_for(await peer.ping(b"reference"), 5)
+            await peer.send([b"b" * 8192, b"b" * 8192])
             try:
-                peer.recv(timeout=8)
-                raise AssertionError('Unexpected application message after echo')
+                await asyncio.wait_for(peer.recv(), 8)
+                raise AssertionError("Unexpected application message after echo")
             except ConnectionClosedOK:
                 pass
             assert peer.close_code == 1000 and peer.close_reason == "reference done"
-            with lock:
-                completed.append(True)
+            completed.append(True)
         except BaseException as exc:
-            with lock:
-                failures.append(repr(exc))
+            failures.append(repr(exc))
             raise
 
     extensions = ([ServerPerMessageDeflateFactory(server_no_context_takeover=True,
                                                    client_no_context_takeover=True)] if compression else None)
-    with serve(handle, sock=listener, ssl=context, subprotocols=["reference"],
-               compression=None, extensions=extensions, close_timeout=5, max_size=1 << 20) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+    async with serve(handle, "127.0.0.1", 0, ssl=context, subprotocols=["reference"],
+                     compression=None, extensions=extensions, close_timeout=5, max_size=1 << 20,
+                     backlog=32) as server:
+        port = server.sockets[0].getsockname()[1]
+        process = await asyncio.create_subprocess_exec(
+            *php("client", str(port), cert, "", "deflate" if compression else ""),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
         try:
-            result = subprocess.run(php("client", str(port), cert, "", "deflate" if compression else ""), capture_output=True,
-                                    text=True, timeout=40)
-            assert result.returncode == 0 and f"PASS {COUNT} {COUNT}" in result.stdout, (
-                result.stdout, result.stderr, failures)
-            deadline = time.monotonic() + 5
-            while len(completed) < COUNT and not failures and time.monotonic() < deadline:
-                time.sleep(0.01)
+            out, err = await asyncio.wait_for(process.communicate(), 40)
+            assert process.returncode == 0 and f"PASS {COUNT} {COUNT}" in out.decode(), (
+                out.decode(errors="replace"), err.decode(errors="replace"), failures)
+            deadline = loop.time() + 5
+            while len(completed) < COUNT and not failures and loop.time() < deadline:
+                await asyncio.sleep(0.01)
             assert len(completed) == COUNT and not failures, failures
         finally:
-            server.shutdown()
-            thread.join(timeout=5)
+            if process.returncode is None:
+                process.kill()
+                await process.communicate()
 
 
 if __name__ == "__main__":
     cert, key = sys.argv[1:3]
     for material in [("", ""), (cert, key)]:
         for compression in [False, True]:
-            for repetition in range(5 if material[0] else 1):
+            for repetition in range(20 if material[0] else 1):
                 print(f"Independent server: {'wss' if material[0] else 'ws'}, compression={compression}, repetition={repetition + 1}", flush=True)
                 check_php_server(*material, compression=compression)
-            print(f"Independent client: {'wss' if material[0] else 'ws'}, compression={compression}", flush=True)
-            check_php_client(*material, compression=compression)
+            for repetition in range(5 if material[0] else 1):
+                print(f"Independent client: {'wss' if material[0] else 'ws'}, compression={compression}, repetition={repetition + 1}", flush=True)
+                asyncio.run(check_php_client(*material, compression=compression))
     print("Independent ws/wss client/server fragmentation, deflate, close and churn passed")
