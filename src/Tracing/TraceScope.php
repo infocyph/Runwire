@@ -101,6 +101,7 @@ final class TraceScope
         if ($fiber === null) {
             return $this->root;
         }
+
         return $this->fibers[$fiber] ?? null;
     }
 
