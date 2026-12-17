@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Network;
 
 use Infocyph\Runwire\Exception\ListenerException;
+use ReflectionExtension;
 use Throwable;
 
 /** Explicit single-owner service-manager socket activation, without environment auto-discovery. */
@@ -35,14 +36,12 @@ final class SocketActivation
             throw new ListenerException('Socket activation requires the optional Linux Runwire native capability.');
         }
 
-        $functions = get_extension_funcs('runwire_native') ?: [];
-        $entrypoints = array_filter($functions, static fn (string $name): bool => $name === 'runwire_native_activation_take');
-        $entrypoint = reset($entrypoints);
-        if (!is_callable($entrypoint)) {
-            throw new ListenerException('Native socket activation entrypoint is unavailable.');
-        }
         try {
-            $streams = $entrypoint($expected);
+            $entrypoint = new ReflectionExtension('runwire_native')->getFunctions()['runwire_native_activation_take'] ?? null;
+            if ($entrypoint === null) {
+                throw new ListenerException('Native socket activation entrypoint is unavailable.');
+            }
+            $streams = $entrypoint->invoke($expected);
         } catch (Throwable $error) {
             throw new ListenerException('Unable to adopt inherited listener descriptors.', previous: $error);
         }
