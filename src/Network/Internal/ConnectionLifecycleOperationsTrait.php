@@ -426,16 +426,13 @@ trait ConnectionLifecycleOperationsTrait
 
     private function retireLoopResources(): ?Throwable
     {
-        return ConnectionCallbackDispatcher::retire(
+        $failure = ConnectionCallbackDispatcher::retire(
             null,
             function (): void {
                 $this->scopeOwnership?->dispose();
                 $this->scopeOwnership = null;
             },
-            function (): void {
-                $this->cancelWatcher($this->readWatcher);
-                $this->readWatcher = null;
-            },
+            $this->retireReadWatcher(...),
             function (): void {
                 $this->cancelWatcher($this->writeWatcher);
                 $this->writeWatcher = null;
@@ -444,5 +441,9 @@ trait ConnectionLifecycleOperationsTrait
                 $this->timeouts?->cancel();
             },
         );
+
+        return $this->tlsReadContinuation === null
+            ? $failure
+            : ConnectionCallbackDispatcher::retire($failure, $this->retireTlsRead(...));
     }
 }

@@ -145,8 +145,9 @@ if __name__ == "__main__":
     cert, key = sys.argv[1:3]
     for material in [("", ""), (cert, key)]:
         for compression in [False, True]:
-            print(f"Independent server: {'wss' if material[0] else 'ws'}, compression={compression}", flush=True)
-            check_php_server(*material, compression=compression)
+            for repetition in range(5 if material[0] else 1):
+                print(f"Independent server: {'wss' if material[0] else 'ws'}, compression={compression}, repetition={repetition + 1}", flush=True)
+                check_php_server(*material, compression=compression)
             print(f"Independent client: {'wss' if material[0] else 'ws'}, compression={compression}", flush=True)
             check_php_client(*material, compression=compression)
     print("Independent ws/wss client/server fragmentation, deflate, close and churn passed")

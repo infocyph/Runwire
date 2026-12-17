@@ -87,6 +87,8 @@ final class Connection
     /** @var resource|null */
     private mixed $stream;
 
+    private ?int $tlsReadContinuation = null;
+
     private bool $writePressured = false;
 
     private ?Closure $writeShutdownCallback = null;

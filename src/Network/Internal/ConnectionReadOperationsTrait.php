@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Network\Internal;
 
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
+use Throwable;
 
 /** @internal Owns the transport's bounded read delivery and watcher lifecycle. */
 trait ConnectionReadOperationsTrait
@@ -31,7 +32,7 @@ trait ConnectionReadOperationsTrait
 
         $received = false;
         $sawEof = false;
-        $this->readAvailable($stream, $received, $sawEof);
+        $readBudgetExhausted = $this->readAvailable($stream, $received, $sawEof);
 
         if ($received && !$this->isClosedState()) {
             $this->invoke($this->dataCallback);
@@ -44,13 +45,16 @@ trait ConnectionReadOperationsTrait
                 $this->markPeerEof();
             }
         }
+        if ($this->encrypted && $readBudgetExhausted) {
+            $this->scheduleTlsRead();
+        }
     }
 
     /**
      * @param resource $stream
      * @throws \Throwable
      */
-    private function readAvailable(mixed $stream, bool &$received, bool &$sawEof): void
+    private function readAvailable(mixed $stream, bool &$received, bool &$sawEof): bool
     {
         $readThisTick = 0;
 
@@ -74,7 +78,7 @@ trait ConnectionReadOperationsTrait
             if ($chunk === false) {
                 $this->finalize(CloseReason::READ_ERROR);
 
-                return;
+                return false;
             }
             $this->readWindow?->observe($length, strlen($chunk));
             if ($chunk === '') {
@@ -96,8 +100,46 @@ trait ConnectionReadOperationsTrait
                 break;
             }
         }
+
+        return $readThisTick >= $this->limits->maxReadBytesPerTick;
     }
 
+    /** Retire the native watcher only after cancellation completes. */
+    private function retireReadWatcher(): void
+    {
+        $this->cancelWatcher($this->readWatcher);
+        $this->readWatcher = null;
+    }
+
+    /** Retain rejected retirement for explicit cleanup retry. */
+    private function retireTlsRead(): void
+    {
+        $this->cancelWatcher($this->tlsReadContinuation);
+        $this->tlsReadContinuation = null;
+    }
+
+    /**
+     * OpenSSL may already hold application records outside socket readiness
+     * after handshake or a bounded read turn. Probe once, never poll empty reads.
+     * @throws \Throwable
+     */
+    private function scheduleTlsRead(): void
+    {
+        if ($this->tlsReadContinuation !== null
+            || $this->isReadPaused() || $this->peerReadClosed
+            || ($this->state !== ConnectionState::OPEN && $this->state !== ConnectionState::HALF_CLOSED)) {
+            return;
+        }
+        $this->tlsReadContinuation = $this->loop->defer(function (int $id): void {
+            if ($this->tlsReadContinuation !== $id) {
+                return;
+            }
+            $this->tlsReadContinuation = null;
+            $this->handleReadable();
+        });
+    }
+
+    /** @throws \Throwable */
     private function syncReadWatcher(): void
     {
         $stream = $this->stream;
@@ -108,16 +150,36 @@ trait ConnectionReadOperationsTrait
             && is_resource($stream);
 
         if ($shouldWatch) {
-            $this->readWatcher ??= $this->loop->onReadable(
-                $stream,
-                function (): void {
-                    $this->handleReadable();
-                },
-            );
+            if ($this->readWatcher !== null) {
+                return;
+            }
+            if ($this->encrypted) {
+                $this->scheduleTlsRead();
+            }
+
+            try {
+                $this->readWatcher = $this->loop->onReadable(
+                    $stream,
+                    function (): void {
+                        $this->handleReadable();
+                    },
+                );
+            } catch (Throwable $failure) {
+                ConnectionCallbackDispatcher::retire($failure, $this->retireTlsRead(...));
+
+                throw $failure;
+            }
 
             return;
         }
-        $this->cancelWatcher($this->readWatcher);
-        $this->readWatcher = null;
+        if ($this->tlsReadContinuation === null) {
+            $this->retireReadWatcher();
+
+            return;
+        }
+        $failure = ConnectionCallbackDispatcher::retire(null, $this->retireTlsRead(...), $this->retireReadWatcher(...));
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 }
