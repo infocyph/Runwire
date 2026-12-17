@@ -85,7 +85,7 @@ final class WebSocketFrameParser
     /**
      * Parse up to the requested number of complete frames.
      *
-     * @return list<WebSocketFrame>
+     * @return list<WebSocketFrame|WebSocketCompressedFrame>
      * @throws \OverflowException
      * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
      */
@@ -201,7 +201,7 @@ final class WebSocketFrameParser
     /**
      * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
      */
-    private function extract(): ?WebSocketFrame
+    private function extract(): WebSocketFrame|WebSocketCompressedFrame|null
     {
         if (strlen($this->buffer) < 2) {
             return null;
@@ -236,7 +236,11 @@ final class WebSocketFrameParser
         $mask = $masked ? substr($wire, $offset, 4) : '';
         $payload = substr($wire, $offset + ($masked ? 4 : 0), $length);
 
-        return WebSocketFrame::fromWire($fin, $opcode, $masked ? self::unmask($payload, $mask) : $payload, ($first & 0x40) !== 0);
+        $data = $masked ? self::unmask($payload, $mask) : $payload;
+
+        return ($first & 0x40) === 0
+            ? new WebSocketFrame($fin, $opcode, $data)
+            : new WebSocketCompressedFrame($fin, $opcode, $data);
     }
 
     private function release(int $bytes): void

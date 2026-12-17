@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\WebSocket;
 
+use Infocyph\Runwire\WebSocket\Internal\WebSocketCompressionSelection;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
 use InvalidArgumentException;
 
@@ -12,8 +13,7 @@ use InvalidArgumentException;
  */
 final readonly class WebSocketOptions
 {
-    /** Set only on the immutable copy returned by the explicit opt-in method. */
-    private ?bool $perMessageDeflate;
+    private WebSocketCompressionSelection $compression;
 
     /**
      * Create and validate native WebSocket limits.
@@ -29,6 +29,7 @@ final readonly class WebSocketOptions
         public float $idleTimeoutSeconds = 60.0,
         public float $closeTimeoutSeconds = 5.0,
     ) {
+        $this->compression = new WebSocketCompressionSelection();
         self::validateIntegerLimits(
             $maxFramePayloadBytes,
             $maxMessageBytes,
@@ -46,7 +47,7 @@ final readonly class WebSocketOptions
     /** Whether the explicitly selected native compression profile is enabled. */
     public function compressionEnabled(): bool
     {
-        return $this->perMessageDeflate ?? false;
+        return $this->compression->enabled;
     }
 
     /**
@@ -72,9 +73,7 @@ final readonly class WebSocketOptions
             $this->idleTimeoutSeconds,
             $this->closeTimeoutSeconds,
         );
-        if ($enabled) {
-            $options->perMessageDeflate = true;
-        }
+        $options->compression->enabled = $enabled;
 
         return $options;
     }

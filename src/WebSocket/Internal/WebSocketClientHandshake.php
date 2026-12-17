@@ -110,6 +110,7 @@ final readonly class WebSocketClientHandshake
         if (isset($headers['content-length']) || isset($headers['transfer-encoding'])) {
             throw new RuntimeException('WebSocket 101 response cannot declare HTTP body framing.');
         }
+
         return self::selectedNegotiation($headers, $offered, $compression);
     }
 

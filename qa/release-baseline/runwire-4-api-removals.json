@@ -548,6 +548,8 @@
     "Infocyph\\Runwire\\Supervisor\\Internal\\ShutdownCoordinator",
     "Infocyph\\Runwire\\Supervisor\\Internal\\SupervisorResources",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerWatchdog",
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketCompressedFrame",
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketCompressionSelection",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketDeflate",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketHeartbeatTrait",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketMessageStreamTrait",

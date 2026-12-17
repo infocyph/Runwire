@@ -80,9 +80,9 @@ trait WebSocketMessageStreamTrait
      * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
      */
-    private function decodeFrame(WebSocketFrame $frame): string
+    private function decodeFrame(WebSocketFrame|WebSocketCompressedFrame $frame): string
     {
-        if ($frame->isCompressed()) {
+        if ($frame instanceof WebSocketCompressedFrame) {
             $this->inflater = new WebSocketDeflate(
                 $this->options->maxMessageBytes,
                 $this->options->maxMessageBytes + $this->options->maxFramePayloadBytes,
@@ -154,7 +154,7 @@ trait WebSocketMessageStreamTrait
      * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
      * @throws \Throwable
      */
-    private function handleContinuation(WebSocketFrame $frame): void
+    private function handleContinuation(WebSocketFrame|WebSocketCompressedFrame $frame): void
     {
         if ($this->fragmentOpcode === null) {
             throw new WebSocketProtocolException(1002, 'Unexpected WebSocket continuation frame.');
@@ -181,7 +181,7 @@ trait WebSocketMessageStreamTrait
      * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
      * @throws \Throwable
      */
-    private function handleDataFrame(WebSocketFrame $frame): void
+    private function handleDataFrame(WebSocketFrame|WebSocketCompressedFrame $frame): void
     {
         if ($this->fragmentOpcode !== null) {
             throw new WebSocketProtocolException(1002, 'New WebSocket data frame arrived during fragmentation.');

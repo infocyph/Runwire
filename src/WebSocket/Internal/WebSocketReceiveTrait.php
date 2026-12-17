@@ -26,7 +26,7 @@ trait WebSocketReceiveTrait
             }
 
             $frame = $frames[0];
-            $compressedTurn = $frame->isCompressed() || ($frame->opcode === 0x0 && $this->inflater !== null);
+            $compressedTurn = $frame instanceof WebSocketCompressedFrame || ($frame->opcode === 0x0 && $this->inflater !== null);
             $this->dispatchFrame($frame);
             ++$processed;
             if ($this->isClosed()) {
@@ -42,7 +42,7 @@ trait WebSocketReceiveTrait
         }
     }
 
-    private function dispatchFrame(WebSocketFrame $frame): void
+    private function dispatchFrame(WebSocketFrame|WebSocketCompressedFrame $frame): void
     {
         if ($this->closeSent && $frame->opcode < 0x8) {
             return;

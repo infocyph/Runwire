@@ -12,6 +12,7 @@ use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\ConnectionLimits;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketCompressedFrame;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrameParser;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException;
@@ -496,9 +497,9 @@ it('negotiates bounded deflate and handles a fragmented RFC message with interle
     $frames = $parser->parse(8);
     expect($frames)->toHaveCount(3)
         ->and($frames[0]->opcode)->toBe(0xA)
-        ->and($frames[0]->isCompressed())->toBeFalse()
+        ->and($frames[0])->not->toBeInstanceOf(WebSocketCompressedFrame::class)
         ->and($frames[1]->opcode)->toBe(0x1)
-        ->and($frames[1]->isCompressed())->toBeTrue()
+        ->and($frames[1])->toBeInstanceOf(WebSocketCompressedFrame::class)
         ->and((new WebSocketDeflate(256, 512))->decode($frames[1]->payload, true))->toBe('echo:Hello')
         ->and($frames[2]->opcode)->toBe(0x8);
 });
