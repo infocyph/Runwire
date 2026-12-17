@@ -87,7 +87,7 @@ final readonly class RuntimeContext implements MetricsProviderInterface
      */
     public static function standalone(): self
     {
-        $capabilities = new RuntimeCapabilities(RuntimeDriver::NATIVE);
+        static $capabilities = new RuntimeCapabilities(RuntimeDriver::NATIVE);
 
         return self::fromCapabilities($capabilities, 'standalone', concurrent: false);
     }

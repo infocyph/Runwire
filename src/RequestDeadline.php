@@ -46,7 +46,9 @@ final readonly class RequestDeadline
      */
     public static function unlimited(): self
     {
-        return new self(null);
+        static $unlimited = new self(null);
+
+        return $unlimited;
     }
 
     /**
