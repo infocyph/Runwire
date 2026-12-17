@@ -99,3 +99,288 @@ jobs:
           path: profile/
           if-no-files-found: error
           retention-days: 90
+
+
+  ownership-scheduler:
+    if: github.event.label.name == 'optimization-profile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout published baseline
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/4.1.1
+          path: baseline
+          persist-credentials: false
+      - name: Checkout immutable candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Setup matched PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          extensions: pcntl, posix, sockets, openssl, opcache
+          tools: composer:v2
+          coverage: none
+      - name: Verify source and install matched benchmark fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = "0576e233b99b67489e41258837f5ea01b1c6944d"
+          test "$(git -C candidate rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          for script in optimization_ownership_profile.php r0_host_profile.php r2_scheduler_pressure.php opcache_footprint.php; do
+            cp "candidate/benchmarks/$script" "baseline/benchmarks/$script"
+          done
+          for revision in baseline candidate; do
+            composer dump-autoload --working-dir="$revision" --no-dev --classmap-authoritative --no-interaction
+          done
+          mkdir -p evidence
+          git -C baseline rev-parse HEAD > evidence/baseline-sha.txt
+          git -C candidate rev-parse HEAD > evidence/candidate-sha.txt
+          php -v > evidence/php.txt
+      - name: Measure allocations, DNS IPC, scheduler, GC, and autoload footprint
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpu="$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')"
+          for revision in baseline candidate; do
+            for mode in bootstrap lifecycle coroutine; do
+              taskset -c "$cpu" php -d opcache.enable_cli=1 -d opcache.file_update_protection=0 "$revision/benchmarks/opcache_footprint.php" "$mode" > "evidence/$revision-footprint-$mode.json"
+              jq -e '.correctness_passed and .opcache_enabled and .source_bytes <= 3500000' "evidence/$revision-footprint-$mode.json" >/dev/null
+            done
+          done
+          for pair in 1 2 3 4 5; do
+            if (( pair % 2 == 1 )); then order=(baseline candidate); else order=(candidate baseline); fi
+            for revision in "${order[@]}"; do
+              for mode in allocations gc-default gc-manual; do
+                output="evidence/$revision-$mode-$pair.json"
+                taskset -c "$cpu" php -d opcache.enable_cli=0 "$revision/benchmarks/optimization_ownership_profile.php" "$mode" > "$output"
+                jq -e '.correctness_passed' "$output" >/dev/null
+              done
+              taskset -c "$cpu" php -d opcache.enable_cli=0 "$revision/benchmarks/r2_scheduler_pressure.php" > "evidence/$revision-scheduler-$pair.json"
+              jq -e '.correctness_passed and .overload_boundary.overflow_rejected and all(.modes[]; .active_after == 0 and .watchers_after == 0 and .timers_after == 0)' "evidence/$revision-scheduler-$pair.json" >/dev/null
+            done
+          done
+          python3 - <<'PY'
+          import json, statistics
+          from pathlib import Path
+          def read(path):
+              return json.loads(Path(path).read_text())
+          def median(rows, *keys):
+              for k in keys:
+                  rows = [row[k] for row in rows]
+              return statistics.median(rows)
+          report = {}
+          for revision in ('baseline', 'candidate'):
+              a = [read(f'evidence/{revision}-allocations-{n}.json') for n in range(1, 6)]
+              sched = [read(f'evidence/{revision}-scheduler-{n}.json')['modes'] for n in range(1, 6)]
+              report[revision] = {
+                  'connection_heap_bytes': median(a, 'connections', 'held_heap_bytes'),
+                  'request_heap_bytes': median(a, 'requests', 'held_heap_bytes'),
+                  'dns_executor_submissions_for_64_callers': median(a, 'dns', 'executor_submitted'),
+                  'scheduler_resumes': {mode: median(sched, mode, 'total_resumes') for mode in sched[0]},
+                  'gc': {},
+                  'autoload': {},
+              }
+              for mode in ('gc-default', 'gc-manual'):
+                  gc = [read(f'evidence/{revision}-{mode}-{n}.json') for n in range(1, 6)]
+                  report[revision]['gc'][mode] = {
+                      'elapsed_seconds': median(gc, 'elapsed_seconds'),
+                      'peak_php_heap_bytes': median(gc, 'php_peak_bytes'),
+                      'collection_runs': median(gc, 'gc_after', 'runs'),
+                      'explicit_cycles': median(gc, 'explicit_cycles'),
+                  }
+              for mode in ('bootstrap', 'lifecycle', 'coroutine'):
+                  fp = read(f'evidence/{revision}-footprint-{mode}.json')
+                  report[revision]['autoload'][mode] = {key: fp[key] for key in ('included_runwire_files', 'cached_runwire_files', 'source_bytes', 'runwire_script_cache_memory_bytes')}
+          Path('evidence/summary.json').write_text(json.dumps(report, indent=2) + '\n')
+          print(json.dumps(report, indent=2))
+          PY
+      - name: Preserve exact diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runwire-ownership-scheduler-profile
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 90
+
+
+  network-syscalls:
+    if: github.event.label.name == 'optimization-profile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout published baseline
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/4.1.1
+          path: baseline
+          persist-credentials: false
+      - name: Checkout immutable candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Setup matched PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          extensions: pcntl, posix, sockets, openssl, opcache
+          tools: composer:v2
+          coverage: none
+      - name: Verify source and install matched benchmark fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = "0576e233b99b67489e41258837f5ea01b1c6944d"
+          test "$(git -C candidate rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          for script in http1_bench_workload.php http1_server.php http1_tls_server.php http1_sustained_bench.php u08_socket_syscall_trace.sh u08_socket_syscall_parse.py queued_write_profile.php; do
+            cp "candidate/benchmarks/$script" "baseline/benchmarks/$script"
+          done
+          for revision in baseline candidate; do
+            composer dump-autoload --working-dir="$revision" --no-dev --classmap-authoritative --no-interaction
+          done
+          mkdir -p evidence
+          git -C baseline rev-parse HEAD > evidence/baseline-sha.txt
+          git -C candidate rev-parse HEAD > evidence/candidate-sha.txt
+          php -v > evidence/php.txt
+      - name: Provision Linux tracing
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v strace >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y strace
+          fi
+      - name: Count verified server socket syscalls
+        shell: bash
+        run: |
+          set -euo pipefail
+          for revision in baseline candidate; do
+            output="$PWD/evidence/$revision"
+            mkdir -p "$output"
+            bash "$revision/benchmarks/u08_socket_syscall_trace.sh" "$output"
+            timeout 120 strace -ff -qq -yy -s 0 -e trace=network,read,write,readv,writev -o "$output/queued.trace" php "$revision/benchmarks/queued_write_profile.php" > "$output/queued-server.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            for attempt in $(seq 1 100); do
+              if grep -Eq '^127\.0\.0\.1:[0-9]+$' "$output/queued-server.log"; then break; fi
+              kill -0 "$pid" 2>/dev/null || { cat "$output/queued-server.log"; exit 1; }
+              sleep 0.05
+            done
+            address="$(head -n1 "$output/queued-server.log")"
+            python3 - "$address" <<'PY'
+          import socket, sys
+          host, port = sys.argv[1].rsplit(':', 1)
+          expected = b'x' * 20 + b'abc' * 32
+          for _ in range(128):
+              with socket.create_connection((host, int(port)), timeout=5) as peer:
+                  peer.sendall(b'r')
+                  data = bytearray()
+                  while True:
+                      part = peer.recv(4096)
+                      if not part:
+                          break
+                      data.extend(part)
+                      if len(data) > len(expected):
+                          raise RuntimeError('Unexpected extra queued bytes')
+                  if data != expected:
+                      raise RuntimeError('Queued peer wire mismatch')
+          PY
+            wait "$pid"
+            trap - EXIT
+            grep -Fx 'verified 128 responses' "$output/queued-server.log"
+            python3 "$revision/benchmarks/u08_socket_syscall_parse.py" "$output/queued.trace" "$output/queued-syscalls.json"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = {}
+          for revision in ('baseline', 'candidate'):
+              report[revision] = {}
+              for mode in ('plain', 'tls', 'queued'):
+                  p = Path('evidence') / revision
+                  counts = json.loads((p / f'{mode}-syscalls.json').read_text())
+                  n = 128 if mode == 'queued' else json.loads((p / f'{mode}-clients.json').read_text())['successful_requests']
+                  report[revision][mode] = {
+                      'verified_responses': n,
+                      'read_syscalls_per_response': counts['socket_fd_read_family_successful_syscalls'] / n,
+                      'write_syscalls_per_response': counts['socket_fd_write_family_successful_syscalls'] / n,
+                  }
+          Path('evidence/summary.json').write_text(json.dumps(report, indent=2) + '\n')
+          print(json.dumps(report, indent=2))
+          PY
+      - name: Preserve exact diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runwire-network-syscall-profile
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 90
+
+
+  worker-density:
+    if: github.event.label.name == 'optimization-profile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        workers: [1, 2, 4]
+    steps:
+      - name: Checkout published baseline
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/4.1.1
+          path: baseline
+          persist-credentials: false
+      - name: Checkout immutable candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Setup matched PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          extensions: pcntl, posix, sockets, openssl, opcache
+          tools: composer:v2
+          coverage: none
+      - name: Verify source and install matched benchmark fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = "0576e233b99b67489e41258837f5ea01b1c6944d"
+          test "$(git -C candidate rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          for script in worker_density_profile.sh http1_bench_workload.php http1_server.php http1_sustained_bench.php release_cpu_affinity.py c4_process_resource_sampler.py; do
+            cp "candidate/benchmarks/$script" "baseline/benchmarks/$script"
+          done
+          for revision in baseline candidate; do
+            composer dump-autoload --working-dir="$revision" --no-dev --classmap-authoritative --no-interaction
+          done
+          mkdir -p evidence
+          git -C baseline rev-parse HEAD > evidence/baseline-sha.txt
+          git -C candidate rev-parse HEAD > evidence/candidate-sha.txt
+          php -v > evidence/php.txt
+      - name: Compare actual worker density on matched physical CPUs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for revision in baseline candidate; do
+            bash "$revision/benchmarks/worker_density_profile.sh" "$PWD/evidence/$revision" "${{ matrix.workers }}"
+          done
+      - name: Preserve exact diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runwire-worker-density-${{ matrix.workers }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 90
