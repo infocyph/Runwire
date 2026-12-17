@@ -32,10 +32,15 @@ jobs:
           tools: composer:v2
           extensions: openssl, pcntl, posix, sockets
           coverage: none
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
       - name: Install independent peer and Runwire dependencies
         run: |
-          python3 -m venv .ci/websocket-reference
+          python -m venv .ci/websocket-reference
           .ci/websocket-reference/bin/python -m pip install --disable-pip-version-check 'websockets==15.0.1' 'h2==4.3.0'
+          .ci/websocket-reference/bin/python -VV
+          .ci/websocket-reference/bin/python -c 'import ssl, websockets, h2; print(ssl.OPENSSL_VERSION, websockets.__version__, h2.__version__)'
           composer install --prefer-dist --no-interaction --no-progress --ignore-platform-req=ext-event
       - name: Verify the final streaming and cleanup regressions
         run: vendor/bin/pest tests/ClientPullExchangeTest.php tests/Http2WebSocketConnectTest.php tests/DescriptorCleanupFaultTest.php
@@ -49,9 +54,9 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
             -addext subjectAltName=IP:127.0.0.1,DNS:localhost \
             -keyout "$material/key.pem" -out "$material/cert.pem"
-          .ci/websocket-reference/bin/python qa/reference/websocket_reference.py \
+          .ci/websocket-reference/bin/python -X faulthandler qa/reference/websocket_reference.py \
             "$material/cert.pem" "$material/key.pem" 2>&1 | tee benchmark-results/websocket-reference.log
-          .ci/websocket-reference/bin/python qa/reference/websocket_h2_reference.py \
+          .ci/websocket-reference/bin/python -X faulthandler qa/reference/websocket_h2_reference.py \
             "$material/cert.pem" "$material/key.pem" 2>&1 | tee -a benchmark-results/websocket-reference.log
       - uses: actions/upload-artifact@v7
         if: always()
