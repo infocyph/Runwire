@@ -67,6 +67,7 @@ final class ProcessInvocation
         );
 
         $failure = null;
+
         try {
             $this->handle->abort();
         } catch (Throwable $error) {
