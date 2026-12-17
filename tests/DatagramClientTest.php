@@ -41,9 +41,13 @@ it('round trips real connected IPv4 UDP through the same inbound datagram engine
     $diagnostics = $client->diagnostics();
     expect($response->payload)->toBe('pong')
         ->and($response->peerAddress)->toBe($server->address())
-        ->and($diagnostics['receivedDatagrams'])->toBe(1)
-        ->and($diagnostics['rejectedDatagrams'])->toBe(0)
-        ->and($diagnostics['kernelDroppedDatagrams'])->toBeNull()
+        ->and($diagnostics)->toBe([
+            'receivedDatagrams' => 1,
+            'rejectedDatagrams' => 0,
+            'receiveBatchLimitHits' => 0,
+            'sendOutcomes' => [DatagramWriteState::SENT->value => 1],
+            'kernelDroppedDatagrams' => null,
+        ])
         ->and($loop->diagnostics()->readWatchers)->toBe(0);
 });
 
