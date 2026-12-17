@@ -2,17 +2,25 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Benchmarks;
+
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\CachedDnsResolver;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\RequestContext;
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
 
 require_once dirname(__DIR__) . '/vendor/autoload.php';
 require_once __DIR__ . '/r0_host_profile.php';
 
-/** @throws Throwable */
+/**
+ * @return array{count:int,held_heap_bytes:int,elapsed_ns:int}
+ * @throws Throwable
+ */
 function profileConnections(): array
 {
     $loop = new SelectLoop();
@@ -38,7 +46,7 @@ function profileConnections(): array
             }
         }
         $held = memory_get_usage(false) - $heap;
-        $elapsed = hrtime(true) - $start;
+        $elapsed = (int) (hrtime(true) - $start);
     } finally {
         foreach ($connections as $connection) {
             $connection->abort();
@@ -55,7 +63,10 @@ function profileConnections(): array
     return ['count' => 128, 'held_heap_bytes' => $held, 'elapsed_ns' => $elapsed];
 }
 
-/** @throws Throwable */
+/**
+ * @return array{count:int,held_heap_bytes:int,elapsed_ns:int}
+ * @throws Throwable
+ */
 function profileRequests(): array
 {
     $requests = [];
@@ -65,7 +76,7 @@ function profileRequests(): array
         $requests[] = RequestContext::standalone();
     }
     $held = memory_get_usage(false) - $heap;
-    $elapsed = hrtime(true) - $start;
+    $elapsed = (int) (hrtime(true) - $start);
     foreach ($requests as $request) {
         $request->complete();
         if (!$request->completed()) {
@@ -76,45 +87,80 @@ function profileRequests(): array
     return ['count' => 512, 'held_heap_bytes' => $held, 'elapsed_ns' => $elapsed];
 }
 
+/**
+ * Mutable completion state belongs to one diagnostic round, not the runtime.
+ */
+final class DnsProfileCompletion
+{
+    private int $completed = 0;
+
+    private ?Throwable $failure = null;
+
+    public function __construct(private readonly SelectLoop $loop) {}
+
+    /** @param list<string> $addresses */
+    public function receive(array $addresses, ?Throwable $error): void
+    {
+        if ($error !== null || !in_array('127.0.0.1', $addresses, true)) {
+            $this->failure = $error ?? new RuntimeException('Wrong localhost DNS answer.');
+        }
+        if (++$this->completed === 32) {
+            $this->loop->stop();
+        }
+    }
+
+    public function isComplete(): bool
+    {
+        return $this->completed === 32;
+    }
+
+    /** @throws Throwable */
+    public function verify(): void
+    {
+        if (!$this->isComplete() || $this->failure !== null) {
+            throw $this->failure ?? new RuntimeException('DNS profile did not complete.');
+        }
+    }
+}
+
 /** @throws Throwable */
+function profileDnsRound(SelectLoop $loop, CachedDnsResolver $resolver): int
+{
+    $completion = new DnsProfileCompletion($loop);
+    $watchdog = $loop->delay(10.0, $loop->stop(...));
+    $start = hrtime(true);
+    try {
+        for ($i = 0; $i < 32; ++$i) {
+            $resolver->resolve('localhost', $completion->receive(...));
+        }
+        if (!$completion->isComplete()) {
+            $loop->run();
+        }
+        $completion->verify();
+
+        return (int) (hrtime(true) - $start);
+    } finally {
+        $loop->cancel($watchdog);
+    }
+}
+
+/**
+ * @return array{callers:int,executor_submitted:int,cold_ns:int,warm_ns:int}
+ * @throws Throwable
+ */
 function profileDns(): array
 {
     $loop = new SelectLoop();
     $executor = new ProcessExecutor($loop, 1, 4);
     $resolver = new CachedDnsResolver($loop, new AsyncDnsResolver($executor), ttl: 30.0);
-    $complete = 0;
-    $failure = null;
-    $callback = static function (array $addresses, ?Throwable $error) use ($loop, &$complete, &$failure): void {
-        if ($error !== null || !in_array('127.0.0.1', $addresses, true)) {
-            $failure = $error ?? new RuntimeException('Wrong localhost DNS answer.');
-        }
-        if (++$complete === 32) {
-            $loop->stop();
-        }
-    };
-    $times = [];
-    $watchdog = $loop->delay(10.0, $loop->stop(...));
     try {
-        foreach (['cold', 'warm'] as $mode) {
-            $complete = 0;
-            $start = hrtime(true);
-            for ($i = 0; $i < 32; ++$i) {
-                $resolver->resolve('localhost', $callback);
-            }
-            if ($complete < 32) {
-                $loop->run();
-            }
-            $times[$mode] = hrtime(true) - $start;
-            if ($complete !== 32 || $failure !== null) {
-                throw $failure ?? new RuntimeException('DNS profile did not complete.');
-            }
-        }
+        $cold = profileDnsRound($loop, $resolver);
+        $warm = profileDnsRound($loop, $resolver);
         $submitted = $executor->diagnostics()['submitted'];
         if ($submitted !== 1 || $resolver->diagnostics()['waiters'] !== 0) {
             throw new RuntimeException('Coalescing or DNS cache failed its real executor submission invariant.');
         }
     } finally {
-        $loop->cancel($watchdog);
         $resolver->close();
         $executor->close();
     }
@@ -123,7 +169,7 @@ function profileDns(): array
         throw new RuntimeException('DNS profile leaked reactor resources.');
     }
 
-    return ['callers' => 64, 'executor_submitted' => $submitted, 'cold_ns' => $times['cold'], 'warm_ns' => $times['warm']];
+    return ['callers' => 64, 'executor_submitted' => $submitted, 'cold_ns' => $cold, 'warm_ns' => $warm];
 }
 
 $mode = $argv[1] ?? 'allocations';
@@ -136,7 +182,7 @@ if ($mode === 'allocations') {
         gc_disable();
     }
     $before = gc_status();
-    $result = runwireR0HostProfile(5000, 1000);
+    $result = \runwireR0HostProfile(5000, 1000);
     $after = gc_status();
     $result['gc_before'] = $before;
     $result['gc_after'] = $after;
