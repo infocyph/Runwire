@@ -79,12 +79,6 @@ final class Http2ResponseWriter implements InformationalResponseWriterInterface
     }
 
     /**
-     * End the response, optionally with one final data chunk.
-     * @throws \LogicException
-     * @throws \Throwable
-     */
-    #[\Override]
-    /**
      * Register the exact stream upgrade owner before dispatch.
      * @param callable(?string,WebSocketOptions):WebSocketSession $upgrade
      * @throws \LogicException
@@ -98,6 +92,12 @@ final class Http2ResponseWriter implements InformationalResponseWriterInterface
         $this->upgradeWebSocket = $upgrade(...);
     }
 
+    /**
+     * End the response, optionally with one final data chunk.
+     * @throws \LogicException
+     * @throws \Throwable
+     */
+    #[\Override]
     public function end(string $finalChunk = ''): WriteResult
     {
         if ($this->ended) {
@@ -255,11 +255,6 @@ final class Http2ResponseWriter implements InformationalResponseWriterInterface
     }
 
     /**
-     * Write a response data chunk.
-     * @throws \LogicException
-     */
-    #[\Override]
-    /**
      * @internal Accept a validated RFC 8441 request without ending the HTTP/2 DATA stream.
      * @throws \Throwable
      */
@@ -290,6 +285,11 @@ final class Http2ResponseWriter implements InformationalResponseWriterInterface
         return $session;
     }
 
+    /**
+     * Write a response data chunk.
+     * @throws \LogicException
+     */
+    #[\Override]
     public function write(string $chunk): WriteResult
     {
         if ($this->ended) {

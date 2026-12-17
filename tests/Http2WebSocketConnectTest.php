@@ -38,7 +38,10 @@ function extendedConnectFields(string $origin = 'https://allowed.test'): array
     ];
 }
 
-/** @param list<array{string,string}> $fields */
+/**
+ * @param list<array{string,string}> $fields
+ * @throws \InvalidArgumentException
+ */
 function extendedConnectHead(int $id, array $fields, bool $end = false): string
 {
     return FrameWriter::encode(new Frame(FrameType::HEADERS->value, $end ? 0x5 : 0x4, $id, new Encoder()->encode($fields)));
@@ -65,7 +68,7 @@ it('validates explicit extended CONNECT without permitting other pseudo-header c
     }
     $invalid = $fields;
     $invalid[1] = [':protocol', 'unknown'];
-    expect(fn() => $validator->request($invalid))->toThrow(HeaderValidationException::class);
+    expect(fn() => $validator->request(array_values($invalid)))->toThrow(HeaderValidationException::class);
     expect(fn() => $validator->request([...$fields, ['content-length', '0']]))->toThrow(HeaderValidationException::class);
     expect(fn() => $validator->request([...$fields, [':protocol', 'websocket']]))->toThrow(HeaderValidationException::class);
 });
