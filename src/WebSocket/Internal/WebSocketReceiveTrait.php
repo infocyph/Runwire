@@ -18,16 +18,22 @@ trait WebSocketReceiveTrait
     private function dispatchAvailableFrames(): void
     {
         $processed = 0;
+        $compressedTurn = false;
         while ($processed < $this->options->maxFramesPerTurn && !$this->connection->isWritePressured()) {
             $frames = $this->parser->parse(1);
             if ($frames === []) {
                 break;
             }
 
-            $this->dispatchFrame($frames[0]);
+            $frame = $frames[0];
+            $compressedTurn = $frame->compressed || ($frame->opcode === 0x0 && $this->inflater !== null);
+            $this->dispatchFrame($frame);
             ++$processed;
             if ($this->isClosed()) {
                 return;
+            }
+            if ($compressedTurn) {
+                break;
             }
         }
 
@@ -36,6 +42,7 @@ trait WebSocketReceiveTrait
             && (
                 $this->connection->receivedBytes() > 0
                 || $processed === $this->options->maxFramesPerTurn
+                || ($compressedTurn && $this->parser->bufferedBytes() > 0)
             )
         ) {
             $this->schedulePump();

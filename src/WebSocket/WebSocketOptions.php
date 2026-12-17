@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\WebSocket;
 
+use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
 use InvalidArgumentException;
 
 /**
@@ -24,7 +25,11 @@ final readonly class WebSocketOptions
         public float $heartbeatIntervalSeconds = 30.0,
         public float $idleTimeoutSeconds = 60.0,
         public float $closeTimeoutSeconds = 5.0,
+        public bool $perMessageDeflate = false,
     ) {
+        if ($perMessageDeflate && !WebSocketDeflate::supported()) {
+            throw new InvalidArgumentException('WebSocket deflate requires the optional native zlib capability.');
+        }
         self::validateIntegerLimits(
             $maxFramePayloadBytes,
             $maxMessageBytes,
@@ -36,6 +41,29 @@ final readonly class WebSocketOptions
             $heartbeatIntervalSeconds,
             $idleTimeoutSeconds,
             $closeTimeoutSeconds,
+        );
+    }
+
+    /**
+     * Retain every transport limit while selecting the negotiated compression state.
+     * @throws \InvalidArgumentException
+     */
+    public function withCompression(bool $enabled): self
+    {
+        if ($enabled === $this->perMessageDeflate) {
+            return $this;
+        }
+
+        return new self(
+            $this->maxFramePayloadBytes,
+            $this->maxMessageBytes,
+            $this->maxBufferedBytes,
+            $this->maxReadBytesPerTurn,
+            $this->maxFramesPerTurn,
+            $this->heartbeatIntervalSeconds,
+            $this->idleTimeoutSeconds,
+            $this->closeTimeoutSeconds,
+            $enabled,
         );
     }
 

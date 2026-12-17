@@ -18,5 +18,6 @@ final readonly class WebSocketFrame
         public bool $fin,
         public int $opcode,
         public string $payload,
+        public bool $compressed = false,
     ) {}
 }

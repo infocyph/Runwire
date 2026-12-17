@@ -10,6 +10,7 @@ use Infocyph\Runwire\Http\Http1\Http1ResponseWriter;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\ContentLengthParser;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
 use InvalidArgumentException;
 use OverflowException;
 
@@ -66,11 +67,10 @@ final readonly class WebSocketUpgrade
         /** @psalm-suppress WeakHash */
         $accept = base64_encode(sha1($key . self::ACCEPT_GUID, true));
 
-        return $writer->upgradeWebSocket(
-            $accept,
-            $subprotocol,
-            $options ?? new WebSocketOptions(),
-        );
+        $options ??= new WebSocketOptions();
+        $compression = $options->perMessageDeflate && WebSocketDeflate::offered($request->headers->all('sec-websocket-extensions'));
+
+        return $writer->upgradeWebSocket($accept, $subprotocol, $options->withCompression($compression));
     }
 
     private static function bodyIsEmpty(HttpRequest $request): bool

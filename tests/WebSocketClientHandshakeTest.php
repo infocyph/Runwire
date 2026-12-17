@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Infocyph\Runwire\WebSocket\Internal\WebSocketClientHandshake;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
 
 it('builds secure independent origin-form upgrades with random nonce and bounded offers', function (): void {
     $one = WebSocketClientHandshake::build('wss://example.test:8443/chat?room=1', ['chat', 'superchat']);
@@ -108,4 +109,21 @@ it('rejects ambiguous HTTP body framing on a switching-protocol response', funct
 
 it('rejects port zero before building an outbound upgrade', function (): void {
     expect(fn() => WebSocketClientHandshake::build('ws://example.test:0/chat'))->toThrow(InvalidArgumentException::class);
+});
+
+it('offers compression only explicitly and verifies the exact no-takeover profile', function (): void {
+    $request = WebSocketClientHandshake::build('ws://example.test', compression: true);
+    expect($request['wire'])->toContain('Sec-WebSocket-Extensions: ' . WebSocketDeflate::OFFER);
+    $key = 'dGhlIHNhbXBsZSBub25jZQ==';
+    $head = "HTTP/1.1 101 Switching Protocols\r\n"
+        . "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+        . "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n";
+    expect(WebSocketClientHandshake::verifyNegotiation($head . "\r\n", $key, [], true))->toBe([null, false]);
+    $valid = $head . 'Sec-WebSocket-Extensions: ' . WebSocketDeflate::OFFER . "\r\n\r\n";
+    expect(WebSocketClientHandshake::verifyNegotiation($valid, $key, [], true))->toBe([null, true])
+        ->and(fn() => WebSocketClientHandshake::verifyNegotiation($valid, $key, [], false))->toThrow(RuntimeException::class);
+    foreach (['permessage-deflate', 'permessage-deflate; server_no_context_takeover; server_no_context_takeover', WebSocketDeflate::OFFER . '; server_max_window_bits=12'] as $extension) {
+        expect(fn() => WebSocketClientHandshake::verifyNegotiation($head . 'Sec-WebSocket-Extensions: ' . $extension . "\r\n\r\n", $key, [], true))
+            ->toThrow(RuntimeException::class);
+    }
 });

@@ -24,6 +24,8 @@ trait WebSocketMessageStreamTrait
 
     private ?int $fragmentOpcode = null;
 
+    private ?WebSocketDeflate $inflater = null;
+
     /** @var Closure(self, WebSocketMessage): void|null */
     private ?Closure $messageCallback = null;
 
@@ -62,6 +64,7 @@ trait WebSocketMessageStreamTrait
         $this->fragmentBudgetBytes = 0;
         $this->fragmentBuffer = '';
         $this->fragmentOpcode = null;
+        $this->inflater = null;
         $this->streamBytes = 0;
         $this->streamTail = '';
     }
@@ -71,6 +74,26 @@ trait WebSocketMessageStreamTrait
         $this->outboundOpcode = $final ? null : $opcode;
         $this->outboundBytes = $final ? 0 : $this->outboundBytes + $length;
         $this->outboundTail = $final ? '' : $tail;
+    }
+
+    /** @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException */
+    private function decodeFrame(WebSocketFrame $frame): string
+    {
+        if ($frame->compressed) {
+            $this->inflater = new WebSocketDeflate(
+                $this->options->maxMessageBytes,
+                $this->options->maxMessageBytes + $this->options->maxFramePayloadBytes,
+                $this->budget,
+            );
+        }
+        $payload = $this->inflater === null
+            ? $frame->payload
+            : $this->inflater->decode($frame->payload, $frame->fin);
+        if ($frame->fin) {
+            $this->inflater = null;
+        }
+
+        return $payload;
     }
 
     /**
@@ -135,12 +158,13 @@ trait WebSocketMessageStreamTrait
         }
 
         $opcode = $this->fragmentOpcode;
+        $decoded = $this->decodeFrame($frame);
         if ($this->chunkCallback !== null) {
-            $this->deliverChunk($opcode, $frame->payload, $frame->fin);
+            $this->deliverChunk($opcode, $decoded, $frame->fin);
 
             return;
         }
-        $this->appendFragment($frame->payload);
+        $this->appendFragment($decoded);
         if (!$frame->fin) {
             return;
         }
@@ -160,15 +184,16 @@ trait WebSocketMessageStreamTrait
             throw new WebSocketProtocolException(1002, 'New WebSocket data frame arrived during fragmentation.');
         }
 
+        $decoded = $this->decodeFrame($frame);
         if ($this->chunkCallback !== null) {
             $this->fragmentOpcode = $frame->opcode;
-            $this->deliverChunk($frame->opcode, $frame->payload, $frame->fin);
+            $this->deliverChunk($frame->opcode, $decoded, $frame->fin);
 
             return;
         }
 
         if ($frame->fin) {
-            $this->deliver($frame->opcode, $frame->payload);
+            $this->deliver($frame->opcode, $decoded);
 
             return;
         }

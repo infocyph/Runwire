@@ -132,6 +132,7 @@
     "Infocyph\\Runwire\\Http\\Http1\\Internal\\Http1Syntax",
     "Infocyph\\Runwire\\Http\\Http1\\Internal\\RequestHead",
     "Infocyph\\Runwire\\Http\\Http1\\Internal\\RequestHeadValidator",
+    "Infocyph\\Runwire\\Http\\Http1\\Internal\\WebSocketUpgradeOwner",
     "Infocyph\\Runwire\\Http\\Http2\\FrameWriter",
     "Infocyph\\Runwire\\Http\\Http2\\Hpack\\Decoder",
     "Infocyph\\Runwire\\Http\\Http2\\Hpack\\Encoder",
@@ -264,8 +265,13 @@
     "Infocyph\\Runwire\\Tracing\\TraceScope",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketClientHandshake",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketClientUpgrade",
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketFrame",
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketFrameParser",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketWireCodec",
-    "Infocyph\\Runwire\\WebSocket\\WebSocketSession"
+    "Infocyph\\Runwire\\WebSocket\\WebSocketClient",
+    "Infocyph\\Runwire\\WebSocket\\WebSocketOptions",
+    "Infocyph\\Runwire\\WebSocket\\WebSocketSession",
+    "Infocyph\\Runwire\\WebSocket\\WebSocketUpgrade"
   ],
   "declarations": [
     {
@@ -457,6 +463,30 @@
       "symbol": "Infocyph\\Runwire\\Supervisor\\RestartPolicy::__construct",
       "before": "public function __construct( public int $maxRestarts = 10, public float $windowSeconds = 60.0, public float $initialBackoffSeconds = 0.05, public float $maxBackoffSeconds = 5.0, )",
       "after": "public function __construct( public int $maxRestarts = 10, public float $windowSeconds = 60.0, public float $initialBackoffSeconds = 0.05, public float $maxBackoffSeconds = 5.0, public RestartBudgetMode $budgetMode = RestartBudgetMode::GROUP_ROLLING, public RestartBackoffMode $backoffMode = RestartBackoffMode::EXPONENTIAL, )"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\WebSocket\\WebSocketOptions::__construct",
+      "before": "public function __construct( public int $maxFramePayloadBytes = 65_536, public int $maxMessageBytes = 1_048_576, public int $maxBufferedBytes = 1_048_576, public int $maxReadBytesPerTurn = 262_144, public int $maxFramesPerTurn = 128, public float $heartbeatIntervalSeconds = 30.0, public float $idleTimeoutSeconds = 60.0, public float $closeTimeoutSeconds = 5.0, )",
+      "after": "public function __construct( public int $maxFramePayloadBytes = 65_536, public int $maxMessageBytes = 1_048_576, public int $maxBufferedBytes = 1_048_576, public int $maxReadBytesPerTurn = 262_144, public int $maxFramesPerTurn = 128, public float $heartbeatIntervalSeconds = 30.0, public float $idleTimeoutSeconds = 60.0, public float $closeTimeoutSeconds = 5.0, public bool $perMessageDeflate = false, )"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketFrame::__construct",
+      "before": "public function __construct( public bool $fin, public int $opcode, public string $payload, )",
+      "after": "public function __construct( public bool $fin, public int $opcode, public string $payload, public bool $compressed = false, )"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketClientHandshake::build",
+      "before": "public static function build(string $uri, array $protocols = []): array",
+      "after": "public static function build(string $uri, array $protocols = [], bool $compression = false): array"
+    },
+    {
+      "type": "method_signature",
+      "symbol": "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketWireCodec::clientFrame",
+      "before": "public static function clientFrame(int $opcode, string $payload, bool $fin = true): string",
+      "after": "public static function clientFrame(int $opcode, string $payload, bool $fin = true, bool $compressed = false): string"
     }
   ],
   "addedTypes": [
@@ -542,6 +572,7 @@
     "Infocyph\\Runwire\\Supervisor\\Internal\\ShutdownCoordinator",
     "Infocyph\\Runwire\\Supervisor\\Internal\\SupervisorResources",
     "Infocyph\\Runwire\\Supervisor\\Internal\\WorkerWatchdog",
+    "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketDeflate",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketHeartbeatTrait",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketMessageStreamTrait",
     "Infocyph\\Runwire\\WebSocket\\Internal\\WebSocketReceiveTrait",

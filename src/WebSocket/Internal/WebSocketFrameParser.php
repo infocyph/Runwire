@@ -236,7 +236,7 @@ final class WebSocketFrameParser
         $mask = $masked ? substr($wire, $offset, 4) : '';
         $payload = substr($wire, $offset + ($masked ? 4 : 0), $length);
 
-        return new WebSocketFrame($fin, $opcode, $masked ? self::unmask($payload, $mask) : $payload);
+        return new WebSocketFrame($fin, $opcode, $masked ? self::unmask($payload, $mask) : $payload, ($first & 0x40) !== 0);
     }
 
     private function release(int $bytes): void
@@ -253,7 +253,8 @@ final class WebSocketFrameParser
      */
     private function validateFrameHeader(int $first, int $second): void
     {
-        if (($first & 0x70) !== 0) {
+        if (($first & 0x30) !== 0 || (($first & 0x40) !== 0
+            && (!$this->options->perMessageDeflate || !in_array($first & 0x0f, [0x1, 0x2], true)))) {
             throw new WebSocketProtocolException(1002, 'WebSocket RSV bits require a negotiated extension.');
         }
         if (!in_array($first & 0x0f, [0x0, 0x1, 0x2, 0x8, 0x9, 0xA], true)) {

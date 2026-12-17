@@ -18,6 +18,7 @@ use Infocyph\Runwire\Network\TcpListener;
 use Infocyph\Runwire\Network\TlsClientOptions;
 use Infocyph\Runwire\Network\TlsOptions;
 use Infocyph\Runwire\WebSocket\WebSocketClient;
+use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Infocyph\Runwire\WebSocket\WebSocketUpgrade;
 
@@ -59,14 +60,25 @@ function watchReferenceClose(WebSocketSession $session, SelectLoop $loop, int &$
 }
 
 /** @throws Throwable */
-function acceptReference(HttpRequest $request, ResponseWriterInterface $writer, SelectLoop $loop, int &$closed, int &$committed, ?string &$failure): void
+function acceptReference(HttpRequest $request, ResponseWriterInterface $writer, SelectLoop $loop, int &$closed, int &$committed, ?string &$failure, bool $compression): void
 {
-    $session = WebSocketUpgrade::accept($request, $writer, subprotocol: 'reference');
-    if ($session === null) {
+    $session = WebSocketUpgrade::accept($request, $writer, subprotocol: 'reference', options: new WebSocketOptions(perMessageDeflate: $compression));
+    if ($session === null || $session->compressionNegotiated() !== $compression) {
         throw new RuntimeException('Independent client upgrade failed.');
     }
-    $session->onMessageChunk(static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$committed, &$failure): void {
-        if (!$owner->sendMessageFragment($bytes, $binary, $final)->accepted()) {
+    $message = '';
+    $session->onMessageChunk(static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$committed, &$failure, &$message, $compression): void {
+        if ($compression) {
+            $message .= $bytes;
+            if (!$final) {
+                return;
+            }
+            $result = $binary ? $owner->sendCompressedBinary($message) : $owner->sendCompressedText($message);
+            $message = '';
+        } else {
+            $result = $owner->sendMessageFragment($bytes, $binary, $final);
+        }
+        if (!$result->accepted()) {
             $failure = 'Independent echo rejected a bounded fragment.';
             $owner->close(1011, 'echo rejected');
 
@@ -80,7 +92,7 @@ function acceptReference(HttpRequest $request, ResponseWriterInterface $writer, 
 }
 
 /** @throws Throwable */
-function serveReference(SelectLoop $loop, ?TlsOptions $tls): void
+function serveReference(SelectLoop $loop, ?TlsOptions $tls, bool $compression): void
 {
     $listener = TcpListener::bind('127.0.0.1:0', new ListenerOptions(maxConnections: 32), tls: $tls);
     $closed = 0;
@@ -89,9 +101,9 @@ function serveReference(SelectLoop $loop, ?TlsOptions $tls): void
     $watchdog = $loop->delay(30.0, $loop->stop(...));
 
     try {
-        $listener->start($loop, static function (Connection $connection) use ($loop, &$closed, &$committed, &$failure): void {
-            new Http1Connection($loop, $connection, new Http1Limits(), static function (HttpRequest $request, ResponseWriterInterface $writer) use ($loop, &$closed, &$committed, &$failure): void {
-                acceptReference($request, $writer, $loop, $closed, $committed, $failure);
+        $listener->start($loop, static function (Connection $connection) use ($loop, &$closed, &$committed, &$failure, $compression): void {
+            new Http1Connection($loop, $connection, new Http1Limits(), static function (HttpRequest $request, ResponseWriterInterface $writer) use ($loop, &$closed, &$committed, &$failure, $compression): void {
+                acceptReference($request, $writer, $loop, $closed, $committed, $failure, $compression);
             });
         });
         fwrite(STDOUT, $listener->address() . PHP_EOL);
@@ -125,9 +137,9 @@ function receiveReferenceClient(WebSocketSession $owner, string $bytes, bool $bi
 }
 
 /** @throws Throwable */
-function attachReferenceClient(?WebSocketSession $session, ?Throwable $error, SelectLoop $loop, int &$closed, int &$committed, ?string &$failure): void
+function attachReferenceClient(?WebSocketSession $session, ?Throwable $error, SelectLoop $loop, int &$closed, int &$committed, ?string &$failure, bool $compression): void
 {
-    if ($session === null || $error !== null || $session->subprotocol() !== 'reference') {
+    if ($session === null || $error !== null || $session->subprotocol() !== 'reference' || $session->compressionNegotiated() !== $compression) {
         $failure = $error?->getMessage() ?? 'Independent server upgrade failed.';
         $loop->stop();
 
@@ -138,15 +150,18 @@ function attachReferenceClient(?WebSocketSession $session, ?Throwable $error, Se
         receiveReferenceClient($owner, $bytes, $binary, $final, $received, $committed, $failure);
     });
     watchReferenceClose($session, $loop, $closed, $failure);
-    if (!$session->sendMessageFragment(str_repeat('b', 8192), true, false)->accepted()
-        || !$session->sendMessageFragment(str_repeat('b', 8192), true, true)->accepted()) {
+    $accepted = $compression
+        ? $session->sendCompressedBinary(str_repeat('b', 16_384))->accepted()
+        : ($session->sendMessageFragment(str_repeat('b', 8192), true, false)->accepted()
+            && $session->sendMessageFragment(str_repeat('b', 8192), true, true)->accepted());
+    if (!$accepted) {
         $failure = 'Independent upload fragment rejected.';
         $session->close(1011, 'upload rejected');
     }
 }
 
 /** @throws Throwable */
-function connectReference(SelectLoop $loop, string $uri, ?TlsClientOptions $tls): void
+function connectReference(SelectLoop $loop, string $uri, ?TlsClientOptions $tls, bool $compression): void
 {
     $executor = new ProcessExecutor($loop, 1, 4);
     $numeric = new Dialer($loop);
@@ -162,11 +177,12 @@ function connectReference(SelectLoop $loop, string $uri, ?TlsClientOptions $tls)
                 $loop,
                 $dialer,
                 $uri,
-                static function (?WebSocketSession $session, ?Throwable $error) use ($loop, &$closed, &$committed, &$failure): void {
-                    attachReferenceClient($session, $error, $loop, $closed, $committed, $failure);
+                static function (?WebSocketSession $session, ?Throwable $error) use ($loop, &$closed, &$committed, &$failure, $compression): void {
+                    attachReferenceClient($session, $error, $loop, $closed, $committed, $failure, $compression);
                 },
                 ['reference'],
                 new DialOptions(connectTimeoutSeconds: 5.0, tls: $tls),
+                new WebSocketOptions(perMessageDeflate: $compression),
             );
         }
         $loop->run();
@@ -184,15 +200,16 @@ function connectReference(SelectLoop $loop, string $uri, ?TlsClientOptions $tls)
 $loop = new SelectLoop();
 $mode = $argv[1] ?? '';
 $certificate = $argv[3] ?? '';
+$compression = ($argv[5] ?? '') === 'deflate';
 if ($mode === 'server') {
-    serveReference($loop, $certificate === '' ? null : new TlsOptions($certificate, $argv[4] ?? '', alpnProtocols: ['http/1.1']));
+    serveReference($loop, $certificate === '' ? null : new TlsOptions($certificate, $argv[4] ?? '', alpnProtocols: ['http/1.1']), $compression);
 } elseif ($mode === 'client') {
     $port = (int) ($argv[2] ?? '0');
     if ($port < 1 || $port > 65_535) {
         throw new InvalidArgumentException('Expected a local reference port.');
     }
     $uri = ($certificate === '' ? 'ws' : 'wss') . '://127.0.0.1:' . $port . '/reference';
-    connectReference($loop, $uri, $certificate === '' ? null : new TlsClientOptions('127.0.0.1', caFile: $certificate, alpnProtocols: ['http/1.1']));
+    connectReference($loop, $uri, $certificate === '' ? null : new TlsClientOptions('127.0.0.1', caFile: $certificate, alpnProtocols: ['http/1.1']), $compression);
 } else {
     throw new InvalidArgumentException('Expected independent reference server or client.');
 }

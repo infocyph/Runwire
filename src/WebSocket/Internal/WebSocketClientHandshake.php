@@ -19,7 +19,7 @@ final readonly class WebSocketClientHandshake
      * @return array{wire:string,key:string,secure:bool,host:string,port:int}
      * @throws \InvalidArgumentException
      */
-    public static function build(string $uri, array $protocols = []): array
+    public static function build(string $uri, array $protocols = [], bool $compression = false): array
     {
         $endpoint = self::parseEndpoint($uri);
         self::validateProtocols($protocols);
@@ -37,6 +37,12 @@ final readonly class WebSocketClientHandshake
         if ($protocols !== []) {
             $head[] = 'Sec-WebSocket-Protocol: ' . implode(', ', $protocols);
         }
+        if ($compression) {
+            if (!WebSocketDeflate::supported()) {
+                throw new InvalidArgumentException('WebSocket deflate requires native zlib.');
+            }
+            $head[] = 'Sec-WebSocket-Extensions: ' . WebSocketDeflate::OFFER;
+        }
         $wire = implode("\r\n", $head) . "\r\n\r\n";
         if (strlen($wire) > 8_192) {
             throw new InvalidArgumentException('WebSocket upgrade header budget exceeded.');
@@ -53,6 +59,18 @@ final readonly class WebSocketClientHandshake
      * @throws \RuntimeException
      */
     public static function verify(string $head, string $key, array $offered = []): ?string
+    {
+        return self::verifyNegotiation($head, $key, $offered, false)[0];
+    }
+
+    /**
+     * Verify the negotiated protocol and exact compression profile together.
+     * @param list<string> $offered
+     * @return array{?string,bool}
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     */
+    public static function verifyNegotiation(string $head, string $key, array $offered, bool $compression): array
     {
         if (strlen($head) > 8_192 || preg_match('/^[A-Za-z0-9+\/]{22}==$/D', $key) !== 1
             || strlen((string) base64_decode($key, true)) !== 16) {
@@ -81,7 +99,8 @@ final readonly class WebSocketClientHandshake
         if (isset($headers['content-length']) || isset($headers['transfer-encoding'])) {
             throw new RuntimeException('WebSocket 101 response cannot declare HTTP body framing.');
         }
-        if (isset($headers['sec-websocket-extensions'])) {
+        $extension = $headers['sec-websocket-extensions'] ?? null;
+        if ($extension !== null && (!$compression || !WebSocketDeflate::profile($extension))) {
             throw new RuntimeException('Unsupported WebSocket extension negotiated.');
         }
         $selected = $headers['sec-websocket-protocol'] ?? null;
@@ -89,7 +108,7 @@ final readonly class WebSocketClientHandshake
             throw new RuntimeException('WebSocket peer selected an unoffered subprotocol.');
         }
 
-        return $selected;
+        return [$selected, $extension !== null];
     }
 
     /**

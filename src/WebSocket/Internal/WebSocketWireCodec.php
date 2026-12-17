@@ -43,9 +43,10 @@ final readonly class WebSocketWireCodec
      * Encode a client-to-server frame with a fresh cryptographic masking key.
      * @throws \InvalidArgumentException
      */
-    public static function clientFrame(int $opcode, string $payload, bool $fin = true): string
+    public static function clientFrame(int $opcode, string $payload, bool $fin = true, bool $compressed = false): string
     {
-        if (!in_array($opcode, [0x0, 0x1, 0x2, 0x8, 0x9, 0xA], true)) {
+        if (!in_array($opcode, [0x0, 0x1, 0x2, 0x8, 0x9, 0xA], true)
+            || ($compressed && !in_array($opcode, [0x1, 0x2], true))) {
             throw new InvalidArgumentException('WebSocket client opcode is reserved or unsupported.');
         }
 
@@ -54,7 +55,7 @@ final readonly class WebSocketWireCodec
             throw new InvalidArgumentException('WebSocket client control or payload limits exceeded.');
         }
 
-        $header = self::header(($fin ? 0x80 : 0) + $opcode, $length, 0x80);
+        $header = self::header(($fin ? 0x80 : 0) + ($compressed ? 0x40 : 0) + $opcode, $length, 0x80);
 
         $mask = random_bytes(4);
 
@@ -110,14 +111,15 @@ final readonly class WebSocketWireCodec
      * Encode a server data fragment or a complete control frame.
      * @throws \InvalidArgumentException
      */
-    public static function serverFragment(int $opcode, string $payload, bool $final): string
+    public static function serverFragment(int $opcode, string $payload, bool $final, bool $compressed = false): string
     {
         if (!in_array($opcode, [0x0, 0x1, 0x2, 0x8, 0x9, 0xA], true)
+            || ($compressed && !in_array($opcode, [0x1, 0x2], true))
             || ($opcode >= 0x8 && (!$final || strlen($payload) > 125))) {
             throw new InvalidArgumentException('Invalid WebSocket fragment or control frame.');
         }
 
-        return self::header(($final ? 0x80 : 0) + $opcode, strlen($payload), 0) . $payload;
+        return self::header(($final ? 0x80 : 0) + ($compressed ? 0x40 : 0) + $opcode, strlen($payload), 0) . $payload;
     }
 
     /** Validate complete text messages and close reasons with the same native UTF-8 rule. */

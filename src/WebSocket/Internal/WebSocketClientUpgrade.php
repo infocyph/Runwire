@@ -122,15 +122,16 @@ final class WebSocketClientUpgrade
         }
 
         try {
-            $selected = WebSocketClientHandshake::verify(
+            [$selected, $compression] = WebSocketClientHandshake::verifyNegotiation(
                 substr($this->head, 0, $end + 4),
                 $this->request['key'],
                 $this->subprotocols,
+                $this->options->perMessageDeflate,
             );
             $session = new WebSocketSession(
                 $this->loop,
                 $this->connection,
-                $this->options,
+                $this->options->withCompression($compression),
                 $selected,
                 substr($this->head, $end + 4),
                 clientMode: true,

@@ -10,6 +10,7 @@ import threading
 import time
 
 from websockets.exceptions import ConnectionClosedOK
+from websockets.extensions.permessage_deflate import ClientPerMessageDeflateFactory, ServerPerMessageDeflateFactory
 from websockets.sync.client import connect
 from websockets.sync.server import serve
 
@@ -22,9 +23,9 @@ def php(*args):
     return ["php", str(FIXTURE), *args]
 
 
-def check_php_server(cert="", key=""):
+def check_php_server(cert="", key="", compression=False):
     context = ssl.create_default_context(cafile=cert) if cert else None
-    process = subprocess.Popen(php("server", "", cert, key), stdout=subprocess.PIPE,
+    process = subprocess.Popen(php("server", "", cert, key, "deflate" if compression else ""), stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True)
     try:
         with selectors.DefaultSelector() as selector:
@@ -38,10 +39,15 @@ def check_php_server(cert="", key=""):
         slow_ready = threading.Event()
         sibling_done = threading.Event()
 
+        extensions = ([ClientPerMessageDeflateFactory(server_no_context_takeover=True,
+                                                   client_no_context_takeover=True,
+                                                   client_max_window_bits=None)] if compression else None)
+
         def exercise(index):
-            with connect(uri, **({"ssl": context} if context else {}), subprotocols=["reference"], compression=None,
+            with connect(uri, **({"ssl": context} if context else {}), subprotocols=["reference"], compression=None, extensions=extensions,
                          open_timeout=5, close_timeout=5, max_size=1 << 20) as peer:
                 assert peer.subprotocol == "reference"
+                assert bool(peer.protocol.extensions) == compression
                 peer.send(["reference-", "€", str(index)])
                 assert peer.recv(timeout=5) == f"reference-€{index}"
                 peer.send([b"a" * 8192, b"b" * 8192])
@@ -69,7 +75,7 @@ def check_php_server(cert="", key=""):
             process.communicate(timeout=5)
 
 
-def check_php_client(cert="", key=""):
+def check_php_client(cert="", key="", compression=False):
     context = None
     if cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -86,6 +92,7 @@ def check_php_client(cert="", key=""):
     def handle(peer):
         try:
             assert peer.subprotocol == "reference"
+            assert bool(peer.protocol.extensions) == compression
             assert peer.recv(timeout=8) == b"b" * 16384
             assert peer.ping(b"reference").wait(5), "Missing Runwire PONG"
             peer.send([b"b" * 8192, b"b" * 8192])
@@ -102,12 +109,14 @@ def check_php_client(cert="", key=""):
                 failures.append(repr(exc))
             raise
 
+    extensions = ([ServerPerMessageDeflateFactory(server_no_context_takeover=True,
+                                                   client_no_context_takeover=True)] if compression else None)
     with serve(handle, sock=listener, ssl=context, subprotocols=["reference"],
-               compression=None, close_timeout=5, max_size=1 << 20) as server:
+               compression=None, extensions=extensions, close_timeout=5, max_size=1 << 20) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            result = subprocess.run(php("client", str(port), cert), capture_output=True,
+            result = subprocess.run(php("client", str(port), cert, "", "deflate" if compression else ""), capture_output=True,
                                     text=True, timeout=40)
             assert result.returncode == 0 and f"PASS {COUNT} {COUNT}" in result.stdout, (
                 result.stdout, result.stderr, failures)
@@ -123,6 +132,7 @@ def check_php_client(cert="", key=""):
 if __name__ == "__main__":
     cert, key = sys.argv[1:3]
     for material in [("", ""), (cert, key)]:
-        check_php_server(*material)
-        check_php_client(*material)
-    print("Independent ws/wss client/server fragmentation, close and churn passed")
+        for compression in [False, True]:
+            check_php_server(*material, compression=compression)
+            check_php_client(*material, compression=compression)
+    print("Independent ws/wss client/server fragmentation, deflate, close and churn passed")

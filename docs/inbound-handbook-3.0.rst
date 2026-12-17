@@ -107,7 +107,9 @@ The H1 upgrade is an explicit protocol transition: validate the method,
 subprotocol. WebSocket frames require correct masking by direction,
 continuation/fragment handling, close-code validation, ping/pong and
 message-size bounds. Backpressure applies to the WebSocket message
-queue, not just the TCP write buffer.
+queue, not just the TCP write buffer. Explicit no-context-takeover
+per-message deflate is opt-in on both roles; see :doc:`outbound-handbook-3.0`
+for negotiated profile, encoded/decoded bounds, and disclosure guidance.
 
 The outbound WebSocket client is separate from the inbound upgrade.
 H2 extended CONNECT WebSocket is not promised by the 4.0

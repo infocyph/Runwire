@@ -522,22 +522,34 @@ recommendation is no automatic compression in 4.2 until a measured bounded
 implementation exists. This evaluation is not a maintainer-approved
 unsupported disposition or a compression throughput claim.
 
-WebSocket compression feasibility
----------------------------------
+WebSocket compression
+---------------------
 
-RFC 7692 (https://www.rfc-editor.org/rfc/rfc7692.html) permits negotiation
-of permessage-deflate and context/window restrictions. The current
-server declines extension offers, the client does not advertise them and
-rejects unsolicited extensions, and both frame roles reject reserved bits
-without negotiation. No transparent compression is enabled. A future
-codec must own per-direction context, negotiated parameters, fragmented
-message state, control-frame interleaving, expanded byte/CPU budgets,
-UTF-8 validation after decoding and cancellation-safe release. Context
-reuse across secrets introduces additional disclosure risk. PHP's current
-incremental inflate API does not itself supply an output quota. Keep this
-extension disabled until bounded native feasibility, independent peers
-and measured value are established; maintainer approval is required to
-close it as unsupported for 4.2.
+Native HTTP/1 WebSocket clients and servers support explicit RFC 7692
+per-message deflate with the optional native zlib extension.
+Set ``WebSocketOptions(perMessageDeflate: true)`` on both roles to opt in.
+Only the profile with both ``server_no_context_takeover`` and
+``client_no_context_takeover`` is selected; alternate window parameters
+and context takeover are not enabled. A server may decline an offer, in
+which case the client continues with ordinary uncompressed messages.
+An unsolicited or incompatible response extension is rejected.
+
+Use ``WebSocketSession::compressionNegotiated()`` to inspect the actual
+negotiation. ``sendCompressedText()`` and ``sendCompressedBinary()`` explicitly
+compress a bounded complete message. Existing sendText, sendBinary and
+sendMessageFragment remain uncompressed, including when deflate is
+negotiated. Never combine secrets and attacker-controlled text in the
+same compressed message. No compression is attempted without opt-in.
+
+Incoming messages may be fragmented, including interleaved ping/pong and
+close frames. RSV1 is legal only on the initial compressed data frame;
+continuation/control RSV1 and RSV2/RSV3 remain protocol errors.
+The raw inflate context is message-owned, accepts bounded native input
+slices, checks cumulative wire and decoded bytes, reserves a conservative native
+context allowance under the worker byte budget, and is cleared at message end or closure. At most one compressed frame is processed in each reactor dispatch turn. Text is UTF-8 validated after
+decoding and delivered through the ordinary message or chunk interface.
+The independent ws/wss fixture exercises both negotiation directions and
+fragmented peer messages; hosted qualification is required before release.
 
 HTTP/2 WebSocket feasibility
 ----------------------------

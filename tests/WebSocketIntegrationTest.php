@@ -9,6 +9,11 @@ use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\ConnectionLimits;
+use Infocyph\Runwire\Network\Internal\ByteBudget;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketFrameParser;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException;
+use Infocyph\Runwire\WebSocket\WebSocketMessage;
 use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Infocyph\Runwire\WebSocket\WebSocketUpgrade;
@@ -456,4 +461,67 @@ it('enforces the whole streamed message limit before emitting an excessive final
     $frames = runwireWsParseServerWire($wire)['frames'];
     expect($frames[0]['opcode'])->toBe(0x8)
         ->and(substr($frames[0]['payload'], 0, 2))->toBe(pack('n', 1009));
+});
+
+it('negotiates bounded deflate and handles a fragmented RFC message with interleaved control', function (): void {
+    $compressed = "\xf2\x48\xcd\xc9\xc9\x07\x00";
+    $first = runwireWsClientFrame(0x1, substr($compressed, 0, 3), false);
+    $first[0] = chr(ord($first[0]) | 0x40);
+    $frames = $first . runwireWsClientFrame(0x9, 'ping')
+        . runwireWsClientFrame(0x0, substr($compressed, 3))
+        . runwireWsClientFrame(0x8, pack('n', 1000));
+    $messages = [];
+    $wire = runwireWsExchange(
+        runwireWsHandshake('Sec-WebSocket-Extensions: ' . WebSocketDeflate::OFFER . "\r\n", $frames),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$messages): void {
+            $session = WebSocketUpgrade::accept($request, $writer, options: new WebSocketOptions(perMessageDeflate: true));
+            \PHPUnit\Framework\Assert::assertInstanceOf(WebSocketSession::class, $session);
+            expect($session->compressionNegotiated())->toBeTrue();
+            $session->onMessage(static function (WebSocketSession $session, WebSocketMessage $message) use (&$messages): void {
+                $messages[] = $message->data;
+                expect($session->sendCompressedText('echo:' . $message->data)->accepted())->toBeTrue();
+            });
+        },
+    );
+
+    expect($messages)->toBe(['Hello'])->and($wire)->toContain('sec-websocket-extensions: ' . WebSocketDeflate::OFFER);
+    $headEnd = strpos($wire, "\r\n\r\n");
+    \PHPUnit\Framework\Assert::assertIsInt($headEnd);
+    $parser = new WebSocketFrameParser(new WebSocketOptions(perMessageDeflate: true), expectMasked: false);
+    $parser->append(substr($wire, $headEnd + 4));
+    $frames = $parser->parse(8);
+    expect($frames)->toHaveCount(3)
+        ->and($frames[0]->opcode)->toBe(0xA)
+        ->and($frames[0]->compressed)->toBeFalse()
+        ->and($frames[1]->opcode)->toBe(0x1)
+        ->and($frames[1]->compressed)->toBeTrue()
+        ->and((new WebSocketDeflate(256, 512))->decode($frames[1]->payload, true))->toBe('echo:Hello')
+        ->and($frames[2]->opcode)->toBe(0x8);
+});
+
+it('accepts raw RFC BFINAL framing and rejects native inflate expansion or corruption', function (): void {
+    expect((new WebSocketDeflate(10, 32))->decode("\xf3\x48\xcd\xc9\xc9\x07\x00\x00", true))->toBe('Hello');
+    expect((new WebSocketDeflate(0, 16))->decode("\x00", true))->toBe('');
+    $encoded = WebSocketDeflate::encode(str_repeat('a', 4096));
+    expect(fn() => (new WebSocketDeflate(256, 4096))->decode($encoded, true))->toThrow(WebSocketProtocolException::class)
+        ->and(fn() => (new WebSocketDeflate(256, 4096))->decode("\xff\xff\xff", true))->toThrow(WebSocketProtocolException::class);
+});
+
+it('does not permit RSV1 on a continuation or control frame even with deflate enabled', function (): void {
+    foreach ([0x0, 0x9] as $opcode) {
+        $parser = new WebSocketFrameParser(new WebSocketOptions(perMessageDeflate: true));
+        $wire = runwireWsClientFrame($opcode, 'x');
+        $wire[0] = chr(ord($wire[0]) | 0x40);
+        $parser->append($wire);
+        expect(fn() => $parser->parse(1))->toThrow(WebSocketProtocolException::class);
+    }
+});
+
+it('reserves and retires one native deflate context under shared worker admission', function (): void {
+    $budget = new ByteBudget(131_200);
+    $decoder = new WebSocketDeflate(64, 128, $budget);
+    expect($budget->used())->toBe(131_072);
+    expect(fn() => new WebSocketDeflate(64, 128, $budget))->toThrow(WebSocketProtocolException::class);
+    expect($decoder->decode("\xf2\x48\xcd\xc9\xc9\x07\x00", true))->toBe('Hello')
+        ->and($budget->used())->toBe(0);
 });

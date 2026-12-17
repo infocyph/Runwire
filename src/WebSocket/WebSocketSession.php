@@ -12,6 +12,7 @@ use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\WriteResult;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrameParser;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketHeartbeatTrait;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketMessageStreamTrait;
@@ -20,6 +21,7 @@ use Infocyph\Runwire\WebSocket\Internal\WebSocketWireCodec;
 use InvalidArgumentException;
 use LogicException;
 use OverflowException;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -147,6 +149,12 @@ final class WebSocketSession
         }
 
         return $this->sendClosePayload(pack('n', $code) . $reason, $code, $reason);
+    }
+
+    /** Report whether the no-context-takeover compression profile was negotiated. */
+    public function compressionNegotiated(): bool
+    {
+        return $this->options->perMessageDeflate;
     }
 
     /**
@@ -280,6 +288,24 @@ final class WebSocketSession
         $this->assertOutboundMessage($payload, false);
 
         return $this->sendApplicationFrame(0x2, $payload);
+    }
+
+    /**
+     * Explicitly compress one binary message, with a fresh dictionary for this message alone.
+     * @throws \Throwable
+     */
+    public function sendCompressedBinary(string $payload): WriteResult
+    {
+        return $this->sendCompressedMessage(0x2, $payload);
+    }
+
+    /**
+     * Explicitly compress one UTF-8 text message; do not combine secrets with untrusted input.
+     * @throws \Throwable
+     */
+    public function sendCompressedText(string $payload): WriteResult
+    {
+        return $this->sendCompressedMessage(0x1, $payload);
     }
 
     /**
@@ -578,18 +604,41 @@ final class WebSocketSession
     }
 
     /**
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
+    private function sendCompressedMessage(int $opcode, string $payload): WriteResult
+    {
+        if ($this->closed || $this->closing) {
+            return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
+        }
+        if (!$this->options->perMessageDeflate || $this->outboundOpcode !== null) {
+            throw new LogicException('Compressed messages require negotiated deflate and no unfinished message.');
+        }
+        $this->assertOutboundMessage($payload, $opcode === 0x1);
+        $encoded = WebSocketDeflate::encode($payload);
+        if (strlen($encoded) > $this->options->maxFramePayloadBytes) {
+            throw new InvalidArgumentException('Compressed WebSocket message exceeds the frame ceiling.');
+        }
+
+        return $this->sendFrame($opcode, $encoded, false, compressed: true);
+    }
+
+    /**
      * @throws \OverflowException
      * @throws \Throwable
      */
-    private function sendFrame(int $opcode, string $payload, bool $allowClosing, bool $final = true): WriteResult
+    private function sendFrame(int $opcode, string $payload, bool $allowClosing, bool $final = true, bool $compressed = false): WriteResult
     {
         if ($this->closed || (!$allowClosing && $this->closing)) {
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
         }
 
         $wire = $this->clientMode
-            ? WebSocketWireCodec::clientFrame($opcode, $payload, $final)
-            : ($final ? WebSocketWireCodec::frame($opcode, $payload) : WebSocketWireCodec::serverFragment($opcode, $payload, false));
+            ? WebSocketWireCodec::clientFrame($opcode, $payload, $final, $compressed)
+            : ($final && !$compressed ? WebSocketWireCodec::frame($opcode, $payload) : WebSocketWireCodec::serverFragment($opcode, $payload, $final, $compressed));
         $result = $this->connection->write($wire);
         if ($result->pressured()) {
             $this->connection->pauseReads();
