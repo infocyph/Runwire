@@ -67,10 +67,19 @@ def check_php_server(cert="", key="", compression=False):
             assert slow_ready.wait(5)
             siblings = [workers.submit(exercise, i) for i in range(1, COUNT)]
             slow.result(timeout=15)
-            for future in siblings:
-                future.result(timeout=15)
+            for index, future in enumerate(siblings, start=1):
+                try:
+                    future.result(timeout=15)
+                except Exception as error:
+                    raise RuntimeError(f"Independent server peer {index} failed: {uri}, compression={compression}") from error
         out, err = process.communicate(timeout=10)
         assert process.returncode == 0 and f"PASS {COUNT} {COUNT * 2}" in out, (out, err)
+    except BaseException:
+        if process.poll() is None:
+            process.kill()
+        out, err = process.communicate(timeout=5)
+        print(f"Independent PHP server exited {process.returncode}: stdout={out!r}, stderr={err!r}", file=sys.stderr, flush=True)
+        raise
     finally:
         if process.poll() is None:
             process.kill()
@@ -136,6 +145,8 @@ if __name__ == "__main__":
     cert, key = sys.argv[1:3]
     for material in [("", ""), (cert, key)]:
         for compression in [False, True]:
+            print(f"Independent server: {'wss' if material[0] else 'ws'}, compression={compression}", flush=True)
             check_php_server(*material, compression=compression)
+            print(f"Independent client: {'wss' if material[0] else 'ws'}, compression={compression}", flush=True)
             check_php_client(*material, compression=compression)
     print("Independent ws/wss client/server fragmentation, deflate, close and churn passed")

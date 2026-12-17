@@ -50,9 +50,9 @@ jobs:
             -addext subjectAltName=IP:127.0.0.1,DNS:localhost \
             -keyout "$material/key.pem" -out "$material/cert.pem"
           .ci/websocket-reference/bin/python qa/reference/websocket_reference.py \
-            "$material/cert.pem" "$material/key.pem" | tee benchmark-results/websocket-reference.log
+            "$material/cert.pem" "$material/key.pem" 2>&1 | tee benchmark-results/websocket-reference.log
           .ci/websocket-reference/bin/python qa/reference/websocket_h2_reference.py \
-            "$material/cert.pem" "$material/key.pem" | tee -a benchmark-results/websocket-reference.log
+            "$material/cert.pem" "$material/key.pem" 2>&1 | tee -a benchmark-results/websocket-reference.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:

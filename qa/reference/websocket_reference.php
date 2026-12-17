@@ -53,7 +53,9 @@ function watchReferenceClose(WebSocketSession $session, SelectLoop $loop, int &$
         if (!$owner->isClosed() || $code !== 1000 || $reason !== 'reference done') {
             $failure = 'Independent WebSocket close handshake did not complete normally.';
         }
-        if (++$closed === REFERENCE_SESSIONS) {
+        ++$closed;
+        fwrite(STDERR, sprintf('reference close %d', $closed) . PHP_EOL);
+        if ($closed === REFERENCE_SESSIONS) {
             $loop->stop();
         }
     });
@@ -66,6 +68,7 @@ function acceptReference(HttpRequest $request, ResponseWriterInterface $writer, 
     if ($session === null || $session->compressionNegotiated() !== $compression) {
         throw new RuntimeException('Independent client upgrade failed.');
     }
+    fwrite(STDERR, 'reference upgrade accepted' . PHP_EOL);
     $message = '';
     $session->onMessageChunk(static function (WebSocketSession $owner, string $bytes, bool $binary, bool $final) use (&$committed, &$failure, &$message, $compression): void {
         echoReferenceChunk($owner, $bytes, $binary, $final, $compression, $message, $committed, $failure);
@@ -108,6 +111,7 @@ function serveReference(SelectLoop $loop, ?TlsOptions $tls, bool $compression): 
 
     try {
         $listener->start($loop, static function (Connection $connection) use ($loop, &$closed, &$committed, &$failure, $compression): void {
+            fwrite(STDERR, 'reference transport accepted' . PHP_EOL);
             new Http1Connection($loop, $connection, new Http1Limits(), static function (HttpRequest $request, ResponseWriterInterface $writer) use ($loop, &$closed, &$committed, &$failure, $compression): void {
                 acceptReference($request, $writer, $loop, $closed, $committed, $failure, $compression);
             });
