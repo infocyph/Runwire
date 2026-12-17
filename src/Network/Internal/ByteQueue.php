@@ -176,6 +176,31 @@ final class ByteQueue
     }
 
     /**
+     * Coalesce only a short head with bounded adjacent chunks for a single queued write.
+     * Never consumes or reserves queue bytes; retain the no-copy path for large heads.
+     */
+    public function frontBatch(int $maxBytes): string
+    {
+        $front = $this->front($maxBytes);
+        $length = strlen($front);
+        $limit = min($maxBytes, $this->bytes, 16_384);
+        if ($length === 0 || $length >= 1_024 || $length >= $limit) {
+            return $front;
+        }
+
+        $end = $this->head + 16;
+        for ($index = $this->head + 1; $length < $limit && $index < $end && isset($this->chunks[$index]); ++$index) {
+            $chunk = $this->chunks[$index];
+            $remaining = $limit - $length;
+            $take = min($remaining, strlen($chunk));
+            $front .= $take === strlen($chunk) ? $chunk : substr($chunk, 0, $take);
+            $length += $take;
+        }
+
+        return $front;
+    }
+
+    /**
      * Determine whether the queue contains no bytes.
      */
     public function isEmpty(): bool

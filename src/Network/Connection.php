@@ -608,7 +608,7 @@ final class Connection
 
         $writtenThisTick = 0;
         while (!$this->sendBuffer->isEmpty() && $writtenThisTick < $this->limits->maxWriteBytesPerTick) {
-            $chunk = $this->sendBuffer->front(min(
+            $chunk = $this->sendBuffer->frontBatch(min(
                 $this->writeWindow?->bytes() ?? $this->limits->maxWriteBytesPerTick,
                 $this->limits->maxWriteBytesPerTick - $writtenThisTick,
             ));
