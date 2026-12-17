@@ -22,6 +22,10 @@ use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Http\Internal\ValidatedRequestHead;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
+use Infocyph\Runwire\Network\Enum\CloseReason;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use Infocyph\Runwire\WebSocket\WebSocketOptions;
+use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
 use Throwable;
 
@@ -87,7 +91,7 @@ final class RequestStreamProcessor
             $limits->maxHeaderListBytes,
             $limits->maxHeaderCount,
         );
-        $this->validator = new RequestHeaderValidator('HTTP/2');
+        $this->validator = $limits->webSocketConnectEnabled() ? RequestHeaderValidator::webSocketConnect() : new RequestHeaderValidator('HTTP/2');
         $this->handler = Closure::fromCallable($handler);
         $this->connectionFailure = Closure::fromCallable($connectionFailure);
         $this->rotationRequested = Closure::fromCallable($rotationRequested);
@@ -97,21 +101,30 @@ final class RequestStreamProcessor
 
     /**
      * Cancel timers and release all active request streams.
+     * @throws \Throwable
      */
     public function cleanup(): void
     {
-        $this->cancelHeaderTimer();
+        $failure = ConnectionCallbackDispatcher::retire(null, $this->cancelHeaderTimer(...));
         foreach ($this->streams as $stream) {
-            $this->cancelTimer($stream->idleTimer);
-            $this->output->discardStream($stream);
-            $stream->reset();
+            $failure = ConnectionCallbackDispatcher::retire(
+                $failure,
+                fn() => $this->cancelTimer($stream->idleTimer),
+                fn() => $this->output->discardStream($stream),
+                $stream->reset(...),
+                fn() => $this->retireWebSocket($stream),
+            );
         }
         $this->streams = [];
         $this->pendingHeaders = null;
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
      * Remove a stream once both sides and pending output are closed.
+     * @throws \Throwable
      */
     public function cleanupIfClosed(Http2Stream $stream): void
     {
@@ -245,12 +258,26 @@ final class RequestStreamProcessor
 
     /**
      * Reset and remove an active request stream.
+     * @throws \Throwable
      */
     public function reset(Http2Stream $stream): void
     {
-        $this->output->discardStream($stream);
-        $stream->reset();
-        $this->remove($stream);
+        $failure = ConnectionCallbackDispatcher::retire(null, fn() => $this->output->discardStream($stream), $stream->reset(...), fn() => $this->remove($stream));
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /** Drain only WebSocket streams while leaving ordinary HTTP responses to finish. */
+    public function drainWebSockets(): void
+    {
+        foreach ($this->streams as $stream) {
+            try {
+                $stream->webSocket?->drain();
+            } catch (Throwable) {
+                $stream->webSocketTransport?->abort();
+            }
+        }
     }
 
     /**
@@ -346,7 +373,7 @@ final class RequestStreamProcessor
 
             throw StreamError::timeout($stream->id, 'HTTP/2 request upload deadline exceeded.');
         }
-        if ($dataBytes > $this->limits->maxBodyBytes - $stream->receivedBodyBytes) {
+        if ($stream->webSocketTransport === null && $dataBytes > $this->limits->maxBodyBytes - $stream->receivedBodyBytes) {
             $this->creditReceive(null, $flowBytes);
 
             throw new StreamError($stream->id, ErrorCode::CANCEL, 'HTTP/2 request body exceeds configured limit.');
@@ -356,7 +383,9 @@ final class RequestStreamProcessor
 
             throw new StreamError($stream->id, ErrorCode::PROTOCOL_ERROR, 'HTTP/2 request body length does not match Content-Length.');
         }
-        $stream->receivedBodyBytes += $dataBytes;
+        if ($stream->webSocketTransport === null) {
+            $stream->receivedBodyBytes += $dataBytes;
+        }
         if ($data !== '') {
             $this->touch($stream);
         }
@@ -365,7 +394,28 @@ final class RequestStreamProcessor
 
             return;
         }
+        if ($stream->extendedConnect) {
+            $this->acceptExtendedData($stream, $data, $flowBytes, $protocolConsumed);
+
+            return;
+        }
         $this->acceptBodyData($stream, $data, $flowBytes, $protocolConsumed);
+    }
+
+    /**
+     * Release connection credit immediately; the tunnel owns its individual receive window.
+     * @throws \Throwable
+     */
+    private function acceptExtendedData(Http2Stream $stream, string $data, int $flowBytes, int $protocolConsumed): void
+    {
+        $this->creditReceive(null, $flowBytes);
+        if (strlen($data) > $stream->body->capacity()) {
+            throw new StreamError($stream->id, ErrorCode::FLOW_CONTROL_ERROR, 'WebSocket stream receive budget was exceeded.');
+        }
+        $this->creditExtendedStream($stream, $protocolConsumed);
+        if ($data !== '') {
+            $stream->body->push($data);
+        }
     }
 
     /**
@@ -481,12 +531,16 @@ final class RequestStreamProcessor
     /**
      * @param list<array{0: string, 1: string}> $fields
      * @throws \Infocyph\Runwire\Http\Http2\Internal\StreamError
+     * @throws \Throwable
      */
     private function completeTrailers(PendingHeaderBlock $pending, array $fields): void
     {
         $stream = $this->stream($pending->streamId);
         if ($stream === null) {
             throw new StreamError($pending->streamId, ErrorCode::STREAM_CLOSED, 'Trailers received for a closed stream.');
+        }
+        if ($stream->extendedConnect) {
+            throw new StreamError($pending->streamId, ErrorCode::PROTOCOL_ERROR, 'WebSocket CONNECT streams do not carry HTTP trailers.');
         }
         if (!$pending->endStream) {
             throw new StreamError($pending->streamId, ErrorCode::PROTOCOL_ERROR, 'HTTP/2 request trailers must end the stream.');
@@ -507,18 +561,19 @@ final class RequestStreamProcessor
     /**
      * @throws \InvalidArgumentException
      */
-    private function createStream(int $id, ?int $contentLength): Http2Stream
+    private function createStream(int $id, ?int $contentLength, bool $extended): Http2Stream
     {
         $body = new StreamingRequestBody(
             $this->limits->bodyLowWatermarkBytes,
             $this->limits->bodyHighWatermarkBytes,
             $this->limits->maxPendingBodyBytesPerStream,
             static function (): void {},
-            fn(int $bytes) => $this->creditBodyBytes($id, $bytes),
+            fn(int $bytes) => $this->creditBodyBytes($id, $bytes, $extended),
             $this->connection->bufferBudget(),
         );
         $stream = new Http2Stream($id, $body, $this->peerSettings->initialWindowSize, $this->limits->initialReceiveWindow(), $this->connection->bufferBudget());
         $stream->declaredContentLength = $contentLength;
+        $stream->extendedConnect = $extended;
 
         return $stream;
     }
@@ -529,10 +584,26 @@ final class RequestStreamProcessor
      * @throws \InvalidArgumentException
      * @throws \Throwable
      */
-    private function creditBodyBytes(int $streamId, int $bytes): void
+    private function creditBodyBytes(int $streamId, int $bytes, bool $extended): void
     {
         if ($bytes > 0) {
-            $this->creditReceive($this->stream($streamId), $bytes);
+            $stream = $this->stream($streamId);
+            if ($extended) {
+                if ($stream !== null) {
+                    $this->creditExtendedStream($stream, $bytes);
+                }
+            } else {
+                $this->creditReceive($stream, $bytes);
+            }
+        }
+    }
+
+    /** @throws \Throwable */
+    private function creditExtendedStream(Http2Stream $stream, int $bytes): void
+    {
+        $credit = $this->flow->creditStreamReceive($stream, $bytes);
+        if ($credit !== null) {
+            $this->output->sendControl($credit);
         }
     }
 
@@ -574,6 +645,9 @@ final class RequestStreamProcessor
             $this->connection->localAddress(),
             $this->connection->isEncrypted(),
         );
+        if ($stream->extendedConnect) {
+            $request = $request->withWebSocketConnect();
+        }
         $stream->dispatching = true;
 
         try {
@@ -589,6 +663,7 @@ final class RequestStreamProcessor
 
     /**
      * @throws \Infocyph\Runwire\Http\Http2\Internal\StreamError
+     * @throws \Throwable
      */
     private function finishRemote(Http2Stream $stream, ?Headers $trailers = null): void
     {
@@ -600,6 +675,9 @@ final class RequestStreamProcessor
         }
         $stream->remoteEnd();
         $stream->uploadDeadlineAt = null;
+        if ($this->stream($stream->id) === null) {
+            return;
+        }
         $this->touch($stream);
         $this->cleanupIfClosed($stream);
     }
@@ -620,6 +698,7 @@ final class RequestStreamProcessor
         throw new StreamError($frame->streamId, ErrorCode::STREAM_CLOSED, 'DATA received for a closed stream.');
     }
 
+    /** @throws \Throwable */
     private function handleResponseEnd(int $streamId): void
     {
         $stream = $this->stream($streamId);
@@ -648,7 +727,12 @@ final class RequestStreamProcessor
             return;
         }
 
-        $stream = $this->createStream($pending->streamId, $head->contentLength);
+        $extended = $head->webSocketScheme() !== null;
+        if ($extended && ($pending->endStream || $head->webSocketScheme() !== ($this->connection->isEncrypted() ? 'https' : 'http')
+            || $head->headers->has('expect'))) {
+            throw new StreamError($pending->streamId, ErrorCode::PROTOCOL_ERROR, 'Invalid extended CONNECT transport or premature end.');
+        }
+        $stream = $this->createStream($pending->streamId, $head->contentLength, $extended);
         $stream->open($pending->endStream);
         if (!$pending->endStream && $this->uploadTimeoutSeconds !== null) {
             $stream->uploadDeadlineAt = $this->loop->now() + $this->uploadTimeoutSeconds;
@@ -656,7 +740,14 @@ final class RequestStreamProcessor
         $this->streams[$stream->id] = $stream;
         $this->touch($stream);
         $this->requestRotationIfPending();
-        $writer = $this->output->writer($stream, $head->method, fn() => $this->handleResponseEnd($stream->id));
+        $writer = $this->output->writer(
+            $stream,
+            $head->method,
+            fn() => $this->handleResponseEnd($stream->id),
+        );
+        if ($extended) {
+            $writer->enableWebSocketConnect(fn(?string $protocol, WebSocketOptions $options): WebSocketSession => $this->upgradeWebSocket($stream, $protocol, $options));
+        }
         $stream->writer = $writer;
         if ($this->acceptExpectation($stream, $head, $writer)) {
             $this->dispatch($stream, $head, $writer);
@@ -667,11 +758,42 @@ final class RequestStreamProcessor
         }
     }
 
+    /** @throws \Throwable */
     private function remove(Http2Stream $stream): void
     {
-        $this->cancelTimer($stream->idleTimer);
         unset($this->streams[$stream->id]);
-        ($this->streamRemoved)();
+        $failure = ConnectionCallbackDispatcher::retire(null, fn() => $this->cancelTimer($stream->idleTimer), fn() => $this->retireWebSocket($stream), $this->streamRemoved);
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /** @throws \Throwable */
+    private function upgradeWebSocket(Http2Stream $stream, ?string $protocol, WebSocketOptions $options): WebSocketSession
+    {
+        if (!$stream->extendedConnect || !$stream->remoteOpen() || !$stream->localOpen() || $stream->webSocketTransport !== null) {
+            throw new StreamError($stream->id, ErrorCode::PROTOCOL_ERROR, 'WebSocket CONNECT stream is not available.');
+        }
+        $stream->uploadDeadlineAt = null;
+        $transport = $this->output->webSocketTransport($stream, fn(CloseReason $reason) => ($this->streamFailure)(
+            new StreamError($stream->id, $reason === CloseReason::PROTOCOL_ERROR ? ErrorCode::PROTOCOL_ERROR : ErrorCode::CANCEL, 'WebSocket stream was aborted.'),
+        ));
+        $stream->webSocketTransport = $transport;
+        $stream->webSocket = WebSocketSession::forHttp2($this->loop, $transport, $options, $protocol);
+        $this->touch($stream);
+
+        return $stream->webSocket;
+    }
+
+    private function retireWebSocket(Http2Stream $stream): void
+    {
+        $transport = $stream->webSocketTransport;
+        $stream->webSocket = null;
+        $stream->webSocketTransport = null;
+        if ($transport !== null) {
+            $transport->retire();
+            $stream->body->discardBuffered();
+        }
     }
 
     private function requestRotationIfPending(): void

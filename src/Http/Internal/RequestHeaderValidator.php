@@ -23,10 +23,21 @@ final readonly class RequestHeaderValidator
         'upgrade' => true,
     ];
 
+    private bool $allowWebSocketConnect;
+
     /**
      * Create a validator labeled for the supplied HTTP protocol.
      */
     public function __construct(private string $protocol) {}
+
+    /** Create the explicitly enabled HTTP/2 RFC 8441 validator. */
+    public static function webSocketConnect(): self
+    {
+        $validator = new self('HTTP/2');
+        $validator->allowWebSocketConnect = true;
+
+        return $validator;
+    }
 
     /**
      * @param list<array{0: string, 1: string}> $fields
@@ -45,7 +56,15 @@ final readonly class RequestHeaderValidator
         [$target, $authority, $scheme] = $this->requestTarget($method, $pseudo);
         $regular = $this->normalizeAuthority($authority, $scheme, $regular);
 
-        return new ValidatedRequestHead($method, $target, $regular, $this->contentLength($regular));
+        $extendedProtocol = $pseudo[':protocol'] ?? null;
+        $length = $this->contentLength($regular);
+        if ($extendedProtocol !== null && $length !== null) {
+            throw new HeaderValidationException('Extended CONNECT must not declare Content-Length.');
+        }
+
+        $head = new ValidatedRequestHead($method, $target, $regular, $length);
+
+        return $extendedProtocol !== null && $scheme !== null ? $head->withWebSocketConnect($scheme) : $head;
     }
 
     /**
@@ -86,7 +105,8 @@ final readonly class RequestHeaderValidator
                 $this->protocol,
             ));
         }
-        if (!in_array($name, [':method', ':scheme', ':authority', ':path'], true)) {
+        if (!in_array($name, [':method', ':scheme', ':authority', ':path'], true)
+            && !($name === ':protocol' && ($this->allowWebSocketConnect ?? false))) {
             throw new HeaderValidationException(sprintf(
                 'Unsupported %s pseudo-header.',
                 $this->protocol,
@@ -233,7 +253,12 @@ final readonly class RequestHeaderValidator
     private function requestTarget(string $method, array $pseudo): array
     {
         $authority = $pseudo[':authority'] ?? null;
-        if ($method === 'CONNECT') {
+        $extended = $pseudo[':protocol'] ?? null;
+        if ($extended !== null && ($method !== 'CONNECT' || $extended !== 'websocket'
+            || $authority === null || !in_array($pseudo[':scheme'] ?? null, ['http', 'https'], true))) {
+            throw new HeaderValidationException('Invalid or unsupported extended CONNECT pseudo-headers.');
+        }
+        if ($method === 'CONNECT' && $extended === null) {
             return $this->connectTarget($pseudo, $authority);
         }
 

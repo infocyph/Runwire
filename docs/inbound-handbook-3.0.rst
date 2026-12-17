@@ -5,7 +5,7 @@ Overview and supported transport boundary
 -----------------------------------------
 
 Runwire accepts TCP byte streams, Unix-domain byte streams and UDP
-datagrams, and can serve HTTP/1.1, HTTP/2 and HTTP/1.1 WebSocket upgrades.
+datagrams, and can serve HTTP/1.1, HTTP/2, HTTP/1.1 WebSocket upgrades and opt-in HTTP/2 WebSocket CONNECT.
 Each transport has distinct message boundaries, admission costs and shutdown
 behavior. Native HTTP/3, QUIC and WebTransport are removed or excluded in 4.0.
 
@@ -112,9 +112,15 @@ per-message deflate is opt-in on both roles; see :doc:`outbound-handbook-3.0`
 for negotiated profile, encoded/decoded bounds, and disclosure guidance.
 
 The outbound WebSocket client is separate from the inbound upgrade.
-H2 extended CONNECT WebSocket is not promised by the 4.0
-implementation; it must not be silently activated or documented as
-passing based on HTTP/1.1 upgrade tests alone.
+For native HTTP/2, set the server's ``http2`` constructor argument to
+``new Http2Limits()->withWebSocketConnect()``. Use normal verified TLS with
+ALPN h2 for browsers. Route the validated CONNECT request using its target
+and ``$request->extendedProtocol()``, then call the same
+``WebSocketUpgrade::accept()`` with an explicit Origin policy. A rejected
+request remains an HTTP response; approval returns status 200 and transfers
+only the logical stream to the WebSocket owner. Closing/resetting that
+stream cannot close a sibling. The setting is disabled by default.
+The outbound WebSocket client remains HTTP/1.1.
 
 Framed TCP and Unix streams
 ---------------------------

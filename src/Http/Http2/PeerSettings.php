@@ -12,6 +12,8 @@ use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
  */
 final class PeerSettings
 {
+    public const int ENABLE_CONNECT_PROTOCOL = 0x8;
+
     public const int ENABLE_PUSH = 0x2;
 
     public const int HEADER_TABLE_SIZE = 0x1;
@@ -39,13 +41,18 @@ final class PeerSettings
     /** @return array<int, int> */
     public static function local(Http2Limits $limits): array
     {
-        return [
+        $settings = [
             self::HEADER_TABLE_SIZE => $limits->maxDynamicTableBytes,
             self::MAX_CONCURRENT_STREAMS => $limits->maxConcurrentStreams,
             self::INITIAL_WINDOW_SIZE => $limits->initialReceiveWindow(),
             self::MAX_FRAME_SIZE => $limits->maxInboundFrameSize,
             self::MAX_HEADER_LIST_SIZE => $limits->maxHeaderListBytes,
         ];
+        if ($limits->webSocketConnectEnabled()) {
+            $settings[self::ENABLE_CONNECT_PROTOCOL] = 1;
+        }
+
+        return $settings;
     }
 
     /**

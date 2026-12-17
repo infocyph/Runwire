@@ -186,6 +186,7 @@ final class Http2Connection
             if (!$this->output->sendControl(FrameWriter::goAway($this->requests->lastAcceptedStreamId(), ErrorCode::NO_ERROR))->accepted()) {
                 throw new RuntimeException('HTTP/2 GOAWAY could not be admitted.');
             }
+            $this->requests->drainWebSockets();
             $this->finishDrainIfReady();
         } catch (Throwable $error) {
             ConnectionCallbackDispatcher::retire($error, $this->connection->abort(...));
@@ -305,14 +306,17 @@ final class Http2Connection
         }
     }
 
+    /** @throws \Throwable */
     private function cleanup(): void
     {
         $this->closed = true;
-        $this->cancelRuntimeTimers();
-        $this->requests->cleanup();
-        $this->output->cleanup();
+        $failure = ConnectionCallbackDispatcher::retire(null, $this->cancelRuntimeTimers(...), $this->requests->cleanup(...), $this->output->cleanup(...));
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
+    /** @throws \Throwable */
     private function cleanupClosed(Http2Stream $stream): void
     {
         $this->requests->cleanupIfClosed($stream);
@@ -400,6 +404,7 @@ final class Http2Connection
         $this->connection->closeGracefully();
     }
 
+    /** @throws \Throwable */
     private function handleEof(): void
     {
         if ($this->closed) {
@@ -483,6 +488,7 @@ final class Http2Connection
 
     /**
      * @throws \Infocyph\Runwire\Http\Http2\Internal\ConnectionError
+     * @throws \Throwable
      */
     private function handleReset(Frame $frame): void
     {

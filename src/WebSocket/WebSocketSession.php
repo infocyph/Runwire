@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\WebSocket;
 
 use Closure;
+use Infocyph\Runwire\Http\Http2\Internal\Http2WebSocketTransport;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
@@ -21,10 +22,11 @@ use Infocyph\Runwire\WebSocket\Internal\WebSocketWireCodec;
 use InvalidArgumentException;
 use LogicException;
 use OverflowException;
+use ReflectionClass;
 use Throwable;
 
 /**
- * Owns one bounded native RFC 6455 WebSocket connection after HTTP/1 upgrade.
+ * Owns one bounded native RFC 6455 session over an upgraded socket or HTTP/2 stream.
  */
 final class WebSocketSession
 {
@@ -36,7 +38,7 @@ final class WebSocketSession
 
     private readonly ?ByteBudget $budget;
 
-    private readonly Connection $connection;
+    private readonly Connection|Http2WebSocketTransport $connection;
 
     private readonly LoopInterface $loop;
 
@@ -65,7 +67,7 @@ final class WebSocketSession
     private bool $peerCloseReceived = false;
 
     /**
-     * @internal WebSocket sessions are created by the HTTP/1 upgrade owner.
+     * @internal Created by an HTTP/1 upgrade or an HTTP/2 extended CONNECT owner.
      * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
      * @throws \LogicException
      * @throws \OverflowException
@@ -79,44 +81,27 @@ final class WebSocketSession
         string $initialBytes = '',
         private readonly bool $clientMode = false,
     ) {
-        $this->budget = $connection->bufferBudget();
-        $this->connection = $connection;
-        $this->loop = self::retainLoop($loop);
-        $this->options = self::retainOptions($options);
-        $this->parser = new WebSocketFrameParser($this->options, $this->budget, expectMasked: !$this->clientMode);
-        $this->lastActivityAt = $this->loop->now();
+        $this->initialize($loop, $connection, $options, $initialBytes);
+    }
 
-        $connection->handoffCallbacks(
-            $this,
-            function (): void {
-                $this->receiveReady();
-            },
-            function (): void {
-                $this->notifyDrain();
-            },
-            function (): void {
-                $this->handleEof();
-            },
-        );
+    /**
+     * Construct the same closed session type over an H2 stream without changing the published socket constructor.
+     * @internal
+     * @throws \Throwable
+     */
+    public static function forHttp2(
+        LoopInterface $loop,
+        Http2WebSocketTransport $transport,
+        WebSocketOptions $options,
+        ?string $subprotocol,
+    ): self {
+        // Only this final class is allocated here; no external type or constructor is bypassed.
+        $session = new ReflectionClass(self::class)->newInstanceWithoutConstructor();
+        $session->selectedSubprotocol = $subprotocol;
+        $session->clientMode = false;
+        $session->initialize($loop, $transport, $options, '');
 
-        try {
-            $connection->onClose(function (): void {
-                $this->finishClosed();
-            });
-            if ($this->isClosed()) {
-                return;
-            }
-
-            $this->parser->append($initialBytes);
-            if ($initialBytes !== '' || $connection->receivedBytes() > 0) {
-                $this->schedulePump();
-            }
-            $this->scheduleHeartbeat($this->options->heartbeatIntervalSeconds);
-        } catch (Throwable $error) {
-            ConnectionCallbackDispatcher::retire($error, static fn() => $connection->abort(CloseReason::LOCAL_ABORT));
-
-            throw $error;
-        }
+        return $session;
     }
 
     /**
@@ -340,6 +325,49 @@ final class WebSocketSession
     public function subprotocol(): ?string
     {
         return $this->selectedSubprotocol;
+    }
+
+    /** @throws \Throwable */
+    private function initialize(LoopInterface $loop, Connection|Http2WebSocketTransport $connection, WebSocketOptions $options, string $initialBytes): void
+    {
+        $this->budget = $connection->bufferBudget();
+        $this->connection = $connection;
+        $this->loop = self::retainLoop($loop);
+        $this->options = self::retainOptions($options);
+        $this->parser = new WebSocketFrameParser($this->options, $this->budget, expectMasked: !$this->clientMode);
+        $this->lastActivityAt = $this->loop->now();
+
+        $connection->handoffCallbacks(
+            $this,
+            function (): void {
+                $this->receiveReady();
+            },
+            function (): void {
+                $this->notifyDrain();
+            },
+            function (): void {
+                $this->handleEof();
+            },
+        );
+
+        try {
+            $connection->onClose(function (): void {
+                $this->finishClosed();
+            });
+            if ($this->isClosed()) {
+                return;
+            }
+
+            $this->parser->append($initialBytes);
+            if ($initialBytes !== '' || $connection->receivedBytes() > 0) {
+                $this->schedulePump();
+            }
+            $this->scheduleHeartbeat($this->options->heartbeatIntervalSeconds);
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, static fn() => $connection->abort(CloseReason::LOCAL_ABORT));
+
+            throw $error;
+        }
     }
 
     private static function retainLoop(LoopInterface $loop): LoopInterface

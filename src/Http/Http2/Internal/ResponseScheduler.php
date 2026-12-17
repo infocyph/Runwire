@@ -209,6 +209,20 @@ final class ResponseScheduler
     }
 
     /**
+     * Create the stream-only transport over the existing bounded DATA scheduler.
+     * @param callable(CloseReason):void $reset
+     */
+    public function webSocketTransport(Http2Stream $stream, callable $reset): Http2WebSocketTransport
+    {
+        return new Http2WebSocketTransport(
+            $stream,
+            $this->connection->bufferBudget(),
+            fn(string $data, bool $end): WriteResult => $this->queueData($stream, $data, $end),
+            $reset,
+        );
+    }
+
+    /**
      * Determine whether no encoded wire data remains queued.
      */
     public function wireIdle(): bool

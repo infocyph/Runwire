@@ -102,16 +102,33 @@ final class FlowController
             throw new ConnectionError(ErrorCode::FLOW_CONTROL_ERROR, 'HTTP/2 connection receive window credit overflow.');
         }
         $frames = [FrameWriter::windowUpdate(0, $bytes)];
-        if ($stream !== null && $stream->state !== \Infocyph\Runwire\Http\Http2\Enum\StreamState::CLOSED) {
-            if ($bytes > 0x7FFF_FFFF - $stream->receiveWindow) {
-                throw new StreamError($stream->id, ErrorCode::FLOW_CONTROL_ERROR, 'HTTP/2 stream receive window credit overflow.');
+        if ($stream !== null) {
+            $grant = $this->creditStreamReceive($stream, $bytes);
+            if ($grant !== null) {
+                $frames[] = $grant;
             }
-            $stream->receiveWindow += $bytes;
-            $frames[] = FrameWriter::windowUpdate($stream->id, $bytes);
         }
         $this->connectionReceiveWindow += $bytes;
 
         return $frames;
+    }
+
+    /**
+     * Release individual stream credit without delaying other streams on the connection.
+     * @throws \Infocyph\Runwire\Http\Http2\Internal\StreamError
+     * @throws \InvalidArgumentException
+     */
+    public function creditStreamReceive(Http2Stream $stream, int $bytes): ?Frame
+    {
+        if ($bytes <= 0 || $stream->state === \Infocyph\Runwire\Http\Http2\Enum\StreamState::CLOSED) {
+            return null;
+        }
+        if ($bytes > 0x7FFF_FFFF - $stream->receiveWindow) {
+            throw new StreamError($stream->id, ErrorCode::FLOW_CONTROL_ERROR, 'HTTP/2 stream receive window credit overflow.');
+        }
+        $stream->receiveWindow += $bytes;
+
+        return FrameWriter::windowUpdate($stream->id, $bytes);
     }
 
     /**

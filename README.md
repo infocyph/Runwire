@@ -160,7 +160,7 @@ Runwire 4.0 provides:
 
 - HTTP/1.1 over TCP/TLS;
 - HTTP/2 over TLS ALPN with HTTP/1.1 fallback;
-- RFC 6455 WebSocket upgrade over native HTTP/1.1;
+- RFC 6455 WebSocket upgrade over native HTTP/1.1 and opt-in inbound RFC 8441 over HTTP/2;
 - framed TCP and Unix-domain stream servers;
 - UDP datagram servers.
 
@@ -250,7 +250,7 @@ $server = Server::http(
 );
 ```
 
-Native WebSocket serving and outbound `WebSocketClient::connect()` support HTTP/1.1 ws/wss on qualified transports. Outbound wss requires a verified TLS policy. Compression and HTTP/2 extended CONNECT are not advertised. Browser requests carrying `Origin` require an explicit application origin policy; that policy complements authentication rather than replacing it.
+Native WebSocket serving and outbound `WebSocketClient::connect()` support HTTP/1.1 ws/wss on qualified transports. Outbound wss requires a verified TLS policy. Per-message deflate is opt-in. Native H2 serving supports extended CONNECT when the server uses `new Http2Limits()->withWebSocketConnect()`; outbound `WebSocketClient::connect()` remains HTTP/1.1. Browser requests carrying `Origin` require an explicit application origin policy; that policy complements authentication rather than replacing it.
 
 ## Framed TCP example
 

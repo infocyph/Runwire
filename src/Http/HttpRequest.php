@@ -16,6 +16,8 @@ final readonly class HttpRequest
 {
     public RequestContext $context;
 
+    private string $connectProtocol;
+
     /**
      * Create an HTTP request from normalized protocol, headers, body, and transport metadata.
      * @throws \OverflowException
@@ -39,5 +41,22 @@ final readonly class HttpRequest
                 $requestContext->cancel(CancellationReason::TRANSPORT_CANCELLED);
             });
         }
+    }
+    /** Return validated extended CONNECT protocol metadata, never a regular header alias. */
+    public function extendedProtocol(): ?string
+    {
+        return $this->connectProtocol ?? null;
+    }
+
+    /** @internal Tag a normalized HTTP/2 extended CONNECT request. */
+    public function withWebSocketConnect(): self
+    {
+        if (isset($this->connectProtocol)) {
+            return $this;
+        }
+        $request = clone $this;
+        $request->connectProtocol = 'websocket';
+
+        return $request;
     }
 }

@@ -11,6 +11,7 @@ use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\ByteQueue;
+use Infocyph\Runwire\WebSocket\WebSocketSession;
 
 /**
  * Stores mutable state for one HTTP/2 stream.
@@ -29,6 +30,8 @@ final class Http2Stream
 
     public bool $endPending = false;
 
+    public bool $extendedConnect = false;
+
     public bool $headersReceived = false;
 
     public ?int $idleTimer = null;
@@ -40,6 +43,10 @@ final class Http2Stream
     public bool $trailersReceived = false;
 
     public ?float $uploadDeadlineAt = null;
+
+    public ?WebSocketSession $webSocket = null;
+
+    public ?Http2WebSocketTransport $webSocketTransport = null;
 
     public bool $writePressured = false;
 

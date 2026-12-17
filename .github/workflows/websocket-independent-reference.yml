@@ -32,9 +32,11 @@ jobs:
       - name: Install independent peer and Runwire dependencies
         run: |
           python3 -m venv .ci/websocket-reference
-          .ci/websocket-reference/bin/python -m pip install --disable-pip-version-check 'websockets==15.0.1'
+          .ci/websocket-reference/bin/python -m pip install --disable-pip-version-check 'websockets==15.0.1' 'h2==4.3.0'
           composer install --prefer-dist --no-interaction --no-progress --ignore-platform-req=ext-event
-      - name: Verify bidirectional independent real ws/wss and churn
+      - name: Verify the final streaming and cleanup regressions
+        run: vendor/bin/pest tests/ClientPullExchangeTest.php tests/Http2WebSocketConnectTest.php tests/DescriptorCleanupFaultTest.php
+      - name: Verify bidirectional independent real ws/wss, extended CONNECT and churn
         shell: bash
         run: |
           set -euo pipefail
@@ -46,6 +48,8 @@ jobs:
             -keyout "$material/key.pem" -out "$material/cert.pem"
           .ci/websocket-reference/bin/python qa/reference/websocket_reference.py \
             "$material/cert.pem" "$material/key.pem" | tee benchmark-results/websocket-reference.log
+          .ci/websocket-reference/bin/python qa/reference/websocket_h2_reference.py \
+            "$material/cert.pem" "$material/key.pem" | tee -a benchmark-results/websocket-reference.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:

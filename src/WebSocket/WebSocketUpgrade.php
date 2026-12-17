@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\WebSocket;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Http1\Http1ResponseWriter;
+use Infocyph\Runwire\Http\Http2\Http2ResponseWriter;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\ContentLengthParser;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
@@ -15,7 +16,7 @@ use InvalidArgumentException;
 use OverflowException;
 
 /**
- * Validates and accepts native HTTP/1 RFC 6455 upgrade requests.
+ * Validates native RFC 6455 HTTP/1 upgrades and opt-in RFC 8441 HTTP/2 CONNECT.
  */
 final readonly class WebSocketUpgrade
 {
@@ -37,13 +38,19 @@ final readonly class WebSocketUpgrade
         ?string $subprotocol = null,
         ?WebSocketOptions $options = null,
     ): ?WebSocketSession {
-        if (!$writer instanceof Http1ResponseWriter) {
+        if ($writer instanceof Http2ResponseWriter) {
+            if ($request->version !== ProtocolVersion::HTTP_2 || $request->extendedProtocol() !== 'websocket') {
+                self::reject($writer, 426, ['sec-websocket-version' => '13']);
+
+                return null;
+            }
+        } elseif (!$writer instanceof Http1ResponseWriter) {
             self::reject($writer, 426, ['sec-websocket-version' => '13']);
 
             return null;
         }
 
-        $rejection = self::technicalRejection($request);
+        $rejection = $writer instanceof Http2ResponseWriter ? self::extendedRejection($request) : self::technicalRejection($request);
         if ($rejection !== null) {
             self::reject($writer, $rejection[0], $rejection[1]);
 
@@ -62,15 +69,18 @@ final readonly class WebSocketUpgrade
             return null;
         }
 
+        $options ??= new WebSocketOptions();
+        $compression = $options->compressionEnabled() && WebSocketDeflate::offered($request->headers->all('sec-websocket-extensions'));
+        $options = $options->withCompression($compression);
+        if ($writer instanceof Http2ResponseWriter) {
+            return $writer->upgradeWebSocket($subprotocol, $options);
+        }
         $key = trim($request->headers->all('sec-websocket-key')[0]);
         // RFC 6455 mandates SHA-1 for the WebSocket handshake accept proof only.
         /** @psalm-suppress WeakHash */
         $accept = base64_encode(sha1($key . self::ACCEPT_GUID, true));
 
-        $options ??= new WebSocketOptions();
-        $compression = $options->compressionEnabled() && WebSocketDeflate::offered($request->headers->all('sec-websocket-extensions'));
-
-        return $writer->upgradeWebSocket($accept, $subprotocol, $options->withCompression($compression));
+        return $writer->upgradeWebSocket($accept, $subprotocol, $options);
     }
 
     private static function bodyIsEmpty(HttpRequest $request): bool
@@ -90,6 +100,23 @@ final readonly class WebSocketUpgrade
         }
 
         return true;
+    }
+
+    /** @return null|array{0: int, 1: array<string, string|list<string>>} */
+    private static function extendedRejection(HttpRequest $request): ?array
+    {
+        if ($request->method !== 'CONNECT' || $request->extendedProtocol() !== 'websocket') {
+            return [400, []];
+        }
+        if ($request->headers->all('sec-websocket-version') !== ['13']) {
+            return [426, ['sec-websocket-version' => '13']];
+        }
+        if ($request->headers->has('sec-websocket-key') || $request->headers->has('sec-websocket-accept')
+            || $request->headers->has('content-length') || $request->body->eof()) {
+            return [400, []];
+        }
+
+        return null;
     }
 
     /** @param list<string> $values */

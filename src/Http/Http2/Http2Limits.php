@@ -13,6 +13,7 @@ use InvalidArgumentException;
  */
 final readonly class Http2Limits
 {
+    private bool $webSocketConnect;
     /**
      * Create and validate HTTP/2 connection limits.
      * @throws \InvalidArgumentException
@@ -93,6 +94,24 @@ final readonly class Http2Limits
     public function initialReceiveWindow(): int
     {
         return min(0x7FFF_FFFF, $this->maxPendingBodyBytesPerStream);
+    }
+
+    /** Return whether RFC 8441 is explicitly enabled for these limits. */
+    public function webSocketConnectEnabled(): bool
+    {
+        return $this->webSocketConnect ?? false;
+    }
+
+    /** Return an immutable opt-in configuration without changing existing constructors. */
+    public function withWebSocketConnect(): self
+    {
+        if ($this->webSocketConnectEnabled()) {
+            return $this;
+        }
+        $limits = clone $this;
+        $limits->webSocketConnect = true;
+
+        return $limits;
     }
 
     /**

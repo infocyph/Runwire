@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\WebSocket\Internal;
 
+use Infocyph\Runwire\Http\Http2\Internal\Http2WebSocketTransport;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Throwable;
@@ -87,10 +88,17 @@ trait WebSocketReceiveTrait
             }
 
             $this->dispatchAvailableFrames();
+            if ($this->connection instanceof Http2WebSocketTransport && $this->pumpHandle === null
+                && !$this->connection->isWritePressured()) {
+                $this->connection->finishReadTurn();
+            }
         } catch (WebSocketProtocolException $error) {
             $this->protocolFailure($error->closeCode, $error->getMessage());
         } catch (Throwable $error) {
             ConnectionCallbackDispatcher::retire($error, fn() => $this->connection->abort(CloseReason::LOCAL_ABORT));
+            if ($this->connection instanceof Http2WebSocketTransport) {
+                return;
+            }
 
             throw $error;
         }
@@ -113,6 +121,9 @@ trait WebSocketReceiveTrait
             $this->cancelTimer($this->pumpHandle);
         } catch (Throwable $error) {
             ConnectionCallbackDispatcher::retire($error, fn() => $this->connection->abort(CloseReason::LOCAL_ABORT));
+            if ($this->connection instanceof Http2WebSocketTransport) {
+                return;
+            }
 
             throw $error;
         }

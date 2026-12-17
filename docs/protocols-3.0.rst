@@ -28,7 +28,7 @@ RST_STREAM and GOAWAY. The experimental internal
 client preface, bounded bodyless HPACK request HEADERS and connection
 PING/GOAWAY responses. Independent reference tests now exercise a verified
 TLS/ALPN H2 client, concurrent streams, received flow credit, cancellation
-and CONTINUATION handling. H2 extended CONNECT WebSocket remains open. The new
+and CONTINUATION handling. Native H2 WebSocket extended CONNECT is explicitly opt-in. The new
 internal ``Http2ClientSession`` composes bounded single-stream response
 HEADERS/CONTINUATION/HPACK and DATA callbacks with control-frame validation
 and receive-window credit. The new experimental ``Http2ConnectedExchange``
@@ -82,8 +82,17 @@ session lifecycle with client masking. Independent TCP and verified TLS
 peers exercise both roles, repeated fragmented messages, ping/pong, clean
 close and stalled-reader sibling progress. Supported operation depends on
 the configured runtime and TLS policy. Sustained release performance
-certification is separate. Compression and HTTP/2 extended CONNECT are
-not implied by this HTTP/1.1 support.
+certification is separate. Bounded no-context-takeover per-message deflate is
+opt-in. An inbound native HTTP/2 server may opt in to RFC 8441 through
+``Http2Limits::withWebSocketConnect()`` and the same application-level
+``WebSocketUpgrade::accept()`` call. The server advertises SETTINGS 0x8,
+validates extended CONNECT metadata and returns status 200, not 101.
+The session owns only its H2 stream, including DATA queues, receive credit,
+RST_STREAM, close and graceful drain. Other streams share the connection
+and remain independently schedulable. Browser Origin and subprotocol
+policies are unchanged. The outbound Runwire WebSocket client continues to
+use explicit H1 ws/wss; server support is independently exercised by
+hyper-h2 and websockets.
 For excluded protocols and retired protocol scope, see the limitations
 in :doc:`features`.
 
