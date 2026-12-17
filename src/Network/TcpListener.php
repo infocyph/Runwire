@@ -142,10 +142,10 @@ final class TcpListener
         [$stream, $address] = $activation->take($index, $tls === null ? 'tcp' : 'tls');
         if ($tls !== null) {
             try {
-                if (!extension_loaded('openssl') || stream_get_meta_data($stream)['stream_type'] !== 'tcp_socket/ssl'
-                    || !stream_context_set_options($stream, ['ssl' => $tls->context()])) {
+                if (!extension_loaded('openssl') || stream_get_meta_data($stream)['stream_type'] !== 'tcp_socket/ssl') {
                     throw new ListenerException('Inherited TLS requires a verified native OpenSSL transport.');
                 }
+                stream_context_set_options($stream, ['ssl' => $tls->context()]);
             } catch (Throwable $error) {
                 try {
                     fclose($stream);

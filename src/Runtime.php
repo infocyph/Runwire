@@ -155,15 +155,7 @@ final class Runtime
      */
     public function listenActivated(Server|StreamServer|DatagramServer $server, SocketActivation $activation, int $index): self
     {
-        $scheme = match (true) {
-            $server instanceof Server => $server->tls === null ? 'tcp' : 'tls',
-            $server instanceof StreamServer => $server->tls === null ? $server->transport->value : 'tls',
-            $server instanceof DatagramServer => 'udp',
-        };
-        $address = $scheme === 'tls' && str_starts_with($server->address, 'tcp://')
-            ? substr($server->address, 6)
-            : $server->address;
-        $endpoint = str_starts_with($address, $scheme . '://') ? $address : $scheme . '://' . $address;
+        $endpoint = self::activatedEndpoint($server);
         if (!$activation->matches($index, $endpoint)) {
             throw new LogicException('Activated listener must match the configured server endpoint.');
         }
@@ -477,6 +469,19 @@ final class Runtime
                 'Supervisor lifecycle events require PCNTL/POSIX prefork capabilities.',
             );
         }
+    }
+
+    private static function activatedEndpoint(Server|StreamServer|DatagramServer $server): string
+    {
+        $scheme = match (true) {
+            $server instanceof Server => $server->tls === null ? 'tcp' : 'tls',
+            $server instanceof StreamServer => $server->tls === null ? $server->transport->value : 'tls',
+            $server instanceof DatagramServer => 'udp',
+        };
+        $address = $scheme === 'tls' && str_starts_with($server->address, 'tcp://')
+            ? substr($server->address, 6)
+            : $server->address;
+        return str_starts_with($address, $scheme . '://') ? $address : $scheme . '://' . $address;
     }
 
     /**

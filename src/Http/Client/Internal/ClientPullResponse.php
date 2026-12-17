@@ -48,7 +48,10 @@ final class ClientPullResponse implements ClientResponseInterface, RequestBodyIn
         $this->shutdown = $scope->registerShutdown($this->close(...));
     }
 
-    /** Wait for the final response head. @throws \Throwable */
+    /**
+     * Wait for the final response head.
+     * @throws \Throwable
+     */
     public function awaitHeaders(): void
     {
         $this->head->future()->await();
@@ -125,7 +128,10 @@ final class ClientPullResponse implements ClientResponseInterface, RequestBodyIn
         }
     }
 
-    /** Report termination after buffered data has been consumed. @throws \Throwable */
+    /**
+     * Report termination after buffered data has been consumed.
+     * @throws \Throwable
+     */
     #[\Override]
     public function eof(): bool
     {
@@ -174,7 +180,10 @@ final class ClientPullResponse implements ClientResponseInterface, RequestBodyIn
         return $this;
     }
 
-    /** Settle the head independently from subsequent DATA. @throws \Throwable */
+    /**
+     * Settle the head independently from subsequent DATA.
+     * @throws \Throwable
+     */
     public function publishHeaders(int $status, Headers $headers): void
     {
         if ($this->closed || $this->status !== null) {
@@ -237,7 +246,10 @@ final class ClientPullResponse implements ClientResponseInterface, RequestBodyIn
         $this->handle = $handle;
     }
 
-    /** Return the final response status. @throws \LogicException */
+    /**
+     * Return the final response status.
+     * @throws \LogicException
+     */
     #[\Override]
     public function status(): int
     {
@@ -251,7 +263,10 @@ final class ClientPullResponse implements ClientResponseInterface, RequestBodyIn
         return $this->failure === null ? $this->flow->body->trailers() : null;
     }
 
-    /** Return the negotiated response protocol. @throws \LogicException */
+    /**
+     * Return the negotiated response protocol.
+     * @throws \LogicException
+     */
     #[\Override]
     public function version(): ProtocolVersion
     {
