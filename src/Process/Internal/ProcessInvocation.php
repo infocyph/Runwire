@@ -118,7 +118,6 @@ final class ProcessInvocation
         $this->io->resizeTerminal($this->pipes, $rows, $columns);
     }
 
-
     /**
      * Retain native ownership across a cancelled task's bounded cleanup waits.
      * @throws \Throwable
@@ -235,7 +234,6 @@ final class ProcessInvocation
                 ProcessLauncher::startTerminal($prepared, $terminal, $handle, $pipes);
             }
             $execution = new ProcessExecution($policy, $command, $handle, $control, $signals);
-
             $io = $execution->createIo($input, $stdout, $stderr);
             if ($terminal !== null) {
                 $io->attachTerminal($terminal);

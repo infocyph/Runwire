@@ -4,15 +4,18 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Tests;
 
+use Infocyph\Runwire\CancellationSource;
 use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Process\AsyncProcess;
 use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\Enum\IoMode;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
+use Infocyph\Runwire\Process\ProcessControl;
 use Infocyph\Runwire\Process\ProcessResult;
 use Infocyph\Runwire\Process\ProcessRunner;
 use Infocyph\Runwire\Process\TerminalOptions;
+use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use RuntimeException;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -121,22 +124,22 @@ function testTerminalBounds(TerminalOptions $options): void
 {
     $loop = new SelectLoop();
     $runner = new ProcessRunner();
-    $process = $runner->startTerminal($loop, terminalCommand('overflow')->maxOutputBytes(64), $options, static function (): void {});
+    $process = $runner->startTerminal($loop, terminalCommand('overflow')->output(IoMode::CAPTURE, IoMode::NULL)->maxOutputBytes(64), $options);
     $result = completeTerminal($loop, $runner, $process);
     verifyTerminal($result->terminationReason === TerminationReason::OUTPUT_LIMIT && strlen($result->stdout) === 64, 'Native terminal output ceiling failed.');
 
-    $handle = null;
+    $source = new CancellationSource();
     $seen = '';
-    $handle = $runner->startTerminal($loop, terminalCommand('wait'), $options, static function (string $chunk) use (&$handle, &$seen): void {
+    $handle = $runner->startTerminal($loop, terminalCommand('wait'), $options, static function (string $chunk) use ($source, &$seen): void {
         $seen .= $chunk;
         if (str_contains($seen, 'READY')) {
-            $handle?->cancel();
+            $source->cancel(CancellationReason::HOST_CANCELLED);
         }
-    });
+    }, new ProcessControl(token: $source->token()));
     $result = completeTerminal($loop, $runner, $handle);
     verifyTerminal($result->terminationReason === TerminationReason::CANCELLED, 'Native terminal cancellation failed.');
 
-    $handle = $runner->startTerminal($loop, terminalCommand('wait')->timeout(0.2), $options, static function (): void {});
+    $handle = $runner->startTerminal($loop, terminalCommand('wait')->output(IoMode::CAPTURE, IoMode::NULL)->timeout(0.2), $options);
     $result = completeTerminal($loop, $runner, $handle);
     verifyTerminal($result->terminationReason === TerminationReason::TIMEOUT, 'Native terminal timeout failed.');
 }
@@ -146,7 +149,8 @@ function testTerminalStartupFailure(): void
 {
     $loop = new SelectLoop();
     $runner = new ProcessRunner();
-    $process = $runner->startTerminal($loop, terminalCommand('wait'), new TerminalOptions('/bin/false'), static function (): void {});
+    $process = $runner->startTerminal($loop, terminalCommand('wait')->output(IoMode::CAPTURE, IoMode::NULL), new TerminalOptions('/bin/false'));
+
     try {
         completeTerminal($loop, $runner, $process);
     } catch (ProcessStartException) {
@@ -160,8 +164,9 @@ function testTerminalStartupFailure(): void
 function testUnavailableTerminal(): void
 {
     $runner = new ProcessRunner();
+
     try {
-        $runner->startTerminal(new SelectLoop(), terminalCommand('wait'), new TerminalOptions('/bin/false'), static function (): void {});
+        $runner->startTerminal(new SelectLoop(), terminalCommand('wait')->output(IoMode::CAPTURE, IoMode::NULL), new TerminalOptions('/bin/false'));
     } catch (ProcessStartException) {
         return;
     }

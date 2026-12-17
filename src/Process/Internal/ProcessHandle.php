@@ -40,7 +40,6 @@ final class ProcessHandle
     /** @var array{command: string, pid: int, running: bool, signaled: bool, stopped: bool, exitcode: int, termsig: int, stopsig: int}|null */
     private ?array $terminalStatus = null;
 
-
     /** @var array<int, string> */
     private array $trackedDescendants = [];
 
@@ -262,7 +261,6 @@ final class ProcessHandle
         return $this->terminalGroup;
     }
 
-
     /**
      * @return resource
      * @throws \Infocyph\Runwire\Exception\ProcessException
@@ -329,7 +327,6 @@ final class ProcessHandle
         );
     }
 
-
     /**
      * Refresh terminal descendant identities at bounded intervals, before shell exit can reparent jobs.
      * @throws \Infocyph\Runwire\Exception\ProcessException
@@ -343,7 +340,6 @@ final class ProcessHandle
         $this->nextTerminalScan = $now + 50_000_000;
         ProcessTerminator::track($this->pid, $this->trackedDescendants, fn(): bool => $this->status()['running']);
     }
-
 
     /** @throws \Infocyph\Runwire\Exception\ProcessException */
     private static function registryOwner(): int

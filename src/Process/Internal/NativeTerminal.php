@@ -48,7 +48,7 @@ final class NativeTerminal
     public static function supported(): bool
     {
         return PHP_OS_FAMILY === 'Linux' && PHP_SAPI === 'cli' && !PHP_ZTS
-            && function_exists('posix_getpgid') && function_exists('posix_kill')
+            && ProcessTerminator::terminalSignallingAvailable()
             && extension_loaded('runwire_native') && function_exists('runwire_native_pty_open')
             && function_exists('runwire_native_pty_read') && function_exists('runwire_native_pty_write')
             && function_exists('runwire_native_pty_resize');
