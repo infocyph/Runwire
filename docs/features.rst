@@ -146,7 +146,7 @@ Native HTTP/3 and QUIC are removed in Runwire 4.0. Use independent
 edge termination and forward HTTP/1.1 or HTTP/2. Ordinary UDP remains
 available and is not a QUIC substitute.
 
-**WebTransport remains excluded.** No WebTransport client,
+**WebTransport is not included in Runwire 4.0 or 4.2.** No WebTransport client,
 server, session API or datagram fallback is provided.
 
 **Nested TLS over an HTTPS proxy is not yet supported.** A cleartext
