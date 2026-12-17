@@ -254,7 +254,7 @@ trait ConnectionLifecycleOperationsTrait
         } catch (Throwable $error) {
             $this->state = ConnectionState::CLOSED;
             $this->stream = null;
-            $this->timeouts->retireFailedAdmission();
+            $this->timeouts?->retireFailedAdmission();
 
             throw $error;
         }
@@ -440,7 +440,9 @@ trait ConnectionLifecycleOperationsTrait
                 $this->cancelWatcher($this->writeWatcher);
                 $this->writeWatcher = null;
             },
-            $this->timeouts->cancel(...),
+            function (): void {
+                $this->timeouts?->cancel();
+            },
         );
     }
 }

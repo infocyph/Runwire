@@ -6,6 +6,8 @@ namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Connection;
+use Infocyph\Runwire\Network\ConnectionLimits;
+use Infocyph\Runwire\Network\Internal\ConnectionTimeouts;
 use LogicException;
 use ReflectionProperty;
 use stdClass;
@@ -43,4 +45,32 @@ it('allocates exclusive callback state only for adapters and retains exact owner
     }
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+});
+
+it('allocates timeout state only when a timer policy is configured and retires enabled timers', function (): void {
+    $loop = new SelectLoop();
+    $property = new ReflectionProperty(Connection::class, 'timeouts');
+
+    foreach ([new ConnectionLimits(), new ConnectionLimits(idleTimeoutSeconds: 30.0, lifetimeTimeoutSeconds: 60.0)] as $limits) {
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        if ($pair === false) {
+            throw new \RuntimeException('Socket pair unavailable.');
+        }
+        [$stream, $peer] = $pair;
+        $connection = new Connection($loop, $stream, $limits);
+        try {
+            if ($limits->idleTimeoutSeconds === null) {
+                expect($property->getValue($connection))->toBeNull()
+                    ->and($loop->diagnostics()->timersActive)->toBe(0);
+            } else {
+                expect($property->getValue($connection))->toBeInstanceOf(ConnectionTimeouts::class)
+                    ->and($loop->diagnostics()->timersActive)->toBe(2);
+            }
+        } finally {
+            $connection->abort();
+            fclose($peer);
+        }
+        expect($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    }
 });

@@ -88,7 +88,7 @@ trait ConnectionReadOperationsTrait
             $this->bytesRead += $bytes;
             $readThisTick += $bytes;
             $received = true;
-            $this->timeouts->touch();
+            $this->timeouts?->touch();
 
             if ($this->receiveBuffer->bytes() >= $this->limits->receiveHighWatermarkBytes) {
                 $this->pauseForPressure();

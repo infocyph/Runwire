@@ -44,7 +44,7 @@ final class Connection
 
     private readonly int $startedAtNanoseconds;
 
-    private readonly ConnectionTimeouts $timeouts;
+    private readonly ?ConnectionTimeouts $timeouts;
 
     private int $backpressureEvents = 0;
 
@@ -557,8 +557,14 @@ final class Connection
     }
 
     /** @throws \Throwable */
-    private static function createTimeouts(self $owner): ConnectionTimeouts
+    private static function createTimeouts(self $owner): ?ConnectionTimeouts
     {
+        if ($owner->limits->idleTimeoutSeconds === null && $owner->limits->lifetimeTimeoutSeconds === null) {
+            ConnectionTimeouts::recoverFailedAdmissions($owner->loop);
+
+            return null;
+        }
+
         return new ConnectionTimeouts(
             $owner->loop,
             $owner->limits->idleTimeoutSeconds,
@@ -630,7 +636,7 @@ final class Connection
             $this->sendBuffer->discard($written);
             $this->bytesWritten += $written;
             $writtenThisTick += $written;
-            $this->timeouts->touch();
+            $this->timeouts?->touch();
         }
 
         $this->updateWritePressure();
@@ -739,7 +745,7 @@ final class Connection
         $this->writeWindow?->observe($attempt, $written);
         if ($written > 0) {
             $this->bytesWritten += $written;
-            $this->timeouts->touch();
+            $this->timeouts?->touch();
             if ($written === $length) {
                 return $this->writeResult();
             }
