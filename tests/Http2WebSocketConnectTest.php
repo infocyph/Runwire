@@ -24,11 +24,11 @@ use Infocyph\Runwire\WebSocket\WebSocketUpgrade;
 require_once __DIR__ . '/Support/Http2TestSupport.php';
 
 /** @return list<array{string,string}> */
-function extendedConnectFields(string $origin = 'https://allowed.test'): array
+function extendedConnectFields(string $origin = 'https://allowed.test', string $protocol = 'websocket'): array
 {
     return [
         [':method', 'CONNECT'],
-        [':protocol', 'websocket'],
+        [':protocol', $protocol],
         [':scheme', 'http'],
         [':authority', 'example.test'],
         [':path', '/ws'],
@@ -66,9 +66,7 @@ it('validates explicit extended CONNECT without permitting other pseudo-header c
         unset($invalid[$index]);
         expect(fn() => $validator->request(array_values($invalid)))->toThrow(HeaderValidationException::class);
     }
-    $invalid = $fields;
-    $invalid[1] = [':protocol', 'unknown'];
-    expect(fn() => $validator->request(array_values($invalid)))->toThrow(HeaderValidationException::class);
+    expect(fn() => $validator->request(extendedConnectFields(protocol: 'unknown')))->toThrow(HeaderValidationException::class);
     expect(fn() => $validator->request([...$fields, ['content-length', '0']]))->toThrow(HeaderValidationException::class);
     expect(fn() => $validator->request([...$fields, [':protocol', 'websocket']]))->toThrow(HeaderValidationException::class);
 });
