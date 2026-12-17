@@ -10,12 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: hosted-${{ github.event.pull_request.number || github.ref }}
+  group: hosted-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'release-qualification' && github.event.label.name || 'qualification' }}
   cancel-in-progress: true
 
 jobs:
   frankenphp-worker:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'release-qualification') && (contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft))
     name: "Real FrankenPHP worker - PHP ${{ matrix.php-version }}"
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -26,6 +26,9 @@ jobs:
     steps:
       - name: Checkout Runwire
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup Composer
         uses: shivammathur/setup-php@v2
@@ -154,7 +157,7 @@ jobs:
           python3 qa/reference/host-resource-churn.py "$port" /index.php
 
   roadrunner-worker:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'release-qualification') && (contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft))
     name: "Real RoadRunner worker - PHP ${{ matrix.php-version }}"
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -165,6 +168,9 @@ jobs:
     steps:
       - name: Checkout Runwire
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup PHP and Composer
         uses: shivammathur/setup-php@v2
@@ -313,7 +319,7 @@ jobs:
           bash qa/reference/roadrunner-native-stream.sh "$rr" "$port"
 
   fpm-request:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'release-qualification') && (contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft))
     name: "Real PHP-FPM request scope - PHP ${{ matrix.php-version }}"
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -324,6 +330,9 @@ jobs:
     steps:
       - name: Checkout Runwire
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup PHP and Composer
         uses: shivammathur/setup-php@v2

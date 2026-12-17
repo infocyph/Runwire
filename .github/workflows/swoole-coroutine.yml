@@ -9,12 +9,12 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: sc-${{ github.event.pull_request.number || github.ref }}
+  group: sc-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'release-qualification' && github.event.label.name || 'qualification' }}
   cancel-in-progress: true
 
 jobs:
   swoole-family:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'release-qualification') && (contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft))
     name: "${{ matrix.extension }} Coroutine - PHP ${{ matrix.php-version }}"
     runs-on: ubuntu-latest
     strategy:
@@ -33,6 +33,9 @@ jobs:
     steps:
       - name: Checkout Runwire
         uses: actions/checkout@v7 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup PHP and Swoole family extension
         uses: shivammathur/setup-php@v2 # v2

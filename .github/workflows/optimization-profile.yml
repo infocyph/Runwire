@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: optimization-profile-${{ github.event.pull_request.head.sha }}
+  group: optimization-profile-${{ github.event.pull_request.head.sha }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:

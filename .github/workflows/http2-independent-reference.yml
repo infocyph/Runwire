@@ -8,7 +8,7 @@ on:
 
 # An independent hyper-h2 interoperability test, not a duplicate PHPForge lane.
 concurrency:
-  group: h2-reference-${{ github.event.pull_request.number || github.ref }}
+  group: h2-reference-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'release-qualification' && github.event.label.name || 'qualification' }}
   cancel-in-progress: true
 
 permissions:
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   hyper-h2:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'release-qualification') && (contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft))
     name: "hyper-h2 TLS reference - PHP ${{ matrix.php }}"
     runs-on: ubuntu-latest
     strategy:
@@ -26,6 +26,9 @@ jobs:
     steps:
       - name: Checkout exact PR source
         uses: actions/checkout@v7 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup PHP and Composer
         uses: shivammathur/setup-php@v2

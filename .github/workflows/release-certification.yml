@@ -16,7 +16,7 @@ on:
     branches: [ "main", "master", "develop", "development" ]
 
 concurrency:
-  group: release-certification-${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
+  group: release-certification-${{ inputs.candidate_sha || github.event.pull_request.head.sha }}-${{ github.event.label.name && github.event.label.name != 'release-certification' && github.event.label.name || 'candidate' }}
   cancel-in-progress: true
 
 permissions:
