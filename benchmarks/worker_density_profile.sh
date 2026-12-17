@@ -41,13 +41,18 @@ test "$ready" = 1
 jq -n --argjson elapsed_ns "$(($(date +%s%N) - started))" --argjson requested "$workers" --argjson observed_children "$children" \
   '{startup_to_verified_response_ns:$elapsed_ns,requested_workers:$requested,observed_direct_children:$observed_children}' > "$output/startup.json"
 touch "$output/sampling"
-python3 "$root/benchmarks/c4_process_resource_sampler.py" "$server" "$output/sampling" "$output/tree.json" &
+python3 "$root/benchmarks/c4_process_resource_sampler.py" "$server" "$output/sampling" "$output/tree.json" --detail &
 sampler=$!
 /usr/bin/time -f '%P' -o "$output/client-cpu.txt" taskset -c "$client_cpu" php "$root/benchmarks/http1_sustained_bench.php" "$port" 32 15 180 "$server" > "$output/client.json"
 rm "$output/sampling"
 wait "$sampler"
 sampler=""
 jq -e --argjson workers "$workers" '.workers == $workers and .correctness_passed and .continuous_duration_passed and .successful_requests == .requests_total and .successful_requests > 0 and .timeouts_total == 0 and .errors_total == 0 and .validation_failures == 0' "$output/client.json" >/dev/null
-jq -e '.samples > 100 and .rss_peak_bytes > 0 and .fd_peak_count > 0' "$output/tree.json" >/dev/null
+jq -e '.samples > 100 and .rss_peak_bytes > 0 and .fd_peak_count > 0 and
+  ((.tree_pss_peak_sampled_bytes == null and .tree_pss_complete_samples == 0) or
+   (.tree_pss_peak_sampled_bytes > 0 and .tree_pss_complete_samples > 0)) and
+  ((.cgroup_memory_current_peak_sampled_bytes == null and .cgroup_memory_samples == 0) or
+   (.cgroup_memory_current_peak_sampled_bytes > 0 and .cgroup_memory_samples > 0)) and
+  .non_php_native_allocator_bytes == null' "$output/tree.json" >/dev/null
 jq '{workers,successful_requests,throughput_rps,latency_ms,cpu_percent,rss_peak_bytes}' "$output/client.json"
 cat "$output/startup.json" "$output/tree.json" "$output/client-cpu.txt"
