@@ -3,13 +3,13 @@
 import fcntl
 import os
 import socket
-import tempfile
+import shutil
 import time
 from pathlib import Path
 import sys
 
 
-def launch(extension, descriptors, specs, mode="exchange", wrong_pid=False, exercise_parent=None):
+def launch(extension, descriptors, parameters, mode="exchange", wrong_pid=False, exercise_parent=None):
     identities = [f"socket:[{os.fstat(fd).st_ino}]" for fd in descriptors]
     duplicates = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 100) for fd in descriptors]
     pid = os.fork()
@@ -23,7 +23,7 @@ def launch(extension, descriptors, specs, mode="exchange", wrong_pid=False, exer
                        LISTEN_FDS=str(len(descriptors)))
             os.execvpe("php", ["php", "-d", f"extension={extension}",
                                "qa/native/socket_activation.php", mode,
-                               *specs, *identities], env)
+                               *parameters, *identities], env)
         finally:
             os._exit(127)
     for fd in duplicates:
@@ -49,8 +49,11 @@ def launch(extension, descriptors, specs, mode="exchange", wrong_pid=False, exer
 
 
 def exercise(extension, family, host):
-    with tempfile.TemporaryDirectory(prefix="rw-activation-") as tmp:
-        path = str(Path(tmp) / "service.sock")
+    family_tag = 6 if family == socket.AF_INET6 else 4
+    tmp = Path(f"/tmp/runwire-activation-{os.getpid()}-{family_tag}")
+    tmp.mkdir(mode=0o700)
+    try:
+        path = str(tmp / "service.sock")
         with socket.socket(family, socket.SOCK_STREAM) as tcp, \
                 socket.socket(family, socket.SOCK_DGRAM) as udp, \
                 socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as unix:
@@ -60,16 +63,15 @@ def exercise(extension, family, host):
             unix.bind(path)
             unix.listen(8)
 
-            addr = f"[{host}]" if family == socket.AF_INET6 else host
-            specs = [f"tcp://{addr}:{tcp.getsockname()[1]}",
-                     f"udp://{addr}:{udp.getsockname()[1]}", f"unix://{path}"]
+            parameters = [str(family_tag), str(tcp.getsockname()[1]),
+                          str(udp.getsockname()[1]), str(os.getpid())]
             descriptors = [tcp.fileno(), udp.fileno(), unix.fileno()]
-            launch(extension, descriptors, specs, "reject", wrong_pid=True)
+            launch(extension, descriptors, parameters, "reject", wrong_pid=True)
             launch(extension, [tcp.fileno(), tcp.fileno(), unix.fileno()],
-                   [specs[0], specs[0], specs[2]], "reject")
+                   parameters, "duplicate")
             with open(os.devnull, "r") as ordinary:
-                launch(extension, [ordinary.fileno(), udp.fileno(), unix.fileno()], specs, "reject")
-            launch(extension, descriptors, specs)
+                launch(extension, [ordinary.fileno(), udp.fileno(), unix.fileno()], parameters, "reject")
+            launch(extension, descriptors, parameters)
 
             def managed_exchange():
                 with socket.create_connection((host, tcp.getsockname()[1]), timeout=3) as client:
@@ -93,9 +95,11 @@ def exercise(extension, family, host):
                     if client.recv(128) != b"runtime-udp":
                         raise RuntimeError("managed inherited UDP response failed")
 
-            launch(extension, descriptors, specs, "runtime", exercise_parent=managed_exchange)
+            launch(extension, descriptors, parameters, "runtime", exercise_parent=managed_exchange)
             if not Path(path).is_socket():
                 raise RuntimeError("inherited Unix path was removed by Runwire")
+    finally:
+        shutil.rmtree(tmp)
 
 
 if __name__ == "__main__":

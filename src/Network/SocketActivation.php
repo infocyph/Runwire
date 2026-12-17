@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Network;
 
 use Infocyph\Runwire\Exception\ListenerException;
+use ReflectionFunction;
 use Throwable;
 
 /** Explicit single-owner service-manager socket activation, without environment auto-discovery. */
@@ -30,14 +31,13 @@ final class SocketActivation
      */
     public static function fromEnvironment(array $expected): self
     {
-        $adopt = 'runwire_native_activation_take';
         $pid = getmypid();
-        if ($pid === false || !self::supported() || !is_callable($adopt)) {
+        if ($pid === false || !self::supported()) {
             throw new ListenerException('Socket activation requires the optional Linux Runwire native capability.');
         }
 
         try {
-            $streams = $adopt($expected);
+            $streams = new ReflectionFunction('runwire_native_activation_take')->invoke($expected);
         } catch (Throwable $error) {
             throw new ListenerException('Unable to adopt inherited listener descriptors.', previous: $error);
         }
@@ -90,8 +90,12 @@ final class SocketActivation
         if (getmypid() !== $this->ownerPid || !is_resource($socket) || !str_starts_with($endpoint, $prefix)) {
             throw new ListenerException('Inherited socket index has the wrong transport or has already been transferred.');
         }
+        $bound = stream_socket_get_name($socket, false);
+        if (!is_string($bound) || $bound !== substr($endpoint, strlen($prefix))) {
+            throw new ListenerException('Inherited socket address changed after native adoption.');
+        }
         unset($this->sockets[$index]);
 
-        return [$socket, substr($endpoint, strlen($prefix))];
+        return [$socket, $bound];
     }
 }
