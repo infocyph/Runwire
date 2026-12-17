@@ -56,6 +56,7 @@ function completeTerminal(SelectLoop $loop, ProcessRunner $runner, AsyncProcess 
     $process->onComplete(static function () use ($loop): void {
         $loop->stop();
     });
+
     try {
         $loop->run();
 

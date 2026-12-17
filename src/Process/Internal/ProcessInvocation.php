@@ -66,10 +66,20 @@ final class ProcessInvocation
             $this->policy->postKillWaitSeconds,
         );
 
+        $failure = null;
         try {
             $this->handle->abort();
-        } finally {
+        } catch (Throwable $error) {
+            $failure = $error;
+        }
+
+        try {
             ProcessIo::closePipes($this->pipes);
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 

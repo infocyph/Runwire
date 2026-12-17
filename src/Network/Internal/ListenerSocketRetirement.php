@@ -27,11 +27,17 @@ final class ListenerSocketRetirement
             $failure = $error;
         }
 
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
+        $socket = $stream;
         $stream = null;
-        if ($failure !== null) {
+
+        try {
+            if (is_resource($socket)) {
+                fclose($socket);
+            }
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
+        if ($watcher !== null) {
             try {
                 self::cancel($loop, $watcher);
                 $watcher = null;

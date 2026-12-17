@@ -8,6 +8,7 @@ use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Exception\ProcessException;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Process\Enum\IoMode;
+use Throwable;
 
 /**
  * Owns the nonblocking pipe pump and its per-invocation byte budgets.
@@ -46,11 +47,23 @@ final class ProcessIo
         }
     }
 
-    /** @param array<int, resource> $pipes */
+    /**
+     * Retire all independent descriptors, preserving the first close failure.
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
     public static function closePipes(array &$pipes): void
     {
+        $failure = null;
         foreach (array_keys($pipes) as $index) {
-            self::closePipe($pipes, $index);
+            try {
+                self::closePipe($pipes, $index);
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 

@@ -293,8 +293,13 @@ trait ConnectionLifecycleOperationsTrait
 
         $stream = $this->stream;
         $this->stream = null;
-        if (is_resource($stream)) {
-            fclose($stream);
+
+        try {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        } catch (Throwable $error) {
+            $failure ??= $error;
         }
         $this->receiveBuffer->clear();
         $this->sendBuffer->clear();
