@@ -12,7 +12,6 @@ use stdClass;
 
 it('allocates exclusive callback state only for adapters and retains exact ownership through reuse', function (): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-    expect($pair)->not->toBeFalse();
     if ($pair === false) {
         throw new \RuntimeException('Socket pair unavailable.');
     }
