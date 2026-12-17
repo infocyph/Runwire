@@ -96,9 +96,11 @@ def qualify(cert, key):
             address = process.stdout.readline().strip()
         host, port = address.rsplit(":", 1)
         context = ssl.create_default_context(cafile=cert)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.set_alpn_protocols(["h2"])
         with socket.create_connection((host, int(port)), timeout=5) as raw:
             with context.wrap_socket(raw, server_hostname="localhost") as sock:
+                assert sock.version() in ("TLSv1.2", "TLSv1.3")
                 assert sock.selected_alpn_protocol() == "h2"
                 peer = Peer(sock)
                 peer.until(lambda: peer.settings)

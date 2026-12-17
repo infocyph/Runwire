@@ -25,6 +25,8 @@ def php(*args):
 
 def check_php_server(cert="", key="", compression=False):
     context = ssl.create_default_context(cafile=cert) if cert else None
+    if context is not None:
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
     process = subprocess.Popen(php("server", "", cert, key, "deflate" if compression else ""), stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True)
     try:
@@ -79,6 +81,7 @@ def check_php_client(cert="", key="", compression=False):
     context = None
     if cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(cert, key)
         context.set_alpn_protocols(["http/1.1"])
     listener = socket.socket()
