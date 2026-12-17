@@ -4,11 +4,13 @@
 Runwire developer handbook
 ===========================
 
-This handbook documents Runwire 4.1 APIs, integration patterns, runtime
+This handbook documents Runwire 4.2 APIs, integration patterns, runtime
 requirements and operational limits. Use the migration guide when
 upgrading an application from an earlier version. Start with :doc:`upgrade-4.0`
 for the breaking changes introduced in 4.0 and :doc:`process-supervision-4.1`
-for the 4.1 subprocess controls and migration details. Historical 3.0 migration pages are retained
+for subprocess controls and the optional Linux native PTY. For the 4.2
+streaming, compression and extended CONNECT features, see :doc:`protocols-3.0`;
+for inherited listeners, see :doc:`transport-guide-3.0`. Historical 3.0 migration pages are retained
 for reference; existing chapter URLs remain stable.
 
 The handbook is written for application developers, native and
@@ -78,7 +80,8 @@ If this is your first visit, read :doc:`start` and
 **Key capability exclusions:** Nested TLS for an HTTPS proxy plus HTTPS origin is unsupported,
 and the asynchronous filesystem implementation uses bounded
 process-worker I/O rather than qualified kernel-native AIO.
-Native HTTP/3, QUIC and WebTransport are not supported by Runwire 4.0.
+Native HTTP/3, QUIC and WebTransport remain excluded. Outbound WebSocket
+connections use H1; the opt-in H2 extended CONNECT capability is server-side.
 
 For precise class and method signatures, consult the PHP sources and the
 worked examples in each topic guide.

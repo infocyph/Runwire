@@ -14,7 +14,7 @@ Network, protocols and worker capabilities
    :widths: 25 36 19 20
 
    * - Capability
-     - 4.1 source status
+     - 4.2 source status
      - Host and transport
      - Prerequisites and limits
    * - TCP and Unix server
@@ -36,23 +36,31 @@ Network, protocols and worker capabilities
    * - HTTP/1.1 outbound
      - Verified H1 exchange, bounded upload and opt-in safe redirect/retry
      - Outgoing TCP/TLS
-     - No general-purpose H2 fallback
+     - Explicit ALPN fallback only; optional gzip and bounded pull streaming
    * - HTTP/2 outbound
      - Verified H2 request/response, bounded multiplex, flow control and peer GOAWAY; independent peer testing
      - Outgoing TLS with ALPN
-     - Independent TLS/ALPN hyper-h2 peer QA passed; no H2 extended CONNECT
+     - Independent TLS/ALPN hyper-h2 peer QA; no outbound H2 extended CONNECT
    * - WebSocket server
-     - H1 upgrade/close verified
-     - Accepted H1 connection
-     - Masking and frame limits
+     - H1 upgrade and opt-in H2 extended CONNECT; optional per-message deflate
+     - Native H1/H2 serving
+     - Masking, frame and message limits; ext-zlib for compression
    * - WebSocket client
      - Verified outbound ws/wss HTTP/1.1 handshake, subprotocols and masked framing; validated with focused tests
      - Outbound TCP/TLS, Select loop
-     - Independent WSS/close/cancellation/multi-peer QA passed; no H2 extended CONNECT
+     - Independent WSS/close/cancellation/multi-peer QA; outbound H1 only
    * - H2 extended CONNECT
-     - Not qualified
-     - HTTP/2
-     - No support claim
+     - Explicit native server support (RFC 8441)
+     - HTTP/2 streams
+     - Disabled by default; server advertises SETTINGS 0x8 only when enabled; no outbound H2 WebSocket client
+   * - Streaming HTTP gzip
+     - Explicit bounded outbound upload and response adapters
+     - H1/H2 clients
+     - Optional ext-zlib; no implicit decoding, coding negotiation or retry
+   * - Shared HTTP streaming
+     - Bounded pull response owner and backpressure; incremental uploads
+     - H1/H2 clients and native inbound protocol paths
+     - Read/end notification, cancellation and EOF semantics
    * - Inbound and outbound UDP
      - Connected/unconnected endpoint budgets
      - Native UDP
@@ -68,7 +76,7 @@ Network, protocols and worker capabilities
    * - Pooled connections
      - Scoped bounded active leases, FIFO waiters, idle TTL and owner transfer
      - Outbound streams
-     - No integrated high-level HTTP dial pool
+     - Explicit scoped H1/H2 session management; no implicit proxy or cross-origin coalescing
    * - CONNECT/SOCKS5 proxy
      - Proxy tunnel development
      - Outgoing TCP/TLS
@@ -95,8 +103,16 @@ Network, protocols and worker capabilities
      - No directory fsync, crash-durable or race-free sandbox guarantee
    * - Executable subprocess supervision
      - Cancellation, heartbeat, idle deadlines, inherited terminal I/O and bounded capture/streaming
-     - Synchronous ProcessRunner; separate from prefork Supervisor
+     - Blocking, cooperative and asynchronous ProcessRunner; separate from prefork Supervisor
      - POSIX pipes; Windows PHP 8.5+ output pipes only, 8.4 inherited/null; direct-child termination on Windows
+   * - Optional native PTY
+     - Controlling terminal, resize and bounded process retirement
+     - Linux non-thread-safe CLI only
+     - Operator-installed native extension and trusted helper; capability check; no pipe fallback
+   * - Inherited socket activation
+     - Validated one-time adoption of service-manager TCP, Unix and UDP listeners
+     - Linux non-thread-safe CLI only
+     - Optional native extension; canonical manifest; no inherited TLS
    * - Native process supervision
      - Generation and recycle controls
      - Native fork/signal owner
@@ -130,7 +146,7 @@ Native HTTP/3 and QUIC are removed in Runwire 4.0. Use independent
 edge termination and forward HTTP/1.1 or HTTP/2. Ordinary UDP remains
 available and is not a QUIC substitute.
 
-**WebTransport is not included in Runwire 4.0.** No WebTransport client,
+**WebTransport remains excluded.** No WebTransport client,
 server, session API or datagram fallback is provided.
 
 **Nested TLS over an HTTPS proxy is not yet supported.** A cleartext
@@ -185,8 +201,14 @@ validate the actual behavior. Start with
      - :doc:`protocols-3.0` and :doc:`protocol-failure-atlas-3.0`
      - ``tests/Http2ConnectionTest.php``
    * - WebSocket upgrade and backpressure
-     - :doc:`inbound-handbook-3.0`
-     - ``tests/WebSocketIntegrationTest.php``
+     - :doc:`inbound-handbook-3.0` and :doc:`protocols-3.0`
+     - ``tests/WebSocketIntegrationTest.php`` and ``tests/Http2WebSocketConnectTest.php``
+   * - Pull HTTP streaming and gzip
+     - :doc:`outbound-handbook-3.0` and :doc:`protocols-3.0`
+     - ``tests/ClientPullExchangeTest.php`` and ``tests/HttpClientCompressionTest.php``
+   * - Socket activation and PTY
+     - :doc:`transport-guide-3.0` and :doc:`process-supervision-4.1`
+     - Native socket activation and process platform workflows
    * - TCP/Unix framed connections
      - :doc:`inbound-handbook-3.0` and :doc:`feature-workflows-3.0`
      - ``tests/fixtures/portable_native_acceptance.php``

@@ -195,7 +195,8 @@ Full WebSocket echo server with an explicit Origin allowlist
 session with an independent message and close lifecycle. **Why:** the
 application must authorize the handshake before switching protocols.
 **When:** choose this for an interactive H1 browser/client connection,
-not as an HTTP/2 extended-CONNECT implementation.
+or adapt the same authorized upgrade callback for a native H2 server using
+``Http2Limits::withWebSocketConnect()``. This example configures H1.
 
 Save as ``websocket.php`` in the repository root:
 
@@ -491,7 +492,8 @@ The multiplexed H2 connection exposes its available stream slots before
 admission. GOAWAY permanently stops admission, settles refused streams,
 and retains accepted responses until the final live stream settles. The
 transport then retires rather than remaining an unborrowable socket.
-Automatic pooled H2 idle expiry remains a separate integration obligation.
+The explicit HTTP session pool owns idle expiry and accepts no new stream
+on a draining connection; see :doc:`outbound-handbook-3.0`.
 
 Inbound body dispatch reuses the bounded shared chunk queue. HTTP/1 fixed
 and chunked parsing advance directly by the bytes consumed instead of

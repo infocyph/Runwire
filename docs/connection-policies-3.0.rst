@@ -1,10 +1,11 @@
 Pool, proxy, relay and credential boundaries
 ============================================
 
-Runwire provides bounded H1 connections and an experimental
-H2 one-shot TLS client, idle pool admission and TCP/Unix relay primitives;
-automatic pool-backed H2 multiplex reuse remains unfinished; bounded
-CONNECT/SOCKS5 negotiation has independently verified standalone adapters.
+Runwire provides bounded H1 and H2 exchanges, explicit scoped HTTP session
+pools and TCP/Unix relay primitives. HTTP/2 multiplex reuse is available
+through PooledHttp2Session; HttpSessionManager can share physical quotas
+for negotiated H1/H2 sockets. CONNECT/SOCKS5 negotiation has independently
+verified standalone adapters, not implicit pooled proxy routing.
 
 Connection identity and reuse
 -----------------------------
@@ -24,13 +25,14 @@ tunnels whose native target port is unavailable. This prevents a direct
 origin key from relabeling a proxy connection after TLS handoff. No
 proxy connection coalescing or implicit proxy dial is supported.
 
-An experimental ``BoundedConnectionPool`` now adds finite active lease
+``BoundedConnectionPool`` provides finite active lease
 slots, FIFO waiter admission, explicit waiter timeouts/cancellation, and
 caller-owned release of successful or failed dials. A null connection
 with no error grants a reserved dial slot; it is NOT a dial itself.
-There is still no automatic connection dialing; H2 admission and GOAWAY
-handling exist but are not automatically integrated into pooled dialing.
-An experimental ``IdleConnectionPool`` can retain a finite number of
+These low-level pool primitives do not dial by themselves. The explicit
+HTTP session owners perform scoped dial admission and H2 GOAWAY retirement;
+see :doc:`outbound-handbook-3.0`.
+``IdleConnectionPool`` can retain a finite number of
 already verified, fully quiescent streams for a finite TTL, in separate
 ``PoolIsolationKey`` identity buckets. It installs its own exclusive
 callback owner to evict any unsolicited inbound bytes, peer EOF or closed
@@ -124,10 +126,11 @@ Runnable focused regressions
    vendor/bin/pest tests/PoolIsolationKeyTest.php tests/OutboundAddressPolicyTest.php
    vendor/bin/pest tests/TlsClientDialerTest.php tests/ExtendedConnectRejectionTest.php
 
-HTTP/2 extended CONNECT are not advertised; the shared
-request-header validator rejects unsupported ``:protocol`` values
-rather than silently advertising unimplemented protocol variants. Ordinary CONNECT
-parsing does not constitute successful proxy negotiation.
+HTTP/2 extended CONNECT is disabled by default. The native server advertises
+SETTINGS_ENABLE_CONNECT_PROTOCOL only when ``Http2Limits::withWebSocketConnect()``
+is selected; request validation then permits only the supported websocket
+protocol. Ordinary CONNECT parsing does not constitute successful proxy
+negotiation. Outbound WebSocket remains H1.
 
 Active pool isolation caveats
 -----------------------------

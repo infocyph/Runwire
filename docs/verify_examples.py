@@ -36,7 +36,10 @@ capabilities = (docs / "features.rst").read_text()
 required_capabilities = ("TCP and Unix server", "HTTP/1.1 server", "HTTP/2 server",
                          "WebSocket server", "Fiber tasks and cancellation",
                          "Async disk jobs", "Native process supervision",
-                         "Automatic autoscaling", "Swoole/OpenSwoole")
+                         "Automatic autoscaling", "Swoole/OpenSwoole",
+                         "H2 extended CONNECT", "Streaming HTTP gzip",
+                         "Shared HTTP streaming", "Optional native PTY",
+                         "Inherited socket activation")
 require("Native HTTP/3 and QUIC are removed" in capabilities, "Removed transport scope missing")
 for capability in required_capabilities:
     require(capability in capabilities, f"Missing feature documentation: {capability}")

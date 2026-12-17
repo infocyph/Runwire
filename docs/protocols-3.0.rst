@@ -12,7 +12,7 @@ body size, parser budgets and connection idle timeout. The
 Http1ClientRequestWriter and Http1ClientResponseParser handle
 incremental bodies, chunked responses, trailers and malformed
 messages. Runwire also provides experimental ``Http1ConnectedExchange`` which streams one request and one response over an already verified established TCP/TLS connection; it offers no DNS dialing, redirecting or active pooling. It releases a fully framed, empty keep-alive socket only after response completion. The experimental ``Http1OutboundClient`` now connects via the shared off-loop DNS and verified Happy Eyeballs dialer, enforcing exact origin TLS identity and HTTP/1.1 ALPN; independent numeric TCP response tests are present. The opt-in ``Http1PolicyClient`` enforces bodyless GET/HEAD redirects, bounded retries, and cross-origin secret stripping. ``BoundedConnectionPool`` supports isolated lease admission and idle reuse but is not automatically wired into the client. The H2 client now has one-shot and live shared-connection paths;
-A unified automatic H1/H2 session pool is not advertised.
+Explicit HttpSessionManager registration provides scoped H1/H2 session pooling and negotiated physical quotas, not automatic cross-origin or proxy coalescing.
 
 .. code-block:: console
 
@@ -126,7 +126,7 @@ bounded concurrent same-origin GET/HEAD streams, reuses one HPACK decoder,
 prevents cross-stream CONTINUATION interleaving and isolates client CANCEL,
 peer RST and GOAWAY. **It does not itself own a socket, TLS identity, deadline, write budget
 or event loop.** The separate Http2MultiplexConnection supplies that
-callback/transport integration. Automatic cross-protocol HTTP pooling remains out of scope, while independently qualified five-pair H2/WS and full mixed 1800s gates have accepted release evidence.
+callback/transport integration. Explicit scoped HTTP session pooling uses the managed connection owner; arbitrary cross-origin or proxy reuse remains outside the contract. Independent protocol and release-performance gates remain distinct.
 
 .. code-block:: console
 
@@ -146,8 +146,8 @@ pretending the fixture performs TLS verification. The independent
 ``hyper-h2`` TLS suite separately verifies the real shared-connection
 multiplexer with reversed responses, large flow windows, authenticated
 cancellation and slow sibling completion. HTTP/2 interoperability tests
-is covered; full automatic pooling and frozen-release performance
-certification remain separate gates. The specified API and protocol limits apply.
+is covered; explicit scoped session pooling and release performance
+certification have their own verification gates. The specified API and protocol limits apply.
 
 .. code-block:: console
 

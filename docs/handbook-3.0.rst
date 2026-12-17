@@ -132,8 +132,8 @@ Capability truthfulness
      - Inbound protocol support; distinct outbound client APIs
      - One magical client covering all protocol versions
    * - WebSocket
-     - H1 upgrade and opt-in outbound ws/wss client
-     - H2 extended-CONNECT WebSocket compatibility
+     - Native H1 upgrade, opt-in native H2 extended CONNECT and outbound H1 ws/wss client
+     - Outbound H2 WebSocket or arbitrary host-managed upgrade support
    * - WebTransport
      - Explicitly excluded from 4.0
      - Any hidden compatibility shim or fake QUIC DATAGRAM mapping

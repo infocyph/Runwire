@@ -101,10 +101,10 @@ Transport and workload features
      - Release throughput, full hostility matrix and cross-protocol churn remain gated
    * - HTTP clients
      - Verified H1/H2 clients with independent protocol acceptance
-     - Exact-source H2/WS paired comparison and full 1800s resource certification accepted; unified HTTP pooling remains separate
+     - Explicit scoped H1/H2 pooling and independent protocol acceptance; host-specific qualification and release benchmarking remain separate
    * - WebSocket
-     - Inbound HTTP/1.1 upgrade and supported outbound ws/wss upgrade with shared masking, fragmentation and close
-     - Independent TCP/TLS peer and churn tests pass on supported paths; sustained certification is separate; H2 extended CONNECT remains unavailable
+     - Native inbound H1 and opt-in H2 upgrade; outbound H1 ws/wss with shared session framing and optional compression
+     - H2 extended CONNECT is server-side only; ext-zlib is required for explicit deflate; host-managed response writers do not implement native upgrade
    * - Asynchronous file I/O
      - Bounded off-loop operations, exclusive persistent worker handles, descriptor copy, opt-in same-directory replacement, native file fsync and scoped chunk adapters
      - Requires CLI/process pipes and qualified host filesystem; no race-free sandbox, directory durability, native kernel AIO or final throughput certification

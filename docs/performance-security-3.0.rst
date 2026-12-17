@@ -65,7 +65,7 @@ connected IP; applications without an explicit policy are not
 automatically protected. TlsClientOptions verifies peer chain/name
 and ALPN. PoolIsolationKey prevents treating different scopes,
 trust revisions or proxy identities as one reusable identity.
-Bounded connection pooling, CONNECT/SOCKS5 tunnels, and H1 redirect/retry policies exist as separate opt-in primitives. A general automatic cross-protocol H1/H2 HTTP connection pool is **not** implemented; do not interpret the primitives as a unified high-level session manager.
+Bounded connection pooling, CONNECT/SOCKS5 tunnels and H1 redirect/retry policies remain opt-in. Explicit ``HttpSessionManager`` registration provides scoped H1/H2 session management and negotiated physical quotas. It does not automatically pool arbitrary origins, proxy tunnels or requests outside its registered policy.
 
 Filesystem threats include symlink traversal, TOCTOU, directory
 permissions, cross-device rename, partial writes and false fsync

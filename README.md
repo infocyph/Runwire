@@ -36,9 +36,13 @@ Optional runtime capabilities:
 | `ext-openssl`                     | native TLS and HTTP/2 ALPN                                                                                           |
 | `ext-swoole` / `ext-openswoole` | Swoole/OpenSwoole host runtime integration; select `RuntimeDriver::SWOOLE` explicitly when using this host adapter |
 | `ext-sockets`                     | optional low-level socket features                                                                                   |
+| `ext-zlib`                        | explicit streaming HTTP gzip and bounded WebSocket per-message deflate                                                |
+| Optional `runwire_native` build   | Linux non-thread-safe CLI socket activation and native PTY; PTY also needs the trusted session executable             |
 | OPcache                             | persistent bytecode caching                                                                                          |
 
 Without PCNTL/POSIX, native CLI uses Runwire's portable single-process runtime. Prefork-only capabilities are not advertised there.
+
+Runwire 4.2 adds bounded pull HTTP streaming, explicit streaming gzip, opt-in WebSocket deflate and native inbound HTTP/2 extended CONNECT. The optional Linux native extension supports validated inherited TCP/Unix/UDP listeners and native PTY sessions; both are capability-gated and fail closed rather than silently falling back. See the [protocol guide](docs/protocols-3.0.rst), [outbound handbook](docs/outbound-handbook-3.0.rst) and [socket activation guide](docs/transport-guide-3.0.rst#explicit-linux-socket-activation).
 
 ## Native HTTP quick start
 
@@ -402,6 +406,8 @@ Treat limit increases as capacity-planning decisions and verify them with soak/l
 `ProcessRunner` executes validated argv directly with shell bypass and does not require PCNTL. Its default `allowedExecutables: null` means any validated **absolute** executable path is permitted. Security-sensitive consumers should supply an explicit executable allowlist and bound environment, cwd, stdin, output, and timeout policies.
 
 Runwire 4.1 adds per-run cancellation, heartbeat and idle deadlines, inherited terminal I/O, opt-in parent signal handling, independent capture/stream budgets, and explicitly allowlisted executable lookup and environment inheritance. Known Linux descendants are tracked during termination. Windows PHP 8.5+ supports output capture and streaming; writable subprocess pipes and Windows descendant-tree ownership are not supported. Windows PHP 8.4 supports inherited or null descriptors only.
+
+Runwire 4.2 extends process execution with cooperative and asynchronous handles, plus optional Linux native PTY allocation and resize through `ProcessRunner::startTerminal()` and `TerminalOptions`. Native PTY support requires the installed native extension and session helper; inherited I/O and pipes remain separate modes.
 
 See the security guide before exposing process execution to application-controlled input, and the [process supervision handbook](docs/process-supervision-4.1.rst) for controls, migration and platform limits.
 

@@ -36,6 +36,12 @@ concerns on distinct value objects and immutable policies.
    * - `ConnectionLimits` / `Http1Options` / `Http2Options`
      - Input/output and stream/header/body bounds
      - Slow peer and oversized requests
+   * - ``Http2Limits::withWebSocketConnect()`` / ``WebSocketOptions::withCompression()``
+     - Explicit native H2 WebSocket serving and bounded no-context-takeover compression (off by default)
+     - Origin policy, stream/message limits and optional ext-zlib
+   * - ``SocketActivation`` / ``TerminalOptions``
+     - Optional Linux listener adoption and native interactive process terminal
+     - Capability detection, trusted manifests and installed native artifacts
    * - `ProcessExecutor` / `AsyncFileSystem`
      - Off-reactor worker and queue limits
      - Worker exhaustion and cancellation

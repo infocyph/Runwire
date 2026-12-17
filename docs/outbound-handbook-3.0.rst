@@ -103,7 +103,7 @@ contract. A single-request path is not automatically multiplexing.
 The separate `Http2MultiplexConnection` supports shared-session
 behavior subject to stream limits, flow credit, GOAWAY and
 independently cancellable sibling requests. H2 server push and H2
-WebSocket extended CONNECT are not silently supported.
+client WebSocket extended CONNECT are outside the outbound HTTP client contract.
 
 Independent hyper-h2 reference tests provide stronger evidence than
 connecting two Runwire implementations. Do not share one H2 session
@@ -504,28 +504,23 @@ remote proxy egress and routing are still trusted, and encrypted proxy
 nesting is still unsupported. Automatic proxy selection and pooled proxy
 routes are not provided by this lifecycle.
 
-HTTP content coding evaluation
-------------------------------
+Explicit HTTP content coding
+----------------------------
 
-Runwire's client exposes representation bytes after transfer framing, not
-implicitly decoded content. Content-Encoding and Content-Length remain
-about the received representation. Application-supplied encoded uploads
-and explicitly requested response codings remain possible; the transport
-must not add Accept-Encoding or silently inflate a response. PHP's
-``inflate_add()`` returns the output as a string without an output-length
-parameter (https://www.php.net/manual/en/function.inflate-add.php).
-A bounded streaming codec needs compressed and expanded byte budgets,
-work-per-turn caps, integrity/trailing-data checks, stream cancellation,
-and no silent replay of an advanced encoder. A post-allocation size check
-alone is insufficient. Under the frozen dependency/extension policy, the
-recommendation is no automatic compression in 4.2 until a measured bounded
-implementation exists. This evaluation is not a maintainer-approved
-unsupported disposition or a compression throughput claim.
+By default the client exposes representation bytes after transfer framing,
+not implicitly decoded content. Content-Encoding and Content-Length remain
+about the received representation. Runwire 4.2 adds explicit streaming gzip
+with optional ext-zlib: use ``ClientRequest::withGzipBody()`` for a single-use
+upload and ``ClientGzipResponse`` for response decoding. The client does not
+add Accept-Encoding automatically. Compressed and decoded sizes, native
+input slices and work per turn are bounded; invalid or incomplete members
+fail terminal completion. Cancellation retires an advanced encoder without
+silent replay. See :doc:`protocols-3.0` for the adapters and wire semantics.
 
 WebSocket compression
 ---------------------
 
-Native HTTP/1 WebSocket clients and servers support explicit RFC 7692
+Native HTTP/1 WebSocket clients and native HTTP/1 or opt-in HTTP/2 servers support explicit RFC 7692
 per-message deflate with the optional native zlib extension.
 Set ``(new WebSocketOptions())->withCompression(true)`` on both roles to opt in.
 Only the profile with both ``server_no_context_takeover`` and
@@ -549,24 +544,24 @@ slices, checks cumulative wire and decoded bytes, reserves a conservative native
 context allowance under the worker byte budget, and is cleared at message end or closure. At most one compressed frame is processed in each reactor dispatch turn. Text is UTF-8 validated after
 decoding and delivered through the ordinary message or chunk interface.
 The independent ws/wss fixture exercises both negotiation directions and
-fragmented peer messages; hosted qualification is required before release.
+fragmented peer messages. Native upgrade support does not imply upgrade through a host-managed response writer.
 
-HTTP/2 WebSocket feasibility
-----------------------------
+HTTP/2 WebSocket boundaries
+---------------------------
 
-RFC 8441 (https://www.rfc-editor.org/rfc/rfc8441.html) requires a peer
-advertisement of SETTINGS_ENABLE_CONNECT_PROTOCOL before the client uses
-extended CONNECT, including the :protocol pseudo-field. The current H2
-settings do not advertise it, request validation rejects :protocol, and
-WebSocketUpgrade accepts only the native H1 writer. A WebSocket-over-H2
-owner must bind frame transport to a single stream rather than claim the
-physical Connection's callbacks, maintain both stream and connection flow
-control, preserve sibling streams during cancellation/close, and apply the
-same browser-origin and authorization policy as H1. The scoped H2 client
-currently has no general streaming upload owner; adding a pseudo-field
-alone would not implement RFC 8441. Recommendation: retain the explicit
-H1-only mode until stream-owned bidirectional transport and independent
-qualification are available. No implicit downgrade or WebTransport.
+Runwire 4.2 implements native inbound RFC 8441 extended CONNECT when the
+server explicitly enables ``Http2Limits::withWebSocketConnect()``. The
+server advertises SETTINGS_ENABLE_CONNECT_PROTOCOL, validates the websocket
+pseudo-field and accepts via ``WebSocketUpgrade::accept()``. A successful
+upgrade returns status 200; the WebSocket owns only its stream, including
+flow credit, cancellation and close. Sibling streams retain independent
+lifetimes. The same browser-Origin, subprotocol and authorization policies
+apply as in H1. See :doc:`protocols-3.0` for the server contract.
+
+``WebSocketClient::connect()`` still performs outbound HTTP/1.1 ws/wss.
+It neither initiates extended CONNECT nor implicitly downgrades from H2.
+HTTP/2 streaming uploads are separate from H2 WebSocket support. There is
+no WebTransport capability.
 
 Trailer fidelity and limits
 ---------------------------
@@ -692,8 +687,8 @@ Use ``sendMessageFragment($bytes, $binary, $final)`` for incremental output.
 The message type must stay fixed until final. Retry the same fragment if
 the returned write result is rejected; wait for drain when pressured.
 Do not interleave a second data message; ping/pong and close remain allowed.
-Close the connection to abandon a partially transmitted message. No new
-compression or extended CONNECT capability is implied.
+Close the connection to abandon a partially transmitted message. This fragment API does not itself compress messages; use the explicit
+compression API for a bounded complete message.
 
 HTTP/2 incremental uploads
 --------------------------
