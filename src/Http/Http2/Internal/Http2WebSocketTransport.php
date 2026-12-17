@@ -16,12 +16,6 @@ use WeakReference;
 /** @internal RFC 8441 transport: one HTTP/2 stream, never a physical socket owner. */
 final class Http2WebSocketTransport
 {
-    /** @var (Closure(string, bool):WriteResult)|null */
-    private ?Closure $send;
-
-    /** @var (Closure(CloseReason):void)|null */
-    private ?Closure $reset;
-
     private bool $closed = false;
 
     private bool $endSent = false;
@@ -35,6 +29,12 @@ final class Http2WebSocketTransport
     private ?object $owner = null;
 
     private bool $paused = false;
+
+    /** @var (Closure(CloseReason):void)|null */
+    private ?Closure $reset;
+
+    /** @var (Closure(string, bool):WriteResult)|null */
+    private ?Closure $send;
 
     /**
      * @param callable(string,bool):WriteResult $send
@@ -123,7 +123,7 @@ final class Http2WebSocketTransport
     /** Report stream-local write pressure. */
     public function isWritePressured(): bool
     {
-        return $this->stream?->writePressured ?? false;
+        return $this->stream->writePressured ?? false;
     }
 
     /** @param callable():void $callback */

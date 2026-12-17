@@ -73,4 +73,4 @@ if ($messages !== 2 || $closes !== [1000, 1006] || $diagnostics->readWatchers !=
     || $diagnostics->writeWatchers !== 0 || $diagnostics->timersActive !== 0 || $diagnostics->deferredBacklog !== 0) {
     throw new RuntimeException('Extended CONNECT independent peer did not retire all stream owners.');
 }
-fwrite(STDOUT, "PASS h2 websocket" . PHP_EOL);
+fwrite(STDOUT, 'PASS h2 websocket' . PHP_EOL);

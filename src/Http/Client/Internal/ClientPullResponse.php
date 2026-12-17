@@ -32,7 +32,7 @@ final class ClientPullResponse implements ClientResponseInterface, RequestBodyIn
 
     private ?Headers $headers = null;
 
-    private ?int $shutdown = null;
+    private ?int $shutdown;
 
     private ?int $status = null;
 

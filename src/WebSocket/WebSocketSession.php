@@ -23,6 +23,7 @@ use InvalidArgumentException;
 use LogicException;
 use OverflowException;
 use ReflectionClass;
+use ReflectionProperty;
 use Throwable;
 
 /**
@@ -36,15 +37,7 @@ final class WebSocketSession
 
     private const int MAX_DRAIN_OBSERVERS = 16;
 
-    private readonly ?ByteBudget $budget;
-
-    private readonly Connection|Http2WebSocketTransport $connection;
-
-    private readonly LoopInterface $loop;
-
-    private readonly WebSocketOptions $options;
-
-    private readonly WebSocketFrameParser $parser;
+    private ?ByteBudget $budget;
 
     /** @var Closure(self, int, string): void|null */
     private ?Closure $closeCallback = null;
@@ -61,8 +54,16 @@ final class WebSocketSession
 
     private bool $closing = false;
 
+    private Connection|Http2WebSocketTransport $connection;
+
     /** @var list<Closure(self): void> */
     private array $drainCallbacks = [];
+
+    private LoopInterface $loop;
+
+    private WebSocketOptions $options;
+
+    private WebSocketFrameParser $parser;
 
     private bool $peerCloseReceived = false;
 
@@ -97,8 +98,8 @@ final class WebSocketSession
     ): self {
         // Only this final class is allocated here; no external type or constructor is bypassed.
         $session = new ReflectionClass(self::class)->newInstanceWithoutConstructor();
-        $session->selectedSubprotocol = $subprotocol;
-        $session->clientMode = false;
+        new ReflectionProperty(self::class, 'selectedSubprotocol')->setValue($session, $subprotocol);
+        new ReflectionProperty(self::class, 'clientMode')->setValue($session, false);
         $session->initialize($loop, $transport, $options, '');
 
         return $session;
@@ -327,59 +328,6 @@ final class WebSocketSession
         return $this->selectedSubprotocol;
     }
 
-    /** @throws \Throwable */
-    private function initialize(LoopInterface $loop, Connection|Http2WebSocketTransport $connection, WebSocketOptions $options, string $initialBytes): void
-    {
-        $this->budget = $connection->bufferBudget();
-        $this->connection = $connection;
-        $this->loop = self::retainLoop($loop);
-        $this->options = self::retainOptions($options);
-        $this->parser = new WebSocketFrameParser($this->options, $this->budget, expectMasked: !$this->clientMode);
-        $this->lastActivityAt = $this->loop->now();
-
-        $connection->handoffCallbacks(
-            $this,
-            function (): void {
-                $this->receiveReady();
-            },
-            function (): void {
-                $this->notifyDrain();
-            },
-            function (): void {
-                $this->handleEof();
-            },
-        );
-
-        try {
-            $connection->onClose(function (): void {
-                $this->finishClosed();
-            });
-            if ($this->isClosed()) {
-                return;
-            }
-
-            $this->parser->append($initialBytes);
-            if ($initialBytes !== '' || $connection->receivedBytes() > 0) {
-                $this->schedulePump();
-            }
-            $this->scheduleHeartbeat($this->options->heartbeatIntervalSeconds);
-        } catch (Throwable $error) {
-            ConnectionCallbackDispatcher::retire($error, static fn() => $connection->abort(CloseReason::LOCAL_ABORT));
-
-            throw $error;
-        }
-    }
-
-    private static function retainLoop(LoopInterface $loop): LoopInterface
-    {
-        return $loop;
-    }
-
-    private static function retainOptions(WebSocketOptions $options): WebSocketOptions
-    {
-        return $options;
-    }
-
     /**
      * @throws \InvalidArgumentException
      */
@@ -497,6 +445,49 @@ final class WebSocketSession
         $result = $this->sendFrame(0xA, $payload, true);
         if (!$result->accepted()) {
             $this->connection->abort(CloseReason::WRITE_ERROR);
+        }
+    }
+
+    /** @throws \Throwable */
+    private function initialize(LoopInterface $loop, Connection|Http2WebSocketTransport $connection, WebSocketOptions $options, string $initialBytes): void
+    {
+        $this->budget = $connection->bufferBudget();
+        $this->connection = $connection;
+        $this->loop = $loop;
+        $this->options = $options;
+        $this->parser = new WebSocketFrameParser($this->options, $this->budget, expectMasked: !$this->clientMode);
+        $this->lastActivityAt = $this->loop->now();
+
+        $connection->handoffCallbacks(
+            $this,
+            function (): void {
+                $this->receiveReady();
+            },
+            function (): void {
+                $this->notifyDrain();
+            },
+            function (): void {
+                $this->handleEof();
+            },
+        );
+
+        try {
+            $connection->onClose(function (): void {
+                $this->finishClosed();
+            });
+            if ($this->isClosed()) {
+                return;
+            }
+
+            $this->parser->append($initialBytes);
+            if ($initialBytes !== '' || $connection->receivedBytes() > 0) {
+                $this->schedulePump();
+            }
+            $this->scheduleHeartbeat($this->options->heartbeatIntervalSeconds);
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, static fn() => $connection->abort(CloseReason::LOCAL_ABORT));
+
+            throw $error;
         }
     }
 

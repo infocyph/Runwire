@@ -44,11 +44,17 @@ function extendedConnectHead(int $id, array $fields, bool $end = false): string
     return FrameWriter::encode(new Frame(FrameType::HEADERS->value, $end ? 0x5 : 0x4, $id, new Encoder()->encode($fields)));
 }
 
-it('validates explicit extended CONNECT without permitting other pseudo-header combinations', function (): void {
+it('validates explicit extended CONNECT without permitting other pseudo-header combinations', /**
+ * @throws \InvalidArgumentException
+ */ function (): void {
     $validator = RequestHeaderValidator::webSocketConnect();
     $fields = extendedConnectFields();
     $head = $validator->request($fields);
-    expect(PeerSettings::local(new Http2Limits()->withWebSocketConnect())[PeerSettings::ENABLE_CONNECT_PROTOCOL])->toBe(1)
+    $default = new Http2Limits();
+    $enabled = $default->withWebSocketConnect();
+    expect($default->webSocketConnectEnabled())->toBeFalse()
+        ->and($enabled->webSocketConnectEnabled())->toBeTrue()
+        ->and(PeerSettings::local($enabled)[PeerSettings::ENABLE_CONNECT_PROTOCOL])->toBe(1)
         ->and($head->target)->toBe('/ws')
         ->and($head->headers->first('host'))->toBe('example.test')
         ->and($head->webSocketScheme())->toBe('http');
@@ -58,7 +64,7 @@ it('validates explicit extended CONNECT without permitting other pseudo-header c
         expect(fn() => $validator->request(array_values($invalid)))->toThrow(HeaderValidationException::class);
     }
     $invalid = $fields;
-    $invalid[1][1] = 'unknown';
+    $invalid[1] = [':protocol', 'unknown'];
     expect(fn() => $validator->request($invalid))->toThrow(HeaderValidationException::class);
     expect(fn() => $validator->request([...$fields, ['content-length', '0']]))->toThrow(HeaderValidationException::class);
     expect(fn() => $validator->request([...$fields, [':protocol', 'websocket']]))->toThrow(HeaderValidationException::class);

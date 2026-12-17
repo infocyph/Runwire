@@ -367,6 +367,20 @@ final class Runtime
         return $this;
     }
 
+    private static function activatedEndpoint(Server|StreamServer|DatagramServer $server): string
+    {
+        $scheme = match (true) {
+            $server instanceof Server => $server->tls === null ? 'tcp' : 'tls',
+            $server instanceof StreamServer => $server->tls === null ? $server->transport->value : 'tls',
+            $server instanceof DatagramServer => 'udp',
+        };
+        $address = $scheme === 'tls' && str_starts_with($server->address, 'tcp://')
+            ? substr($server->address, 6)
+            : $server->address;
+
+        return str_starts_with($address, $scheme . '://') ? $address : $scheme . '://' . $address;
+    }
+
     /**
      * @throws \Throwable
      */
@@ -469,19 +483,6 @@ final class Runtime
                 'Supervisor lifecycle events require PCNTL/POSIX prefork capabilities.',
             );
         }
-    }
-
-    private static function activatedEndpoint(Server|StreamServer|DatagramServer $server): string
-    {
-        $scheme = match (true) {
-            $server instanceof Server => $server->tls === null ? 'tcp' : 'tls',
-            $server instanceof StreamServer => $server->tls === null ? $server->transport->value : 'tls',
-            $server instanceof DatagramServer => 'udp',
-        };
-        $address = $scheme === 'tls' && str_starts_with($server->address, 'tcp://')
-            ? substr($server->address, 6)
-            : $server->address;
-        return str_starts_with($address, $scheme . '://') ? $address : $scheme . '://' . $address;
     }
 
     /**

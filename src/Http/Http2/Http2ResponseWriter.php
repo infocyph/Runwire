@@ -40,9 +40,6 @@ final class Http2ResponseWriter implements InformationalResponseWriterInterface
 
     private readonly ResponseTerminalState $terminal;
 
-    /** @var (Closure(?string,WebSocketOptions):WebSocketSession)|null */
-    private ?Closure $upgradeWebSocket = null;
-
     private int $bodyBytes = 0;
 
     private bool $bodySuppressed = false;
@@ -54,6 +51,9 @@ final class Http2ResponseWriter implements InformationalResponseWriterInterface
     private int $informationalCount = 0;
 
     private bool $started = false;
+
+    /** @var (Closure(?string,WebSocketOptions):WebSocketSession)|null */
+    private ?Closure $upgradeWebSocket = null;
 
     /**
      * @param callable(int, list<array{0: string, 1: string}>): WriteResult $sendHeaders
@@ -84,6 +84,20 @@ final class Http2ResponseWriter implements InformationalResponseWriterInterface
      * @throws \Throwable
      */
     #[\Override]
+    /**
+     * Register the exact stream upgrade owner before dispatch.
+     * @param callable(?string,WebSocketOptions):WebSocketSession $upgrade
+     * @throws \LogicException
+     * @internal
+     */
+    public function enableWebSocketConnect(callable $upgrade): void
+    {
+        if ($this->started || $this->ended || $this->upgradeWebSocket !== null) {
+            throw new LogicException('HTTP/2 WebSocket CONNECT owner is already configured or retired.');
+        }
+        $this->upgradeWebSocket = $upgrade(...);
+    }
+
     public function end(string $finalChunk = ''): WriteResult
     {
         if ($this->ended) {
@@ -211,7 +225,7 @@ final class Http2ResponseWriter implements InformationalResponseWriterInterface
             throw new LogicException('HTTP response has already started.');
         }
         ResponseSemantics::assertFinalStatus($status);
-        if ($this->upgradeWebSocket !== null && $status >= 200 && $status < 300) {
+        if ($this->upgradeWebSocket !== null && $status < 300) {
             throw new LogicException('Extended CONNECT success requires explicit WebSocket acceptance.');
         }
 
@@ -245,6 +259,37 @@ final class Http2ResponseWriter implements InformationalResponseWriterInterface
      * @throws \LogicException
      */
     #[\Override]
+    /**
+     * @internal Accept a validated RFC 8441 request without ending the HTTP/2 DATA stream.
+     * @throws \Throwable
+     */
+    public function upgradeWebSocket(?string $subprotocol, WebSocketOptions $options): WebSocketSession
+    {
+        $upgrade = $this->upgradeWebSocket;
+        if ($upgrade === null || $this->started || $this->ended) {
+            throw new LogicException('No unclaimed HTTP/2 WebSocket CONNECT stream.');
+        }
+        $headers = [[':status', '200']];
+        if ($subprotocol !== null) {
+            $field = new HeaderField('sec-websocket-protocol', $subprotocol);
+            $headers[] = [$field->name, $field->value];
+        }
+        if ($options->compressionEnabled()) {
+            $headers[] = ['sec-websocket-extensions', WebSocketDeflate::OFFER];
+        }
+        if (!($this->sendHeaders)(200, $headers)->accepted()) {
+            throw new LogicException('Unable to admit the HTTP/2 WebSocket response.');
+        }
+        $this->started = true;
+        $this->upgradeWebSocket = null;
+        $session = $upgrade($subprotocol, $options);
+        $this->ended = true;
+        // End HTTP request bookkeeping, not the independently owned tunnel.
+        $this->terminal->terminate($this);
+
+        return $session;
+    }
+
     public function write(string $chunk): WriteResult
     {
         if ($this->ended) {
@@ -274,51 +319,6 @@ final class Http2ResponseWriter implements InformationalResponseWriterInterface
         }
 
         return $result;
-    }
-
-    /**
-     * Register the exact stream upgrade owner before dispatch.
-     * @param callable(?string,WebSocketOptions):WebSocketSession $upgrade
-     * @throws \LogicException
-     * @internal
-     */
-    public function enableWebSocketConnect(callable $upgrade): void
-    {
-        if ($this->started || $this->ended || $this->upgradeWebSocket !== null) {
-            throw new LogicException('HTTP/2 WebSocket CONNECT owner is already configured or retired.');
-        }
-        $this->upgradeWebSocket = $upgrade(...);
-    }
-
-    /**
-     * @internal Accept a validated RFC 8441 request without ending the HTTP/2 DATA stream.
-     * @throws \Throwable
-     */
-    public function upgradeWebSocket(?string $subprotocol, WebSocketOptions $options): WebSocketSession
-    {
-        if ($this->upgradeWebSocket === null || $this->started || $this->ended) {
-            throw new LogicException('No unclaimed HTTP/2 WebSocket CONNECT stream.');
-        }
-        $headers = [[':status', '200']];
-        if ($subprotocol !== null) {
-            $field = new HeaderField('sec-websocket-protocol', $subprotocol);
-            $headers[] = [$field->name, $field->value];
-        }
-        if ($options->compressionEnabled()) {
-            $headers[] = ['sec-websocket-extensions', WebSocketDeflate::OFFER];
-        }
-        if (!($this->sendHeaders)(200, $headers)->accepted()) {
-            throw new LogicException('Unable to admit the HTTP/2 WebSocket response.');
-        }
-        $this->started = true;
-        $upgrade = $this->upgradeWebSocket;
-        $this->upgradeWebSocket = null;
-        $session = $upgrade($subprotocol, $options);
-        $this->ended = true;
-        // End HTTP request bookkeeping, not the independently owned tunnel.
-        $this->terminal->terminate($this);
-
-        return $session;
     }
 
     private function closedResult(): WriteResult

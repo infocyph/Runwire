@@ -23,18 +23,21 @@ final readonly class RequestHeaderValidator
         'upgrade' => true,
     ];
 
-    private bool $allowWebSocketConnect;
+    private ExtendedConnectMetadata $allowWebSocketConnect;
 
     /**
      * Create a validator labeled for the supplied HTTP protocol.
      */
-    public function __construct(private string $protocol) {}
+    public function __construct(private string $protocol)
+    {
+        $this->allowWebSocketConnect = new ExtendedConnectMetadata();
+    }
 
     /** Create the explicitly enabled HTTP/2 RFC 8441 validator. */
     public static function webSocketConnect(): self
     {
         $validator = new self('HTTP/2');
-        $validator->allowWebSocketConnect = true;
+        $validator->allowWebSocketConnect->value = 'websocket';
 
         return $validator;
     }
@@ -106,7 +109,7 @@ final readonly class RequestHeaderValidator
             ));
         }
         if (!in_array($name, [':method', ':scheme', ':authority', ':path'], true)
-            && !($name === ':protocol' && ($this->allowWebSocketConnect ?? false))) {
+            && !($name === ':protocol' && $this->allowWebSocketConnect->value !== null)) {
             throw new HeaderValidationException(sprintf(
                 'Unsupported %s pseudo-header.',
                 $this->protocol,
@@ -254,9 +257,8 @@ final readonly class RequestHeaderValidator
     {
         $authority = $pseudo[':authority'] ?? null;
         $extended = $pseudo[':protocol'] ?? null;
-        if ($extended !== null && ($method !== 'CONNECT' || $extended !== 'websocket'
-            || $authority === null || !in_array($pseudo[':scheme'] ?? null, ['http', 'https'], true))) {
-            throw new HeaderValidationException('Invalid or unsupported extended CONNECT pseudo-headers.');
+        if ($extended !== null) {
+            $this->validateExtendedConnect($method, $extended, $authority, $pseudo[':scheme'] ?? null);
         }
         if ($method === 'CONNECT' && $extended === null) {
             return $this->connectTarget($pseudo, $authority);
@@ -362,6 +364,16 @@ final readonly class RequestHeaderValidator
                 '%s :authority conflicts with Host.',
                 $this->protocol,
             ));
+        }
+    }
+
+    /**
+     * @throws \Infocyph\Runwire\Http\Internal\HeaderValidationException
+     */
+    private function validateExtendedConnect(string $method, string $protocol, ?string $authority, ?string $scheme): void
+    {
+        if ($method !== 'CONNECT' || $protocol !== 'websocket' || $authority === null || !in_array($scheme, ['http', 'https'], true)) {
+            throw new HeaderValidationException('Invalid or unsupported extended CONNECT pseudo-headers.');
         }
     }
 

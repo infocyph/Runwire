@@ -38,13 +38,7 @@ final readonly class WebSocketUpgrade
         ?string $subprotocol = null,
         ?WebSocketOptions $options = null,
     ): ?WebSocketSession {
-        if ($writer instanceof Http2ResponseWriter) {
-            if ($request->version !== ProtocolVersion::HTTP_2 || $request->extendedProtocol() !== 'websocket') {
-                self::reject($writer, 426, ['sec-websocket-version' => '13']);
-
-                return null;
-            }
-        } elseif (!$writer instanceof Http1ResponseWriter) {
+        if (!$writer instanceof Http2ResponseWriter && !$writer instanceof Http1ResponseWriter) {
             self::reject($writer, 426, ['sec-websocket-version' => '13']);
 
             return null;
@@ -105,7 +99,10 @@ final readonly class WebSocketUpgrade
     /** @return null|array{0: int, 1: array<string, string|list<string>>} */
     private static function extendedRejection(HttpRequest $request): ?array
     {
-        if ($request->method !== 'CONNECT' || $request->extendedProtocol() !== 'websocket') {
+        if ($request->version !== ProtocolVersion::HTTP_2 || $request->extendedProtocol() !== 'websocket') {
+            return [426, ['sec-websocket-version' => '13']];
+        }
+        if ($request->method !== 'CONNECT') {
             return [400, []];
         }
         if ($request->headers->all('sec-websocket-version') !== ['13']) {

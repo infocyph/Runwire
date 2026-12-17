@@ -11,7 +11,7 @@ use Infocyph\Runwire\Http\Headers;
  */
 final readonly class ValidatedRequestHead
 {
-    private string $connectScheme;
+    private ?ExtendedConnectMetadata $connectScheme;
 
     /**
      * Create a validated request head.
@@ -21,21 +21,25 @@ final readonly class ValidatedRequestHead
         public string $target,
         public Headers $headers,
         public ?int $contentLength,
-    ) {}
+    ) {
+        $this->connectScheme = $method === 'CONNECT' ? new ExtendedConnectMetadata() : null;
+    }
+
     /** Return the extended CONNECT transport scheme only for validated WebSocket requests. */
     public function webSocketScheme(): ?string
     {
-        return $this->connectScheme ?? null;
+        return $this->connectScheme->value ?? null;
     }
 
     /** @internal Retain the validated extended CONNECT scheme separately from regular fields. */
     public function withWebSocketConnect(string $scheme): self
     {
-        if (isset($this->connectScheme)) {
+        if ($this->webSocketScheme() !== null) {
             return $this;
         }
-        $head = clone $this;
-        $head->connectScheme = $scheme;
+        $head = new self($this->method, $this->target, $this->headers, $this->contentLength);
+        $selection = $head->connectScheme ?? throw new \LogicException('Extended CONNECT metadata requires CONNECT.');
+        $selection->value = $scheme;
 
         return $head;
     }
