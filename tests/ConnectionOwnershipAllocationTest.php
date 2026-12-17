@@ -29,7 +29,7 @@ it('allocates exclusive callback state only for adapters and retains exact owner
             ->and($connection->callbacksOwnedBy($owner))->toBeFalse();
         expect(fn() => $connection->releaseCallbacks($owner))->toThrow(LogicException::class);
         $connection->claimCallbacks($owner, $callback, $callback, $callback);
-        /** @var \Infocyph\Runwire\Network\Internal\ConnectionCallbackOwnership $state */
+        /** @var \Infocyph\Runwire\Network\Internal\ConnectionCallbackOwnership|null $state */
         $state = $property->getValue($connection);
         expect($state)->toBeInstanceOf(\Infocyph\Runwire\Network\Internal\ConnectionCallbackOwnership::class)
             ->and($connection->callbacksOwnedBy($owner))->toBeTrue();
