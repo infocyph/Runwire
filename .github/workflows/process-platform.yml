@@ -4,6 +4,7 @@ on:
   push:
     branches: [ "main", "master" ]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     branches: [ "main", "master", "develop", "development" ]
   workflow_dispatch:
 
@@ -11,11 +12,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: process-platform-${{ github.event.pull_request.number || github.ref }}
+  group: process-platform-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'release-qualification' && github.event.label.name || 'qualification' }}
   cancel-in-progress: true
 
 jobs:
   process-platform:
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'release-qualification') && (contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft))
     name: "Process correctness - ${{ matrix.os }} - PHP ${{ matrix.php-version }}"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -27,6 +29,9 @@ jobs:
     steps:
       - name: Checkout Runwire
         uses: actions/checkout@v7 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:

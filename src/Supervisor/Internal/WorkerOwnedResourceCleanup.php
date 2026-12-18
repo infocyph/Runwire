@@ -47,16 +47,73 @@ final class WorkerOwnedResourceCleanup
         self::pools($pools);
     }
 
-    /** @param array<int, Connection> $items */
-    private static function connections(array $items): void
+    /**
+     * Preserve unresolved ownership after attempting every executor close.
+     * @param array<int, ProcessExecutor> $executors
+     * @param array<int, ProcessExecutor> $remaining
+     * @throws \RuntimeException
+     */
+    public static function retireExecutors(array $executors, array &$remaining): void
     {
-        foreach ($items as $connection) {
+        self::executors($executors);
+        $remaining = array_filter($executors, static fn(ProcessExecutor $executor): bool => $executor->retirementPending());
+        if ($remaining !== []) {
+            throw new \RuntimeException('Worker executor retirement remains unresolved; retry close.');
+        }
+    }
+
+    /**
+     * Attempt each network owner once, retaining only unresolved native ownership.
+     * @param array<int, HappyEyeballsDialer> $happyDialers
+     * @param array<int, Dialer> $dialers
+     * @param array<int, Connection> $connections
+     * @param array<int, BoundedConnectionPool> $pools
+     * @throws \RuntimeException
+     */
+    public static function retireNetwork(array &$happyDialers, array &$dialers, array &$connections, array &$pools): void
+    {
+        [$happyItems, $dialItems, $connectionItems, $poolItems] = [$happyDialers, $dialers, $connections, $pools];
+        $happyDialers = $dialers = $connections = $pools = [];
+        self::happyDialers($happyItems);
+        self::dialers($dialItems);
+        $connections = self::connections($connectionItems);
+        self::pools($poolItems);
+        $happyDialers = array_filter($happyItems, static fn(HappyEyeballsDialer $dialer): bool => $dialer->retirementPending());
+        $dialers = array_filter($dialItems, static fn(Dialer $dialer): bool => $dialer->retirementPending());
+        $pools = array_filter($poolItems, static fn(BoundedConnectionPool $pool): bool => $pool->retirementPending());
+        if ($happyDialers !== [] || $dialers !== []) {
+            throw new \RuntimeException('Worker dialer retirement remains unresolved; retry close.');
+        }
+        if ($connections !== []) {
+            throw new \RuntimeException('Worker connection retirement remains unresolved; retry close.');
+        }
+        if ($pools !== []) {
+            throw new \RuntimeException('Worker pool retirement remains unresolved; retry close.');
+        }
+    }
+
+    /**
+     * @param array<int, Connection> $items
+     * @return array<int, Connection>
+     */
+    private static function connections(array $items): array
+    {
+        $remaining = [];
+        foreach ($items as $id => $connection) {
             try {
                 $connection->abort();
             } catch (Throwable) {
-                // Continue retiring other active connections.
+                // A close observer may throw after complete retirement. Retry only
+                // the inert connection's native handles, not its notification.
+                try {
+                    $connection->abort();
+                } catch (Throwable) {
+                    $remaining[$id] = $connection;
+                }
             }
         }
+
+        return $remaining;
     }
 
     /** @param array<int, Dialer> $items */

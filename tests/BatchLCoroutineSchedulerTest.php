@@ -31,6 +31,7 @@ use Infocyph\Runwire\Runtime\RequestResetterInterface;
 use Infocyph\Runwire\RuntimeContext;
 use LogicException;
 use RuntimeException;
+use WeakReference;
 
 it('schedules tasks FIFO and yields without recursive Fiber resume', function (): void {
     $runtime = new CoroutineRuntime();
@@ -166,12 +167,36 @@ it('waits for real stream readability and unregisters the watcher', function ():
     }
 });
 
-it('detects unresolved-future deadlock and cancels suspended tasks for cleanup', function (): void {
+it('captures pre-cancellation deadlock diagnostics and retires suspended tasks for reuse', function (): void {
     $runtime = new CoroutineRuntime();
+    $failure = null;
 
-    expect(fn() : mixed => $runtime->run(function (CoroutineScope $scope): mixed {
-        return $scope->deferred()->future()->await();
-    }))->toThrow(CoroutineDeadlockException::class);
+    try {
+        $runtime->run(function (CoroutineScope $scope): mixed {
+            $future = $scope->deferred()->future();
+            $child = $scope->spawn(static fn(): mixed => $future->await());
+
+            return $child->await();
+        });
+    } catch (CoroutineDeadlockException $error) {
+        $failure = $error;
+    }
+
+    \PHPUnit\Framework\Assert::assertInstanceOf(CoroutineDeadlockException::class, $failure);
+    $snapshot = $failure->diagnostics();
+    \PHPUnit\Framework\Assert::assertNotNull($snapshot);
+    expect($failure->liveTasks)->toBe(2)
+        ->and($snapshot->activeTasks)->toBe(2)
+        ->and($snapshot->suspendedTasks)->toBe(2)
+        ->and($snapshot->runnableTasks)->toBe(0)
+        ->and($snapshot->readyQueueDepth)->toBe(0)
+        ->and($snapshot->loopTimersActive)->toBe(0)
+        ->and($snapshot->loopReadWatchers)->toBe(0)
+        ->and($snapshot->loopWriteWatchers)->toBe(0)
+        ->and($runtime->activeTaskCount())->toBe(0)
+        ->and($runtime->run(static fn(): int => 42))->toBe(42)
+        ->and($snapshot->activeTasks)->toBe(2)
+        ->and((new CoroutineDeadlockException(1))->diagnostics())->toBeNull();
 });
 
 it('enforces the configured live task bound including the root task', function (): void {
@@ -188,6 +213,53 @@ it('enforces the configured live task bound including the root task', function (
             $scope->spawn(static function (): void {});
         });
     })->toThrow(CoroutineOverflowException::class);
+});
+
+
+it('reports bounded scheduling pressure before suspension and after retirement', function (): void {
+    $runtime = new CoroutineRuntime(policy: new CoroutinePolicy(
+        maxTasks: 3,
+        maxReadyBacklog: 3,
+        maxResumesPerTick: 1,
+    ));
+
+    $runtime->run(function (CoroutineScope $scope) use ($runtime): void {
+        $deferred = $scope->deferred();
+        $left = $scope->spawn(static fn(): mixed => $deferred->future()->await());
+        $right = $scope->spawn(static fn(): mixed => $deferred->future()->await());
+
+        $queued = $runtime->diagnostics();
+        expect($queued->activeTasks)->toBe(3)
+            ->and($queued->runnableTasks)->toBe(3)
+            ->and($queued->readyQueueDepth)->toBe(2)
+            ->and($queued->maxTasks)->toBe(3)
+            ->and($queued->maxReadyBacklog)->toBe(3)
+            ->and($queued->maxResumesPerTick)->toBe(1);
+        expect(fn() => $scope->spawn(static function (): void {}))->toThrow(CoroutineOverflowException::class);
+
+        $scope->yieldNow();
+        $waiting = $runtime->diagnostics();
+        expect($waiting->activeTasks)->toBe(3)
+            ->and($waiting->suspendedTasks)->toBe(2)
+            ->and($waiting->runnableTasks)->toBe(1)
+            ->and($waiting->readyQueueDepth)->toBe(0)
+            ->and($waiting->readyQueueMaxDepth)->toBe(3);
+
+        $deferred->resolve('ready');
+        expect($left->await())->toBe('ready')
+            ->and($right->await())->toBe('ready')
+            ->and($queued->readyQueueDepth)->toBe(2);
+    });
+
+    $retired = $runtime->diagnostics();
+    expect($retired->activeTasks)->toBe(0)
+        ->and($retired->runnableTasks)->toBe(0)
+        ->and($retired->suspendedTasks)->toBe(0)
+        ->and($retired->readyQueueDepth)->toBe(0)
+        ->and($retired->readyQueueMaxDepth)->toBe(3)
+        ->and($retired->spawnedTotal)->toBe(3)
+        ->and($retired->completedTotal)->toBe(3)
+        ->and($retired->resumesTotal)->toBeGreaterThanOrEqual(6);
 });
 
 it('does not start a nested event loop on the same coroutine runtime', function (): void {
@@ -694,4 +766,204 @@ it('resumes cooperative wait and writable tasks without manufacturing a schedule
         fclose($left);
         fclose($right);
     }
+});
+
+it('maps input in order using at most the configured number of structured workers', function (): void {
+    $runtime = new CoroutineRuntime();
+    $active = 0;
+    $peak = 0;
+    $result = $runtime->run(static function (CoroutineScope $scope) use (&$active, &$peak): array {
+        return $scope->map([4, 1, 3, 2, 5], static function (int $value) use ($scope, &$active, &$peak): int {
+            ++$active;
+            $peak = max($peak, $active);
+            try {
+                $scope->yieldNow();
+
+                return $value * 2;
+            } finally {
+                --$active;
+            }
+        }, concurrency: 2);
+    });
+
+    expect($result)->toBe([8, 2, 6, 4, 10])
+        ->and($peak)->toBe(2)
+        ->and($active)->toBe(0)
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('joins map workers after failure and rejects invalid map bounds', function (): void {
+    $runtime = new CoroutineRuntime();
+    $active = 0;
+    $started = 0;
+
+    $runtime->run(static function (CoroutineScope $scope): void {
+        expect($scope->map([], static fn(int $value): int => $value))->toBe([])
+            ->and(fn() => $scope->map([1], static fn(int $value): int => $value, concurrency: 0))->toThrow(\InvalidArgumentException::class);
+    });
+
+    expect(static function () use ($runtime, &$active, &$started): void {
+        $runtime->run(static function (CoroutineScope $scope) use (&$active, &$started): array {
+            return $scope->map([1, 2, 3, 4], static function (int $value) use ($scope, &$active, &$started): int {
+                ++$active;
+                ++$started;
+                try {
+                    $scope->yieldNow();
+                    if ($value === 1) {
+                        throw new RuntimeException('map worker failed');
+                    }
+                    $scope->yieldNow();
+
+                    return $value;
+                } finally {
+                    --$active;
+                }
+            }, concurrency: 2);
+        });
+    })->toThrow(RuntimeException::class, 'map worker failed');
+    expect($started)->toBeGreaterThanOrEqual(2)
+        ->and($active)->toBe(0)
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('returns the first race outcome only after the losing worker is cleaned up', function (): void {
+    $runtime = new CoroutineRuntime();
+    $cleaned = false;
+
+    $result = $runtime->run(static function (CoroutineScope $scope) use (&$cleaned): mixed {
+        return $scope->race([
+            static function () use ($scope, &$cleaned): string {
+                try {
+                    $scope->sleep(5.0);
+
+                    return 'late';
+                } finally {
+                    $cleaned = true;
+                }
+            },
+            static function () use ($scope): string {
+                $scope->yieldNow();
+
+                return 'winner';
+            },
+        ]);
+    });
+
+    expect($result)->toBe('winner')
+        ->and($cleaned)->toBeTrue()
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('propagates the first rejected race outcome and cancels the other workers', function (): void {
+    $runtime = new CoroutineRuntime();
+    $cleaned = false;
+    expect(static function () use ($runtime, &$cleaned): void {
+        $runtime->run(static function (CoroutineScope $scope) use (&$cleaned): mixed {
+            return $scope->race([
+                static function () use ($scope, &$cleaned): int {
+                    try {
+                        $scope->sleep(5.0);
+
+                        return 1;
+                    } finally {
+                        $cleaned = true;
+                    }
+                },
+                static function (): never {
+                    throw new RuntimeException('first race failure');
+                },
+            ]);
+        });
+    })->toThrow(RuntimeException::class, 'first race failure');
+
+    expect($cleaned)->toBeTrue()
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('keeps the first settled race value when two already running callbacks finish', function (): void {
+    $runtime = new CoroutineRuntime();
+    $result = $runtime->run(static function (CoroutineScope $scope): mixed {
+        return $scope->race([
+            static function () use ($scope): string {
+                $scope->yieldNow();
+
+                return 'first';
+            },
+            static function () use ($scope): string {
+                $scope->yieldNow();
+
+                return 'second';
+            },
+        ]);
+    });
+
+    expect($result)->toBe('first')
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('aggregates all unhandled child failures in spawn order rather than completion order', function (): void {
+    $runtime = new CoroutineRuntime();
+    $failure = null;
+    try {
+        $runtime->run(static function (CoroutineScope $scope): void {
+            $scope->group(static function (CoroutineScope $group): void {
+                $group->spawn(static function () use ($group): never {
+                    $group->yieldNow();
+                    throw new RuntimeException('first spawned');
+                });
+                $group->spawn(static function (): never {
+                    throw new RuntimeException('second spawned');
+                });
+            }, failureMode: \Infocyph\Runwire\Coroutine\Enum\TaskGroupFailureMode::COLLECT_ALL);
+        });
+    } catch (\Infocyph\Runwire\Coroutine\Exception\TaskGroupException $error) {
+        $failure = $error;
+    }
+    \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Coroutine\Exception\TaskGroupException::class, $failure);
+    expect(array_map(static fn(\Throwable $error): string => $error->getMessage(), $failure->failures()))
+        ->toBe(['first spawned', 'second spawned'])
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('does not retain a closed structured scope through a retained completed child task', function (): void {
+    $runtime = new CoroutineRuntime();
+    $reference = null;
+    $child = $runtime->run(static function (CoroutineScope $scope) use (&$reference): \Infocyph\Runwire\Coroutine\Task {
+        $reference = WeakReference::create($scope);
+        $task = $scope->spawn(static fn(): int => 42);
+        $task->await();
+
+        return $task;
+    });
+    gc_collect_cycles();
+    \PHPUnit\Framework\Assert::assertInstanceOf(WeakReference::class, $reference);
+    expect($reference->get())->toBeNull()
+        ->and($child->result())->toBe(42)
+        ->and($runtime->activeTaskCount())->toBe(0);
+});
+
+it('releases the attached completion consumer even when a completed task handle is retained', function (): void {
+    $loop = new SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    /** @var ArrayObject<string, int> $consumer */
+    $consumer = new ArrayObject(['calls' => 0]);
+    $reference = WeakReference::create($consumer);
+    $calls = 0;
+    $task = $runtime->attachRequest(
+        RequestContext::standalone('retired-completion-consumer'),
+        static fn(): int => 42,
+        static function (\Infocyph\Runwire\Coroutine\Task $completed) use ($consumer, &$calls): void {
+            expect($completed->isComplete())->toBeTrue();
+            $consumer['calls'] = 1;
+            ++$calls;
+        },
+    );
+    unset($consumer);
+    $loop->run();
+    gc_collect_cycles();
+
+    expect($reference->get())->toBeNull()
+        ->and($task->result())->toBe(42)
+        ->and($calls)->toBe(1)
+        ->and($runtime->diagnostics()->requestScopesActive)->toBe(0);
 });

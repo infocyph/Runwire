@@ -395,8 +395,10 @@ performs a real UDP round trip.
 **WebSocket.** A native H1 upgrade requires an origin policy, client
 masking, bounded fragmentation and proper close handling. Verify real
 frames with ``tests/WebSocketOutboundClientTest.php`` and
-``tests/WebSocketBackpressureAcceptanceTest.php``; do not infer
-H2 extended-CONNECT support.
+``tests/WebSocketBackpressureAcceptanceTest.php``. Native H2 WebSocket
+serving is separately enabled with ``Http2Limits::withWebSocketConnect()``;
+verify it with ``tests/Http2WebSocketConnectTest.php``. Outbound WebSocket
+remains H1.
 
 **HTTP/2.** Streams share a connection but have independent cancellation
 and flow credit. On GOAWAY stop accepting new streams; drain admitted

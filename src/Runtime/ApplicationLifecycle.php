@@ -56,6 +56,8 @@ final class ApplicationLifecycle
 
     private bool $started = false;
 
+    private bool $starting = false;
+
     private bool $startupFailed = false;
 
     /**
@@ -99,14 +101,7 @@ final class ApplicationLifecycle
             return;
         }
 
-        $this->draining = true;
-        $this->shutdownReason = $reason;
-
-        try {
-            ($this->hooks->drain)?->__invoke($this->runtimeContext, $reason);
-        } catch (Throwable $error) {
-            $this->drainFailures[] = $error;
-        }
+        $this->beginDrain($reason);
     }
 
     /**
@@ -164,14 +159,17 @@ final class ApplicationLifecycle
      */
     public function shutdown(?ShutdownReason $reason = null): void
     {
-        if ($this->shutdown || (!$this->started && !$this->booted)) {
+        if ($this->shutdown) {
             return;
         }
 
-        if (!$this->draining) {
-            $this->drain($reason ?? $this->shutdownReason);
-        }
         $this->shutdown = true;
+        if (!$this->booted) {
+            return;
+        }
+        if (!$this->draining) {
+            $this->beginDrain($reason ?? $this->shutdownReason);
+        }
         if ($reason !== null) {
             $this->shutdownReason = $reason;
         }
@@ -202,20 +200,38 @@ final class ApplicationLifecycle
      */
     public function start(): void
     {
-        if ($this->started) {
-            return;
-        }
         if ($this->shutdown) {
             throw new LogicException('Application lifecycle cannot restart after shutdown.');
         }
-        if ($this->startupFailed) {
-            throw new LogicException('Application lifecycle startup previously failed.');
+        if ($this->started) {
+            return;
+        }
+        if ($this->startupFailed || $this->starting || $this->draining) {
+            throw new LogicException('Application lifecycle startup is already active, interrupted or previously failed.');
         }
 
         $this->booted = true;
-        $this->invokeStartupHook(ApplicationStartupPhase::BOOT, $this->hooks->boot);
-        $this->invokeStartupHook(ApplicationStartupPhase::WARMUP, $this->hooks->warmup);
-        $this->started = true;
+        $this->starting = true;
+
+        try {
+            $this->invokeStartupHook(ApplicationStartupPhase::BOOT, $this->hooks->boot);
+            $this->invokeStartupHook(ApplicationStartupPhase::WARMUP, $this->hooks->warmup);
+            $this->started = true;
+        } finally {
+            $this->starting = false;
+        }
+    }
+
+    private function beginDrain(ShutdownReason $reason): void
+    {
+        $this->draining = true;
+        $this->shutdownReason = $reason;
+
+        try {
+            ($this->hooks->drain)?->__invoke($this->runtimeContext, $reason);
+        } catch (Throwable $error) {
+            $this->drainFailures[] = $error;
+        }
     }
 
     /**
@@ -256,6 +272,55 @@ final class ApplicationLifecycle
             },
         );
 
+        try {
+            $this->observeRequest($request, $writer, $finalizer);
+            ($this->handler)($request, $writer);
+            if ($completeResponse && !$writer->isEnded()) {
+                $writer->end();
+            }
+        } catch (Throwable $error) {
+            $finalizer->handlerFailed($error);
+        } finally {
+            if ($completeResponse) {
+                $finalizer->hostTurnFinished();
+            } else {
+                $finalizer->handlerFinished();
+            }
+        }
+    }
+
+    /**
+     * @param Closure(RuntimeContext): void|null $hook
+     * @throws \Infocyph\Runwire\Exception\ApplicationStartupException
+     */
+    private function invokeStartupHook(ApplicationStartupPhase $phase, ?Closure $hook): void
+    {
+        try {
+            $hook?->__invoke($this->runtimeContext);
+            if ($this->draining || $this->shutdown) {
+                throw new LogicException('Application startup interrupted by drain or shutdown.');
+            }
+        } catch (Throwable $error) {
+            $this->startupFailed = true;
+            $this->runtimeContext->metrics->recordError(match ($phase) {
+                ApplicationStartupPhase::BOOT => ApplicationErrorClass::BOOT_FAILURE,
+                ApplicationStartupPhase::WARMUP => ApplicationErrorClass::WARMUP_FAILURE,
+            });
+
+            throw new ApplicationStartupException($phase, $error);
+        }
+    }
+
+    /**
+     * @throws \OverflowException
+     * @throws \Throwable
+     */
+    private function observeRequest(
+        HttpRequest $request,
+        ResponseWriterInterface $writer,
+        RequestFinalizer $finalizer,
+    ): void {
+        $context = $request->context;
         $context->observeOwnedWorkSettled(static function () use ($finalizer): void {
             $finalizer->ownedWorkSettled();
         });
@@ -270,40 +335,6 @@ final class ApplicationLifecycle
         $writer->onTerminal(static function () use ($finalizer): void {
             $finalizer->terminal();
         });
-
-        try {
-            ($this->handler)($request, $writer);
-            if ($completeResponse && !$writer->isEnded()) {
-                $writer->end();
-            }
-        } catch (Throwable $error) {
-            $finalizer->handlerFailed($error);
-        } finally {
-            $finalizer->handlerFinished();
-        }
-    }
-
-    /**
-     * @param Closure(RuntimeContext): void|null $hook
-     * @throws \Infocyph\Runwire\Exception\ApplicationStartupException
-     */
-    private function invokeStartupHook(ApplicationStartupPhase $phase, ?Closure $hook): void
-    {
-        if ($hook === null) {
-            return;
-        }
-
-        try {
-            $hook($this->runtimeContext);
-        } catch (Throwable $error) {
-            $this->startupFailed = true;
-            $this->runtimeContext->metrics->recordError(match ($phase) {
-                ApplicationStartupPhase::BOOT => ApplicationErrorClass::BOOT_FAILURE,
-                ApplicationStartupPhase::WARMUP => ApplicationErrorClass::WARMUP_FAILURE,
-            });
-
-            throw new ApplicationStartupException($phase, $error);
-        }
     }
 
     /** @return list<Throwable> */

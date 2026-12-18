@@ -84,7 +84,7 @@ final readonly class RuntimeEnvironment
      */
     public function nativeEligible(): bool
     {
-        return $this->sapi === 'cli';
+        return $this->sapi === 'cli' && $this->hostedDrivers === [];
     }
 
     /**

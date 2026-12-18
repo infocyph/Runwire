@@ -95,8 +95,44 @@ it('serves HTTP through the single-process native fallback without prefork capab
             ->and($capabilities->supportsGracefulReload)->toBeFalse()
             ->and($response)->toContain('HTTP/1.1 200')
             ->and($response)->toContain('runwire-portable-ok');
+        expect($portable->run(...))->toThrow(LogicException::class);
     } finally {
         fclose($client);
         $listener->close();
+    }
+});
+
+it('does not attach another portable listener after startup requests stop', function (): void {
+    $owner = new class {
+        public ?PortableNativeRuntime $runtime = null;
+
+        public int $boots = 0;
+    };
+    $server = Server::http('127.0.0.1:0', static function (): void {});
+    $first = TcpListener::bind($server->address);
+    $second = TcpListener::bind($server->address);
+    $environment = new RuntimeEnvironment(sapi: 'cli', availableDrivers: [RuntimeDriver::NATIVE]);
+    $selection = new RuntimeSelection(RuntimeDriver::NATIVE, (new RuntimeCapabilityResolver())->resolve(RuntimeDriver::NATIVE, $environment));
+    $runtime = $owner->runtime = new PortableNativeRuntime(
+        ['first' => new BoundServer($server, $first), 'second' => new BoundServer($server, $second)],
+        $selection,
+        new RuntimeOptions(
+            driver: RuntimeDriver::NATIVE,
+            applicationLifecycle: new \Infocyph\Runwire\Runtime\ApplicationLifecycleHooks(
+                boot: static function () use ($owner): void {
+                    ++$owner->boots;
+                    $owner->runtime?->stop();
+                },
+            ),
+        ),
+    );
+    try {
+        $runtime->run();
+        expect($owner->boots)->toBe(1)
+            ->and($first->isClosed())->toBeTrue()
+            ->and($second->isAccepting())->toBeFalse();
+    } finally {
+        $first->close();
+        $second->close();
     }
 });

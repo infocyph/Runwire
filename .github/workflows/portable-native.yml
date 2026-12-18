@@ -94,6 +94,16 @@ jobs:
         shell: bash
         run: php tests/fixtures/portable_native_acceptance.php
 
+      - name: Prove real high-descriptor behavior and bounded descriptor exhaustion recovery
+        shell: bash
+        run: |
+          php tests/fixtures/reactor_descriptor_acceptance.php high
+          (ulimit -n 64; php tests/fixtures/reactor_descriptor_acceptance.php exhausted)
+
+      - name: Measure bounded Fiber suspension and terminal retirement
+        shell: bash
+        run: php tests/fixtures/fiber_lifecycle_acceptance.php
+
       - name: Run portable-native TLS acceptance
         shell: bash
         run: php tests/fixtures/portable_optional_protocol_acceptance.php
@@ -186,4 +196,4 @@ jobs:
 
       - name: Prove accelerated descriptor capacity and HTTP/1 worker budgeting
         shell: bash
-        run: vendor/bin/pest tests/EventLoopTest.php tests/Http1WorkerBudgetTest.php
+        run: vendor/bin/pest tests/EventLoopTest.php tests/Http1WorkerBudgetTest.php tests/CoroutineHardeningTest.php

@@ -13,6 +13,7 @@ use Infocyph\Runwire\Process\Internal\ProcessHandle;
 use Infocyph\Runwire\Process\Internal\ProcessTermination;
 use Infocyph\Runwire\Process\ProcessControl;
 use Infocyph\Runwire\Process\ProcessPolicy;
+use Infocyph\Runwire\Process\ProcessResult;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Process\ProcessRunner;
 
@@ -86,11 +87,53 @@ it('truncates or terminates explicitly when output exceeds its ceiling', functio
     expect(processRunner()->run($terminate)->terminationReason)->toBe(TerminationReason::OUTPUT_LIMIT);
 });
 
-it('escalates a timed out process from TERM to KILL', function (): void {
-    $command = Command::executable(PHP_BINARY, ['-r', 'pcntl_async_signals(true);pcntl_signal(SIGTERM,SIG_IGN);while(true){usleep(100000);}'])
+it('terminates a process when its execution deadline expires', function (): void {
+    $command = Command::executable(PHP_BINARY, ['-r', 'while(true){usleep(100000);}'])
         ->timeout(0.15)->terminationGrace(0.05);
     $result = processRunner()->run($command);
-    expect($result->timedOut())->toBeTrue()->and($result->terminationSignal)->toBe(SIGKILL);
+    expect($result->terminationReason)->toBe(TerminationReason::TIMEOUT)
+        ->and($result->timedOut())->toBeTrue()
+        ->and($result->successful())->toBeFalse();
+});
+
+it('escalates a ready TERM-resistant child from TERM to KILL at the timeout and grace boundaries', function (): void {
+    $command = Command::executable(PHP_BINARY, ['-r', 'pcntl_async_signals(true);pcntl_signal(SIGTERM,SIG_IGN);fwrite(STDOUT,"ready\\n");fflush(STDOUT);while(true){usleep(100000);}'])
+        ->terminationGrace(0.05);
+    $child = proc_open(
+        [$command->executable, ...$command->arguments],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']],
+        $pipes,
+    );
+    \PHPUnit\Framework\Assert::assertIsResource($child);
+    $handle = new ProcessHandle($child);
+
+    try {
+        stream_set_timeout($pipes[1], 5);
+        expect(fgets($pipes[1]))->toBe("ready\n");
+        $deadline = hrtime(true);
+        $termination = new ProcessTermination(new ProcessPolicy(), $deadline);
+        $termination->observe($handle, $command, true, $deadline - 1);
+        expect($termination->reason())->toBe(TerminationReason::EXITED);
+        $termination->observe($handle, $command, true, $deadline);
+        expect($termination->reason())->toBe(TerminationReason::TIMEOUT)
+            ->and($handle->status()['running'])->toBeTrue();
+        $termination->observe($handle, $command, true, $deadline + 49_999_999);
+        expect($handle->status()['running'])->toBeTrue();
+        $termination->observe($handle, $command, true, $deadline + 50_000_000);
+        $handle->awaitStopped(2.0);
+        $status = $handle->status();
+        expect($status['running'])->toBeFalse()
+            ->and($status['signaled'])->toBeTrue()
+            ->and($status['termsig'])->toBe(SIGKILL)
+            ->and($termination->reason())->toBe(TerminationReason::TIMEOUT);
+    } finally {
+        fclose($pipes[1]);
+        if (!$handle->stopped()) {
+            $handle->abort();
+            $handle->awaitStopped(2.0);
+        }
+        $handle->close(wait: false);
+    }
 });
 
 it('enforces executable environment cwd and command resource policy', function (): void {
@@ -110,6 +153,69 @@ it('enforces executable environment cwd and command resource policy', function (
     expect($runner->run($command)->stdout)->toBe('yes|' . $canonicalRoot);
     expect(fn () => $runner->run($command->environment(['DENIED' => 'x'])))->toThrow(ProcessStartException::class)
         ->and(fn () => $runner->run($command->terminationGrace(1.0)))->toThrow(ProcessStartException::class);
+});
+
+
+it('rejects unauthorized process inputs without including raw command data in diagnostics', function (): void {
+    $runner = processRunner(['allowedExecutables' => [], 'allowedEnvironmentKeys' => []]);
+    expect(fn () => $runner->run(Command::executable(PHP_BINARY)))
+        ->toThrow(ProcessStartException::class, 'Executable is not allowed by process policy.');
+
+    $runner = processRunner(['allowedExecutables' => [PHP_BINARY]]);
+    $command = Command::executable(PHP_BINARY);
+    expect(fn () => $runner->run($command->environment(["DENIED\nPRIVATE" => 'secret'])))
+        ->toThrow(ProcessStartException::class, 'Environment variable is not allowed.')
+        ->and(fn () => $runner->run($command->cwd(sys_get_temp_dir())))
+        ->toThrow(ProcessStartException::class, 'Working directory is outside allowed roots.')
+        ->and(fn () => $runner->run($command->arguments(["bad\0argument"])))
+        ->toThrow(ProcessStartException::class, 'Process arguments cannot contain NUL bytes.');
+});
+
+it('rejects an executable search alias and cwd symlink escaping their granted roots', function (): void {
+    if (PHP_OS_FAMILY === 'Windows') {
+        $runner = processRunner(['allowedExecutables' => [PHP_BINARY]]);
+        expect(fn () => $runner->run(Command::executable(PHP_BINARY . ':alternate.exe')))
+            ->toThrow(ProcessStartException::class)
+            ->and(fn () => $runner->run(Command::executable(PHP_BINARY)->cwd(sys_get_temp_dir())))
+            ->toThrow(ProcessStartException::class, 'Working directory is outside allowed roots.');
+
+        return;
+    }
+    $root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'runwire-command-' . bin2hex(random_bytes(8));
+    $allowed = $root . DIRECTORY_SEPARATOR . 'allowed';
+    $outside = $root . DIRECTORY_SEPARATOR . 'outside';
+    $binary = $allowed . DIRECTORY_SEPARATOR . 'php-alias';
+    $directory = $allowed . DIRECTORY_SEPARATOR . 'cwd-alias';
+    \PHPUnit\Framework\Assert::assertTrue(mkdir($root, 0700));
+    try {
+        \PHPUnit\Framework\Assert::assertTrue(mkdir($allowed, 0700));
+        \PHPUnit\Framework\Assert::assertTrue(mkdir($outside, 0700));
+        \PHPUnit\Framework\Assert::assertTrue(symlink(PHP_BINARY, $binary));
+        \PHPUnit\Framework\Assert::assertTrue(symlink($outside, $directory));
+        $runner = processRunner([
+            'allowedExecutables' => [PHP_BINARY],
+            'executableSearchDirectories' => [$allowed],
+            'allowedCwdRoots' => [$allowed],
+        ]);
+        expect(fn () => $runner->run(Command::executable('php-alias')))
+            ->toThrow(ProcessStartException::class, 'Executable is unavailable or outside trusted search roots.')
+            ->and(fn () => $runner->run(Command::executable(PHP_BINARY)->cwd($directory)))
+            ->toThrow(ProcessStartException::class, 'Working directory is outside allowed roots.');
+    } finally {
+        if (is_link($binary)) {
+            unlink($binary);
+        }
+        if (is_link($directory)) {
+            unlink($directory);
+        }
+        if (is_dir($allowed)) {
+            rmdir($allowed);
+        }
+        if (is_dir($outside)) {
+            rmdir($outside);
+        }
+        rmdir($root);
+    }
 });
 
 it('normalizes exit status and fails before spawn for invalid executable or oversized stdin', function (): void {
@@ -736,5 +842,394 @@ it('reaps the interactive child when a lifecycle callback throws', function (): 
         }
     } finally {
         unlink($marker);
+    }
+});
+
+it('rejects process input beyond its remaining byte allowance before accounting', function (): void {
+    $source = new \Infocyph\Runwire\Process\Internal\InputSource('abcde', 4);
+    expect($source->pull(3))->toBe('abc');
+    expect(fn() => $source->pull(2))->toThrow(\Infocyph\Runwire\Exception\ProcessException::class, 'byte limit');
+});
+
+it('cooperatively drains a native subprocess while sibling coroutine work advances', function (): void {
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime();
+    $runner = processRunner();
+    $result = $runtime->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($runner): array {
+        $progress = false;
+        $task = $scope->spawn(static function () use ($scope, &$progress): void {
+            $scope->sleep(0.01);
+            $progress = true;
+        });
+        $command = Command::executable(PHP_BINARY, ['-r', 'usleep(100000);echo stream_get_contents(STDIN);fwrite(STDERR,"err");'])
+            ->stdin('cooperative');
+        $result = $runner->runInScope($scope, $command);
+        $advancedBeforeExit = $progress;
+        $task->await();
+
+        return [$result, $advancedBeforeExit];
+    });
+    expect($result[0]->successful())->toBeTrue()
+        ->and($result[0]->stdout)->toBe('cooperative')
+        ->and($result[0]->stderr)->toBe('err')
+        ->and($result[1])->toBeTrue();
+});
+
+it('preserves existing process cancellation and rejects signal ownership before cooperative spawn', function (): void {
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime();
+    $runner = processRunner();
+    $runtime->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($runner): void {
+        $cancelled = false;
+        $scope->spawn(static function () use ($scope, &$cancelled): void {
+            $scope->sleep(0.02);
+            $cancelled = true;
+        });
+        $command = Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);'])->terminationGrace(0.05);
+        $result = $runner->runInScope($scope, $command, control: new ProcessControl(
+            cancelled: static function () use (&$cancelled): bool { return $cancelled; },
+        ));
+        expect($result->terminationReason)->toBe(TerminationReason::CANCELLED)
+            ->and(fn () => $runner->runInScope($scope, $command, control: new ProcessControl(handleSignals: true)))
+            ->toThrow(ProcessStartException::class);
+    });
+});
+
+it('runs independent loop-owned native processes with terminal notification and no watchers left', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $first = $runner->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'usleep(30000);echo stream_get_contents(STDIN);'])->stdin('first'));
+    $second = $runner->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'fwrite(STDERR,"second");exit(7);']));
+    $notifications = 0;
+    $first->onComplete(static function (\Infocyph\Runwire\Process\AsyncProcess $handle) use (&$notifications): void {
+        expect($handle->result()->stdout)->toBe('first');
+        ++$notifications;
+    });
+    expect($first->isComplete())->toBeFalse()
+        ->and(fn () => $first->result())->toThrow(LogicException::class);
+    $loop->run();
+    expect($first->result()->successful())->toBeTrue()
+        ->and($second->result()->stderr)->toBe('second')
+        ->and($second->result()->exitCode)->toBe(7)
+        ->and($notifications)->toBe(1)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('cancels an independent process on the loop and preserves its terminal result', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $handle = processRunner()->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);'])->terminationGrace(0.05));
+    $loop->delay(0.02, $handle->cancel(...));
+    $loop->run();
+    expect($handle->isComplete())->toBeTrue()
+        ->and($handle->result()->terminationReason)->toBe(TerminationReason::CANCELLED)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('preserves prelaunch cancellation and explicitly abandons a loop-owned process without waiting', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);']);
+    $cancelled = $runner->startAsync($loop, $command, control: new ProcessControl(cancelled: static fn (): bool => true));
+    expect($cancelled->isComplete())->toBeTrue()
+        ->and($cancelled->result()->terminationReason)->toBe(TerminationReason::CANCELLED);
+    $handle = $runner->startAsync($loop, $command);
+    $handle->close();
+    expect($handle->isComplete())->toBeTrue()
+        ->and(fn () => $handle->result())->toThrow(\Infocyph\Runwire\Exception\ProcessException::class);
+    $loop->run();
+    expect(ProcessHandle::detachedCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->deferredBacklog)->toBe(0);
+});
+
+it('reaps a failed asynchronous invocation before publishing its original callback error', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $pid = 0;
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo getmypid();flush();usleep(2000000);'])
+        ->output(IoMode::STREAM, IoMode::CAPTURE);
+    $handle = $runner->startAsync($loop, $command, static function (string $chunk) use (&$pid): void {
+        $pid = (int) $chunk;
+        throw new LogicException('stream consumer failed');
+    });
+    $notifications = 0;
+    $handle->onComplete(static function (\Infocyph\Runwire\Process\AsyncProcess $completed) use (&$notifications, &$pid): void {
+        expect($pid)->toBeGreaterThan(1)
+            ->and(posix_kill($pid, 0))->toBeFalse()
+            ->and(fn () => $completed->result())->toThrow(LogicException::class, 'stream consumer failed');
+        ++$notifications;
+    });
+    $loop->run();
+    expect($notifications)->toBe(1)
+        ->and($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+});
+
+it('reaps a coroutine-owned process after task cancellation and preserves the cancellation failure', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $runner = processRunner();
+    $pid = 0;
+    $runtime->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($runner, &$pid): void {
+        $command = Command::executable(PHP_BINARY, ['-r', 'echo getmypid();flush();usleep(2000000);'])
+            ->output(IoMode::STREAM, IoMode::CAPTURE);
+        $task = $scope->spawn(static function () use ($scope, $runner, $command, &$pid): ProcessResult {
+            return $runner->runInScope($scope, $command, static function (string $chunk) use (&$pid): void {
+                $pid = (int) $chunk;
+            });
+        });
+        $deadline = hrtime(true) + 1_000_000_000;
+        while ($pid < 2 && hrtime(true) < $deadline) {
+            $scope->sleep(0.005);
+        }
+        expect($pid)->toBeGreaterThan(1);
+        $task->cancel();
+        expect(fn () => $task->await())->toThrow(\Infocyph\Runwire\Exception\CancelledException::class)
+            ->and(posix_kill($pid, 0))->toBeFalse();
+    });
+    expect($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+});
+
+it('preserves distinct signal termination and numeric exit status across native process drivers', function (): void {
+    $runner = processRunner();
+    $normal = Command::executable(PHP_BINARY, ['-r', 'exit(143);']);
+    $signal = Command::executable(PHP_BINARY, ['-r', 'posix_kill(getmypid(), SIGTERM);']);
+    $sync = $runner->run($signal);
+    expect($sync->exitCode)->toBeNull()
+        ->and($sync->terminationSignal)->toBe(SIGTERM)
+        ->and($runner->run($normal)->exitCode)->toBe(143)
+        ->and($runner->run($normal)->terminationSignal)->toBeNull();
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $signalled = $runner->startAsync($loop, $signal);
+    $exited = $runner->startAsync($loop, $normal);
+    $loop->run();
+    expect($signalled->result()->exitCode)->toBeNull()
+        ->and($signalled->result()->terminationSignal)->toBe(SIGTERM)
+        ->and($exited->result()->exitCode)->toBe(143)
+        ->and($exited->result()->terminationSignal)->toBeNull();
+});
+
+it('retains first terminal status across repeated owned termination observations', function (): void {
+    $process = proc_open([PHP_BINARY, '-r', 'exit(37);'], [
+        0 => ['file', '/dev/null', 'r'],
+        1 => ['file', '/dev/null', 'w'],
+        2 => ['file', '/dev/null', 'w'],
+    ], $pipes);
+    \PHPUnit\Framework\Assert::assertIsResource($process);
+    $handle = new ProcessHandle($process);
+    try {
+        $handle->awaitStopped(1.0);
+        expect($handle->stopped())->toBeTrue();
+        $status = $handle->status();
+        expect($status['exitcode'])->toBe(37)
+            ->and($handle->terminateGracefully())->toBeTrue()
+            ->and($handle->abort())->toBeTrue()
+            ->and($handle->status())->toBe($status);
+    } finally {
+        $handle->close(wait: false);
+    }
+});
+
+it('awaits an independent process in its owning coroutine loop without replacing its completion observer', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $handle = processRunner()->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'usleep(20000);echo "awaited";']));
+    $notifications = 0;
+    $handle->onComplete(static function () use (&$notifications): void { ++$notifications; });
+    $result = $runtime->run(static fn (\Infocyph\Runwire\Coroutine\CoroutineScope $scope): ProcessResult => $handle->await($scope));
+    expect($result->stdout)->toBe('awaited')
+        ->and($notifications)->toBe(1)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('detaches a cancelled process waiter without cancelling independent ownership', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $handle = processRunner()->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'usleep(200000);echo "still running";']));
+    $result = $runtime->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($handle): ProcessResult {
+        $waiter = $scope->spawn(static fn (): ProcessResult => $handle->await($scope));
+        $scope->sleep(0.01);
+        $waiter->cancel();
+        expect(fn () => $waiter->await())->toThrow(\Infocyph\Runwire\Exception\CancelledException::class);
+        expect($handle->isComplete())->toBeFalse();
+
+        return $handle->await($scope);
+    });
+    expect($result->successful())->toBeTrue()->and($result->stdout)->toBe('still running');
+});
+
+it('counts pending launch reservations and live async handles against one native admission ceiling', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);']);
+    $reserved = 0;
+    $handle = null;
+    try {
+        for ($index = 0; $index < 63; ++$index) {
+            ProcessHandle::reserveSpawn();
+            ++$reserved;
+        }
+        $handle = $runner->startAsync($loop, $command);
+        expect(fn () => $runner->startAsync($loop, $command))->toThrow(ProcessStartException::class, 'ownership limit');
+        ProcessHandle::releaseSpawnReservation();
+        --$reserved;
+        $replacement = $runner->startAsync($loop, Command::executable(PHP_BINARY, ['-r', 'echo "admitted";']));
+        $handle->cancel();
+        $loop->run();
+        expect($handle->result()->terminationReason)->toBe(TerminationReason::CANCELLED)
+            ->and($replacement->result()->stdout)->toBe('admitted');
+    } finally {
+        $handle?->close();
+        while ($reserved > 0) {
+            ProcessHandle::releaseSpawnReservation();
+            --$reserved;
+        }
+    }
+});
+
+it('retains heartbeat and idle timeout semantics with the same control policy in native async drivers', function (bool $independent): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(300000);'])->terminationGrace(0.05);
+    $renewals = 0;
+    $control = new ProcessControl(
+        heartbeat: static function () use (&$renewals): bool { ++$renewals; return true; },
+        heartbeatIntervalSeconds: 0.01,
+        idleTimeoutSeconds: 0.08,
+    );
+    if ($independent) {
+        $handle = $runner->startAsync($loop, $command, control: $control);
+        $loop->run();
+        $result = $handle->result();
+    } else {
+        $result = $runtime->run(static fn (\Infocyph\Runwire\Coroutine\CoroutineScope $scope): ProcessResult => $runner->runInScope($scope, $command, control: $control));
+    }
+    expect($result->terminationReason)->toBe(TerminationReason::IDLE_TIMEOUT)
+        ->and($renewals)->toBeGreaterThanOrEqual(1)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+})->with([false, true]);
+
+it('coalesces detached process retirement retries on one loop without a later spawn', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);']);
+    $first = $runner->startAsync($loop, $command);
+    $second = $runner->startAsync($loop, $command);
+    try {
+        $first->close();
+        $second->close();
+        expect($loop->diagnostics()->timersActive)->toBeLessThanOrEqual(1);
+        $loop->run();
+        expect(ProcessHandle::detachedCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $first->close();
+        $second->close();
+        ProcessHandle::reapDetached();
+    }
+});
+
+it('retains and reaps asynchronously acquired children if post-spawn initialization fails', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner(['maxTimeoutSeconds' => 1.0e12]);
+    $command = Command::executable(PHP_BINARY, ['-r', 'usleep(1000000);'])->timeout(1.0e12);
+    expect(fn () => $runner->startAsync($loop, $command))->toThrow(OverflowException::class);
+    $loop->run();
+    expect(ProcessHandle::detachedCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $runtime->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($runner, $command): void {
+        expect(fn () => $runner->runInScope($scope, $command))->toThrow(OverflowException::class);
+    });
+    expect(ProcessHandle::detachedCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('enforces the independent handle owning loop before and after completion', function (): void {
+    $owner = new \Infocyph\Runwire\Loop\SelectLoop();
+    $foreign = new \Infocyph\Runwire\Coroutine\CoroutineRuntime(new \Infocyph\Runwire\Loop\SelectLoop());
+    $handle = processRunner()->startAsync($owner, Command::executable(PHP_BINARY, ['-r', 'echo "owned";']));
+    try {
+        $foreign->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($handle): void {
+            expect(fn() => $handle->await($scope))->toThrow(LogicException::class, 'owning loop');
+        });
+        $owner->run();
+        $foreign->run(static function (\Infocyph\Runwire\Coroutine\CoroutineScope $scope) use ($handle): void {
+            expect(fn() => $handle->await($scope))->toThrow(LogicException::class, 'owning loop');
+        });
+        expect($handle->result()->stdout)->toBe('owned');
+    } finally {
+        $handle->close();
+    }
+});
+
+it('preserves binary full-duplex streaming and independent byte ceilings across both async drivers', function (bool $independent): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runtime = new \Infocyph\Runwire\Coroutine\CoroutineRuntime($loop);
+    $runner = processRunner();
+    $input = str_repeat("abc\0def", 32_768);
+    $source = fopen('php://temp', 'w+b');
+    \PHPUnit\Framework\Assert::assertIsResource($source);
+    fwrite($source, $input);
+    rewind($source);
+    $script = <<<'PHP'
+fwrite(STDERR, str_repeat('e', 131072));
+while (!feof(STDIN)) {
+    $chunk = fread(STDIN, 4096);
+    if ($chunk === false) { exit(2); }
+    echo $chunk;
+}
+PHP;
+    $command = Command::executable(PHP_BINARY, ['-r', $script])->stdin($source)
+        ->output(IoMode::CAPTURE_AND_STREAM, IoMode::CAPTURE)->timeout(5.0)
+        ->maxOutputBytes(400_000);
+    $received = '';
+    $consumer = static function (string $chunk) use (&$received): void {
+        $received .= $chunk;
+    };
+    $control = new ProcessControl(streamLimitBytes: 250_000);
+
+    try {
+        if ($independent) {
+            $handle = $runner->startAsync($loop, $command, $consumer, control: $control);
+            $loop->run();
+            $result = $handle->result();
+        } else {
+            $result = $runtime->run(static fn(\Infocyph\Runwire\Coroutine\CoroutineScope $scope): ProcessResult => $runner->runInScope($scope, $command, $consumer, control: $control));
+        }
+        expect($result->successful())->toBeTrue()
+            ->and($result->stdout)->toBe($input)
+            ->and($result->stderr)->toBe(str_repeat('e', 131_072))
+            ->and($received)->toBe($input)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        fclose($source);
+    }
+})->with([false, true]);
+
+it('observes native runner ownership and portable live process counters without changing execution', function (): void {
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $runner = processRunner();
+    $before = $runner->ownershipSnapshot();
+    $command = Command::executable(PHP_BINARY, ['-r', 'echo stream_get_contents(STDIN);'])->stdin('accounted');
+    $handle = $runner->startAsync($loop, $command);
+    try {
+        expect($runner->ownershipSnapshot()['active'])->toBe($before['active'] + 1);
+        $sample = $handle->sampleResources();
+        \PHPUnit\Framework\Assert::assertNotNull($sample);
+        expect($sample['inputProducedBytes'])->toBe(0)
+            ->and($sample['openPipes'])->toBe(3);
+        $loop->run();
+        expect($handle->result()->stdoutBytes)->toBe(9)
+            ->and($handle->sampleResources())->toBeNull()
+            ->and($runner->ownershipSnapshot())->toBe($before);
+    } finally {
+        $handle->close();
     }
 });

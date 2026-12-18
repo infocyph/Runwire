@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Metrics;
 
+use Closure;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\LoopDiagnosticsSnapshot;
@@ -44,9 +45,14 @@ final class RuntimeMetrics implements MetricsProviderInterface
 
     private int $eventLoopTickNanoseconds = 0;
 
+    /** @var Closure(): array<string, array<string, int>>|null */
+    private ?Closure $httpBackpressureSource = null;
+
     private int $lastGcAtNanoseconds;
 
     private int $lastGcMemoryBytes;
+
+    private ?RuntimeLatencyDistributions $latencyDistributions = null;
 
     /** @var array<string, int> */
     private array $protocol;
@@ -102,13 +108,14 @@ final class RuntimeMetrics implements MetricsProviderInterface
         int $backpressureEvents = 0,
     ): void {
         $this->connectionsActive = max(0, $this->connectionsActive - 1);
-        $this->bytesReadTotal += max(0, $bytesRead);
-        $this->bytesWrittenTotal += max(0, $bytesWritten);
-        $this->backpressureEventsTotal += max(0, $backpressureEvents);
+        $this->bytesReadTotal += min(max(0, $bytesRead), PHP_INT_MAX - $this->bytesReadTotal);
+        $this->bytesWrittenTotal += min(max(0, $bytesWritten), PHP_INT_MAX - $this->bytesWrittenTotal);
+        $this->backpressureEventsTotal += min(max(0, $backpressureEvents), PHP_INT_MAX - $this->backpressureEventsTotal);
         $this->connectionLifetimeHighWaterNanoseconds = max(
             $this->connectionLifetimeHighWaterNanoseconds,
             max(0, $lifetimeNanoseconds),
         );
+        $this->latencyDistributions?->recordConnection($version, $lifetimeNanoseconds);
         $metric = self::connectionActiveMetric($version);
         $this->protocol[$metric->value] = max(0, $this->protocol[$metric->value] - 1);
     }
@@ -118,11 +125,35 @@ final class RuntimeMetrics implements MetricsProviderInterface
      */
     public function connectionOpened(ProtocolVersion $version): void
     {
-        ++$this->connectionsActive;
-        ++$this->connectionsAcceptedTotal;
+        $this->connectionsActive += min(1, PHP_INT_MAX - $this->connectionsActive);
+        $this->connectionsAcceptedTotal += min(1, PHP_INT_MAX - $this->connectionsAcceptedTotal);
         $this->connectionsPeak = max($this->connectionsPeak, $this->connectionsActive);
-        ++$this->protocol[self::connectionActiveMetric($version)->value];
-        ++$this->protocol[self::connectionTotalMetric($version)->value];
+        $this->incrementProtocol(self::connectionActiveMetric($version));
+        $this->incrementProtocol(self::connectionTotalMetric($version));
+    }
+
+    /** Enable worker-local duration sampling; repeated calls retain the existing samples. */
+    public function enableLatencyDistributions(): void
+    {
+        $this->latencyDistributions ??= new RuntimeLatencyDistributions();
+    }
+
+    /**
+     * Return live native HTTP pressure, or null outside an attached HTTP worker.
+     * @return array<string, array<string, int>>|null
+     */
+    public function httpBackpressure(): ?array
+    {
+        return $this->httpBackpressureSource?->__invoke();
+    }
+
+    /**
+     * Return null when disabled; otherwise export a bounded immutable value snapshot.
+     * @return array{upper_bounds_ns:list<int>,series:array<string,array{counts:list<int>,count:int,sum_ns:int}>}|null
+     */
+    public function latencyDistributions(): ?array
+    {
+        return $this->latencyDistributions?->snapshot();
     }
 
     /**
@@ -204,7 +235,7 @@ final class RuntimeMetrics implements MetricsProviderInterface
      */
     public function recordBackpressure(int $events = 1): void
     {
-        $this->backpressureEventsTotal += max(0, $events);
+        $this->backpressureEventsTotal += min(max(0, $events), PHP_INT_MAX - $this->backpressureEventsTotal);
     }
 
     /**
@@ -216,9 +247,9 @@ final class RuntimeMetrics implements MetricsProviderInterface
             return;
         }
 
-        $this->errors[$error->value] += $amount;
+        $this->errors[$error->value] += min($amount, PHP_INT_MAX - $this->errors[$error->value]);
         if ($requestFailure) {
-            $this->requestsFailedTotal += $amount;
+            $this->requestsFailedTotal += min($amount, PHP_INT_MAX - $this->requestsFailedTotal);
         }
     }
 
@@ -227,7 +258,7 @@ final class RuntimeMetrics implements MetricsProviderInterface
      */
     public function recordRejectedConnection(): void
     {
-        ++$this->rejectedConnectionsTotal;
+        $this->rejectedConnectionsTotal += min(1, PHP_INT_MAX - $this->rejectedConnectionsTotal);
     }
 
     /**
@@ -255,11 +286,12 @@ final class RuntimeMetrics implements MetricsProviderInterface
 
         $duration = max(0, MonotonicTime::nowNanoseconds() - $context->startMonotonicNanoseconds);
         $this->requestLifetimeHighWaterNanoseconds = max($this->requestLifetimeHighWaterNanoseconds, $duration);
+        $this->latencyDistributions?->recordRequest($version, $duration);
         $memoryDelta = max(0, memory_get_usage(true) - max(0, $memoryAtStartBytes));
         $this->requestMemoryDeltaHighWaterBytes = max($this->requestMemoryDeltaHighWaterBytes, $memoryDelta);
         $this->completeProtocolRequest($version, $context);
 
-        $error ??= self::cancellationError($context);
+        $error ??= ApplicationErrorClass::fromCancellation($context->cancellation->reason());
         if ($error !== null) {
             $this->recordError($error, requestFailure: true);
         }
@@ -275,12 +307,22 @@ final class RuntimeMetrics implements MetricsProviderInterface
         $this->workerBusySinceNanoseconds ??= MonotonicTime::nowNanoseconds();
 
         match ($version) {
-            ProtocolVersion::HTTP_1_1 => ++$this->protocol[ProtocolMetric::HTTP1_REQUESTS_TOTAL->value],
+            ProtocolVersion::HTTP_1_1 => $this->incrementProtocol(ProtocolMetric::HTTP1_REQUESTS_TOTAL),
             ProtocolVersion::HTTP_2 => $this->startStream(
                 ProtocolMetric::HTTP2_STREAMS_ACTIVE,
                 ProtocolMetric::HTTP2_STREAMS_TOTAL,
             ),
         };
+    }
+
+    /**
+     * Bind or retire the native HTTP worker's on-demand diagnostics source.
+     * @param (Closure(): array<string, array<string, int>>)|null $source
+     * @internal
+     */
+    public function setHttpBackpressureSource(?Closure $source): void
+    {
+        $this->httpBackpressureSource = $source;
     }
 
     /**
@@ -335,17 +377,6 @@ final class RuntimeMetrics implements MetricsProviderInterface
             protocol: $this->protocol,
             errors: $this->errors,
         );
-    }
-
-    private static function cancellationError(RequestContext $context): ?ApplicationErrorClass
-    {
-        return match ($context->cancellation->reason()) {
-            CancellationReason::DEADLINE_EXCEEDED => ApplicationErrorClass::DEADLINE_EXCEEDED,
-            CancellationReason::SCOPE_FAILED => ApplicationErrorClass::HANDLER_EXCEPTION,
-            CancellationReason::TRANSPORT_CANCELLED => ApplicationErrorClass::CLIENT_CANCELLED,
-            CancellationReason::HOST_CANCELLED, CancellationReason::WORKER_SHUTDOWN => ApplicationErrorClass::TRANSPORT_ERROR,
-            null => null,
-        };
     }
 
     private static function connectionActiveMetric(ProtocolVersion $version): ProtocolMetric
@@ -411,7 +442,7 @@ final class RuntimeMetrics implements MetricsProviderInterface
             ProtocolVersion::HTTP_2 => ProtocolMetric::HTTP2_RESETS_TOTAL,
         };
         if ($reset !== null) {
-            ++$this->protocol[$reset->value];
+            $this->incrementProtocol($reset);
         }
     }
 
@@ -421,10 +452,16 @@ final class RuntimeMetrics implements MetricsProviderInterface
             || ($policy->growthBytes > 0 && $memory - $this->lastGcMemoryBytes >= $policy->growthBytes);
     }
 
+    private function incrementProtocol(ProtocolMetric $metric): void
+    {
+        $key = $metric->value;
+        $this->protocol[$key] += min(1, PHP_INT_MAX - $this->protocol[$key]);
+    }
+
     private function startStream(ProtocolMetric $active, ProtocolMetric $total): void
     {
-        ++$this->protocol[$active->value];
-        ++$this->protocol[$total->value];
+        $this->incrementProtocol($active);
+        $this->incrementProtocol($total);
         $this->streamsPeak = max($this->streamsPeak, $this->protocol[$active->value]);
     }
 }

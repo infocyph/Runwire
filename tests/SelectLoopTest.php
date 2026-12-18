@@ -2,7 +2,16 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
+use Infocyph\Runwire\Loop\Internal\LoopTiming;
+use Infocyph\Runwire\Loop\Internal\SelectPoll;
 use Infocyph\Runwire\Loop\SelectLoop;
+use InvalidArgumentException;
+use OverflowException;
+use RuntimeException;
+use stdClass;
+use WeakReference;
 
 it('runs deferred callbacks in registration order without consuming newly deferred work in the same batch', function (): void {
     $loop = new SelectLoop();
@@ -340,17 +349,13 @@ it('restores loop state after callback failure so the instance can run again', f
 });
 
 it('fails fast on permanent select failures while retaining recoverable cases', function (): void {
-    $policy = new ReflectionMethod(SelectLoop::class, 'assertRecoverableSelectFailure');
+    expect(static fn() => SelectPoll::assertRecoverableFailure(null, 0))
+        ->toThrow(RuntimeException::class, 'stream_select() failed permanently')
+        ->and(static fn() => SelectPoll::assertRecoverableFailure('stream_select(): FD_SETSIZE limit exceeded', 1))
+        ->toThrow(RuntimeException::class, 'native descriptor-set limit');
 
-    expect(static fn () : mixed => $policy->invoke(null, null, 0))
-        ->toThrow(RuntimeException::class, 'stream_select() failed permanently');
-
-    expect($policy->invoke(
-        null,
-        'stream_select(): Unable to select [4]: Interrupted system call',
-        0,
-    ))->toBeNull()
-        ->and($policy->invoke(null, null, 1))->toBeNull();
+    SelectPoll::assertRecoverableFailure('stream_select(): Unable to select [4]: Interrupted system call', 0);
+    SelectPoll::assertRecoverableFailure(null, 1);
 });
 
 it('prunes a writable watcher after its underlying resource is closed', function (): void {
@@ -370,4 +375,206 @@ it('prunes a writable watcher after its underlying resource is closed', function
 
     expect($called)->toBeFalse()
         ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+});
+
+it('retains repeating timer validation and cancels the interval after its first delivery', function (): void {
+    $loop = new SelectLoop();
+    $count = 0;
+    expect(fn() => $loop->repeat(0.0, static function (): void {}))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => $loop->repeat(0.0000000001, static function (): void {}))->toThrow(InvalidArgumentException::class)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+    $loop->repeat(0.001, static function (int $id) use ($loop, &$count): void {
+        ++$count;
+        $loop->cancel($id);
+    });
+    $loop->run();
+    expect($count)->toBe(1)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('does not reinsert an executing repeating timer during cancellation compaction', function (): void {
+    $queue = new \Infocyph\Runwire\Loop\Internal\TimerQueue();
+    $callback = static function (): void {};
+    $queue->addRepeat(1, 0.000001, $callback);
+    for ($id = 2; $id <= 129; ++$id) {
+        $queue->addDelay($id, 60.0, $callback);
+    }
+    usleep(100);
+    expect($queue->takeNextDue())->toBe(1);
+    for ($id = 2; $id <= 129; ++$id) {
+        $queue->cancel($id);
+    }
+    expect($queue->nextDeadline())->toBeNull()
+        ->and($queue->count())->toBe(1);
+    $queue->rescheduleRepeat(1);
+    expect($queue->nextDeadline())->not->toBeNull();
+    $queue->cancel(1);
+    expect($queue->count())->toBe(0);
+});
+
+it('retires a repeat whose next deadline exceeds the platform range', function (): void {
+    $queue = new \Infocyph\Runwire\Loop\Internal\TimerQueue();
+    $queue->addRepeat(1, 5_000_000_000.0, static function (): void {});
+    expect(fn() => $queue->rescheduleRepeat(1))->toThrow(OverflowException::class)
+        ->and($queue->count())->toBe(0)
+        ->and($queue->nextDeadline())->toBeNull();
+});
+
+it('configures bounded deferred and timer work without weakening the portable ceiling', function (): void {
+    $loop = new SelectLoop();
+    expect(fn() => $loop->configureTickBudgets(0))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => $loop->configureTickBudgets(timers: 257))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => $loop->configureTickBudgets(readiness: 257))->toThrow(InvalidArgumentException::class);
+    $loop->configureTickBudgets(deferred: 2, timers: 1, readiness: 1);
+    $events = [];
+    for ($index = 0; $index < 4; ++$index) {
+        $loop->defer(static function () use (&$events, $index): void {
+            $events[] = 'd' . $index;
+        });
+        $loop->delay(0.0, static function () use (&$events, $index): void {
+            $events[] = 't' . $index;
+        });
+    }
+    $loop->tick();
+    expect($events)->toBe(['d0', 'd1', 't0'])
+        ->and($loop->diagnostics()->timersActive)->toBe(3)
+        ->and($loop->diagnostics()->deferredBacklog)->toBe(2);
+    $loop->run();
+    expect($events)->toBe(['d0', 'd1', 't0', 'd2', 'd3', 't1', 't2', 't3']);
+});
+
+it('rotates persistently ready sockets under independent read and write budgets', function (): void {
+    $loop = new SelectLoop();
+    $loop->configureTickBudgets(deferred: 1, timers: 1, readiness: 1);
+    $events = [];
+    $pairs = [];
+    for ($index = 0; $index < 3; ++$index) {
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        \PHPUnit\Framework\Assert::assertIsArray($pair);
+        $pairs[] = $pair;
+        [$reader, $writer] = $pair;
+        fwrite($writer, 'x');
+        $loop->onReadable($reader, static function () use (&$events, $index): void {
+            $events[] = 'r' . $index;
+        });
+        $loop->onWritable($reader, static function () use ($loop, &$events, $index): void {
+            $events[] = 'w' . $index;
+            if ($index === 2) {
+                $loop->stop();
+            }
+        });
+        $loop->defer(static function () use (&$events, $index): void {
+            $events[] = 'd' . $index;
+        });
+        $loop->delay(0.0, static function () use (&$events, $index): void {
+            $events[] = 't' . $index;
+        });
+    }
+    try {
+        $loop->run();
+        expect($events)->toBe(['d0', 't0', 'r0', 'w0', 'd1', 't1', 'r1', 'w1', 'd2', 't2', 'r2', 'w2']);
+    } finally {
+        foreach ($pairs as [$reader, $writer]) {
+            fclose($reader);
+            fclose($writer);
+        }
+    }
+});
+
+it('does not dispatch a replacement watcher against readiness from an earlier registration', function (): void {
+    $loop = new SelectLoop();
+    $first = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    $second = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($first);
+    \PHPUnit\Framework\Assert::assertIsArray($second);
+    [$readerA, $writerA] = $first;
+    [$readerB, $writerB] = $second;
+    $events = [];
+    // Use a readable callback to replace a writable registration before the write phase.
+    $old = $loop->onWritable($readerB, static function () use (&$events): void {
+        $events[] = 'old';
+    });
+    $loop->onReadable($readerA, static function ($ready, int $id) use ($loop, $old, $readerB, &$events): void {
+        expect(fread($ready, 1))->toBe('x');
+        $loop->cancel($id);
+        $loop->cancel($old);
+        $loop->onWritable($readerB, static function () use ($loop, &$events): void {
+            $events[] = 'replacement';
+            $loop->stop();
+        });
+        $loop->defer(static function () use (&$events): void {
+            $events[] = 'next-turn';
+        });
+    });
+    try {
+        fwrite($writerA, 'x');
+        $loop->run();
+        expect($events)->toBe(['next-turn', 'replacement']);
+    } finally {
+        fclose($readerA);
+        fclose($writerA);
+        fclose($readerB);
+        fclose($writerB);
+    }
+});
+
+it('records lateness for later due timers delayed by earlier callbacks in the same batch', function (): void {
+    $loop = new SelectLoop(0.005);
+    $loop->delay(0.0, static function (): void {
+        usleep(20_000);
+    });
+    $loop->delay(0.0, static function (): void {});
+    $loop->run();
+    $sample = $loop->diagnostics();
+    expect($sample->maxLagNanoseconds)->toBeGreaterThanOrEqual(10_000_000)
+        ->and($sample->callbackOverrunsTotal)->toBe(1)
+        ->and($sample->timersActive)->toBe(0);
+});
+
+it('saturates shared callback counters and bounds native interval conversion', function (): void {
+    expect(LoopTiming::overruns(PHP_INT_MAX, 50, 1))->toBe(PHP_INT_MAX)
+        ->and(LoopTiming::overruns(0, 9, 10))->toBe(0)
+        ->and(LoopTiming::overruns(0, 10, 10))->toBe(1)
+        ->and(LoopTiming::millisecondLag(5_000_000, PHP_INT_MAX))->toBe(0)
+        ->and(LoopTiming::millisecondLag(5_000_000, 4))->toBe(1_000_000);
+});
+
+it('compacts cancelled timer churn in deadline order without retaining cancelled callback owners', function (): void {
+    $queue = new \Infocyph\Runwire\Loop\Internal\TimerQueue();
+    $owner = new stdClass();
+    $reference = WeakReference::create($owner);
+    $cancelled = static fn(): object => $owner;
+    $retained = static function (): void {};
+
+    for ($id = 1; $id <= 256; ++$id) {
+        $queue->addDelay($id, 0.0, $id % 2 === 0 ? $cancelled : $retained);
+    }
+    unset($cancelled, $owner);
+    for ($id = 2; $id <= 256; $id += 2) {
+        expect($queue->cancel($id))->toBeTrue();
+    }
+    expect($reference->get())->toBeNull()->and($queue->count())->toBe(128);
+    for ($id = 1; $id <= 255; $id += 2) {
+        expect($queue->takeNextDue())->toBe($id);
+        $queue->consumeOneShot($id);
+    }
+    expect($queue->count())->toBe(0)->and($queue->nextDeadline())->toBeNull();
+
+    for ($id = 257; $id <= 320; ++$id) {
+        $queue->addDelay($id, 60.0, $retained);
+        expect($queue->cancel($id))->toBeTrue()->and($queue->nextDeadline())->toBeNull();
+    }
+    $queue->addDelay(321, 0.0, $retained);
+    expect($queue->takeNextDue())->toBe(321);
+    $queue->consumeOneShot(321);
+    expect($queue->count())->toBe(0);
+});
+
+it('rounds positive select wait durations upward without integer overflow or zero-time polling', function (): void {
+    expect(LoopTiming::selectTimeout(0))->toBe([0, 0])
+        ->and(LoopTiming::selectTimeout(1))->toBe([0, 1])
+        ->and(LoopTiming::selectTimeout(1_001))->toBe([0, 2])
+        ->and(LoopTiming::selectTimeout(999_999_999))->toBe([1, 0])
+        ->and(LoopTiming::selectTimeout(1_000_000_001))->toBe([1, 1])
+        ->and(LoopTiming::selectTimeout(PHP_INT_MAX))->toBe([9_223_372_036, 854_776]);
 });

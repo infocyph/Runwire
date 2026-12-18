@@ -13,6 +13,7 @@ use Infocyph\Runwire\Http\Http2\Frame;
 use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Hpack\Decoder;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
+use Infocyph\Runwire\Http\Http2\Internal\FramePayload;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -21,14 +22,15 @@ use Throwable;
  * @internal Connection-scoped H2 request/response stream state, without socket ownership.
  *
  * The transport must verify TLS/ALPN, feed frames in wire order and own its
- * deadlines, write budget and connection shutdown. This is NOT an active
- * network multiplexer until the shared transport dispatcher is integrated.
+ * deadlines, write budget and connection shutdown.
  */
 final class Http2ClientMultiplexSession
 {
     private readonly Decoder $decoder;
 
     private readonly Http2ClientHandshake $handshake;
+
+    private readonly Http2ClientUploadFlow $uploads;
 
     private ?string $authority = null;
 
@@ -46,7 +48,7 @@ final class Http2ClientMultiplexSession
     /**
      * @var array<int, array{
      *   response:Http2ClientResponseParser,
-     *   headers:Closure, body:Closure, complete:Closure
+     *   consumer:Http2ResponseConsumer, headers:Closure, body:Closure, complete:Closure
      * }>
      */
     private array $streams = [];
@@ -62,12 +64,23 @@ final class Http2ClientMultiplexSession
         }
         $this->decoder = new Decoder();
         $this->handshake = new Http2ClientHandshake();
+        $this->uploads = new Http2ClientUploadFlow();
     }
 
     /** Number of independently live responses, not a TCP connection count. */
     public function activeCount(): int
     {
         return count($this->streams);
+    }
+
+    /** Return currently admissible stream slots without mutating HPACK or stream state. */
+    public function availableStreamSlots(): int
+    {
+        if (!$this->ready() || $this->lastStreamId > 0x7FFF_FFFD) {
+            return 0;
+        }
+
+        return max(0, min($this->maxStreams, $this->handshake->peerMaxConcurrentStreams() ?? $this->maxStreams) - count($this->streams));
     }
 
     /**
@@ -101,17 +114,27 @@ final class Http2ClientMultiplexSession
         }
         $this->closed = true;
         $this->retired = [];
-        $callbackError = null;
-        foreach (array_keys($this->streams) as $streamId) {
-            try {
-                $this->finish($streamId, $error ?? new RuntimeException('HTTP/2 client connection closed.'));
-            } catch (Throwable $failure) {
-                $callbackError ??= $failure;
-            }
+        $this->finishAbove(0, 'HTTP/2 client connection closed.', $error);
+    }
+
+    /** Observe whether upload production remains active. */
+    public function hasUploads(): bool
+    {
+        return $this->uploads->pending();
+    }
+
+    /**
+     * Produce one bounded upload frame or reset only the failing producer's stream.
+     * @throws \Throwable
+     */
+    public function nextUpload(): string
+    {
+        $next = $this->uploads->next($this->handshake);
+        if ($next === null) {
+            return '';
         }
-        if ($callbackError !== null) {
-            throw $callbackError;
-        }
+
+        return $next['error'] === null ? $next['wire'] : $this->cancel($next['stream'], $next['error']);
     }
 
     /** Validated peer SETTINGS allow new requests on this verified socket. */
@@ -122,8 +145,7 @@ final class Http2ClientMultiplexSession
 
     /**
      * Consume one frame in wire order, returning bounded connection/stream credit.
-     * @throws \RuntimeException
-     * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     public function receive(Frame $frame): string
     {
@@ -135,7 +157,7 @@ final class Http2ClientMultiplexSession
                 || $frame->streamId !== $this->continuationStreamId)) {
             throw new RuntimeException('HTTP/2 connection interleaved a frame during CONTINUATION.');
         }
-        if ($frame->streamId === 0 || $frame->knownType() === FrameType::SETTINGS) {
+        if ($frame->streamId === 0 || in_array($frame->knownType(), [null, FrameType::SETTINGS], true)) {
             return $this->control($frame);
         }
         // The peer may have queued stream credit before observing END_STREAM or RST_STREAM.
@@ -156,7 +178,7 @@ final class Http2ClientMultiplexSession
     }
 
     /**
-     * Admit an independent bodyless request after peer SETTINGS validation.
+     * Admit an independent request after peer SETTINGS validation.
      *
      * @param callable(int,\Infocyph\Runwire\Http\Headers):void $onHeaders
      * @param callable(string):void $onBody
@@ -171,18 +193,15 @@ final class Http2ClientMultiplexSession
         callable $onBody,
         callable $onComplete,
     ): array {
-        if (!$this->started || $this->closed || !$this->handshake->ready()
-            || count($this->streams) >= $this->maxStreams
-            || count($this->streams) >= ($this->handshake->peerMaxConcurrentStreams() ?? $this->maxStreams)
-            || $this->lastStreamId > 0x7FFF_FFFD) {
+        if ($this->availableStreamSlots() === 0) {
             throw new RuntimeException('HTTP/2 multiplex request admission unavailable.');
         }
         $parts = parse_url($request->uriForSend());
         $host = is_array($parts) ? ($parts['host'] ?? null) : null;
         if (!is_array($parts) || strtolower($parts['scheme'] ?? '') !== 'https'
             || !is_string($host)
-            || !in_array($request->method, ['GET', 'HEAD'], true)
-            || $request->body !== null
+            || ($request->body === null && !in_array($request->method, ['GET', 'HEAD'], true))
+            || $request->method === 'CONNECT'
             || $request->protocol->negotiate('h2', true) !== ProtocolVersion::HTTP_2) {
             throw new InvalidArgumentException('HTTP/2 multiplex request requires a verified bodyless HTTPS origin.');
         }
@@ -198,28 +217,35 @@ final class Http2ClientMultiplexSession
             $path .= '?' . $parts['query'];
         }
         $streamId = $this->lastStreamId + 2;
-        $wire = $this->handshake->requestOnStream(
-            $streamId,
-            $request->method,
-            'https',
-            $authority,
-            $path,
-            $request->headers,
-        );
+        $wire = $this->requestHead($streamId, $request, $authority, $path);
         $this->authority = $authority;
         $this->lastStreamId = $streamId;
+        $consumer = new Http2ResponseConsumer($onHeaders, $onBody);
         $this->streams[$streamId] = [
             'response' => new Http2ClientResponseParser(
                 streamId: $streamId,
                 sharedDecoder: $this->decoder,
                 headRequest: $request->method === 'HEAD',
             ),
-            'headers' => Closure::fromCallable($onHeaders),
-            'body' => Closure::fromCallable($onBody),
+            'consumer' => $consumer,
+            'headers' => $consumer->headers(...),
+            'body' => $consumer->body(...),
             'complete' => Closure::fromCallable($onComplete),
         ];
 
         return ['stream' => $streamId, 'wire' => $wire];
+    }
+
+    /** Reenable one or all temporarily starved producers. */
+    public function resumeUpload(?int $stream = null): void
+    {
+        $this->uploads->resume($stream);
+    }
+
+    /** True once admission is permanently retired, including GOAWAY or unsent HPACK state. */
+    public function retiring(): bool
+    {
+        return $this->closed || $this->handshake->retiring() || $this->lastStreamId > 0x7FFF_FFFD;
     }
 
     /**
@@ -257,19 +283,20 @@ final class Http2ClientMultiplexSession
 
     /**
      * Enforce connection SETTINGS and reject GOAWAY streams above peer last ID.
-     * @throws \RuntimeException
+     * @throws \Throwable
      */
     private function control(Frame $frame): string
     {
         $wire = $this->handshake->receive($frame);
-        if ($frame->knownType() === FrameType::GOAWAY) {
-            $lastAccepted = $this->handshake->peerGoAwayLastStreamId();
-            foreach (array_keys($this->streams) as $streamId) {
-                if ($lastAccepted !== null && $streamId > $lastAccepted) {
-                    $this->finish($streamId, new RuntimeException('HTTP/2 peer GOAWAY refused this client stream.'));
-                }
-            }
+        $this->updateUploadCredit($frame);
+        if ($frame->knownType() !== FrameType::GOAWAY) {
+            return $wire;
         }
+        $lastAccepted = $this->handshake->peerGoAwayLastStreamId();
+        if ($lastAccepted === null) {
+            return $wire;
+        }
+        $this->finishAbove($lastAccepted, 'HTTP/2 peer GOAWAY refused this client stream.');
 
         return $wire;
     }
@@ -281,7 +308,56 @@ final class Http2ClientMultiplexSession
             return;
         }
         unset($this->streams[$streamId]);
+        $this->uploads->remove($streamId);
+        $error = $slot['consumer']->terminal($slot['response']->trailers(), $error);
         ($slot['complete'])($error);
+    }
+
+    /** @throws \Throwable */
+    private function finishAbove(int $lastAccepted, string $message, ?Throwable $error = null): void
+    {
+        $callbackError = null;
+        foreach (array_keys($this->streams) as $streamId) {
+            if ($streamId <= $lastAccepted) {
+                continue;
+            }
+
+            try {
+                $this->finish($streamId, $error ?? new RuntimeException($message));
+            } catch (Throwable $failure) {
+                $callbackError ??= $failure;
+            }
+        }
+        if ($callbackError !== null) {
+            throw $callbackError;
+        }
+    }
+
+    /** @throws \Throwable */
+    private function finishResponse(int $streamId, ?Throwable $error = null): string
+    {
+        unset($this->retired[$streamId]);
+        $reset = $this->uploads->remove($streamId)
+            ? FrameWriter::encode(FrameWriter::rstStream($streamId, ErrorCode::CANCEL))
+            : '';
+        $this->finish($streamId, $error);
+
+        return $reset;
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     */
+    private function requestHead(int $stream, ClientRequest $request, string $authority, string $path): string
+    {
+        if ($request->body === null) {
+            return $this->handshake->requestOnStream($stream, $request->method, 'https', $authority, $path, $request->headers);
+        }
+        $wire = $this->handshake->uploadRequestOnStream($stream, $request->method, 'https', $authority, $path, $request->headers);
+        $this->uploads->add($stream, $request->body);
+
+        return $wire;
     }
 
     /**
@@ -307,8 +383,11 @@ final class Http2ClientMultiplexSession
 
             return '';
         }
-        if ($frame->knownType() !== FrameType::DATA || ($frame->flags & ~0x1) !== 0) {
+        if ($frame->knownType() !== FrameType::DATA || ($frame->flags & ~0x9) !== 0) {
             throw new RuntimeException('H2 retired stream received an unsafe control/header frame.');
+        }
+        if ($frame->hasFlag(0x8)) {
+            FramePayload::paddedData($frame);
         }
         if ($frame->hasFlag(0x1)) {
             unset($this->retired[$frame->streamId]);
@@ -317,10 +396,25 @@ final class Http2ClientMultiplexSession
         return self::credit($frame, false);
     }
 
+    /** @throws \Throwable */
+    private function settleFrame(int $streamId, Http2ClientResponseParser $response, Http2ResponseConsumer $consumer): string
+    {
+        $failure = $consumer->failure();
+        if ($response->done()) {
+            return $this->finishResponse($streamId, $failure);
+        }
+        if ($failure !== null && isset($this->streams[$streamId])) {
+            return $this->cancel($streamId, $failure);
+        }
+
+        return '';
+    }
+
     /**
      * Validate and complete one response without closing sibling exchanges.
      * @throws \RuntimeException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     private function streamFrame(Frame $frame): string
     {
@@ -329,6 +423,12 @@ final class Http2ClientMultiplexSession
             throw new RuntimeException('HTTP/2 peer used an unknown client response stream.');
         }
         $this->trackHeaderBlock($frame);
+        if ($frame->knownType() === FrameType::WINDOW_UPDATE) {
+            $this->uploads->credit($frame);
+        }
+
+        $flow = $frame->knownType() === FrameType::DATA ? $slot['consumer']->receiveFlow() : null;
+        $flow?->beginFrame($frame);
 
         try {
             $slot['response']->push($frame, $slot['headers'], $slot['body']);
@@ -340,12 +440,16 @@ final class Http2ClientMultiplexSession
 
             return '';
         }
-        if ($slot['response']->done()) {
-            unset($this->retired[$frame->streamId]);
-            $this->finish($frame->streamId, null);
-        }
+        $reset = $this->settleFrame($frame->streamId, $slot['response'], $slot['consumer']);
 
-        return self::credit($frame, isset($this->streams[$frame->streamId]));
+        $streamOpen = isset($this->streams[$frame->streamId]);
+        if ($flow === null) {
+            return $reset . self::credit($frame, $streamOpen);
+        }
+        $streamCredit = $flow->finishFrame($streamOpen);
+
+        return $reset . self::credit($frame, false)
+            . ($streamCredit > 0 ? FrameWriter::encode(FrameWriter::windowUpdate($frame->streamId, $streamCredit)) : '');
     }
 
     /** Never allow sibling frames to interleave an incomplete header block. */
@@ -355,6 +459,16 @@ final class Http2ClientMultiplexSession
             $this->continuationStreamId = $frame->streamId;
         } elseif ($frame->knownType() === FrameType::CONTINUATION && $frame->hasFlag(0x4)) {
             $this->continuationStreamId = null;
+        }
+    }
+
+    /** @throws \Throwable */
+    private function updateUploadCredit(Frame $frame): void
+    {
+        if ($frame->knownType() === FrameType::SETTINGS) {
+            $this->uploads->initialWindow($this->handshake->peerInitialWindow());
+        } elseif ($frame->knownType() === FrameType::WINDOW_UPDATE) {
+            $this->uploads->credit($frame);
         }
     }
 }

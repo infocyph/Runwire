@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http\Client;
 
+use Infocyph\Runwire\Http\Client\Internal\OutboundDial;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
@@ -31,6 +32,7 @@ final readonly class Http2OutboundClient
      * @throws \InvalidArgumentException
      * @throws \LogicException
      * @throws \OverflowException
+     * @throws \Throwable
      * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
      */
     public static function connect(
@@ -55,8 +57,11 @@ final readonly class Http2OutboundClient
         $port = $parts['port'] ?? 443;
         $options = self::verifiedOptions($host, $options ?? new DialOptions());
 
-        return $dialer->connect(
+        return OutboundDial::connect(
+            $dialer,
             'tcp://' . $originHost . ':' . $port,
+            $request,
+            $options,
             static function (?Connection $connection, ?Throwable $error) use (
                 $loop,
                 $request,
@@ -85,7 +90,6 @@ final readonly class Http2OutboundClient
                     $onComplete(null, $failure);
                 }
             },
-            $options,
         );
     }
 

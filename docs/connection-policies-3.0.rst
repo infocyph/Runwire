@@ -1,10 +1,11 @@
 Pool, proxy, relay and credential boundaries
 ============================================
 
-Runwire provides bounded H1 connections and an experimental
-H2 one-shot TLS client, idle pool admission and TCP/Unix relay primitives;
-automatic pool-backed H2 multiplex reuse remains unfinished; bounded
-CONNECT/SOCKS5 negotiation has independently verified standalone adapters.
+Runwire provides bounded H1 and H2 exchanges, explicit scoped HTTP session
+pools and TCP/Unix relay primitives. HTTP/2 multiplex reuse is available
+through PooledHttp2Session; HttpSessionManager can share physical quotas
+for negotiated H1/H2 sockets. CONNECT/SOCKS5 negotiation has independently
+verified standalone adapters, not implicit pooled proxy routing.
 
 Connection identity and reuse
 -----------------------------
@@ -16,13 +17,22 @@ authentication policy revision. Separate origin, protocol, credential
 or authority contexts must never share a pooled connection. Its
 opaque digest is not a secret and does not authorize reuse.
 
-An experimental ``BoundedConnectionPool`` now adds finite active lease
+Proxy-route keys remain usable as opaque policy identities, but they
+cannot admit sockets to idle or managed HTTP pools. A verified original-
+target TLS upgrade preserves the explicit one-shot exchange contract and
+is fenced from subsequent pool admission, including caller-adopted
+tunnels whose native target port is unavailable. This prevents a direct
+origin key from relabeling a proxy connection after TLS handoff. No
+proxy connection coalescing or implicit proxy dial is supported.
+
+``BoundedConnectionPool`` provides finite active lease
 slots, FIFO waiter admission, explicit waiter timeouts/cancellation, and
 caller-owned release of successful or failed dials. A null connection
 with no error grants a reserved dial slot; it is NOT a dial itself.
-There is still no automatic connection dialing; H2 admission and GOAWAY
-handling exist but are not automatically integrated into pooled dialing.
-An experimental ``IdleConnectionPool`` can retain a finite number of
+These low-level pool primitives do not dial by themselves. The explicit
+HTTP session owners perform scoped dial admission and H2 GOAWAY retirement;
+see :doc:`outbound-handbook-3.0`.
+``IdleConnectionPool`` can retain a finite number of
 already verified, fully quiescent streams for a finite TTL, in separate
 ``PoolIsolationKey`` identity buckets. It installs its own exclusive
 callback owner to evict any unsolicited inbound bytes, peer EOF or closed
@@ -116,10 +126,11 @@ Runnable focused regressions
    vendor/bin/pest tests/PoolIsolationKeyTest.php tests/OutboundAddressPolicyTest.php
    vendor/bin/pest tests/TlsClientDialerTest.php tests/ExtendedConnectRejectionTest.php
 
-HTTP/2 extended CONNECT are not advertised; the shared
-request-header validator rejects unsupported ``:protocol`` values
-rather than silently advertising unimplemented protocol variants. Ordinary CONNECT
-parsing does not constitute successful proxy negotiation.
+HTTP/2 extended CONNECT is disabled by default. The native server advertises
+SETTINGS_ENABLE_CONNECT_PROTOCOL only when ``Http2Limits::withWebSocketConnect()``
+is selected; request validation then permits only the supported websocket
+protocol. Ordinary CONNECT parsing does not constitute successful proxy
+negotiation. Outbound WebSocket remains H1.
 
 Active pool isolation caveats
 -----------------------------
@@ -274,3 +285,100 @@ connection. Both protocols have live socket-pair regression coverage for
 an already claimed connection and the original owner's successful
 subsequent receive. The owner query reveals only whether the supplied
 adapter is the owner, not another adapter's identity.
+
+Native TCP keepalive
+--------------------
+
+Explicit ``Connection::configureTcpKeepalive(bool)`` is available on live
+accepted or dialed TCP streams, including TLS over TCP, when the optional
+native sockets API can set and read back SO_KEEPALIVE. The capability
+probe uses an isolated temporary TCP socket. Defaults are unchanged;
+Unix-domain and closed connections reject explicit TCP tuning. Keepalive
+probes and timing are OS-owned and are not HTTP keep-alive, request
+cancellation or connection deadlines. PHP 8.6 introduces additional
+stream socket context settings; do not assume older PHP versions honor
+those settings. Per-platform idle/interval/count tuning and authenticated
+peer liveness guarantees are not implied by enabling SO_KEEPALIVE.
+
+Reference: https://www.php.net/manual/en/function.socket-get-option.php
+
+TLS shutdown boundary
+---------------------
+
+The existing graceful-close operation drains accepted application bytes
+and releases the socket. It is not evidence of authenticated bidirectional
+TLS shutdown. Both raw local write-half-close operations reject TLS. For
+verified outbound TLS connections, native stream EOF delivers buffered
+application data first, but reports TLS_UNVERIFIED_EOF rather than a clean
+application EOF; the PHP stream API does not expose authenticated peer
+close-notify state. Do not disable encryption or issue raw TCP FIN as a
+substitute. Inbound TLS protocol-specific framing and existing semantics
+are unchanged. Independent native peer qualification remains distinct.
+
+References: https://www.php.net/manual/en/function.stream-socket-enable-crypto.php
+and https://www.php.net/manual/en/function.stream-get-meta-data.php
+
+Opt-in adaptive transport chunks
+--------------------------------
+
+Fixed sizing remains the default. Explicit ``Connection::configureAdaptiveIo(true)``
+can be called on an accepted or dialed connection; disabling restores fixed
+sizing without changing queued bytes. When enabled, each
+connection owns separate read and write windows starting at up to 4096
+bytes and growing on full unconstrained operations. Short operations
+reduce the window; small capacity-constrained operations do not imply
+pressure or growth. The configured read chunk and write tick limits
+remain hard ceilings, as do per-tick budgets, buffer capacity, shared
+byte accounting and TLS/protocol boundaries. No default promotion is
+implied before comparative steady-state, transition and fairness evidence.
+
+Framed TCP and Unix native workers now attach the worker-owned queued-byte
+budget before accepting connections, just as native HTTP workers do.
+This covers Runwire connection queues, not kernel buffers or arbitrary
+application memory. Direct listener users may explicitly supply a shared
+budget before start.
+
+When a shared receive budget is exhausted, a connection with locally
+buffered bytes retains its existing watermark pause/resume behavior.
+An empty receive queue has no local consumption path to restore shared
+capacity; it instead fails closed with READ_ERROR and records pressure.
+This is an explicit overload policy, not a global fairness scheduler. It
+avoids unbounded polling or an indefinitely disarmed connection and
+never consumes bytes charged to another connection.
+
+Outbound queued-byte ownership
+------------------------------
+
+Configure a numeric Dialer with ``withBufferBudget($worker->bufferBudget)``
+before its first dial when it belongs to that worker's shared byte ceiling.
+Logical hostname races and proxy connections use the same underlying
+connector. Verified original-target TLS upgrade retains the same budget
+identity through the socket handoff. This is explicit for standalone and
+worker-owned dialers: merely registering shutdown ownership does not
+retroactively attach a budget to an already-established connection. The
+budget covers Runwire queues, not native TLS or application allocations.
+
+Complete queued reads and peeks join existing whole chunks directly when
+there is no partial head offset, avoiding a second temporary chunk array.
+Partial reads preserve bounded slicing; shared budget charges are released
+exactly once on consumption. This reduces intermediate allocations by
+construction; measured throughput and peak memory remain qualification items.
+
+Socket capability probes distinguish option levels: SO_REUSEPORT and
+SO_KEEPALIVE use SOL_SOCKET; TCP_NODELAY uses SOL_TCP. Explicit no-delay
+and keepalive settings verify actual native readback; protocol-selected
+no-delay defaults remain best effort. Isolated option success does not
+certify load distribution, platform-specific keepalive timing, kernel
+buffer sizing, or Unix socket filesystem permissions. No unsupported
+platform-specific options are emulated.
+
+Connection admission configures nonblocking mode before arming timers.
+If a later registration fails, previously admitted timers are cancelled
+independently and the timeout consumer is revoked before cleanup. Failed
+direct construction leaves the stream with its caller; native listeners
+close failed adoptions before propagating the original error. Persistent native cancellation rejection retains only inert timer IDs in a
+weak loop-keyed retirement owner. New connection admission retries those
+handles before registering any new resources. A host may explicitly call
+``Connection::recoverFailedAdmissions($loop)`` after restoring native
+cancellation capability. No retry polling or failed connection consumer is
+retained; permanent host rejection still requires host recovery.

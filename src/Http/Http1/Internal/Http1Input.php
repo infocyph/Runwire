@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http\Http1\Internal;
 
+use Infocyph\Runwire\Http\Http1\Http1Limits;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Internal\ByteQueue;
 
@@ -47,6 +48,29 @@ final readonly class Http1Input
     }
 
     /**
+     * Read a field-section line and enforce the aggregate byte and field limits.
+     * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
+    public function readFieldLine(Http1Limits $limits, int &$bytes, int &$count, string $kind): ?string
+    {
+        $line = $this->readLine($limits->maxHeaderLineBytes, 431);
+        if ($line === null) {
+            return null;
+        }
+        $bytes += strlen($line) + 2;
+        if ($bytes > $limits->maxHeaderBytes) {
+            throw new ParseFailure(431, sprintf('Request %ss exceed configured byte limit.', $kind));
+        }
+        if ($line !== '' && ++$count > $limits->maxHeaderCount) {
+            throw new ParseFailure(431, sprintf('Request %s count exceeds configured limit.', $kind));
+        }
+
+        return $line;
+    }
+
+    /**
      * Read one CRLF-terminated line within the configured limit.
      * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
      * @throws \InvalidArgumentException
@@ -55,23 +79,18 @@ final readonly class Http1Input
     public function readLine(int $maxBytes, int $tooLongStatus): ?string
     {
         while (true) {
-            $buffer = $this->buffer->peek();
-            $position = strpos($buffer, "\r\n");
-            if ($position !== false) {
-                return $this->takeLine($buffer, $position, $maxBytes, $tooLongStatus);
+            $position = $this->buffer->firstCrlfOffset();
+            if ($position !== null) {
+                return $this->takeLine($position, $maxBytes, $tooLongStatus);
             }
 
-            $buffered = $this->buffer->bytes();
-            if ($buffered > $maxBytes) {
-                throw new ParseFailure($tooLongStatus, 'HTTP line exceeds configured limit.');
-            }
+            $length = $this->remainingLineRead($maxBytes, $tooLongStatus);
 
-            $remaining = $maxBytes + 2 - $buffered;
-            if ($remaining <= 0 || $this->connection->receivedBytes() === 0) {
+            if ($this->connection->receivedBytes() === 0) {
                 return null;
             }
 
-            $chunk = $this->connection->read(min(4_096, $remaining));
+            $chunk = $this->connection->read($length);
             if ($chunk === '') {
                 return null;
             }
@@ -103,16 +122,30 @@ final readonly class Http1Input
     }
 
     /**
+     * Allow exactly one extra CR byte while waiting for the LF delimiter.
+     * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
+     */
+    private function remainingLineRead(int $maxBytes, int $tooLongStatus): int
+    {
+        $remaining = $maxBytes - $this->buffer->bytes();
+        if ($remaining < 0 && ($remaining !== -1 || !str_ends_with($this->buffer->peek(), "\r"))) {
+            throw new ParseFailure($tooLongStatus, 'HTTP line exceeds configured limit.');
+        }
+
+        return min(4_094, $remaining) + 2;
+    }
+
+    /**
      * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
      * @throws \InvalidArgumentException
      */
-    private function takeLine(string $buffer, int $position, int $maxBytes, int $tooLongStatus): string
+    private function takeLine(int $position, int $maxBytes, int $tooLongStatus): string
     {
         if ($position > $maxBytes) {
             throw new ParseFailure($tooLongStatus, 'HTTP line exceeds configured limit.');
         }
-        $line = substr($buffer, 0, $position);
-        $this->buffer->discard($position + 2);
+        $line = $this->buffer->read($position);
+        $this->buffer->discard(2);
 
         return $line;
     }

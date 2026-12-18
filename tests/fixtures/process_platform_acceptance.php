@@ -2,11 +2,15 @@
 
 declare(strict_types=1);
 
+use Infocyph\Runwire\Coroutine\CoroutineRuntime;
+use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Exception\ProcessStartException;
+use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\Enum\IoMode;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
 use Infocyph\Runwire\Process\ProcessControl;
+use Infocyph\Runwire\Process\ProcessResult;
 use Infocyph\Runwire\Process\ProcessRunner;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -94,5 +98,44 @@ $cancelled = $runner->run(
     }),
 );
 $check($cancelled->terminationReason === TerminationReason::CANCELLED, 'Direct subprocess cancellation failed.');
+
+$loop = new SelectLoop();
+$runtime = new CoroutineRuntime($loop);
+$baseline = $runner->ownershipSnapshot();
+if ($windows) {
+    try {
+        $runner->startAsync($loop, $direct);
+        throw new RuntimeException('Windows asynchronous process capability did not reject.');
+    } catch (ProcessStartException) {
+        $check($runner->ownershipSnapshot() === $baseline, 'Rejected Windows async launch acquired ownership.');
+    }
+    $runtime->run(static function (CoroutineScope $scope) use ($runner, $direct, $baseline, $check): void {
+        try {
+            $runner->runInScope($scope, $direct);
+            throw new RuntimeException('Windows cooperative process capability did not reject.');
+        } catch (ProcessStartException) {
+            $check($runner->ownershipSnapshot() === $baseline, 'Rejected Windows cooperative launch acquired ownership.');
+        }
+    });
+} else {
+    $binary = str_repeat("x\0y", 65_536);
+    $command = $direct->output(IoMode::CAPTURE, IoMode::CAPTURE)
+        ->arguments(['-r', 'fwrite(STDERR,str_repeat("e",131072));echo stream_get_contents(STDIN);'])
+        ->stdin($binary);
+    $handle = $runner->startAsync($loop, $command);
+    $check($runner->ownershipSnapshot()['active'] === $baseline['active'] + 1, 'Independent process admission was not accounted.');
+    $result = $runtime->run(static fn(CoroutineScope $scope): ProcessResult => $handle->await($scope));
+    $check($result->successful() && $result->stdout === $binary && $result->stderr === str_repeat('e', 131_072), 'Independent process full-duplex parity failed.');
+    $check($handle->sampleResources() === null && $runner->ownershipSnapshot() === $baseline, 'Independent terminal resource ownership leaked.');
+    $cooperative = $runtime->run(static fn(CoroutineScope $scope): ProcessResult => $runner->runInScope($scope, $command));
+    $check($cooperative->successful() && $cooperative->stdout === $binary && $cooperative->stderr === str_repeat('e', 131_072), 'Cooperative process full-duplex parity failed.');
+    $cancelledHandle = $runner->startAsync($loop, $timeout);
+    $loop->delay(0.02, $cancelledHandle->cancel(...));
+    $loop->run();
+    $check($cancelledHandle->result()->terminationReason === TerminationReason::CANCELLED, 'Independent process cancellation failed.');
+    $check($runner->ownershipSnapshot() === $baseline, 'POSIX asynchronous ownership did not return to baseline.');
+}
+$loopDiagnostics = $loop->diagnostics();
+$check($loopDiagnostics->readWatchers === 0 && $loopDiagnostics->writeWatchers === 0 && $loopDiagnostics->timersActive === 0, 'Process platform fixture retained loop handles.');
 
 fwrite(STDOUT, "process-platform-ok " . PHP_OS_FAMILY . "\n");

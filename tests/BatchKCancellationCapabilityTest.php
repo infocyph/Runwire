@@ -29,6 +29,31 @@ it('unsubscribes cancellation observers deterministically', function (): void {
         ->and($calls)->toBe(0);
 });
 
+it('retires a synchronously cancelled wait without arming its deadline or retaining the consumer', function (): void {
+    $source = new CancellationSource(RequestDeadline::afterSeconds(10.0, (int) hrtime(true)));
+    $source->cancel(CancellationReason::WORKER_SHUTDOWN);
+    $loop = new \Infocyph\Runwire\Loop\SelectLoop();
+    $marker = new \stdClass();
+    $reference = \WeakReference::create($marker);
+    $reasons = [];
+    $wait = new \Infocyph\Runwire\Coroutine\Internal\CancellationWait(
+        $loop,
+        $source->token(),
+        static function (CancelledException $error) use ($marker, &$reasons): void {
+            $marker->called = true;
+            $reasons[] = $error->reason;
+        },
+    );
+    unset($marker);
+    $wait->start();
+    $wait->start();
+    expect($reasons)->toBe([CancellationReason::WORKER_SHUTDOWN])
+        ->and($source->token()->subscriptionCount())->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($reference->get())->toBeNull();
+    $wait->close();
+});
+
 it('throws a reason-carrying cancellation checkpoint exception', function (): void {
     $source = new CancellationSource();
     $source->cancel(CancellationReason::WORKER_SHUTDOWN);

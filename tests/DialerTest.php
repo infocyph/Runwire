@@ -20,7 +20,8 @@ it('establishes a real numeric IPv4 TCP connection without blocking on stream ac
     $address = stream_socket_get_name($server, false);
     \PHPUnit\Framework\Assert::assertIsString($address);
     $loop = new SelectLoop();
-    $dialer = new Dialer($loop);
+    $budget = new \Infocyph\Runwire\Network\Internal\ByteBudget(1024);
+    $dialer = (new Dialer($loop))->withBufferBudget($budget);
     $resolved = null;
     $failed = null;
     $dialer->connect('tcp://' . $address, function ($connection, $error) use (&$resolved, &$failed, $loop): void {
@@ -32,7 +33,9 @@ it('establishes a real numeric IPv4 TCP connection without blocking on stream ac
     \PHPUnit\Framework\Assert::assertInstanceOf(Connection::class, $resolved);
     expect($failed)->toBeNull();
     expect($resolved->state())->toBe(ConnectionState::OPEN)
+        ->and($resolved->bufferBudget())->toBe($budget)
         ->and($dialer->pendingCount())->toBe(0);
+    expect(fn() => $dialer->withBufferBudget($budget))->toThrow(LogicException::class);
     $peer = stream_socket_accept($server, 1.0);
     \PHPUnit\Framework\Assert::assertIsResource($peer);
     $resolved->abort();

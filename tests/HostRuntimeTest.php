@@ -415,3 +415,207 @@ it('does not swallow unconfirmed cancellation or reset failures', function (bool
         ->and($application->healthy())->toBe(!$resetFails);
     $application->shutdown();
 })->with([false, true]);
+
+it('validates positive host request limits including the maximum integer allowance', function (): void {
+    $factory = new HostRequestFactory();
+    expect(fn() => $factory->fromServer([], '', 0))->toThrow(InvalidArgumentException::class, 'positive')
+        ->and(fn() => $factory->fromServer([], 'ab', 1))->toThrow(InvalidArgumentException::class, 'exceeds')
+        ->and($factory->fromServer([], 'ab', PHP_INT_MAX)->body->read())->toBe('ab');
+});
+
+it('does not classify an explicit zero HTTPS host flag as encryption', function (): void {
+    $factory = new HostRequestFactory();
+    expect($factory->fromServer(['HTTPS' => '0'], '', 16)->encrypted)->toBeFalse()
+        ->and($factory->fromServer(['HTTPS' => 'OFF'], '', 16)->encrypted)->toBeFalse()
+        ->and($factory->fromServer(['HTTPS' => '1'], '', 16)->encrypted)->toBeTrue()
+        ->and($factory->fromServer(['HTTPS' => 'off', 'REQUEST_SCHEME' => 'https'], '', 16)->encrypted)->toBeTrue();
+});
+
+it('does not attach out-of-range socket ports to host peer or local addresses', function (): void {
+    $factory = new HostRequestFactory();
+    $request = $factory->fromServer([
+        'REMOTE_ADDR' => '2001:db8::1',
+        'REMOTE_PORT' => '65536',
+        'SERVER_ADDR' => '127.0.0.1',
+        'SERVER_PORT' => 65_535,
+    ], '', 16);
+    expect($request->peerAddress)->toBe('2001:db8::1')
+        ->and($request->localAddress)->toBe('127.0.0.1:65535');
+});
+
+it('rejects duplicate FrankenPHP host admission even when the host contains the callback error', function (): void {
+    $cleaned = 0;
+    $shutdown = 0;
+    $chunks = [];
+    $application = new RuntimeApplication(
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            $writer->end($request->target);
+        },
+        static function () use (&$cleaned): void {
+            ++$cleaned;
+        },
+        static function () use (&$shutdown): void {
+            ++$shutdown;
+        },
+    );
+    $driver = new FrankenPhpDriver(
+        new FrankenPhpOptions(mode: FrankenPhpMode::WORKER),
+        static fn(): HttpRequest => hostRuntimeRequest('/owned'),
+        static function (string $method) use (&$chunks): ResponseWriterInterface {
+            expect($method)->toBe('GET');
+
+            return hostRuntimeWriter($chunks);
+        },
+        static function (callable $handler): bool {
+            $handler();
+            expect($handler)->toThrow(LogicException::class, 'no longer owned');
+
+            return true;
+        },
+    );
+
+    expect(fn() => $driver->run($application))->toThrow(LogicException::class, 'no longer owned')
+        ->and($cleaned)->toBe(1)
+        ->and($shutdown)->toBe(1)
+        ->and($chunks)->toBe(['/owned']);
+});
+
+it('rejects a stale FrankenPHP callback from a retired host turn without touching the next request', function (): void {
+    $chunks = [];
+    $prior = null;
+    $application = new RuntimeApplication(static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+        $writer->end($request->target);
+    });
+    $driver = new FrankenPhpDriver(
+        new FrankenPhpOptions(mode: FrankenPhpMode::WORKER),
+        static fn(): HttpRequest => hostRuntimeRequest('/fresh'),
+        static function (string $method) use (&$chunks): ResponseWriterInterface {
+            expect($method)->toBe('GET');
+
+            return hostRuntimeWriter($chunks);
+        },
+        static function (callable $handler) use (&$prior): bool {
+            if ($prior !== null) {
+                expect($prior)->toThrow(LogicException::class, 'no longer owned');
+            }
+            $prior = Closure::fromCallable($handler);
+            $handler();
+
+            return true;
+        },
+        recyclePolicy: new WorkerRecyclePolicy(maxRequests: 2),
+    );
+
+    $driver->run($application);
+    expect($chunks)->toBe(['/fresh', '/fresh']);
+});
+
+it('rejects a host writer that never reaches terminal ownership', function (): void {
+    $writer = new class implements ResponseWriterInterface {
+        #[\Override]
+        public function end(string $finalChunk = ''): \Infocyph\Runwire\Network\WriteResult
+        {
+            unset($finalChunk);
+
+            return new \Infocyph\Runwire\Network\WriteResult(WriteState::REJECTED_LIMIT, 0);
+        }
+
+        #[\Override]
+        public function isEnded(): bool
+        {
+            return false;
+        }
+
+        #[\Override]
+        public function isStarted(): bool
+        {
+            return false;
+        }
+
+        #[\Override]
+        public function onDrain(callable $callback): self
+        {
+            unset($callback);
+
+            return $this;
+        }
+
+        #[\Override]
+        public function onTerminal(callable $callback): self
+        {
+            unset($callback);
+
+            return $this;
+        }
+
+        #[\Override]
+        public function start(int $status = 200, ?Headers $headers = null): \Infocyph\Runwire\Network\WriteResult
+        {
+            unset($status, $headers);
+
+            return new \Infocyph\Runwire\Network\WriteResult(WriteState::ACCEPTED, 0);
+        }
+
+        #[\Override]
+        public function write(string $chunk): \Infocyph\Runwire\Network\WriteResult
+        {
+            unset($chunk);
+
+            return new \Infocyph\Runwire\Network\WriteResult(WriteState::REJECTED_LIMIT, 0);
+        }
+    };
+    $application = new RuntimeApplication(static function (): void {});
+    $request = hostRuntimeRequest('/unfinished');
+    expect(fn() => $application->handle($request, $writer, completeResponse: true))
+        ->toThrow(LogicException::class, 'without terminal response ownership')
+        ->and($request->context->completed())->toBeTrue()
+        ->and($application->healthy())->toBeFalse()
+        ->and($application->snapshot()->requestsActive)->toBe(0)
+        ->and($application->snapshot()->requestsFailedTotal)->toBe(1);
+    $application->shutdown();
+});
+
+it('distinguishes absent SAPI body length from explicitly exposed invalid headers', function (): void {
+    $previous = $_SERVER;
+    $factory = new HostRequestFactory();
+    try {
+        $_SERVER = ['CONTENT_LENGTH' => '', 'REQUEST_METHOD' => 'GET'];
+        $request = $factory->fromGlobals(16);
+        expect($request->headers->first('content-length'))->toBeNull();
+        $request->context->complete();
+
+        $_SERVER['CONTENT_LENGTH'] = '0';
+        $request = $factory->fromGlobals(16);
+        expect($request->headers->first('content-length'))->toBe('0');
+        $request->context->complete();
+
+        $_SERVER['CONTENT_LENGTH'] = '';
+        $_SERVER['HTTP_CONTENT_LENGTH'] = '';
+        expect(fn() => $factory->fromGlobals(16))->toThrow(InvalidArgumentException::class);
+    } finally {
+        $_SERVER = $previous;
+    }
+});
+
+it('rejects conflicting exposed host body lengths before constructing a request', function (): void {
+    $factory = new HostRequestFactory();
+    foreach ([
+        ['CONTENT_LENGTH' => '2', 'HTTP_CONTENT_LENGTH' => '3'],
+        ['HTTP_CONTENT_LENGTH' => '3', 'CONTENT_LENGTH' => '2'],
+        ['CONTENT_LENGTH' => '2, 3'],
+        ['CONTENT_LENGTH' => '+2'],
+        ['CONTENT_LENGTH' => ''],
+        ['HTTP_CONTENT_LENGTH' => ''],
+        ['CONTENT_LENGTH' => '17'],
+        ['CONTENT_LENGTH' => ['2']],
+        ['CONTENT_LENGTH' => '2', 'HTTP_content_length' => '3'],
+        ['HTTP_CONTENT-LENGTH' => '2', 'HTTP_content_length' => '3'],
+        ['CONTENT_LENGTH' => '2', 'HTTP_content_length' => ['2']],
+    ] as $fields) {
+        expect(fn() => $factory->fromServer($fields, 'ab', 16))->toThrow(InvalidArgumentException::class);
+    }
+    $request = $factory->fromServer(['CONTENT_LENGTH' => '2', 'HTTP_CONTENT_LENGTH' => '02', 'HTTP_content_length' => '002'], 'ab', 16);
+    expect($request->headers->all('content-length'))->toBe(['2', '02', '002'])
+        ->and($request->body->read())->toBe('ab');
+    $request->context->complete();
+});

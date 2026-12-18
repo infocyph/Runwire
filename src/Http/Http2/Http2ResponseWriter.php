@@ -7,18 +7,21 @@ namespace Infocyph\Runwire\Http\Http2;
 use Closure;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\InformationalResponseWriterInterface;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Http\Internal\ResponseTerminalState;
-use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\WriteResult;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
+use Infocyph\Runwire\WebSocket\WebSocketOptions;
+use Infocyph\Runwire\WebSocket\WebSocketSession;
 use InvalidArgumentException;
 use LogicException;
 
 /**
  * Writes bounded HTTP/2 responses through stream-aware scheduling callbacks.
  */
-final class Http2ResponseWriter implements ResponseWriterInterface
+final class Http2ResponseWriter implements InformationalResponseWriterInterface
 {
     /** @var Closure(): void */
     private readonly Closure $onEnd;
@@ -45,7 +48,12 @@ final class Http2ResponseWriter implements ResponseWriterInterface
 
     private bool $ended = false;
 
+    private int $informationalCount = 0;
+
     private bool $started = false;
+
+    /** @var (Closure(?string,WebSocketOptions):WebSocketSession)|null */
+    private ?Closure $upgradeWebSocket = null;
 
     /**
      * @param callable(int, list<array{0: string, 1: string}>): WriteResult $sendHeaders
@@ -68,6 +76,20 @@ final class Http2ResponseWriter implements ResponseWriterInterface
         $this->onEnd = Closure::fromCallable($onEnd);
         $this->sendOneShot = $sendOneShot === null ? null : Closure::fromCallable($sendOneShot);
         $this->terminal = new ResponseTerminalState();
+    }
+
+    /**
+     * Register the exact stream upgrade owner before dispatch.
+     * @param callable(?string,WebSocketOptions):WebSocketSession $upgrade
+     * @throws \LogicException
+     * @internal
+     */
+    public function enableWebSocketConnect(callable $upgrade): void
+    {
+        if ($this->started || $this->ended || $this->upgradeWebSocket !== null) {
+            throw new LogicException('HTTP/2 WebSocket CONNECT owner is already configured or retired.');
+        }
+        $this->upgradeWebSocket = $upgrade(...);
     }
 
     /**
@@ -111,6 +133,36 @@ final class Http2ResponseWriter implements ResponseWriterInterface
         }
 
         return $this->finish($result);
+    }
+
+    /**
+     * Send provisional response metadata without starting the final response.
+     * @throws \LogicException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
+    #[\Override]
+    public function informational(int $status, ?Headers $headers = null): WriteResult
+    {
+        if ($this->ended) {
+            return $this->closedResult();
+        }
+        if ($this->started) {
+            throw new LogicException('Informational HTTP response requires an unstarted final response.');
+        }
+        $headers ??= new Headers();
+        ResponseSemantics::assertInformational($status, $headers, false, $this->informationalCount + 1);
+        [$fields] = $this->normalizeHeaders($headers);
+        $block = [[':status', (string) $status]];
+        foreach ($fields as $field) {
+            $block[] = [$field->name, $field->value];
+        }
+        $result = ($this->sendHeaders)($status, $block);
+        if ($result->accepted()) {
+            ++$this->informationalCount;
+        }
+
+        return $result;
     }
 
     /**
@@ -173,6 +225,9 @@ final class Http2ResponseWriter implements ResponseWriterInterface
             throw new LogicException('HTTP response has already started.');
         }
         ResponseSemantics::assertFinalStatus($status);
+        if ($this->upgradeWebSocket !== null && $status < 300) {
+            throw new LogicException('Extended CONNECT success requires explicit WebSocket acceptance.');
+        }
 
         [$fields, $contentLength] = $this->normalizeHeaders($headers ?? new Headers());
         ResponseSemantics::assertContentLength($status, $contentLength);
@@ -197,6 +252,37 @@ final class Http2ResponseWriter implements ResponseWriterInterface
         $this->contentLength = $contentLength;
 
         return $result;
+    }
+
+    /**
+     * @internal Accept a validated RFC 8441 request without ending the HTTP/2 DATA stream.
+     * @throws \Throwable
+     */
+    public function upgradeWebSocket(?string $subprotocol, WebSocketOptions $options): WebSocketSession
+    {
+        $upgrade = $this->upgradeWebSocket;
+        if ($upgrade === null || $this->started || $this->ended) {
+            throw new LogicException('No unclaimed HTTP/2 WebSocket CONNECT stream.');
+        }
+        $headers = [[':status', '200']];
+        if ($subprotocol !== null) {
+            $field = new HeaderField('sec-websocket-protocol', $subprotocol);
+            $headers[] = [$field->name, $field->value];
+        }
+        if ($options->compressionEnabled()) {
+            $headers[] = ['sec-websocket-extensions', WebSocketDeflate::OFFER];
+        }
+        if (!($this->sendHeaders)(200, $headers)->accepted()) {
+            throw new LogicException('Unable to admit the HTTP/2 WebSocket response.');
+        }
+        $this->started = true;
+        $this->upgradeWebSocket = null;
+        $session = $upgrade($subprotocol, $options);
+        $this->ended = true;
+        // End HTTP request bookkeeping, not the independently owned tunnel.
+        $this->terminal->terminate($this);
+
+        return $session;
     }
 
     /**
@@ -245,6 +331,9 @@ final class Http2ResponseWriter implements ResponseWriterInterface
      */
     private function endOneShot(string $finalChunk): ?WriteResult
     {
+        if ($this->upgradeWebSocket !== null) {
+            throw new LogicException('Extended CONNECT requires an explicit success or rejection response.');
+        }
         if ($this->sendOneShot === null) {
             return null;
         }
@@ -290,40 +379,18 @@ final class Http2ResponseWriter implements ResponseWriterInterface
     private function normalizeHeaders(Headers $headers): array
     {
         $fields = [];
-        $contentLengths = [];
+        $contentLength = null;
         foreach ($headers->fields() as $field) {
             if (in_array($field->name, ['connection', 'proxy-connection', 'keep-alive', 'transfer-encoding', 'upgrade'], true)) {
                 throw new InvalidArgumentException(sprintf('Connection-specific response field "%s" is forbidden in HTTP/2.', $field->name));
             }
             if ($field->name === 'content-length') {
-                $contentLengths[] = $this->parseLength($field->value);
+                $contentLength = ResponseSemantics::mergeContentLength($contentLength, $field->value);
             }
             $fields[] = $field;
         }
-        if (count(array_unique($contentLengths, SORT_REGULAR)) > 1) {
-            throw new InvalidArgumentException('Conflicting response Content-Length fields are forbidden.');
-        }
 
-        return [$fields, $contentLengths[0] ?? null];
-    }
-
-    /**
-     * @throws \InvalidArgumentException
-     */
-    private function parseLength(string $value): int
-    {
-        $value = trim($value);
-        if ($value === '' || preg_match('/^[0-9]+$/D', $value) !== 1) {
-            throw new InvalidArgumentException('Invalid response Content-Length.');
-        }
-        $normalized = ltrim($value, '0');
-        $normalized = $normalized === '' ? '0' : $normalized;
-        $max = (string) PHP_INT_MAX;
-        if (strlen($normalized) > strlen($max) || (strlen($normalized) === strlen($max) && strcmp($normalized, $max) > 0)) {
-            throw new InvalidArgumentException('Response Content-Length exceeds platform integer range.');
-        }
-
-        return (int) $normalized;
+        return [$fields, $contentLength];
     }
 
     /**

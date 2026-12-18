@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Runtime\Host;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
+use Infocyph\Runwire\Http\Internal\ContentLengthParser;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -16,6 +17,30 @@ use RuntimeException;
 final class HostRequestFactory
 {
     /**
+     * Validate only the framing metadata exposed by the host, not reconstructed raw wire.
+     * @internal
+     * @param array<string, string|list<string>> $fields
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
+    public static function headersForBody(array $fields, int $maxBodyBytes): Headers
+    {
+        $headers = Headers::fromArray($fields);
+        $length = null;
+        foreach ($headers->all('content-length') as $value) {
+            foreach (explode(',', $value) as $part) {
+                $next = ContentLengthParser::parse($part);
+                if ($next > $maxBodyBytes || ($length !== null && $length !== $next)) {
+                    throw new InvalidArgumentException('Conflicting or excessive host Content-Length.');
+                }
+                $length = $next;
+            }
+        }
+
+        return $headers;
+    }
+
+    /**
      * Builds an HTTP request from PHP superglobals and php://input.
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
@@ -24,6 +49,10 @@ final class HostRequestFactory
     {
         /** @var array<string, mixed> $server */
         $server = $_SERVER;
+        // CGI/SAPI may expose a missing Content-Length as an empty metavariable.
+        if (($server['CONTENT_LENGTH'] ?? null) === '') {
+            unset($server['CONTENT_LENGTH']);
+        }
 
         return $this->fromServer($server, $this->readInput($maxBodyBytes), $maxBodyBytes);
     }
@@ -35,6 +64,9 @@ final class HostRequestFactory
      */
     public function fromServer(array $server, string $body, int $maxBodyBytes): HttpRequest
     {
+        if ($maxBodyBytes < 1) {
+            throw new InvalidArgumentException('Maximum host request body size must be positive.');
+        }
         if (strlen($body) > $maxBodyBytes) {
             throw new InvalidArgumentException('Host request body exceeds the configured limit.');
         }
@@ -43,12 +75,22 @@ final class HostRequestFactory
             method: $this->serverString($server, 'REQUEST_METHOD', 'GET'),
             target: $this->serverString($server, 'REQUEST_URI', '/'),
             version: HostProtocolVersion::from($this->serverString($server, 'SERVER_PROTOCOL', 'HTTP/1.1')),
-            headers: Headers::fromArray($this->headers($server)),
+            headers: self::headersForBody($this->headers($server), $maxBodyBytes),
             body: new BufferedRequestBody($body),
             peerAddress: $this->address($server, 'REMOTE_ADDR', 'REMOTE_PORT'),
             localAddress: $this->address($server, 'SERVER_ADDR', 'SERVER_PORT'),
             encrypted: $this->encrypted($server),
         );
+    }
+
+    /** @throws \InvalidArgumentException */
+    private static function lengthValue(mixed $value): string
+    {
+        if (!is_string($value) && !is_int($value) && !is_float($value)) {
+            throw new InvalidArgumentException('Invalid exposed host Content-Length.');
+        }
+
+        return (string) $value;
     }
 
     /** @param array<string, mixed> $server */
@@ -64,7 +106,7 @@ final class HostRequestFactory
             return $address;
         }
         $portString = (string) $port;
-        if ($portString === '' || preg_match('/^\d+$/D', $portString) !== 1) {
+        if ($portString === '' || preg_match('/^\d+$/D', $portString) !== 1 || (int) $portString > 65_535) {
             return $address;
         }
 
@@ -75,7 +117,7 @@ final class HostRequestFactory
     private function encrypted(array $server): bool
     {
         $https = $server['HTTPS'] ?? null;
-        if (is_string($https) && $https !== '' && strtolower($https) !== 'off') {
+        if (is_string($https) && !in_array(strtolower($https), ['', 'off', '0'], true)) {
             return true;
         }
 
@@ -84,26 +126,29 @@ final class HostRequestFactory
 
     /**
      * @param array<string, mixed> $server
-     * @return array<string, string>
+     * @return array<string, string|list<string>>
+     * @throws \InvalidArgumentException
      */
     private function headers(array $server): array
     {
         $headers = [];
+        $lengths = [];
         foreach ($server as $key => $value) {
-            if (!is_string($value) && !is_int($value) && !is_float($value)) {
-                continue;
+            $name = match (true) {
+                $key === 'CONTENT_LENGTH' => 'content-length',
+                $key === 'CONTENT_TYPE' => 'content-type',
+                str_starts_with($key, 'HTTP_') => str_replace('_', '-', strtolower(substr($key, 5))),
+                default => null,
+            };
+            if ($name === 'content-length') {
+                $lengths[] = self::lengthValue($value);
+            } elseif ($name !== null && (is_string($value) || is_int($value) || is_float($value))) {
+                $headers[$name] = (string) $value;
             }
-            if (str_starts_with($key, 'HTTP_')) {
-                $headers[str_replace('_', '-', strtolower(substr($key, 5)))] = (string) $value;
+        }
 
-                continue;
-            }
-
-            if ($key === 'CONTENT_LENGTH') {
-                $headers['content-length'] = (string) $value;
-            } elseif ($key === 'CONTENT_TYPE') {
-                $headers['content-type'] = (string) $value;
-            }
+        if ($lengths !== []) {
+            $headers['content-length'] = $lengths;
         }
 
         return $headers;
@@ -127,7 +172,7 @@ final class HostRequestFactory
         try {
             $body = '';
             while (!feof($stream)) {
-                $readBytes = max(1, min(8_192, $maxBodyBytes - strlen($body) + 1));
+                $readBytes = 1 + min(8_191, max(0, $maxBodyBytes - strlen($body)));
                 $chunk = fread($stream, $readBytes);
                 if ($chunk === false) {
                     throw new RuntimeException('Unable to read the host request body stream.');

@@ -2,10 +2,15 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Supervisor\Enum\ShutdownReason;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use RuntimeException;
 
 it('wakes the worker control flow when stop is requested', function (): void {
     [$readyParent, $readyChild] = runwireWorkerContextTestSocketPair();
@@ -142,6 +147,49 @@ it('retains immediate busy and idle state when a worker has no attached loop', f
         $context->recordRequestStarted();
         $context->recordRequestCompleted();
         expect(fread($parent, 6))->toBe("R\nB\nI\n");
+    } finally {
+        $context->close();
+        fclose($parent);
+    }
+});
+
+it('bounds worker control reads and rejects oversized frame suffixes and diagnostic delimiters', function (): void {
+    [$parent, $child] = runwireWorkerContextTestSocketPair();
+    $context = new WorkerContext('bounded-control', 0, 1, posix_getpid(), posix_getppid(), $child);
+    stream_set_blocking($parent, false);
+
+    try {
+        expect(fwrite($parent, str_repeat('x', 6_145)))->toBe(6_145);
+        expect($context->shutdownReason())->toBe(ShutdownReason::SUPERVISOR_STOP);
+        $suffix = "S:manual_recycle\nS:deployment_reload\n";
+        expect(fwrite($parent, $suffix))->toBe(strlen($suffix));
+        expect($context->shutdownReason())->toBe(ShutdownReason::DEPLOYMENT_RELOAD);
+
+        $context->reportDeadlineExceeded("request\nR\n");
+        $context->reportDeadlineExceeded('safe-request');
+        expect(stream_get_contents($parent))->toBe("D:safe-request\n");
+    } finally {
+        $context->close();
+        fclose($parent);
+    }
+});
+
+it('retires a worker control watcher after native socket close despite initial cancellation rejection', function (): void {
+    [$parent, $child] = runwireWorkerContextTestSocketPair();
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $context = new WorkerContext('control-retirement', 0, 1, posix_getpid(), posix_getppid(), $child);
+    $context->attachLoop($loop);
+
+    try {
+        expect($loop->diagnostics()->readWatchers)->toBe(1);
+        $reactor->rejectDeleteIn = 1;
+        expect($context->close(...))->toThrow(RuntimeException::class)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($context->acceptingBackgroundWork())->toBeFalse()
+            ->and(fread($parent, 1))->toBe('')
+            ->and(feof($parent))->toBeTrue();
+        $context->close();
     } finally {
         $context->close();
         fclose($parent);

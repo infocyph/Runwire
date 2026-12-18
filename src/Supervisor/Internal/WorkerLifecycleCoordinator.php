@@ -45,6 +45,11 @@ final readonly class WorkerLifecycleCoordinator
         array &$currentSlots,
         array $groups,
     ): void {
+        if ($message === 'H') {
+            $record->lastHeartbeatNs = self::nowNanoseconds();
+
+            return;
+        }
         if ($message === 'R') {
             $this->ready($record, $children, $currentSlots, $groups);
 
@@ -78,6 +83,28 @@ final readonly class WorkerLifecycleCoordinator
         if (str_starts_with($message, 'X:')) {
             $this->shutdownReason($record, $message);
         }
+    }
+
+    /** Enforce an expired reactor watchdog through ordinary crash supervision. */
+    public function heartbeatTimeout(ChildRecord $record): void
+    {
+        $this->unhealthy($record);
+        if (!$record->expectedStop) {
+            posix_kill($record->pid, SIGKILL);
+        }
+    }
+
+    /** Mark a still-starting owned child unhealthy and enforce its readiness deadline. */
+    public function readinessTimeout(?ChildRecord $record): void
+    {
+        if ($record === null || $record->state !== WorkerState::STARTING) {
+            return;
+        }
+
+        $record->state = WorkerState::UNHEALTHY;
+        $record->exitReason = WorkerExitReason::READINESS_TIMEOUT;
+        ($this->emitWorker)(SupervisorEventType::WORKER_UNHEALTHY, $record, null, null, null);
+        posix_kill($record->pid, SIGKILL);
     }
 
     private static function nowNanoseconds(): int
@@ -135,8 +162,14 @@ final readonly class WorkerLifecycleCoordinator
 
         $record->busySinceNs = null;
         $record->state = WorkerState::READY;
+        $record->lastHeartbeatNs = self::nowNanoseconds();
         ReadinessChannel::ready($this->loop, $record);
         ($this->emitWorker)(SupervisorEventType::WORKER_READY, $record, null, null, null);
+
+        // A synchronous lifecycle observer can initiate stop or retirement.
+        if ($record->expectedStop || !$record->state->serving()) {
+            return;
+        }
 
         if ($record->replacesPid !== null) {
             $this->replacementReady($record, $children, $currentSlots, $groups);

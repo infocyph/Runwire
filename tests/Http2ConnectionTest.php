@@ -91,14 +91,14 @@ function runwireOwnedHttp2ConnectionTestCase02(): void
     expect($payloads[1])->toBe('12345')->and($payloads[3])->toBe('abcde');
 }
 
-it('replenishes request flow-control credit only after body consumption', function (): void {
-    runwireOwnedHttp2ConnectionTestCase03();
-});
+it('replenishes request flow-control credit only after body consumption', function (bool $padded): void {
+    runwireOwnedHttp2ConnectionTestCase03($padded);
+})->with([false, true]);
 
 /**
  * @throws \Throwable
  */
-function runwireOwnedHttp2ConnectionTestCase03(): void
+function runwireOwnedHttp2ConnectionTestCase03(bool $padded): void
 {
     $block = (new Encoder())->encode([
         [':method', 'POST'],
@@ -109,7 +109,7 @@ function runwireOwnedHttp2ConnectionTestCase03(): void
     ]);
     $wire = runwireH2ClientPrelude()
         . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $block))
-        . FrameWriter::encode(new Frame(FrameType::DATA->value, 0, 1, str_repeat('x', 16_000)))
+        . FrameWriter::encode(new Frame(FrameType::DATA->value, $padded ? 0x8 : 0, 1, $padded ? "\x02" . str_repeat('x', 16_000) . "\0\0" : str_repeat('x', 16_000)))
         . FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, 1, str_repeat('y', 16_000)));
 
     $seen = 0;
@@ -173,14 +173,14 @@ function runwireOwnedHttp2ConnectionTestCase04(): void
 }
 
 
-it('does not expose unexpected callback exception text in HTTP/2 GOAWAY debug data', function (): void {
-    runwireOwnedHttp2ConnectionTestCase05();
-});
+it('does not expose unexpected callback exception text in HTTP/2 GOAWAY debug data', function (bool $typed): void {
+    runwireOwnedHttp2ConnectionTestCase05($typed);
+})->with([false, true]);
 
 /**
  * @throws \Throwable
  */
-function runwireOwnedHttp2ConnectionTestCase05(): void
+function runwireOwnedHttp2ConnectionTestCase05(bool $typed): void
 {
     $secret = 'tenant-secret-' . bin2hex(random_bytes(4));
     $headers = (new Encoder())->encode([
@@ -193,9 +193,11 @@ function runwireOwnedHttp2ConnectionTestCase05(): void
         . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $headers))
         . FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, 1, 'x'));
 
-    [$response] = runwireH2Exchange($wire, static function (HttpRequest $request) use ($secret): void {
-        $request->body->onData(static function () use ($secret): void {
-            throw new RuntimeException($secret);
+    [$response] = runwireH2Exchange($wire, static function (HttpRequest $request) use ($secret, $typed): void {
+        $request->body->onData(static function () use ($secret, $typed): void {
+            throw $typed
+                ? new \Infocyph\Runwire\Http\Http2\Internal\ConnectionError(ErrorCode::INTERNAL_ERROR, $secret)
+                : new RuntimeException($secret);
         });
     });
 
@@ -206,7 +208,7 @@ function runwireOwnedHttp2ConnectionTestCase05(): void
         }
     }
 
-    expect($debug)->not->toContain($secret);
+    expect($debug)->toBe(ErrorCode::INTERNAL_ERROR->name)->not->toContain($secret);
 }
 
 
@@ -466,3 +468,188 @@ function runwireH2ConnectionInteger(string $payload): int
 
     return $decoded['value'];
 }
+
+it('continues budget-limited HTTP/2 output without waiting for a new peer event', function (): void {
+    $large = str_repeat('a', 32_769);
+    $small = str_repeat('b', 16_384);
+    [$wire] = runwireH2Exchange(
+        runwireH2ClientPrelude() . runwireH2Headers(1, '/large') . runwireH2Headers(3, '/small'),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use ($large, $small): void {
+            $writer->end($request->target === '/large' ? $large : $small);
+        },
+        new Http2Limits(maxFramesPerFlush: 1),
+    );
+    $payloads = [1 => '', 3 => ''];
+    $completed = [];
+    foreach (runwireH2Frames($wire) as $frame) {
+        if ($frame->knownType() !== FrameType::DATA || !isset($payloads[$frame->streamId])) {
+            continue;
+        }
+        $payloads[$frame->streamId] .= $frame->payload;
+        if ($frame->hasFlag(0x1)) {
+            $completed[] = $frame->streamId;
+        }
+    }
+    expect($payloads)->toBe([1 => $large, 3 => $small])
+        ->and($completed)->toBe([3, 1]);
+});
+
+it('stops budget-limited DATA delivery when peer flow credit is exhausted', function (): void {
+    $settings = [\Infocyph\Runwire\Http\Http2\PeerSettings::INITIAL_WINDOW_SIZE => 5];
+    [$wire] = runwireH2Exchange(
+        runwireH2ClientPrelude($settings) . runwireH2Headers(1),
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            unset($request);
+            $writer->end('1234567890');
+        },
+        new Http2Limits(maxFramesPerFlush: 1),
+    );
+    $data = '';
+    $ended = false;
+    foreach (runwireH2Frames($wire) as $frame) {
+        if ($frame->knownType() === FrameType::DATA && $frame->streamId === 1) {
+            $data .= $frame->payload;
+            $ended = $ended || $frame->hasFlag(0x1);
+        }
+    }
+    expect($data)->toBe('12345')->and($ended)->toBeFalse();
+});
+
+it('emits provisional HTTP/2 headers without END_STREAM before the final response', function (): void {
+    [$wire] = runwireH2Exchange(
+        runwireH2ClientPrelude() . runwireH2Headers(1, '/hints'),
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            expect($request->target)->toBe('/hints');
+            \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Http\InformationalResponseWriterInterface::class, $writer);
+            expect($writer->informational(103, \Infocyph\Runwire\Http\Headers::fromArray(['link' => '</style.css>; rel=preload']))->accepted())->toBeTrue()
+                ->and($writer->isStarted())->toBeFalse();
+            expect(fn() => $writer->informational(101))->toThrow(RuntimeException::class);
+            expect($writer->end('ok')->accepted())->toBeTrue();
+        },
+    );
+    $decoder = new Decoder();
+    $heads = [];
+    foreach (runwireH2Frames($wire) as $frame) {
+        if ($frame->knownType() === FrameType::HEADERS) {
+            $heads[] = $decoder->decode($frame->payload);
+            expect($frame->hasFlag(0x1))->toBeFalse();
+        }
+    }
+    expect($heads)->toBe([
+        [[':status', '103'], ['link', '</style.css>; rel=preload']],
+        [[':status', '200'], ['content-length', '2']],
+    ]);
+});
+
+it('automatically acknowledges supported HTTP/2 upload expectations and rejects unsupported ones before dispatch', function (string $expectation, int $expected, int $expectedCalls): void {
+    $encoder = new Encoder();
+    $block = $encoder->encode([
+        [':method', 'POST'],
+        [':scheme', 'https'],
+        [':authority', 'example.test'],
+        [':path', '/upload'],
+        ['expect', $expectation],
+        ['content-length', '1'],
+    ]);
+    $calls = 0;
+    $request = runwireH2ClientPrelude()
+        . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $block))
+        . FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, 1, 'x'));
+    [$wire] = runwireH2Exchange($request, static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$calls): void {
+        ++$calls;
+        $request->body->onData(static function ($body): void {
+            $body->read();
+        });
+        $request->body->onEnd(static function () use ($writer): void {
+            $writer->end('ok');
+        });
+    });
+    $decoder = new Decoder();
+    $statuses = [];
+    foreach (runwireH2Frames($wire) as $frame) {
+        if ($frame->knownType() === FrameType::HEADERS) {
+            foreach ($decoder->decode($frame->payload) as [$name, $value]) {
+                if ($name === ':status') {
+                    $statuses[] = $value;
+                }
+            }
+        }
+    }
+    expect($statuses)->toBe($expected === 100 ? ['100', '200'] : ['417'])
+        ->and($calls)->toBe($expectedCalls);
+})->with([
+    'continue' => ['100-Continue', 100, 1],
+    'unsupported' => ['unsupported', 417, 0],
+    'ambiguous' => ['100-continue, 100-continue', 417, 0],
+]);
+
+it('drains accepted HTTP/2 requests after peer GOAWAY and refuses later streams', function (): void {
+    [$server, $client] = runwireHttp2ConnectionTestSocketPair();
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $server);
+    $requests = [];
+    try {
+        new Http2Connection($loop, $connection, new Http2Limits(), static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$requests, $loop): void {
+            $requests[] = $request->target;
+            $loop->defer(static function () use ($writer): void {
+                $writer->end('accepted');
+            });
+        });
+        fwrite($client, runwireH2ClientPrelude()
+            . runwireH2Headers(1, '/accepted')
+            . FrameWriter::encode(FrameWriter::goAway(0, ErrorCode::NO_ERROR))
+            . runwireH2Headers(3, '/refused'));
+        $loop->delay(0.1, $loop->stop(...));
+        $loop->run();
+        stream_set_blocking($client, false);
+        $wire = stream_get_contents($client);
+        \PHPUnit\Framework\Assert::assertIsString($wire);
+        $boundary = null;
+        $refused = null;
+        $body = '';
+        foreach (runwireH2Frames($wire) as $frame) {
+            if ($frame->knownType() === FrameType::GOAWAY) {
+                $boundary = runwireH2ConnectionInteger(substr($frame->payload, 0, 4));
+            }
+            if ($frame->knownType() === FrameType::RST_STREAM && $frame->streamId === 3) {
+                $refused = runwireH2ConnectionInteger($frame->payload);
+            }
+            if ($frame->knownType() === FrameType::DATA && $frame->streamId === 1) {
+                $body .= $frame->payload;
+            }
+        }
+        expect($requests)->toBe(['/accepted'])
+            ->and($boundary)->toBe(1)
+            ->and($refused)->toBe(ErrorCode::REFUSED_STREAM->value)
+            ->and($body)->toBe('accepted');
+    } finally {
+        $connection->abort();
+        fclose($client);
+    }
+});
+
+it('advertises larger configured HTTP/2 receive capacity without changing the default window', function (): void {
+    $limits = new Http2Limits(maxPendingBodyBytesPerStream: 131_072);
+    $wire = runwireH2ClientPrelude() . runwireH2Headers(1, '/large-upload', false);
+    for ($index = 0; $index < 5; ++$index) {
+        $wire .= FrameWriter::encode(new Frame(FrameType::DATA->value, $index === 4 ? 0x1 : 0, 1, str_repeat('x', 16_000)));
+    }
+    $received = 0;
+    [$response] = runwireH2Exchange($wire, static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$received): void {
+        $request->body->onEnd(static function () use ($request, $writer, &$received): void {
+            $received = strlen($request->body->read());
+            $writer->end('ok');
+        });
+    }, $limits);
+    $frames = runwireH2Frames($response);
+    expect($frames)->not->toBeEmpty();
+    $settings = new \Infocyph\Runwire\Http\Http2\PeerSettings();
+    $settings->apply($frames[0]->payload);
+    expect($settings->initialWindowSize)->toBe(131_072)
+        ->and($frames[1]->knownType())->toBe(FrameType::WINDOW_UPDATE)
+        ->and($frames[1]->streamId)->toBe(0)
+        ->and($frames[1]->payload)->toBe(pack('N', 65_537))
+        ->and($received)->toBe(80_000)
+        ->and(new Http2Limits()->initialReceiveWindow())->toBe(65_535)
+        ->and(new Http2Limits(maxPendingBodyBytesPerStream: 4_096, bodyLowWatermarkBytes: 1_024, bodyHighWatermarkBytes: 3_072)->initialReceiveWindow())->toBe(4_096);
+});

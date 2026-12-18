@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Network;
 
+use Infocyph\Runwire\Network\Internal\AlpnProtocols;
 use InvalidArgumentException;
 
 /**
@@ -35,7 +36,7 @@ final readonly class TlsOptions
         if (!is_finite($handshakeTimeoutSeconds) || $handshakeTimeoutSeconds <= 0) {
             throw new InvalidArgumentException('TLS handshake timeout must be finite and positive.');
         }
-        self::validateAlpn($alpnProtocols);
+        AlpnProtocols::validate($alpnProtocols);
         self::validateTrust($extraContext, $requireClientCertificate);
     }
 
@@ -64,6 +65,7 @@ final readonly class TlsOptions
             $context['verify_depth'] = max(1, min(8, is_int($depth) ? $depth : 8));
         }
         $context['disable_compression'] = true;
+        unset($context['alpn_protocols']);
         if ($this->alpnProtocols !== []) {
             $context['alpn_protocols'] = implode(',', $this->alpnProtocols);
         }
@@ -80,22 +82,6 @@ final readonly class TlsOptions
     }
 
     /**
-     * @param list<string> $protocols
-     * @throws \InvalidArgumentException
-     */
-    private static function validateAlpn(array $protocols): void
-    {
-        foreach ($protocols as $protocol) {
-            if ($protocol === '' || strlen($protocol) > 255 || str_contains($protocol, ',') || str_contains($protocol, "\0")) {
-                throw new InvalidArgumentException('Every ALPN protocol must be a non-empty string of at most 255 bytes.');
-            }
-        }
-        if (count(array_unique($protocols)) !== count($protocols)) {
-            throw new InvalidArgumentException('ALPN protocols must be unique.');
-        }
-    }
-
-    /**
      * @param array<string, mixed> $context
      * @throws \InvalidArgumentException
      */
@@ -106,8 +92,10 @@ final readonly class TlsOptions
         }
         $caFile = $context['cafile'] ?? null;
         $caPath = $context['capath'] ?? null;
-        if ((!is_string($caFile) || !is_file($caFile)) && (!is_string($caPath) || !is_dir($caPath))) {
-            throw new InvalidArgumentException('Required mutual TLS needs a configured trusted CA file or directory.');
+        if (($caFile !== null && (!is_string($caFile) || !is_file($caFile)))
+            || ($caPath !== null && (!is_string($caPath) || !is_dir($caPath)))
+            || ($caFile === null && $caPath === null)) {
+            throw new InvalidArgumentException('Required mutual TLS needs valid explicit trusted CA file or directory settings.');
         }
     }
 }

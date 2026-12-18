@@ -67,46 +67,23 @@ final class ClientTlsHandshake
         return $self;
     }
 
-    /** Cancel readiness watchers without transferring or closing socket ownership. */
+    /**
+     * Cancel readiness watchers without transferring or closing socket ownership.
+     * @throws \Throwable
+     */
     public function cancel(): void
     {
         $this->finish();
     }
 
-    /**
-     * Apply native stream configuration without assuming the optional extension succeeded.
-     * @param resource $stream
-     */
-    private static function configureContextOption(mixed $stream, string $key, mixed $value): bool
-    {
-        return stream_context_set_option($stream, 'ssl', $key, $value);
-    }
-
-    /** Report the warning recorded by the extension's error handler, if any. */
-    private static function warningOrDefault(?string $warning): string
-    {
-        return $warning ?? 'TLS peer verification or handshake failed.';
-    }
-
-    /**
-     * The TLS warning handler may replace the nullable warning during crypto negotiation.
-     */
+    /** Keep native TLS warnings and their certificate/path details inside the handshake. */
     private function attempt(): void
     {
         $stream = $this->stream;
         if ($this->finished || !is_resource($stream)) {
             return;
         }
-        $warning = null;
-        set_error_handler(static function (int $level, string $message) use (&$warning): bool {
-            if ($level === E_WARNING) {
-                $warning = $message;
-
-                return true;
-            }
-
-            return false;
-        });
+        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
 
         try {
             $result = stream_socket_enable_crypto($stream, true, $this->policy->method());
@@ -121,20 +98,22 @@ final class ClientTlsHandshake
             return;
         }
         if ($result === false) {
-            $this->fail(new RuntimeException(self::warningOrDefault($warning)));
+            $this->fail(new RuntimeException('TLS peer verification or handshake failed.'));
 
             return;
         }
 
-        $meta = stream_get_meta_data($stream);
-        /** @var array<string, mixed>|null $crypto Native TLS metadata can include negotiated ALPN. */
-        $crypto = $meta['crypto'] ?? null;
-        $alpn = null;
-        if (is_array($crypto) && array_key_exists('alpn_protocol', $crypto)) {
-            $alpn = $crypto['alpn_protocol'];
+        try {
+            $alpn = $this->verifiedProtocol($stream);
+            $this->retireReadiness();
+        } catch (Throwable $error) {
+            $this->fail($error);
+
+            return;
         }
-        $this->finish();
-        ($this->onSuccess)(is_string($alpn) ? $alpn : null);
+        $this->finished = true;
+        $this->stream = null;
+        ($this->onSuccess)($alpn);
     }
 
     /**
@@ -148,12 +127,7 @@ final class ClientTlsHandshake
         }
 
         try {
-            $options = $this->policy->context();
-            foreach ($options as $key => $value) {
-                if (!self::configureContextOption($stream, $key, $value)) {
-                    throw new RuntimeException('Unable to configure verified outbound TLS stream.');
-                }
-            }
+            stream_context_set_options($stream, ['ssl' => $this->policy->context()]);
             if (!stream_set_blocking($stream, false)) {
                 throw new RuntimeException('TLS requires nonblocking stream mode.');
             }
@@ -177,19 +151,52 @@ final class ClientTlsHandshake
             return;
         }
 
-        $this->finish();
-        ($this->onFailure)($error);
+        $this->finished = true;
+        $this->stream = null;
+        ConnectionCallbackDispatcher::retire($error, $this->retireReadiness(...));
+
+        try {
+            ($this->onFailure)($error);
+        } finally {
+            ConnectionCallbackDispatcher::retire($error, $this->retireReadiness(...));
+        }
     }
 
+    /** @throws \Throwable */
     private function finish(): void
     {
-        if ($this->finished) {
-            return;
-        }
-
         $this->finished = true;
+        $this->stream = null;
+        $this->retireReadiness();
+    }
+
+    /** @throws \Throwable */
+    private function retireReadiness(): void
+    {
         $this->readiness?->close();
         $this->readiness = null;
-        $this->stream = null;
+    }
+
+    /**
+     * @param resource $stream
+     * @throws \RuntimeException
+     */
+    private function verifiedProtocol(mixed $stream): ?string
+    {
+        $options = stream_context_get_options($stream);
+        if (!is_array($options['ssl'] ?? null) || !($options['ssl']['peer_certificate'] ?? null) instanceof \OpenSSLCertificate) {
+            throw new RuntimeException('Verified TLS handshake did not expose its peer certificate.');
+        }
+
+        $meta = stream_get_meta_data($stream);
+        /** @var array<string, mixed>|null $crypto Native TLS metadata can include negotiated ALPN. */
+        $crypto = $meta['crypto'] ?? null;
+        $alpn = is_string($crypto['alpn_protocol'] ?? null) ? $crypto['alpn_protocol'] : null;
+
+        if ($alpn !== null && !in_array($alpn, $this->policy->alpnProtocols, true)) {
+            throw new RuntimeException('TLS negotiated an unoffered ALPN protocol.');
+        }
+
+        return $alpn;
     }
 }

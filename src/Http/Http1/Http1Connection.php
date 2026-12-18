@@ -20,9 +20,10 @@ use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Metrics\Enum\ApplicationErrorClass;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
-use Infocyph\Runwire\Network\Enum\WriteState;
+use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
 use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Throwable;
@@ -63,6 +64,8 @@ final class Http1Connection
 
     private bool $closed = false;
 
+    private ?ApplicationErrorClass $connectionFailure = null;
+
     private bool $discardBody = false;
 
     private bool $draining = false;
@@ -82,9 +85,9 @@ final class Http1Connection
 
     private string $method = '';
 
-    private bool $pumping = false;
+    private ?int $pumpHandle = null;
 
-    private bool $pumpScheduled = false;
+    private bool $pumping = false;
 
     private int $remainingBody = 0;
 
@@ -106,6 +109,10 @@ final class Http1Connection
 
     /** @var list<HeaderField> */
     private array $trailerFields = [];
+
+    private float $uploadDeadlineAt = INF;
+
+    private float $uploadTimeoutSeconds = INF;
 
     private bool $waitingResponse = false;
 
@@ -132,7 +139,9 @@ final class Http1Connection
         $this->input = new Http1Input($connection);
         $this->syntax = new Http1Syntax();
         $connection->onData(function (): void {
-            $this->pump();
+            if ($this->pumpHandle === null) {
+                $this->pump();
+            }
         });
         $connection->onEof(function (): void {
             $this->handleEof();
@@ -144,6 +153,34 @@ final class Http1Connection
         if ($connection->receivedBytes() > 0) {
             $this->schedulePump();
         }
+    }
+
+    /**
+     * Read live HTTP body pressure without registering another observer.
+     * @return array<string, int>|null
+     * @internal
+     */
+    public function backpressureSnapshot(): ?array
+    {
+        return match (true) {
+            $this->closed, $this->webSocketOwner?->active() === true => null,
+            default => [
+                'request_body_bytes' => $this->body?->bufferedBytes() ?? 0,
+                'pressured_request_bodies' => (int) $this->bodyPressured,
+            ],
+        };
+    }
+
+    /** @internal Configure the native upload ceiling before request admission. */
+    public function configureUploadDeadline(RequestExecutionPolicy $policy): void
+    {
+        $this->uploadTimeoutSeconds = $policy->maxExecutionSeconds ?? INF;
+    }
+
+    /** @internal Return the specific native protocol failure, if any. */
+    public function connectionFailure(): ?ApplicationErrorClass
+    {
+        return $this->connectionFailure;
     }
 
     /**
@@ -186,6 +223,17 @@ final class Http1Connection
         return $this->requestCount;
     }
 
+    /**
+     * @throws \Throwable
+     */
+    private function advanceBody(int $bytes, bool $chunked): void
+    {
+        match ($chunked) {
+            true => $this->advanceChunk($bytes),
+            false => $this->advanceFixedBody($bytes),
+        };
+    }
+
     private function advanceChunk(int $bytes): void
     {
         $this->remainingChunk -= $bytes;
@@ -208,12 +256,28 @@ final class Http1Connection
     private function armBodyTimer(): void
     {
         $this->lastBodyProgressAt = $this->loop->now();
-        $this->scheduleBodyTimer($this->limits->bodyIdleTimeoutSeconds);
+        $this->uploadDeadlineAt = $this->lastBodyProgressAt + $this->uploadTimeoutSeconds;
+        $this->scheduleBodyTimer(min($this->limits->bodyIdleTimeoutSeconds, $this->uploadTimeoutSeconds));
     }
 
     private function armHeaderTimer(): void
     {
         $this->headerTimer ??= $this->loop->delay($this->limits->headerTimeoutSeconds, $this->handleHeaderTimeout(...));
+    }
+
+    /** @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure */
+    private function assertUploadDeadline(float $now): void
+    {
+        if ($now >= $this->uploadDeadlineAt) {
+            throw new ParseFailure(408, 'HTTP/1 request upload deadline exceeded.');
+        }
+    }
+
+    private function cancelPump(): void
+    {
+        $handle = $this->pumpHandle;
+        $this->pumpHandle = null;
+        $this->cancelTimer($handle);
     }
 
     private function cancelTimer(?int $handle): void
@@ -233,8 +297,11 @@ final class Http1Connection
             return;
         }
 
-        $remaining = $this->limits->bodyIdleTimeoutSeconds
-            - ($this->loop->now() - $this->lastBodyProgressAt);
+        $now = $this->loop->now();
+        $remaining = min(
+            $this->limits->bodyIdleTimeoutSeconds - ($now - $this->lastBodyProgressAt),
+            $this->uploadDeadlineAt - $now,
+        );
         if ($remaining <= 0) {
             $this->fail(408);
 
@@ -246,42 +313,51 @@ final class Http1Connection
 
     private function cleanup(): void
     {
-        $this->body?->cancel();
-        $this->input->clear();
         $this->closed = true;
-        $this->cancelTimer($this->headerTimer);
-        $this->cancelTimer($this->bodyTimer);
-        $this->headerTimer = $this->bodyTimer = null;
+        $this->input->clear();
+
+        try {
+            $this->body?->cancel();
+        } finally {
+            try {
+                $this->cancelPump();
+            } finally {
+                $this->cancelTimer($this->headerTimer);
+                $this->cancelTimer($this->bodyTimer);
+                $this->headerTimer = $this->bodyTimer = null;
+            }
+        }
     }
 
     private function configureRequestBody(RequestHead $head, StreamingRequestBody $body): void
     {
-        if ($head->chunked) {
-            $this->state = ParserState::CHUNK_SIZE;
-            $this->armBodyTimer();
-
-            return;
-        }
-        if ($head->contentLength > 0) {
-            $this->remainingBody = $head->contentLength;
-            $this->state = ParserState::FIXED_BODY;
-            $this->armBodyTimer();
+        $state = $head->bodyState();
+        if ($state === ParserState::WAIT_RESPONSE) {
+            $body->finish();
+            $this->state = $state;
 
             return;
         }
 
-        $body->finish();
-        $this->state = ParserState::WAIT_RESPONSE;
+        $this->remainingBody = $head->contentLength;
+        $this->state = $state;
+        $this->armBodyTimer();
     }
 
     /**
-     * @param callable(int): void $after
      * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
-    private function consumeBodyBytes(int $remaining, callable $after): bool
+    private function consumeBodyBytes(int $remaining, bool $chunked): bool
     {
-        if ($this->input->availableBytes() === 0) {
+        if ($remaining === 0) {
+            $this->advanceBody(0, $chunked);
+
+            return true;
+        }
+        $available = $this->input->availableBytes();
+        if ($available === 0) {
             return false;
         }
         $capacity = $this->discardBody || $this->body === null ? 65_536 : $this->body->transferCapacity();
@@ -292,23 +368,22 @@ final class Http1Connection
             return false;
         }
 
-        $length = min($remaining, 65_536, $capacity, $this->input->availableBytes());
-        if ($length <= 0) {
-            return false;
-        }
+        $length = min($remaining, 65_536, $capacity, $available);
         $chunk = $this->input->take($length);
         $bytes = strlen($chunk);
-        $this->bodyReceived += $bytes;
-        if ($this->bodyReceived > $this->limits->maxBodyBytes) {
+        if ($bytes > $this->limits->maxBodyBytes - $this->bodyReceived) {
             throw new ParseFailure(413, 'Request body exceeds configured limit.');
         }
-        $this->lastBodyProgressAt = $this->loop->now();
+        $now = $this->loop->now();
+        $this->assertUploadDeadline($now);
+        $this->bodyReceived += $bytes;
+        $this->lastBodyProgressAt = $now;
 
         if (!$this->discardBody && $this->body !== null && !$this->body->push($chunk)) {
             $this->bodyPressured = true;
             $this->syncReadPause();
         }
-        $after($bytes);
+        $this->advanceBody($bytes, $chunked);
 
         return true;
     }
@@ -328,37 +403,6 @@ final class Http1Connection
         $this->state = ParserState::CHUNK_SIZE;
 
         return true;
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
-     * @throws \InvalidArgumentException
-     */
-    private function consumeChunkData(): bool
-    {
-        if ($this->remainingChunk === 0) {
-            $this->state = ParserState::CHUNK_CRLF;
-
-            return true;
-        }
-
-        return $this->consumeBodyBytes($this->remainingChunk, $this->advanceChunk(...));
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
-     * @throws \InvalidArgumentException
-     * @throws \Throwable
-     */
-    private function consumeFixedBody(): bool
-    {
-        if ($this->remainingBody === 0) {
-            $this->finishBody();
-
-            return true;
-        }
-
-        return $this->consumeBodyBytes($this->remainingBody, $this->advanceFixedBody(...));
     }
 
     /**
@@ -428,7 +472,7 @@ final class Http1Connection
         $this->body = $body;
         $this->writer = $writer;
         $this->configureRequestBody($head, $body);
-        $this->sendContinueIfNeeded($head);
+        $this->sendContinueIfNeeded($head, $writer);
 
         $request = new HttpRequest(
             $this->method,
@@ -466,6 +510,7 @@ final class Http1Connection
         if ($this->closed) {
             return;
         }
+        $this->connectionFailure = ApplicationErrorClass::fromHttp1Failure($status);
         $this->cancelTimer($this->headerTimer);
         $this->cancelTimer($this->bodyTimer);
         $this->headerTimer = $this->bodyTimer = null;
@@ -485,7 +530,7 @@ final class Http1Connection
             self::ERROR_PHRASES[$status] ?? 'Bad Request',
         );
         $result = $this->connection->write($wire);
-        if ($result->state === WriteState::REJECTED_LIMIT || $result->state === WriteState::CLOSED) {
+        if (!$result->accepted()) {
             $this->connection->abort(CloseReason::PROTOCOL_ERROR);
 
             return;
@@ -630,13 +675,9 @@ final class Http1Connection
      */
     private function parseHeaderLine(): bool
     {
-        $line = $this->input->readLine($this->limits->maxHeaderLineBytes, 431);
+        $line = $this->input->readFieldLine($this->limits, $this->headerBytes, $this->headerCount, 'header');
         if ($line === null) {
             return false;
-        }
-        $this->headerBytes += strlen($line) + 2;
-        if ($this->headerBytes > $this->limits->maxHeaderBytes) {
-            throw new ParseFailure(431, 'Request headers exceed configured byte limit.');
         }
         if ($line === '') {
             $this->cancelTimer($this->headerTimer);
@@ -644,10 +685,6 @@ final class Http1Connection
             $this->dispatchRequest();
 
             return true;
-        }
-        ++$this->headerCount;
-        if ($this->headerCount > $this->limits->maxHeaderCount) {
-            throw new ParseFailure(431, 'Request header count exceeds configured limit.');
         }
         $this->headerFields[] = $this->syntax->headerField($line);
 
@@ -681,22 +718,15 @@ final class Http1Connection
      */
     private function parseTrailerLine(): bool
     {
-        $line = $this->input->readLine($this->limits->maxHeaderLineBytes, 431);
+        $line = $this->input->readFieldLine($this->limits, $this->trailerBytes, $this->trailerCount, 'trailer');
         if ($line === null) {
             return false;
         }
-        $this->trailerBytes += strlen($line) + 2;
-        if ($this->trailerBytes > $this->limits->maxHeaderBytes) {
-            throw new ParseFailure(431, 'Request trailers exceed configured byte limit.');
-        }
         if ($line === '') {
+            $this->assertUploadDeadline($this->loop->now());
             $this->finishBody(new Headers($this->trailerFields));
 
             return true;
-        }
-        ++$this->trailerCount;
-        if ($this->trailerCount > $this->limits->maxHeaderCount) {
-            throw new ParseFailure(431, 'Request trailer count exceeds configured limit.');
         }
         $this->trailerFields[] = $this->syntax->trailerField($line);
 
@@ -726,7 +756,6 @@ final class Http1Connection
             return;
         }
         $this->pumping = true;
-        $this->pumpScheduled = false;
 
         try {
             for ($steps = 0; $steps < $this->limits->maxParserStepsPerTick; ++$steps) {
@@ -793,12 +822,14 @@ final class Http1Connection
 
     private function schedulePump(): void
     {
-        if ($this->closed || $this->pumpScheduled) {
+        if ($this->closed || $this->pumpHandle !== null) {
             return;
         }
-        $this->pumpScheduled = true;
-        $this->loop->defer(function (): void {
-            $this->pumpScheduled = false;
+        $this->pumpHandle = $this->loop->defer(function (int $handle): void {
+            if ($this->pumpHandle !== $handle) {
+                return;
+            }
+            $this->pumpHandle = null;
             $this->pump();
         });
     }
@@ -808,12 +839,12 @@ final class Http1Connection
      * @throws \OverflowException
      * @throws \Throwable
      */
-    private function sendContinueIfNeeded(RequestHead $head): void
+    private function sendContinueIfNeeded(RequestHead $head, Http1ResponseWriter $writer): void
     {
-        if (!$head->expectContinue || (!$head->chunked && $head->contentLength === 0)) {
+        if (!$head->expectsContinue()) {
             return;
         }
-        $result = $this->connection->write("HTTP/1.1 100 Continue\r\n\r\n");
+        $result = $writer->informational(100);
         if (!$result->accepted()) {
             throw new ParseFailure(503, 'Unable to queue 100 Continue response.');
         }
@@ -830,12 +861,16 @@ final class Http1Connection
 
     private function step(): bool
     {
+        if ($this->closed) {
+            return false;
+        }
+
         return match ($this->state) {
             ParserState::REQUEST_LINE => $this->parseRequestLine(),
             ParserState::HEADERS => $this->parseHeaderLine(),
-            ParserState::FIXED_BODY => $this->consumeFixedBody(),
+            ParserState::FIXED_BODY => $this->consumeBodyBytes($this->remainingBody, false),
             ParserState::CHUNK_SIZE => $this->parseChunkSizeLine(),
-            ParserState::CHUNK_DATA => $this->consumeChunkData(),
+            ParserState::CHUNK_DATA => $this->consumeBodyBytes($this->remainingChunk, true),
             ParserState::CHUNK_CRLF => $this->consumeChunkCrlf(),
             ParserState::TRAILERS => $this->parseTrailerLine(),
             ParserState::WAIT_RESPONSE => false,

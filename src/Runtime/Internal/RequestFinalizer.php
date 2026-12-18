@@ -13,6 +13,7 @@ use Infocyph\Runwire\RequestContext;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
 use Infocyph\Runwire\RuntimeContext;
+use LogicException;
 use Throwable;
 
 /**
@@ -102,6 +103,30 @@ final class RequestFinalizer
     }
 
     /**
+     * A synchronous host turn must not return unsettled request-owned work.
+     * @throws \Throwable
+     */
+    public function hostTurnFinished(): void
+    {
+        if ($this->context->hasOwnedWork()) {
+            $failure = $this->requestFailure ?? new LogicException('Hosted request returned with unsettled owned work.');
+            $this->handlerFailed($failure);
+            ($this->unhealthy)($failure);
+            $this->context->cancel(CancellationReason::HOST_CANCELLED);
+            $this->handlerFinished();
+
+            throw $failure;
+        }
+        if (!$this->terminalObserved && $this->requestFailure === null) {
+            $failure = new LogicException('Hosted request returned without terminal response ownership.');
+            $this->handlerFailed($failure);
+            ($this->unhealthy)($failure);
+        }
+
+        $this->handlerFinished();
+    }
+
+    /**
      * Observe settlement of request-owned asynchronous work.
      * @throws \LogicException
      * @throws \Infocyph\Runwire\Exception\RequestLifecycleException
@@ -135,17 +160,39 @@ final class RequestFinalizer
         ?Throwable $requestFailure,
         array $resetFailures,
     ): ?ApplicationErrorClass {
-        $cancellation = $context->cancellation->reason();
-
-        return match (true) {
-            $cancellation === CancellationReason::DEADLINE_EXCEEDED => ApplicationErrorClass::DEADLINE_EXCEEDED,
-            $cancellation === CancellationReason::TRANSPORT_CANCELLED => ApplicationErrorClass::CLIENT_CANCELLED,
-            $cancellation === CancellationReason::HOST_CANCELLED,
-            $cancellation === CancellationReason::WORKER_SHUTDOWN => ApplicationErrorClass::TRANSPORT_ERROR,
+        return ApplicationErrorClass::fromCancellation($context->cancellation->reason()) ?? match (true) {
             $requestFailure !== null => ApplicationErrorClass::HANDLER_EXCEPTION,
             $resetFailures !== [] => ApplicationErrorClass::RESETTER_FAILURE,
             default => null,
         };
+    }
+
+    /**
+     * Release admission and complete request ownership even when a late cleanup step fails.
+     * @param list<Throwable> $failures
+     * @return list<Throwable>
+     */
+    private function completeCleanup(array $failures, ?ApplicationErrorClass $errorClass): array
+    {
+        try {
+            $this->runtimeContext->metrics->maybeCollectGarbage($this->requestExecution->gc);
+        } catch (Throwable $error) {
+            ($this->unhealthy)($error);
+            $failures[] = $error;
+        }
+        $this->admission->release($this->version);
+
+        try {
+            $this->context->complete();
+        } catch (Throwable $error) {
+            ($this->unhealthy)($error);
+            $failures[] = $error;
+        }
+        if ($errorClass === null && $failures !== []) {
+            $this->runtimeContext->metrics->recordError(ApplicationErrorClass::RESETTER_FAILURE, requestFailure: true);
+        }
+
+        return $failures;
     }
 
     /**
@@ -164,15 +211,14 @@ final class RequestFinalizer
         }
 
         ($this->finalized)();
+        $errorClass = self::errorClass($this->context, $this->requestFailure, $resetFailures);
         $this->runtimeContext->metrics->requestCompleted(
             $this->context,
             $this->version,
             $this->memoryAtStart,
-            self::errorClass($this->context, $this->requestFailure, $resetFailures),
+            $errorClass,
         );
-        $this->runtimeContext->metrics->maybeCollectGarbage($this->requestExecution->gc);
-        $this->admission->release($this->version);
-        $this->context->complete();
+        $resetFailures = $this->completeCleanup($resetFailures, $errorClass);
 
         if ($this->requestFailure !== null) {
             if ($resetFailures !== []) {

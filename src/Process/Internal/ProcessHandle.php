@@ -22,14 +22,20 @@ final class ProcessHandle
 
     private static ?int $registryOwner = null;
 
+    private static int $reserved = 0;
+
     private readonly int $ownerPid;
 
     private readonly ?int $pid;
 
     private readonly bool $processGroup;
 
+    private int $nextTerminalScan = 0;
+
     /** @var resource|null */
     private mixed $resource;
+
+    private bool $terminalGroup = false;
 
     /** @var array{command: string, pid: int, running: bool, signaled: bool, stopped: bool, exitcode: int, termsig: int, stopsig: int}|null */
     private ?array $terminalStatus = null;
@@ -52,6 +58,29 @@ final class ProcessHandle
     }
 
     /**
+     * Return the number of detached native handles still owned by this process.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public static function detachedCount(): int
+    {
+        self::registryOwner();
+
+        return count(self::$detached);
+    }
+
+    /**
+     * Observe the process-local runner ownership budget without reaping or launching a child.
+     * @return array{active:int,reserved:int,detached:int,limit:int}
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public static function ownershipSnapshot(): array
+    {
+        self::registryOwner();
+
+        return ['active' => self::$active, 'reserved' => self::$reserved, 'detached' => count(self::$detached), 'limit' => self::MAX_OWNED_HANDLES];
+    }
+
+    /**
      * Reject new launches before a process can exceed bounded handle ownership.
      * @throws \Infocyph\Runwire\Exception\ProcessException
      * @throws \Infocyph\Runwire\Exception\ProcessStartException
@@ -59,7 +88,7 @@ final class ProcessHandle
     public static function prepareSpawn(): void
     {
         self::reapDetached();
-        if (self::$active + count(self::$detached) >= self::MAX_OWNED_HANDLES) {
+        if (self::$active + self::$reserved + count(self::$detached) >= self::MAX_OWNED_HANDLES) {
             throw new ProcessStartException('Process handle ownership limit reached; outstanding children must exit before another launch.');
         }
     }
@@ -81,17 +110,55 @@ final class ProcessHandle
             if (proc_get_status($resource)['running'] || ProcessTerminator::hasLiveDescendants($tracked)) {
                 ProcessTerminator::force($resource, $entry['pid'], $entry['process_group'], $tracked);
             }
-            if (proc_get_status($resource)['running'] || ProcessTerminator::hasLiveDescendants($tracked)) {
+            if (ProcessTerminator::hasLiveDescendants($tracked) || !ProcessTerminator::reapStopped($resource)) {
                 $entry['tracked'] = $tracked;
                 $remaining[] = $entry;
-
-                continue;
             }
-
-            proc_close($resource);
         }
 
         self::$detached = $remaining;
+    }
+
+    /**
+     * Release the reservation after launch ownership is transferred or rolled back.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public static function releaseSpawnReservation(): void
+    {
+        self::registryOwner();
+        if (self::$reserved < 1) {
+            throw new ProcessException('Process launch reservation underflow.');
+        }
+        --self::$reserved;
+    }
+
+    /**
+     * Reserve native process capacity before crossing the proc_open boundary.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     * @throws \Infocyph\Runwire\Exception\ProcessStartException
+     */
+    public static function reserveSpawn(): void
+    {
+        self::prepareSpawn();
+        ++self::$reserved;
+    }
+
+    /**
+     * Retain raw native ownership if construction fails after proc_open succeeds.
+     * Only the direct child is known at this boundary.
+     * @param resource $process
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public static function retainFailedLaunch(mixed $process): void
+    {
+        self::registryOwner();
+        self::$detached[] = [
+            'resource' => $process,
+            'pid' => null,
+            'process_group' => false,
+            'tracked' => [],
+        ];
+        proc_terminate($process, 9);
     }
 
     /**
@@ -105,7 +172,14 @@ final class ProcessHandle
             return false;
         }
 
-        return ProcessTerminator::force($this->resource, $this->pid, $this->processGroup, $this->trackedDescendants);
+        return ProcessTerminator::signalOwned(
+            $this->resource,
+            $this->pid,
+            $this->processGroup || $this->terminalGroup,
+            true,
+            $this->trackedDescendants,
+            fn(): bool => $this->status()['running'],
+        );
     }
 
     /**
@@ -118,8 +192,7 @@ final class ProcessHandle
     {
         $this->assertOwner();
         $deadline = MonotonicTime::deadlineAfterSeconds(MonotonicTime::nowNanoseconds(), $seconds);
-        while (is_resource($this->resource)
-            && (proc_get_status($this->resource)['running'] || $this->hasLiveDescendants())) {
+        while (!$this->stopped()) {
             $remaining = $deadline - MonotonicTime::nowNanoseconds();
             if ($remaining <= 0) {
                 return;
@@ -141,12 +214,11 @@ final class ProcessHandle
 
         $resource = $this->resource;
         if (!$wait) {
-            $status = proc_get_status($resource);
-            if ($status['running'] || $this->hasLiveDescendants()) {
+            if (!$this->stopped()) {
                 self::$detached[] = [
                     'resource' => $resource,
                     'pid' => $this->pid,
-                    'process_group' => $this->processGroup,
+                    'process_group' => $this->processGroup || $this->terminalGroup,
                     'tracked' => $this->trackedDescendants,
                 ];
                 $this->resource = null;
@@ -162,6 +234,17 @@ final class ProcessHandle
     }
 
     /**
+     * Mark a native PTY child whose helper establishes its own controlling session.
+     * Never call setpgid before setsid; termination still verifies the actual group identity.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function enableTerminalGroup(): void
+    {
+        $this->assertOwner();
+        $this->terminalGroup = true;
+    }
+
+    /**
      * Reports whether a previously identified descendant remains live.
      * @throws \Infocyph\Runwire\Exception\ProcessException
      */
@@ -170,6 +253,12 @@ final class ProcessHandle
         $this->assertOwner();
 
         return ProcessTerminator::hasLiveDescendants($this->trackedDescendants);
+    }
+
+    /** Whether this handle owns a native terminal session. */
+    public function isTerminal(): bool
+    {
+        return $this->terminalGroup;
     }
 
     /**
@@ -206,6 +295,18 @@ final class ProcessHandle
     }
 
     /**
+     * Observe native termination without waiting or discarding the cached terminal status.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function stopped(): bool
+    {
+        $this->assertOwner();
+
+        return !is_resource($this->resource)
+            || (!$this->status()['running'] && !$this->hasLiveDescendants());
+    }
+
+    /**
      * Gracefully signals the owned process tree when it is still running.
      * @throws \Infocyph\Runwire\Exception\ProcessException
      */
@@ -216,7 +317,28 @@ final class ProcessHandle
             return false;
         }
 
-        return ProcessTerminator::graceful($this->resource, $this->pid, $this->processGroup, $this->trackedDescendants);
+        return ProcessTerminator::signalOwned(
+            $this->resource,
+            $this->pid,
+            $this->processGroup || $this->terminalGroup,
+            false,
+            $this->trackedDescendants,
+            fn(): bool => $this->status()['running'],
+        );
+    }
+
+    /**
+     * Refresh terminal descendant identities at bounded intervals, before shell exit can reparent jobs.
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function trackTerminalDescendants(int $now): void
+    {
+        $this->assertOwner();
+        if (!$this->terminalGroup || $this->pid === null || $now < $this->nextTerminalScan) {
+            return;
+        }
+        $this->nextTerminalScan = $now + 50_000_000;
+        ProcessTerminator::track($this->pid, $this->trackedDescendants, fn(): bool => $this->status()['running']);
     }
 
     /** @throws \Infocyph\Runwire\Exception\ProcessException */
@@ -230,6 +352,7 @@ final class ProcessHandle
             self::$registryOwner = $pid;
             self::$active = 0;
             self::$detached = [];
+            self::$reserved = 0;
         }
 
         return $pid;

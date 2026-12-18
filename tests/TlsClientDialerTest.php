@@ -68,7 +68,7 @@ function runwireRemoveClientTlsIdentity(array $identity): void
  * @param array{string, string, string} $identity
  * @param list<string>|null $serverAlpn
  * @param array<string, mixed>|null $serverExtraContext
- * @return array{?Connection, ?Throwable, bool}
+ * @return array{?Connection, ?Throwable, bool, int}
  * @throws \InvalidArgumentException
  * @throws \OverflowException
  * @throws \Infocyph\Runwire\Exception\ListenerException
@@ -118,7 +118,10 @@ function runwireClientTlsAttempt(
     $timeout = $loop->delay(1.5, static function () use ($loop): void {
         $loop->stop();
     });
-    $dialer->connect('tcp://' . $listener->address(), function (?Connection $ready, ?Throwable $error) use (
+    $endpoint = \Infocyph\Runwire\Network\DialEndpoint::parse('tcp://' . $listener->address());
+    \PHPUnit\Framework\Assert::assertNotNull($endpoint->port);
+    $port = $endpoint->port;
+    $dialer->connect($endpoint, function (?Connection $ready, ?Throwable $error) use (
         &$connection,
         &$failure,
         $clientState,
@@ -143,7 +146,7 @@ function runwireClientTlsAttempt(
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 
-    return [$connection, $failure, $accepted];
+    return [$connection, $failure, $accepted, $port];
 }
 
 it('establishes a verified nonblocking TLS client connection with explicit trusted root', function (): void {
@@ -158,12 +161,21 @@ function runwireOwnedTlsClientDialerTestCase01(): void
     $identity = runwireClientTlsIdentity();
 
     try {
-        [$connection, $error, $accepted] = runwireClientTlsAttempt($identity, 'localhost', $identity[1]);
+        [$connection, $error, $accepted, $port] = runwireClientTlsAttempt($identity, 'localhost', $identity[1]);
         \PHPUnit\Framework\Assert::assertInstanceOf(Connection::class, $connection);
         expect($error)->toBeNull()
             ->and($connection->isEncrypted())->toBeTrue()
             ->and(\Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::peerName($connection))->toBe('localhost')
             ->and($accepted)->toBeTrue();
+        \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::assertOrigin($connection, 'https://LOCALHOST:' . $port . '/');
+        $wrongPort = $port === 443 ? 8443 : 443;
+        expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::assertOrigin($connection, 'https://localhost:' . $wrongPort . '/'))
+            ->toThrow(InvalidArgumentException::class);
+        expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::assertOrigin($connection, 'https://wrong.invalid/'))
+            ->toThrow(InvalidArgumentException::class);
+        expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::register($connection, 'wrong.invalid'))
+            ->toThrow(\LogicException::class)
+            ->and(\Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::peerName($connection))->toBe('localhost');
         $connection->abort();
     } finally {
         runwireRemoveClientTlsIdentity($identity);
@@ -184,7 +196,8 @@ function runwireOwnedTlsClientDialerTestCase02(): void
     try {
         [$connection, $error] = runwireClientTlsAttempt($identity, 'wrong.invalid', $identity[1]);
         \PHPUnit\Framework\Assert::assertInstanceOf(Throwable::class, $error);
-        expect($connection)->toBeNull();
+        expect($connection)->toBeNull()
+            ->and($error->getMessage())->not->toContain('wrong.invalid', $identity[1]);
     } finally {
         runwireRemoveClientTlsIdentity($identity);
     }
@@ -400,3 +413,110 @@ function runwireOwnedTlsClientDialerTestCase08(): void
         runwireRemoveClientTlsIdentity($identity);
     }
 }
+
+it('drains real verified TLS application bytes without classifying native stream EOF as authenticated close-notify', function (): void {
+    $identity = runwireClientTlsIdentity();
+    [, $certificate, $key] = $identity;
+    $loop = new SelectLoop();
+    $listener = TcpListener::bind('127.0.0.1:0', tls: new TlsOptions($certificate, $key));
+    $dialer = new Dialer($loop);
+    $received = '';
+    $eofs = 0;
+    $reasons = [];
+    $listener->start($loop, static function (Connection $server): void {
+        $server->onData(static function (Connection $server): void {
+            if ($server->read() === 'ping') {
+                expect($server->write('final')->accepted())->toBeTrue();
+                $server->closeGracefully();
+            }
+        });
+    });
+    $timeout = $loop->delay(2.0, static function () use ($loop): void {
+        $loop->stop();
+    });
+
+    try {
+        $dialer->connect('tcp://' . $listener->address(), static function (?Connection $client, ?Throwable $failure) use (
+            &$received,
+            &$eofs,
+            &$reasons,
+            $loop,
+        ): void {
+            expect($failure)->toBeNull();
+            \PHPUnit\Framework\Assert::assertInstanceOf(Connection::class, $client);
+            expect($client->isEncrypted())->toBeTrue()
+                ->and(fn() => $client->shutdownWrite())->toThrow(\LogicException::class)
+                ->and(fn() => $client->shutdownWriteAfterDrain())->toThrow(\LogicException::class);
+            $client->onData(static function (Connection $connection) use (&$received): void {
+                $received .= $connection->read();
+            });
+            $client->onEof(static function () use (&$eofs): void {
+                ++$eofs;
+            });
+            $client->onClose(static function (Connection $connection, \Infocyph\Runwire\Network\Enum\CloseReason $reason) use (&$reasons, $loop): void {
+                expect($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED);
+                $reasons[] = $reason;
+                $loop->stop();
+            });
+            expect($client->write('ping')->accepted())->toBeTrue();
+        }, new DialOptions(tls: new TlsClientOptions('localhost', caFile: $certificate)));
+        $loop->run();
+        expect($received)->toBe('final')
+            ->and($eofs)->toBe(0)
+            ->and($reasons)->toBe([\Infocyph\Runwire\Network\Enum\CloseReason::TLS_UNVERIFIED_EOF]);
+    } finally {
+        $loop->cancel($timeout);
+        $dialer->close();
+        $listener->abortConnections();
+        $listener->close();
+        runwireRemoveClientTlsIdentity($identity);
+    }
+    expect($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('negotiates verified TLS without an ALPN selection when the server explicitly disables it', function (): void {
+    $identity = runwireClientTlsIdentity();
+    try {
+        [$connection, $error, $accepted] = runwireClientTlsAttempt(
+            $identity, 'localhost', $identity[1], serverAlpn: [], serverExtraContext: ['alpn_protocols' => 'h2'],
+        );
+        \PHPUnit\Framework\Assert::assertInstanceOf(Connection::class, $connection);
+        expect($error)->toBeNull()
+            ->and($connection->negotiatedProtocol())->toBeNull()
+            ->and($accepted)->toBeTrue();
+    } finally {
+        runwireRemoveClientTlsIdentity($identity);
+    }
+});
+
+it('never publishes an untrusted mutual TLS client certificate to the server application', function (int $version): void {
+    $server = runwireClientTlsIdentity();
+    $untrusted = runwireClientTlsIdentity();
+    try {
+        [$connection, $error, $accepted] = runwireClientTlsAttempt(
+            $server,
+            'localhost',
+            $server[1],
+            serverCryptoMethod: $version,
+            serverExtraContext: ['cafile' => $server[1], 'allow_self_signed' => true, 'verify_peer' => false],
+            clientOptions: new TlsClientOptions(
+                'localhost',
+                caFile: $server[1],
+                clientCertificate: $untrusted[1],
+                clientPrivateKey: $untrusted[2],
+            ),
+            serverRequiresClientCertificate: true,
+        );
+        expect($accepted)->toBeFalse();
+        if ($connection === null) {
+            \PHPUnit\Framework\Assert::assertInstanceOf(Throwable::class, $error);
+        } else {
+            expect($connection->isEncrypted())->toBeTrue();
+        }
+    } finally {
+        runwireRemoveClientTlsIdentity($untrusted);
+        runwireRemoveClientTlsIdentity($server);
+    }
+})->with([STREAM_CRYPTO_METHOD_TLSv1_2_SERVER, STREAM_CRYPTO_METHOD_TLSv1_3_SERVER]);

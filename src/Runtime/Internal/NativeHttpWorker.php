@@ -94,6 +94,7 @@ final class NativeHttpWorker
                     $http1Sampler,
                     $state,
                     $runtimeContext,
+                    $requestExecution,
                     $sampler,
                 ): void {
                     $connectionLimit = LoopFactory::connectionLimit($loop);
@@ -117,6 +118,7 @@ final class NativeHttpWorker
                         $state,
                         $runtimeContext->metrics,
                         $sampler,
+                        $requestExecution,
                     );
                     $connection->onClose($drainApplication);
                 },
@@ -134,11 +136,13 @@ final class NativeHttpWorker
         } catch (Throwable $error) {
             $failures = [];
 
-            try {
-                $bound->listener->close();
-            } catch (Throwable $closeError) {
-                $failures[] = $closeError;
-            }
+            ApplicationShutdown::collect(
+                $failures,
+                static function () use ($loop, &$stopWatcher): void {
+                    NativeWorkerHandle::cancelWatcher($loop, $stopWatcher);
+                },
+                $bound->listener->close(...),
+            );
 
             ApplicationShutdown::finish(
                 $application,
@@ -147,6 +151,10 @@ final class NativeHttpWorker
                 $failures,
             );
         }
+
+        $runtimeContext->metrics->setHttpBackpressureSource(static function () use (&$sessions, &$connections): array {
+            return NativeHttpConnection::pressureSummary($sessions, $connections);
+        });
 
         return new NativeWorkerHandle(
             stop: static function () use ($context): void {
@@ -162,10 +170,21 @@ final class NativeHttpWorker
                 $state,
                 $sampler,
             ): void {
-                $context->requestStop();
-                self::beginDrain($drainApplication, $context, $bound, $loop, $sessions, $connections, $state);
-                self::forceClose($connections, $loop, $state);
-                $sampler->sample(true);
+                $failures = [];
+                ApplicationShutdown::collect(
+                    $failures,
+                    $context->requestStop(...),
+                    static function () use ($drainApplication, $context, $bound, $loop, &$sessions, &$connections, $state): void {
+                        self::beginDrain($drainApplication, $context, $bound, $loop, $sessions, $connections, $state);
+                    },
+                    static function () use (&$connections, $loop, $state): void {
+                        self::forceClose($connections, $loop, $state);
+                    },
+                    static function () use ($sampler): void {
+                        $sampler->sample(true);
+                    },
+                );
+                ApplicationShutdown::resolve(null, $failures);
             },
             close: static function () use (
                 $loop,
@@ -176,8 +195,11 @@ final class NativeHttpWorker
                 $context,
                 $sampler,
                 &$shutdown,
+                $state,
+                $runtimeContext,
             ): void {
-                self::closeWorker($loop, $stopWatcher, $bound, $connections, $application, $context, $sampler, $shutdown);
+                $runtimeContext->metrics->setHttpBackpressureSource(null);
+                self::closeWorker($loop, $stopWatcher, $bound, $connections, $application, $context, $sampler, $shutdown, $state);
             },
             drained: static function () use (&$sessions, $state): bool {
                 return $state->isStopping() && $sessions === [];
@@ -212,23 +234,7 @@ final class NativeHttpWorker
             ownsLoop: true,
         );
 
-        $failure = null;
-
-        try {
-            $loop->run();
-        } catch (Throwable $error) {
-            $failure = $error;
-        }
-
-        $shutdownFailures = [];
-
-        try {
-            $handle->close();
-        } catch (Throwable $error) {
-            $shutdownFailures[] = $error;
-        }
-
-        ApplicationShutdown::resolve($failure, $shutdownFailures);
+        $handle->drive($loop);
     }
 
     /**
@@ -252,6 +258,7 @@ final class NativeHttpWorker
         WorkerStopState $state,
         RuntimeMetrics $metrics,
         WorkerDiagnosticsSampler $sampler,
+        RequestExecutionPolicy $requestExecution,
     ): void {
         if ($state->isStopping()) {
             $connection->closeGracefully();
@@ -279,6 +286,8 @@ final class NativeHttpWorker
             return;
         }
 
+        $session->configureUploadDeadline($requestExecution);
+        $session->observeErrors($metrics);
         $metrics->connectionOpened($session->version);
         $id = spl_object_id($connection);
         $sessions[$id] = $session;
@@ -296,6 +305,7 @@ final class NativeHttpWorker
             $connection,
             $http1Sampler,
         ): void {
+            $session->recordConnectionFailure($metrics, $connection);
             $metrics->connectionClosed(
                 $session->version,
                 $connection->bytesRead(),
@@ -307,7 +317,7 @@ final class NativeHttpWorker
             unset($sessions[$id], $connections[$id]);
             $sampler->sample();
             if ($sessions === []) {
-                $state->stopLoopIfStopping($loop);
+                $state->finishDrain($loop);
             }
         });
     }
@@ -334,15 +344,22 @@ final class NativeHttpWorker
         }
 
         $state->stop();
-        $bound->listener->close();
-        $drainApplication();
+        $failures = [];
+        ApplicationShutdown::collect($failures, $bound->listener->close(...), $drainApplication);
         foreach ($sessions as $session) {
-            $session->drain();
+            ApplicationShutdown::collect($failures, $session->drain(...));
+        }
+        if ($failures !== []) {
+            ApplicationShutdown::collect($failures, static function () use ($connections, $loop, $state): void {
+                self::forceClose($connections, $loop, $state);
+            });
+            ApplicationShutdown::resolve(null, $failures);
         }
         if ($sessions === []) {
             $state->stopLoopIfStopping($loop);
         } elseif ($context->recycling()) {
-            $loop->delay(
+            $state->scheduleGrace(
+                $loop,
                 $context->recyclePolicy->gracefulTimeoutSeconds,
                 static function () use (&$connections, $loop, $state): void {
                     self::forceClose($connections, $loop, $state);
@@ -353,7 +370,6 @@ final class NativeHttpWorker
 
     /**
      * @param array<int, Connection> $connections
-     * @param-out null $stopWatcher
      * @throws \LogicException
      * @throws \Throwable
      */
@@ -366,20 +382,34 @@ final class NativeHttpWorker
         WorkerContext $context,
         WorkerDiagnosticsSampler $sampler,
         bool &$shutdown,
+        WorkerStopState $state,
     ): void {
-        if ($stopWatcher !== null) {
-            $loop->cancel($stopWatcher);
-            $stopWatcher = null;
-        }
+        $failures = [];
+        ApplicationShutdown::collect($failures, static function () use ($state, $loop): void {
+            $state->cancelGrace($loop);
+        });
+        ApplicationShutdown::collect($failures, static function () use ($loop, &$stopWatcher): void {
+            NativeWorkerHandle::cancelWatcher($loop, $stopWatcher);
+        });
         foreach ($connections as $connection) {
-            $connection->abort(CloseReason::LOCAL_ABORT);
+            ApplicationShutdown::collect($failures, static function () use ($connection): void {
+                $connection->abort(CloseReason::LOCAL_ABORT);
+            });
         }
-        $sampler->sample(true);
-        $bound->listener->close();
+        ApplicationShutdown::collect(
+            $failures,
+            static function () use ($sampler): void {
+                $sampler->sample(true);
+            },
+            $bound->listener->close(...),
+        );
         if (!$shutdown) {
             $shutdown = true;
-            $application->shutdown($context->shutdownReason());
+            ApplicationShutdown::finish($application, reason: $context->shutdownReason(), additionalFailures: $failures);
+
+            return;
         }
+        ApplicationShutdown::resolve(null, $failures);
     }
 
     private static function completionCallback(
@@ -441,10 +471,14 @@ final class NativeHttpWorker
      */
     private static function forceClose(array $connections, LoopInterface $loop, WorkerStopState $state): void
     {
+        $failures = [];
         foreach ($connections as $connection) {
-            $connection->abort(CloseReason::LOCAL_ABORT);
+            ApplicationShutdown::collect($failures, static function () use ($connection): void {
+                $connection->abort(CloseReason::LOCAL_ABORT);
+            });
         }
         $state->stopLoopIfStopping($loop);
+        ApplicationShutdown::resolve(null, $failures);
     }
 
     /**

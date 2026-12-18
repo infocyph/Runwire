@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
+use Infocyph\Runwire\Http\Client\ClientResponseBodyObserver;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientMultiplexSession;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
@@ -390,7 +391,11 @@ function runwireOwnedHttp2ClientMultiplexSessionTestCase09(): void
     expect(fn() => $session->receive(new Frame(FrameType::RST_STREAM->value, 1, $streamId, pack('N', 8))))
         ->toThrow(RuntimeException::class, 'no flags');
     expect(fn() => $session->receive(new Frame(FrameType::DATA->value, 0x8, $streamId, 'bad')))
-        ->toThrow(RuntimeException::class, 'unsafe');
+        ->toThrow(RuntimeException::class, 'padding exceeds payload length');
+    $credit = (new FrameParser())->push($session->receive(new Frame(FrameType::DATA->value, 0x8, $streamId, "\x01x\0")));
+    expect($credit)->toHaveCount(1)
+        ->and($credit[0]->streamId)->toBe(0)
+        ->and($credit[0]->payload)->toBe(pack('N', 3));
     expect($session->receive(new Frame(FrameType::RST_STREAM->value, 0, $streamId, pack('N', 8))))
         ->toBe('');
     $session->close();
@@ -568,3 +573,209 @@ it('decodes late canceled H2 headers to preserve sibling HPACK state without pub
         ->and($siblingDone)->toBeTrue()
         ->and($session->activeCount())->toBe(0);
 })->with([false, true]);
+
+it('settles all refused GOAWAY streams even when one completion throws', function (): void {
+    $session = new Http2ClientMultiplexSession(3);
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $completed = [];
+    foreach ([1, 3, 5] as $id) {
+        $session->request(
+            new ClientRequest('GET', 'https://example.test/' . $id),
+            static function (): void {},
+            static function (): void {},
+            static function (?Throwable $error) use ($id, &$completed): void {
+                $completed[$id] = $error;
+                if ($id === 3) {
+                    throw new RuntimeException('consumer failed');
+                }
+            },
+        );
+    }
+    expect(fn() => $session->receive(FrameWriter::goAway(1, ErrorCode::NO_ERROR)))
+        ->toThrow(RuntimeException::class, 'consumer failed');
+    expect(array_keys($completed))->toBe([3, 5])
+        ->and($session->activeCount())->toBe(1);
+    $session->close();
+    expect(array_keys($completed))->toBe([3, 5, 1]);
+});
+
+it('rejects proxy credentials before serializing an HTTP2 origin request', function (): void {
+    $session = new Http2ClientMultiplexSession();
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $request = new ClientRequest('GET', 'https://example.test/', Headers::fromArray([
+        'proxy-authorization' => 'Basic never-to-origin',
+    ]));
+    expect(fn() => $session->request(
+        $request,
+        static function (): void {},
+        static function (): void {},
+        static function (): void {},
+    ))->toThrow(RuntimeException::class, 'forbidden connection-specific headers');
+    expect($session->activeCount())->toBe(0);
+    $session->close();
+});
+
+it('retires outbound admission after an unsent oversized HPACK block', function (): void {
+    $session = new Http2ClientMultiplexSession(2);
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $callback = static function (): void {};
+    $completed = [];
+    $session->request(
+        new ClientRequest('GET', 'https://example.test/accepted'),
+        $callback,
+        $callback,
+        static function (?Throwable $error) use (&$completed): void {
+            $completed[] = $error;
+        },
+    );
+    $oversized = new ClientRequest('GET', 'https://example.test/large', Headers::fromArray([
+        'x-large' => str_repeat('z', 32_768),
+    ]));
+    expect(fn() => $session->request($oversized, $callback, $callback, $callback))
+        ->toThrow(RuntimeException::class, 'single-frame bound');
+    expect($session->ready())->toBeFalse()
+        ->and($session->activeCount())->toBe(1);
+    expect(fn() => $session->request(
+        new ClientRequest('GET', 'https://example.test/next'),
+        $callback,
+        $callback,
+        $callback,
+    ))->toThrow(RuntimeException::class, 'admission');
+    $session->receive(new Frame(FrameType::HEADERS->value, 0x5, 1, (new Encoder())->encode([[':status', '200']])));
+    expect($completed)->toBe([null])
+        ->and($session->activeCount())->toBe(0);
+    $session->close();
+});
+
+it('rejects nonzero content length before admitting bodyless HTTP2 requests', function (): void {
+    $session = new Http2ClientMultiplexSession();
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $callback = static function (): void {};
+    foreach (['1', '-1', 'invalid'] as $length) {
+        $request = new ClientRequest('GET', 'https://example.test/', Headers::fromArray(['content-length' => $length]));
+        expect(fn() => $session->request($request, $callback, $callback, $callback))
+            ->toThrow(InvalidArgumentException::class, 'without an upload body');
+    }
+    expect($session->activeCount())->toBe(0);
+    $valid = new ClientRequest('GET', 'https://example.test/', Headers::fromArray(['content-length' => '0']));
+    expect($session->request($valid, $callback, $callback, $callback)['stream'])->toBe(1);
+    $session->close();
+});
+
+it('ignores unknown HTTP2 extension frames after SETTINGS without losing stream ownership', function (): void {
+    $session = new Http2ClientMultiplexSession();
+    $session->start();
+    $extension = new Frame(0xF0, 0, 1, 'opaque');
+    expect(fn() => $session->receive($extension))->toThrow(RuntimeException::class, 'first frame');
+    $session->receive(FrameWriter::settings());
+    $callback = static function (): void {};
+    $session->request(new ClientRequest('GET', 'https://example.test/'), $callback, $callback, $callback);
+    expect($session->receive($extension))->toBe('')
+        ->and($session->receive(new Frame(0xF0, 0, 99, 'opaque')))->toBe('')
+        ->and($session->activeCount())->toBe(1);
+    $session->close();
+});
+
+it('credits complete padded DATA wire bytes and isolates terminal trailer consumer failure from its sibling', function (): void {
+    $session = new Http2ClientMultiplexSession(2);
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $noop = static function (): void {};
+    $encoder = new Encoder();
+    $events = [];
+    $errors = [];
+    $observer = new ClientResponseBodyObserver(
+        static function (string $bytes) use (&$events): void {
+            $events[] = $bytes;
+        },
+        static function (Headers $trailers) use (&$events): void {
+            $events[] = $trailers->first('x-end');
+            throw new RuntimeException('Consumer rejected trailer.');
+        },
+    );
+    $session->request(new ClientRequest('GET', 'https://example.test/a'), $noop, $observer, static function (?Throwable $error) use (&$errors, &$events): void {
+        $events[] = 'complete';
+        $errors[] = $error;
+    });
+    $session->request(new ClientRequest('GET', 'https://example.test/b'), $noop, $noop, static function (?Throwable $error) use (&$errors): void {
+        $errors[] = $error;
+    });
+    $head = $encoder->encode([[':status', '200'], ['content-length', '1']]);
+    $session->receive(new Frame(FrameType::HEADERS->value, 0x4, 1, $head));
+    $credits = (new FrameParser())->push($session->receive(new Frame(FrameType::DATA->value, 0x8, 1, chr(2) . "a\0\0")));
+    expect($credits)->toHaveCount(2)
+        ->and($credits[0]->payload)->toBe(pack('N', 4))
+        ->and($credits[1]->payload)->toBe(pack('N', 4));
+    $session->receive(new Frame(FrameType::HEADERS->value, 0x5, 1, $encoder->encode([['x-end', 'yes']])));
+    $session->receive(new Frame(FrameType::HEADERS->value, 0x5, 3, $encoder->encode([[':status', '204']])));
+    expect($events)->toBe(['a', 'yes', 'complete'])
+        ->and($errors[0])->toBeInstanceOf(RuntimeException::class)
+        ->and($errors[1])->toBeNull()
+        ->and($session->activeCount())->toBe(0);
+    $session->close();
+});
+
+it('isolates a throwing H2 header or body consumer after validating its frame and retains sibling HPACK state', function (string $stage, bool $terminal): void {
+    $session = new Http2ClientMultiplexSession(2);
+    $session->start();
+    $session->receive(FrameWriter::settings());
+    $failure = new \LogicException('application consumer failed');
+    $errors = [];
+    $noop = static function (): void {};
+    $encoder = new Encoder();
+    $session->request(new ClientRequest('GET', 'https://example.test/a'),
+        static function () use ($stage, $failure): void {
+            if ($stage === 'headers') {
+                throw $failure;
+            }
+        },
+        static function () use ($stage, $failure): void {
+            if ($stage === 'body') {
+                throw $failure;
+            }
+        },
+        static function (?Throwable $error) use (&$errors): void {
+            $errors[] = $error;
+        },
+    );
+    $session->request(new ClientRequest('GET', 'https://example.test/b'), $noop, $noop,
+        static function (?Throwable $error) use (&$errors): void {
+            $errors[] = $error;
+        },
+    );
+    $head = $encoder->encode([[':status', '200'], ['x-shared', 'dynamic value']]);
+    $wire = $session->receive(new Frame(FrameType::HEADERS->value, $stage === 'headers' && $terminal ? 0x5 : 0x4, 1, $head));
+    if ($stage === 'body') {
+        $wire = $session->receive(new Frame(FrameType::DATA->value, $terminal ? 0x9 : 0x8, 1, "\x01a\0"));
+    }
+    $frames = (new FrameParser())->push($wire);
+    $types = array_map(static fn(Frame $frame): ?FrameType => $frame->knownType(), $frames);
+    expect($types)->toBe(match (true) {
+        $stage === 'headers' && $terminal => [],
+        $stage === 'headers' => [FrameType::RST_STREAM],
+        $terminal => [FrameType::WINDOW_UPDATE],
+        default => [FrameType::RST_STREAM, FrameType::WINDOW_UPDATE],
+    })->and($errors)->toBe([$failure])
+        ->and($session->activeCount())->toBe(1);
+    if ($stage === 'body') {
+        $credit = $frames[$terminal ? 0 : 1] ?? throw new RuntimeException('Missing connection receive credit.');
+        expect($credit->streamId)->toBe(0)
+            ->and($credit->payload)->toBe(pack('N', 3));
+    }
+    if (!$terminal) {
+        $session->receive(new Frame(FrameType::HEADERS->value, 0x5, 1, $encoder->encode([['x-end', 'ignored']])));
+    }
+    $session->receive(new Frame(FrameType::HEADERS->value, 0x5, 3, $encoder->encode([[':status', '200'], ['x-shared', 'dynamic value']])));
+    expect($errors)->toBe([$failure, null])
+        ->and($session->activeCount())->toBe(0);
+    $session->close();
+})->with([
+    ['headers', false],
+    ['headers', true],
+    ['body', false],
+    ['body', true],
+]);

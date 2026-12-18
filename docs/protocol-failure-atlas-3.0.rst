@@ -34,8 +34,8 @@ that the peer received the full body.
      - No implicit delivery, retry, deduplication or stream drain
 
 HTTP/1.1 and HTTP/2 are **not** interchangeable retry transports.
-Native HTTP/3, WebTransport and H2 extended-CONNECT WebSocket are
-outside the 4.0 scope.
+Native HTTP/3 and WebTransport remain excluded. Native inbound HTTP/2
+WebSocket extended CONNECT is opt-in in 4.2; outbound WebSocket remains H1.
 
 HTTP/1.1: partial reads and pooling
 ------------------------------------

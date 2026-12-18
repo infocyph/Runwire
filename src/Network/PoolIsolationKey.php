@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Network;
 
+use Infocyph\Runwire\Network\Internal\PoolTransportIdentity;
+use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use InvalidArgumentException;
 
 /**
@@ -17,7 +19,15 @@ final readonly class PoolIsolationKey
 {
     private ?string $expectedAlpn;
 
+    private ?string $expectedPeer;
+
+    private ?string $expectedPolicy;
+
+    private ?int $expectedPort;
+
     private string $identity;
+
+    private bool $proxyRoute;
 
     private bool $requiresTls;
 
@@ -57,7 +67,11 @@ final readonly class PoolIsolationKey
         }
 
         $this->expectedAlpn = $negotiatedAlpn;
+        $this->expectedPeer = $tls?->peerName;
+        $this->expectedPort = $endpoint->port;
+        $this->expectedPolicy = $tls === null ? null : VerifiedOutboundTlsPeers::fingerprint($tls);
         $this->requiresTls = $tls !== null;
+        $this->proxyRoute = $proxy !== null;
         $this->identity = hash('sha256', serialize([
             $endpoint->scheme,
             strtolower($endpoint->host ?? ''),
@@ -82,13 +96,25 @@ final readonly class PoolIsolationKey
 
     /**
      * A necessary transport-role/ALPN guard before admitting an idle socket.
-     * This does not prove the original origin/CA/tenant: the verified dial owner
-     * must still present the exact matching policy and key.
+     * Native TLS provenance must agree with the requested peer and configuration.
+     * Proxy route keys describe policy only; proxy reuse is unsupported.
+     * Adopted streams and tenant/trust-file revisions remain caller-owned.
      */
     public function acceptsTransport(Connection $connection): bool
     {
-        return $connection->isEncrypted() === $this->requiresTls
-            && ($this->expectedAlpn === null || $connection->negotiatedProtocol() === $this->expectedAlpn);
+        if ($this->proxyRoute || !PoolTransportIdentity::matches($connection, $this->identity)
+            || VerifiedOutboundTlsPeers::tunnelPort($connection) !== null
+            || $connection->isEncrypted() !== $this->requiresTls
+            || ($this->expectedAlpn !== null && $connection->negotiatedProtocol() !== $this->expectedAlpn)) {
+            return false;
+        }
+        $peer = VerifiedOutboundTlsPeers::peerName($connection);
+        $policy = VerifiedOutboundTlsPeers::policyFingerprint($connection);
+        $port = VerifiedOutboundTlsPeers::port($connection);
+
+        return ($peer === null || ($this->expectedPeer !== null && strcasecmp($peer, $this->expectedPeer) === 0))
+            && ($policy === null || ($this->expectedPolicy !== null && hash_equals($this->expectedPolicy, $policy)))
+            && ($port === null || $port === $this->expectedPort);
     }
 
     /** Compare two canonical pool isolation identities without disclosing policies. */

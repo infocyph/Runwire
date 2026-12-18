@@ -308,3 +308,48 @@ function runwireOutboundWebSocketPeerReader(string &$wire): \Closure
         $wire = '';
     };
 }
+
+it('retires an outbound upgrade exactly once when native timer registration or retirement fails', function (bool $registration): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket);
+    $source = new CancellationSource();
+    $callbacks = [];
+    $upgrade = new WebSocketClientUpgrade(
+        $loop,
+        $connection,
+        WebSocketClientHandshake::build('ws://localhost/fault'),
+        [],
+        new WebSocketOptions(),
+        new DialOptions(cancellation: $source->token()),
+        static function (?WebSocketSession $session, ?Throwable $error) use (&$callbacks): void {
+            $callbacks[] = [$session, $error];
+        },
+    );
+
+    try {
+        $reactor->rejectNextAfter = $registration;
+        $upgrade->start();
+        if (!$registration) {
+            $reactor->rejectClearCount = 1;
+            $source->cancel(CancellationReason::HOST_CANCELLED);
+        }
+        $upgrade->start();
+        expect($callbacks)->toHaveCount(1)
+            ->and($callbacks[0][0])->toBeNull()
+            ->and($callbacks[0][1])->toBeInstanceOf($registration ? RuntimeException::class : CancelledException::class)
+            ->and($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED)
+            ->and($source->token()->subscriptionCount())->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+    } finally {
+        $connection->abort();
+        $source->dispose();
+        fclose($peer);
+    }
+})->with([true, false]);

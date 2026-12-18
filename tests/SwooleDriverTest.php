@@ -275,7 +275,10 @@ it('runs Swoole through the common request and response contract', function (mix
         ],
         [
             'content-type' => 'application/json',
-            'x-trace-id' => 'trace-42',
+            'Content-Length' => '11',
+            'content-length' => '11',
+            'x-trace-id' => ['trace-42', 'trace-43'],
+            'X-Trace-Id' => 'trace-44',
             'Cookie' => $cookie,
         ],
         '{"ok":true}',
@@ -293,7 +296,7 @@ it('runs Swoole through the common request and response contract', function (mix
                 'method' => $request->method,
                 'target' => $request->target,
                 'version' => $request->version,
-                'trace' => $request->headers->first('x-trace-id'),
+                'trace' => $request->headers->all('x-trace-id'),
                 'cookie' => $request->headers->first('cookie'),
                 'peer' => $request->peerAddress,
                 'local' => $request->localAddress,
@@ -334,7 +337,7 @@ it('runs Swoole through the common request and response contract', function (mix
             'method' => 'POST',
             'target' => '/swoole?page=2',
             'version' => ProtocolVersion::HTTP_2,
-            'trace' => 'trace-42',
+            'trace' => ['trace-42', 'trace-43', 'trace-44'],
             'cookie' => $expectedCookie,
             'peer' => '[2001:db8::8]:43100',
             'local' => '127.0.0.1:9501',
@@ -345,8 +348,7 @@ it('runs Swoole through the common request and response contract', function (mix
         ->and($response->reasons)->toBe(['Created'])
         ->and($response->headers)->toBe([
             ['content-type', 'text/plain'],
-            ['set-cookie', 'a=1'],
-            ['set-cookie', 'b=2'],
+            ['set-cookie', ['a=1', 'b=2']],
         ])
         ->and($response->chunks)->toBe(['accepted'])
         ->and($response->ends)->toBe(1)
@@ -678,4 +680,48 @@ it('exercises the native fixture write and end rejection controls directly', fun
         ->and($response->write('second'))->toBeFalse()
         ->and($response->end())->toBeFalse()
         ->and($response->chunks)->toBe(['first']);
+});
+
+it('retires a supplied Swoole application when server acquisition fails before boot', function (): void {
+    $primary = new RuntimeException('server factory failure');
+    $driver = new SwooleDriver(new SwooleOptions(), static function () use ($primary): never {
+        throw $primary;
+    });
+    $booted = false;
+    $application = new RuntimeApplication(
+        static function (): void {},
+        lifecycle: new ApplicationLifecycleHooks(boot: static function () use (&$booted): void {
+            $booted = true;
+        }),
+    );
+    expect(fn() => $driver->run($application))->toThrow(RuntimeException::class, 'server factory failure')
+        ->and($application->start(...))->toThrow(LogicException::class)
+        ->and($booted)->toBeFalse();
+    $driver->stop();
+});
+
+it('applies HEAD suppression only to the exact host method token', function (string $method, array $chunks): void {
+    $response = new FakeSwooleResponse();
+    $server = fakeSwooleServer(new FakeSwooleRequest(['request_method' => $method], [], ''), $response);
+    $driver = new SwooleDriver(new SwooleOptions(), static fn(): object => $server);
+    $driver->run(new RuntimeApplication(static function (HttpRequest $request, ResponseWriterInterface $writer) use ($method): void {
+        expect($request->method)->toBe($method);
+        $writer->end('body');
+    }));
+
+    expect($response->chunks)->toBe($chunks)
+        ->and($response->ends)->toBe(1);
+})->with([['HEAD', []], ['head', ['body']]]);
+
+it('rejects conflicting exposed Swoole body lengths before application dispatch', function (): void {
+    $server = fakeSwooleServer(new FakeSwooleRequest([
+        'request_method' => 'POST', 'request_uri' => '/conflict', 'server_protocol' => 'HTTP/1.1',
+    ], ['Content-Length' => '2', 'content-length' => '3'], 'ab'), new FakeSwooleResponse());
+    $driver = new SwooleDriver(new SwooleOptions(), static fn(): object => $server);
+    $called = false;
+    $application = new RuntimeApplication(static function () use (&$called): void {
+        $called = true;
+    });
+    expect(fn() => $driver->run($application))->toThrow(InvalidArgumentException::class)
+        ->and($called)->toBeFalse();
 });

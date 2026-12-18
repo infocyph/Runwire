@@ -212,3 +212,21 @@ it('drains a one-shot response accepted by a graceful H2 GOAWAY', function (): v
     $session->receive(new Frame(FrameType::DATA->value, 0x1, 1, 'drained'));
     expect($session->done())->toBeTrue()->and($body)->toBe('drained');
 });
+
+it('waits for positive peer stream capacity before emitting the one-shot request', function (): void {
+    $session = new Http2ClientSession(
+        new ClientRequest('GET', 'https://example.test/capacity'),
+        static function (): void {},
+        static function (): void {},
+    );
+    $session->start();
+    $frames = (new FrameParser())->push($session->receive(FrameWriter::settings([3 => 0])));
+    expect($frames)->toHaveCount(1)
+        ->and($frames[0]->knownType())->toBe(FrameType::SETTINGS)
+        ->and($frames[0]->hasFlag(0x1))->toBeTrue();
+    $frames = (new FrameParser())->push($session->receive(FrameWriter::settings([3 => 1])));
+    expect($frames)->toHaveCount(2)
+        ->and($frames[1]->knownType())->toBe(FrameType::HEADERS)
+        ->and($frames[1]->streamId)->toBe(1);
+    expect((new FrameParser())->push($session->receive(FrameWriter::settings([3 => 2]))))->toHaveCount(1);
+});

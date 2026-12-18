@@ -7,11 +7,13 @@ namespace Infocyph\Runwire\Network\Internal;
 use Closure;
 use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\DnsResolverInterface;
+use Infocyph\Runwire\RequestDeadline;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use RuntimeException;
@@ -31,6 +33,8 @@ final class HappyEyeballsAttempt
     private array $children = [];
 
     private bool $completed = false;
+
+    private bool $dnsAdmission = false;
 
     private ?int $dnsJob = null;
 
@@ -78,6 +82,39 @@ final class HappyEyeballsAttempt
         $this->finish(null, new CancelledException(CancellationReason::HOST_CANCELLED));
     }
 
+    /** Report only unresolved logical timer and DNS ownership. */
+    public function retirementPending(): bool
+    {
+        return $this->dnsAdmission || $this->launchTimer !== null || $this->timeoutTimer !== null || $this->dnsJob !== null;
+    }
+
+    /** Retry retired logical dependencies without re-dispatching completion. */
+    public function retryRetirement(): ?Throwable
+    {
+        $failure = null;
+        foreach (['launchTimer', 'timeoutTimer'] as $property) {
+            $timer = $this->{$property};
+            if ($timer !== null) {
+                try {
+                    $this->loop->cancel($timer);
+                    $this->{$property} = null;
+                } catch (Throwable $error) {
+                    $failure ??= $error;
+                }
+            }
+        }
+        if ($this->dnsJob !== null) {
+            try {
+                $this->resolver->cancel($this->dnsJob);
+                $this->dnsJob = null;
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+
+        return $failure;
+    }
+
     /**
      * Resolve A/AAAA using worker processes before starting candidate sockets.
      * @throws \LogicException
@@ -92,10 +129,13 @@ final class HappyEyeballsAttempt
             return;
         }
 
+        $this->dnsAdmission = true;
+
         try {
-            $this->dnsJob = $this->resolver->resolve(
+            $job = $this->resolver->resolve(
                 $hostname,
                 function (array $addresses, ?Throwable $error): void {
+                    $this->dnsAdmission = false;
                     $this->dnsJob = null;
 
                     if ($this->completed) {
@@ -112,8 +152,11 @@ final class HappyEyeballsAttempt
                 $this->options->cancellation,
                 $this->options->deadline,
             );
+            $this->captureDnsJob($job);
         } catch (Throwable $error) {
             $this->finish(null, $error);
+        } finally {
+            $this->finishDnsAdmission();
         }
     }
 
@@ -189,33 +232,64 @@ final class HappyEyeballsAttempt
      */
     private function begin(): void
     {
+        $now = MonotonicTime::nowNanoseconds();
         $this->remaining = $this->options->connectTimeoutSeconds;
 
         foreach ([$this->options->deadline, $this->options->cancellation?->deadline()] as $deadline) {
-            $limit = $deadline?->remainingSeconds();
+            $limit = $deadline?->remainingSeconds($now);
 
             if ($limit !== null) {
                 $this->remaining = min($this->remaining, $limit);
             }
         }
 
-        $this->overallDeadlineNs = hrtime(true) + (int) ($this->remaining * 1_000_000_000.0);
-        $this->timeoutTimer = $this->loop->delay(max(0, $this->remaining), function (): void {
-            $this->finish(null, new RuntimeException('Overall hostname connection deadline exceeded.'));
-        });
+        if ($this->remaining <= 0) {
+            $this->finish(null, new CancelledException(CancellationReason::DEADLINE_EXCEEDED));
+
+            return;
+        }
+
+        try {
+            $this->overallDeadlineNs = MonotonicTime::deadlineAfterSeconds($now, $this->remaining);
+            $this->timeoutTimer = $this->loop->delay(
+                max(0, ($this->overallDeadlineNs - MonotonicTime::nowNanoseconds()) / MonotonicTime::NANOSECONDS_PER_SECOND),
+                function (): void {
+                    $this->finish(null, new RuntimeException('Overall hostname connection deadline exceeded.'));
+                },
+            );
+        } catch (Throwable $error) {
+            $this->finish(null, $error);
+
+            return;
+        }
         $token = $this->options->cancellation;
 
         if ($token === null) {
             return;
         }
-        $subscription = $token->onCancel(function (): void {
-            $this->cancel();
-        });
+
+        try {
+            $subscription = $token->onCancel(function () use ($token): void {
+                $this->finish(null, new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
+            });
+        } catch (Throwable $error) {
+            $this->finish(null, $error);
+
+            return;
+        }
 
         if ($this->completed) {
             $subscription->unsubscribe();
         } else {
             $this->subscription = $subscription;
+        }
+    }
+
+    /** Do not resurrect a DNS handle already delivered synchronously. */
+    private function captureDnsJob(int $job): void
+    {
+        if ($this->dnsAdmission) {
+            $this->dnsJob = $job;
         }
     }
 
@@ -228,27 +302,27 @@ final class HappyEyeballsAttempt
             return;
         }
         $this->completed = true;
+        $failure = $this->retire();
         ($this->onSettled)();
+        if ($failure !== null) {
+            ConnectionCallbackDispatcher::retire($failure, static function () use ($winner): void {
+                $winner?->abort();
+            });
+            ($this->completion)(null, $error ?? $failure);
 
-        foreach ([$this->launchTimer, $this->timeoutTimer] as $timer) {
-            if ($timer !== null) {
-                $this->loop->cancel($timer);
-            }
+            return;
         }
-        $this->launchTimer = $this->timeoutTimer = null;
-        $this->subscription?->unsubscribe();
-        $this->subscription = null;
-
-        if ($this->dnsJob !== null) {
-            $this->resolver->cancel($this->dnsJob);
-            $this->dnsJob = null;
-        }
-
-        foreach (array_keys($this->children) as $child) {
-            $this->dialer->cancel($child);
-        }
-        $this->children = [];
         ($this->completion)($winner, $error);
+    }
+
+    /** Retire a handle returned after reentrant cancellation and reconcile ownership. */
+    private function finishDnsAdmission(): void
+    {
+        $this->dnsAdmission = false;
+        if ($this->completed) {
+            $this->retryRetirement();
+            ($this->onSettled)();
+        }
     }
 
     /**
@@ -257,6 +331,12 @@ final class HappyEyeballsAttempt
     private function launchCandidate(): void
     {
         if ($this->completed) {
+            return;
+        }
+
+        if ($this->overallDeadlineNs === null || hrtime(true) >= $this->overallDeadlineNs) {
+            $this->finish(null, new RuntimeException('Overall hostname connection deadline exceeded.'));
+
             return;
         }
 
@@ -275,6 +355,7 @@ final class HappyEyeballsAttempt
                             0.001,
                             ($this->overallDeadlineNs - hrtime(true)) / 1_000_000_000,
                         ),
+                        deadline: new RequestDeadline($this->overallDeadlineNs),
                         connectionLimits: $this->options->connectionLimits,
                         tcpNoDelay: $this->options->tcpNoDelay,
                         tls: $this->options->tls,
@@ -293,6 +374,7 @@ final class HappyEyeballsAttempt
 
     /**
      * @throws \LogicException
+     * @throws \Throwable
      */
     private function onCandidate(int $childId, ?Connection $connection, ?Throwable $error): void
     {
@@ -305,17 +387,50 @@ final class HappyEyeballsAttempt
         }
 
         if ($connection !== null) {
+            if ($this->overallDeadlineNs !== null && MonotonicTime::nowNanoseconds() >= $this->overallDeadlineNs) {
+                $connection->abort();
+                $this->finish(null, new RuntimeException('Overall hostname connection deadline exceeded.'));
+
+                return;
+            }
             $this->finish($connection, null);
 
             return;
         }
         $this->lastError = $error;
 
-        if ($this->launchTimer !== null) {
-            $this->loop->cancel($this->launchTimer);
-            $this->launchTimer = null;
+        try {
+            if ($this->launchTimer !== null) {
+                $this->loop->cancel($this->launchTimer);
+                $this->launchTimer = null;
+            }
+        } catch (Throwable $failure) {
+            $this->finish(null, $failure);
+
+            return;
         }
         $this->launchCandidate();
+    }
+
+    /** Retire every dependency independently after revoking the attempt. */
+    private function retire(): ?Throwable
+    {
+        $children = array_keys($this->children);
+        $this->children = [];
+        $this->candidates = [];
+        $this->subscription?->unsubscribe();
+        $this->subscription = null;
+        $failure = $this->retryRetirement();
+        if ($failure !== null) {
+            $this->retryRetirement();
+        }
+        foreach ($children as $child) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($child): void {
+                $this->dialer->cancel($child);
+            });
+        }
+
+        return $failure;
     }
 
     /**
@@ -336,10 +451,14 @@ final class HappyEyeballsAttempt
         }
 
         if ($this->launchTimer === null && count($this->children) < 2) {
-            $this->launchTimer = $this->loop->delay($this->staggerSeconds, function (): void {
-                $this->launchTimer = null;
-                $this->launchCandidate();
-            });
+            try {
+                $this->launchTimer = $this->loop->delay($this->staggerSeconds, function (): void {
+                    $this->launchTimer = null;
+                    $this->launchCandidate();
+                });
+            } catch (Throwable $error) {
+                $this->finish(null, $error);
+            }
         }
     }
 
@@ -350,7 +469,16 @@ final class HappyEyeballsAttempt
      */
     private function setCandidates(array $addresses): void
     {
-        $this->candidates = self::orderAddresses($addresses, $this->port);
+        try {
+            if (count($addresses) > self::MAX_CANDIDATES) {
+                throw new InvalidArgumentException('DNS answer exceeds the address race limit.');
+            }
+            $this->candidates = self::orderAddresses($addresses, $this->port);
+        } catch (InvalidArgumentException $error) {
+            $this->finish(null, $error);
+
+            return;
+        }
 
         if ($this->candidates === []) {
             $this->finish(null, new RuntimeException('No resolved addresses to dial.'));

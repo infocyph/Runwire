@@ -8,6 +8,7 @@ use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Internal\ContentLengthParser;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
+use Infocyph\Runwire\Http\Internal\TrailerFieldPolicy;
 use RuntimeException;
 
 /**
@@ -102,7 +103,7 @@ final readonly class Http1ClientResponseHeadParser
         $fields = [];
         foreach ($lines as $line) {
             $field = self::parseField($line);
-            if ($trailers && in_array($field->name, ['content-length', 'transfer-encoding', 'host', 'connection'], true)) {
+            if ($trailers && !TrailerFieldPolicy::allows($field->name)) {
                 throw new RuntimeException('Framing/routing field forbidden in HTTP/1.1 trailers.');
             }
             $fields[] = $field;

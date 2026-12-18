@@ -57,6 +57,10 @@ final class Semaphore
             throw new CoroutineOverflowException('Coroutine semaphore waiter limit exceeded.');
         }
 
+        if ($this->nextWaiterId === PHP_INT_MAX) {
+            throw new CoroutineOverflowException('Coroutine primitive waiter handle space is exhausted.');
+        }
+
         $id = $this->nextWaiterId++;
         $waiter = new PrimitiveWaiter($this->scheduler->deferred(), $cancellation);
         $this->waiters[$id] = $waiter;

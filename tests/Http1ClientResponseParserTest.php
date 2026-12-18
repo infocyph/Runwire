@@ -159,3 +159,89 @@ it('rejects H1 205 content before body callbacks and accepts an empty chunked re
     $parser->push("HTTP/1.1 205 Reset Content\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", $head, $data, $end);
     expect($body)->toBe('')->and($parser->done())->toBeTrue();
 });
+
+it('classifies only an empty pre-head EOF as retryable, not a truncated head', function (): void {
+    $ignore = static function (): void {};
+    $empty = new Http1ClientResponseParser();
+    expect(fn() => $empty->finish($ignore))
+        ->toThrow(\Infocyph\Runwire\Network\Internal\TransientTransportException::class);
+
+    $partial = new Http1ClientResponseParser();
+    $partial->push('HTTP/1.1 20', $ignore, $ignore, $ignore);
+    try {
+        $partial->finish($ignore);
+        throw new LogicException('Expected truncated response rejection.');
+    } catch (RuntimeException $failure) {
+        expect($failure)->not->toBeInstanceOf(\Infocyph\Runwire\Network\Internal\TransientTransportException::class)
+            ->and($failure->getMessage())->toContain('closed');
+    }
+});
+
+it('keeps bounded informational H1 heads separate from the final response', function (): void {
+    $parser = new Http1ClientResponseParser();
+    $seen = [];
+    $head = static function (int $status) use (&$seen): void {
+        $seen[] = $status;
+    };
+    $parser->push("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n", $head, static function (): void {}, static function (): void {});
+    expect($seen)->toBe([])->and($parser->status())->toBeNull()->and($parser->done())->toBeFalse();
+    $parser->push("HTTP/1.1 204 No Content\r\n\r\n", $head, static function (): void {}, static function (): void {});
+    expect($seen)->toBe([204])->and($parser->done())->toBeTrue();
+});
+
+it('rejects invalid or excessive informational H1 responses before final publication', function (string $wire): void {
+    $parser = new Http1ClientResponseParser();
+    expect(fn() => $parser->push($wire, static function (): void {}, static function (): void {}, static function (): void {}))
+        ->toThrow(RuntimeException::class);
+    expect($parser->status())->toBeNull();
+})->with([
+    'switching' => "HTTP/1.1 101 Switching Protocols\r\n\r\n",
+    'length' => "HTTP/1.1 100 Continue\r\nContent-Length: 0\r\n\r\n",
+    'transfer' => "HTTP/1.1 103 Early Hints\r\nTransfer-Encoding: chunked\r\n\r\n",
+    'count' => str_repeat("HTTP/1.1 100 Continue\r\n\r\n", 17),
+]);
+
+it('does not classify EOF after an informational H1 head as a pre-response transport retry', function (): void {
+    $parser = new Http1ClientResponseParser();
+    $parser->push("HTTP/1.1 100 Continue\r\n\r\n", static function (): void {}, static function (): void {}, static function (): void {});
+    expect(fn() => $parser->finish(static function (): void {}))
+        ->toThrow(RuntimeException::class, 'complete framed response');
+});
+
+it('preserves content-coded representation bytes instead of transparently inflating them', function (): void {
+    $parser = new Http1ClientResponseParser();
+    $coded = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xcb\x48\xcd\xc9\xc9\x07\x00\x86\xa6\x10\x36\x05\x00\x00\x00";
+    $body = '';
+    $head = static function (int $status, Headers $headers): void {
+        expect($status)->toBe(200)
+            ->and($headers->first('content-encoding'))->toBe('gzip')
+            ->and($headers->first('content-length'))->toBe('25');
+    };
+    $read = static function (string $chunk) use (&$body): void {
+        $body .= $chunk;
+    };
+    $end = static function (): void {};
+    $parser->push("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 25\r\n\r\n" . substr($coded, 0, 4), $head, $read, $end);
+    expect($parser->done())->toBeFalse();
+    $parser->push(substr($coded, 4), $head, $read, $end);
+    expect($body)->toBe($coded)
+        ->and($parser->done())->toBeTrue();
+});
+
+it('retains ordered duplicate response trailers and refuses late authentication and content fields', function (): void {
+    $head = static function (): void {};
+    $data = static function (): void {};
+    $ended = [];
+    $end = static function (?Headers $trailers) use (&$ended): void {
+        $ended[] = $trailers?->all('x-proof');
+    };
+    $prefix = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n";
+    $parser = new Http1ClientResponseParser();
+    $parser->push($prefix . "X-Proof: first\r\nX-Proof: second\r\n\r\n", $head, $data, $end);
+    expect($ended)->toBe([['first', 'second']]);
+    foreach (['authorization', 'set-cookie', 'content-type', 'content-encoding', 'connection'] as $name) {
+        $parser = new Http1ClientResponseParser();
+        expect(fn() => $parser->push($prefix . $name . ": late\r\n\r\n", $head, $data, $end))->toThrow(RuntimeException::class);
+    }
+    expect($ended)->toBe([['first', 'second']]);
+});

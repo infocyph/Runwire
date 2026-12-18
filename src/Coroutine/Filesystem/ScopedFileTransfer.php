@@ -33,23 +33,28 @@ final readonly class ScopedFileTransfer
         int $offset = 0,
         int $chunkBytes = self::DEFAULT_CHUNK_BYTES,
     ): int {
-        self::validate($maxBytes, $offset, $chunkBytes);
-        $total = 0;
+        return $this->receiveRange(
+            fn(string $bytes, int $position): int => $this->files->write($path, $bytes, $position),
+            $maxBytes,
+            $offset,
+            $chunkBytes,
+        );
+    }
 
-        while ($total < $maxBytes) {
-            $bytes = $this->network->receive(min($chunkBytes, $maxBytes - $total));
-            if ($bytes === '') {
-                break;
-            }
+    /**
+     * Receive into an existing worker-owned descriptor without reopening its path.
+     * The caller retains ownership of the handle and network.
+     * @throws \Throwable
+     */
+    public function receiveToHandle(
+        ScopedFileHandle $handle,
+        int $maxBytes,
+        int $offset = 0,
+        int $chunkBytes = self::DEFAULT_CHUNK_BYTES,
+    ): int {
+        $handle->assertTransferAccess(true);
 
-            $written = $this->files->write($path, $bytes, $offset + $total);
-            if ($written !== strlen($bytes)) {
-                throw new RuntimeException('Off-loop file write returned incomplete byte count.');
-            }
-            $total += $written;
-        }
-
-        return $total;
+        return $this->receiveRange($handle->write(...), $maxBytes, $offset, $chunkBytes);
     }
 
     /**
@@ -64,28 +69,28 @@ final readonly class ScopedFileTransfer
         int $offset = 0,
         int $chunkBytes = self::DEFAULT_CHUNK_BYTES,
     ): int {
-        self::validate($maxBytes, $offset, $chunkBytes);
-        $total = 0;
+        return $this->sendRange(
+            fn(int $length, int $position): string => $this->files->read($path, $length, $position),
+            $maxBytes,
+            $offset,
+            $chunkBytes,
+        );
+    }
 
-        while ($total < $maxBytes) {
-            $length = $this->readLength(min($chunkBytes, $maxBytes - $total));
-            $bytes = $this->files->read($path, $length, $offset + $total);
-            if ($bytes === '') {
-                break;
-            }
+    /**
+     * Send from an existing worker-owned descriptor with the same backpressure.
+     * The caller retains ownership of the handle and network.
+     * @throws \Throwable
+     */
+    public function sendFromHandle(
+        ScopedFileHandle $handle,
+        int $maxBytes,
+        int $offset = 0,
+        int $chunkBytes = self::DEFAULT_CHUNK_BYTES,
+    ): int {
+        $handle->assertTransferAccess(false);
 
-            $write = $this->network->write($bytes);
-            if (!$write->accepted()) {
-                throw new RuntimeException('Network file transfer exceeded the connection send-byte budget.');
-            }
-
-            $total += strlen($bytes);
-            if ($write->pressured() && $this->network->drain() !== null) {
-                throw new RuntimeException('Network peer closed during file transfer drain.');
-            }
-        }
-
-        return $total;
+        return $this->sendRange($handle->read(...), $maxBytes, $offset, $chunkBytes);
     }
 
     /**
@@ -119,5 +124,60 @@ final readonly class ScopedFileTransfer
         }
 
         return min($requested, $available);
+    }
+
+    /**
+     * @param callable(string, int): int $write
+     * @throws \Throwable
+     */
+    private function receiveRange(callable $write, int $maxBytes, int $offset, int $chunkBytes): int
+    {
+        self::validate($maxBytes, $offset, $chunkBytes);
+        $total = 0;
+
+        while ($total < $maxBytes) {
+            $bytes = $this->network->receive(min($chunkBytes, $maxBytes - $total));
+            if ($bytes === '') {
+                break;
+            }
+
+            $written = $write($bytes, $offset + $total);
+            if ($written !== strlen($bytes)) {
+                throw new RuntimeException('Off-loop file write returned incomplete byte count.');
+            }
+            $total += $written;
+        }
+
+        return $total;
+    }
+
+    /**
+     * @param callable(int, int): string $read
+     * @throws \Throwable
+     */
+    private function sendRange(callable $read, int $maxBytes, int $offset, int $chunkBytes): int
+    {
+        self::validate($maxBytes, $offset, $chunkBytes);
+        $total = 0;
+
+        while ($total < $maxBytes) {
+            $length = $this->readLength(min($chunkBytes, $maxBytes - $total));
+            $bytes = $read($length, $offset + $total);
+            if ($bytes === '') {
+                break;
+            }
+
+            $write = $this->network->write($bytes);
+            if (!$write->accepted()) {
+                throw new RuntimeException('Network file transfer exceeded the connection send-byte budget.');
+            }
+
+            $total += strlen($bytes);
+            if ($write->pressured() && $this->network->drain() !== null) {
+                throw new RuntimeException('Network peer closed during file transfer drain.');
+            }
+        }
+
+        return $total;
     }
 }

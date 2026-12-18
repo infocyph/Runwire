@@ -2,12 +2,17 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\BoundedConnectionPool;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\PoolIsolationKey;
+use OverflowException;
+use RuntimeException;
+use Throwable;
 
 it('serializes active leases through a bounded FIFO queue and safely reuses a real idle socket', function (): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
@@ -176,13 +181,16 @@ it('reports opt-in bounded pool hit, miss, waiter, and retirement counters witho
             'fresh_dial_slots' => 1,
             'queued' => 1,
             'waiter_grants' => 1,
+            'wait_samples' => 1,
             'waiter_overflow' => 1,
             'releases' => 3,
             'idle_retained' => 2,
             'active' => 0,
             'waiting' => 0,
             'idle' => 0,
-        ])->and(json_encode($metrics, JSON_THROW_ON_ERROR))->not->toContain('private-tenant');
+        ])->and($metrics['wait_total_ns'])->toBeGreaterThanOrEqual(0)
+            ->and($metrics['wait_max_ns'])->toBe($metrics['wait_total_ns'])
+            ->and(json_encode($metrics, JSON_THROW_ON_ERROR))->not->toContain('private-tenant');
     } finally {
         $pool->close();
         $connection->abort();
@@ -203,6 +211,7 @@ it('keeps pool counters inactive unless explicitly enabled', function (): void {
         expect($pool->metrics())->toMatchArray([
             'enabled' => false, 'acquisitions' => 0,
             'reuse_hits' => 0, 'fresh_dial_slots' => 0, 'releases' => 0,
+            'wait_samples' => 0, 'wait_total_ns' => 0, 'wait_max_ns' => 0,
         ]);
     } finally {
         $pool->close();
@@ -252,3 +261,84 @@ function runwireBoundedConnectionPoolTestSocketPair(): array
 
     return [$pair[0], $pair[1]];
 }
+
+it('drains failing queued grants iteratively and preserves the first consumer error', function (): void {
+    $loop = new SelectLoop();
+    $pool = new BoundedConnectionPool($loop, maxActive: 1, maxWaiting: 129, enableMetrics: true);
+    $key = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-pool-failure.sock'), 'tenant');
+    $seen = [];
+
+    try {
+        $active = $pool->acquire($key, static function (): void {});
+        for ($i = 0; $i < 128; ++$i) {
+            $pool->acquire($key, static function () use ($i, &$seen): never {
+                $seen[] = $i;
+
+                throw new RuntimeException('consumer failure ' . $i);
+            });
+        }
+        $last = $pool->acquire($key, static function () use (&$seen): void {
+            $seen[] = 128;
+        });
+
+        expect(fn() => $pool->release($active))->toThrow(RuntimeException::class, 'consumer failure 0');
+        expect($seen)->toBe(range(0, 128))
+            ->and($pool->waitingCount())->toBe(0)
+            ->and($pool->activeCount())->toBe(1)
+            ->and($pool->metrics()['releases'])->toBe(129)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+        expect($pool->release($last))->toBeTrue()
+            ->and($pool->activeCount())->toBe(0);
+    } finally {
+        $pool->close();
+    }
+});
+
+it('rejects a queued lease past its absolute deadline before granting a later tenant', function (): void {
+    $loop = new SelectLoop();
+    $pool = new BoundedConnectionPool($loop, maxActive: 1, maxWaiting: 2, enableMetrics: true);
+    $first = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-pool-expiry.sock'), 'first');
+    $second = new PoolIsolationKey(DialEndpoint::parse('unix:///tmp/runwire-pool-expiry.sock'), 'second');
+    $events = [];
+    $ready = static function (int $id, ?Connection $socket, ?Throwable $error) use (&$events): void {
+        $events[] = [$id, $socket, $error?->getMessage()];
+    };
+
+    try {
+        $active = $pool->acquire($first, static function (): void {});
+        $expired = $pool->acquire($first, $ready, 0.001);
+        $live = $pool->acquire($second, $ready, 10.0);
+        usleep(10_000);
+        expect($pool->release($active))->toBeTrue()
+            ->and($events)->toBe([[$expired, null, 'Connection pool waiter timed out.'], [$live, null, null]])
+            ->and($pool->metrics()['waiter_timeouts'])->toBe(1)
+            ->and($pool->metrics()['waiter_grants'])->toBe(1)
+            ->and($pool->release($live))->toBeTrue()
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $pool->close();
+    }
+});
+
+it('allocates H1 wait instrumentation only at an enabled first lease', function (bool $enabled): void {
+    $loop = new SelectLoop();
+    $pool = new BoundedConnectionPool($loop, enableMetrics: true);
+    $collector = new \ReflectionProperty($pool, 'waitMetrics');
+    expect($pool->metrics()['enabled'])->toBeTrue()
+        ->and($collector->getValue($pool))->toBeNull();
+    if (!$enabled) {
+        $pool->disableMetrics();
+    }
+    $key = new PoolIsolationKey(DialEndpoint::parse('tcp://example.test:80'), 'scope');
+    try {
+        $lease = $pool->acquire($key, static function (): void {});
+        expect($collector->getValue($pool) !== null)->toBe($enabled)
+            ->and($pool->metrics()['enabled'])->toBe($enabled)
+            ->and($pool->metrics()['acquisitions'])->toBe($enabled ? 1 : 0);
+        expect($pool->disableMetrics(...))->toThrow(\LogicException::class)
+            ->and($pool->metrics()['enabled'])->toBe($enabled);
+        $pool->release($lease);
+    } finally {
+        $pool->close();
+    }
+})->with([false, true]);

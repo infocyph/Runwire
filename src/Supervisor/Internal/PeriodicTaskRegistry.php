@@ -26,22 +26,18 @@ final class PeriodicTaskRegistry
 
     private ?LoopInterface $loop = null;
 
-    /** @var array<string, array{interval: float, callback: Closure, timer: ?int}> */
+    /** @var array<string, array{interval: float, callback: Closure, timer: ?int, owner: object}> */
     private array $tasks = [];
 
     /**
      * Attach the event loop used to schedule registered tasks.
-     * @throws \LogicException
+     * @throws \Throwable
      */
     public function attach(LoopInterface $loop): void
     {
         if ($this->loop !== null && $this->loop !== $loop && $this->tasks !== []) {
             throw new LogicException('Worker periodic tasks cannot switch event loops after registration.');
         }
-        if ($this->loop === $loop) {
-            return;
-        }
-
         $this->loop = $loop;
         foreach (array_keys($this->tasks) as $name) {
             $this->schedule($name);
@@ -112,7 +108,7 @@ final class PeriodicTaskRegistry
      * Register a named periodic callback and return its cancellation handle.
      *
      * @param callable(): void $callback
-     * @throws \LogicException
+     * @throws \Throwable
      */
     public function register(string $name, float $intervalSeconds, callable $callback): PeriodicTaskHandle
     {
@@ -128,14 +124,25 @@ final class PeriodicTaskRegistry
             throw new LogicException(sprintf('Worker periodic task limit of %d is exhausted.', self::MAX_TASKS));
         }
 
+        $owner = new \stdClass();
         $this->tasks[$name] = [
+            'owner' => $owner,
             'interval' => $intervalSeconds,
             'callback' => Closure::fromCallable($callback),
             'timer' => null,
         ];
-        $this->schedule($name);
 
-        return new PeriodicTaskHandle(fn(): bool => $this->cancel($name));
+        try {
+            $this->schedule($name);
+        } catch (Throwable $error) {
+            unset($this->tasks[$name]);
+
+            throw $error;
+        }
+
+        return new PeriodicTaskHandle(
+            fn(): bool => ($this->tasks[$name]['owner'] ?? null) === $owner && $this->cancel($name),
+        );
     }
 
     /**

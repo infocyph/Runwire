@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Datagram;
 use Infocyph\Runwire\Network\DatagramClient;
 use Infocyph\Runwire\Network\DatagramListener;
 use Infocyph\Runwire\Network\DatagramOptions;
 use Infocyph\Runwire\Network\Enum\DatagramWriteState;
+use RuntimeException;
 
 it('round trips real connected IPv4 UDP through the same inbound datagram engine', function (): void {
     $loop = new SelectLoop();
@@ -35,8 +38,16 @@ it('round trips real connected IPv4 UDP through the same inbound datagram engine
     if (!$response instanceof Datagram) {
         throw new \RuntimeException('Datagram client callback did not deliver its expected response.');
     }
+    $diagnostics = $client->diagnostics();
     expect($response->payload)->toBe('pong')
         ->and($response->peerAddress)->toBe($server->address())
+        ->and($diagnostics)->toBe([
+            'receivedDatagrams' => 1,
+            'rejectedDatagrams' => 0,
+            'receiveBatchLimitHits' => 0,
+            'sendOutcomes' => [DatagramWriteState::SENT->value => 1],
+            'kernelDroppedDatagrams' => null,
+        ])
         ->and($loop->diagnostics()->readWatchers)->toBe(0);
 });
 
@@ -97,7 +108,7 @@ it('delivers empty UDP packets and rejects oversized datagrams without merging m
 
 it('rejects hostnames for UDP without synchronous DNS or any created socket', function (): void {
     expect(fn() => DatagramClient::connect('udp://example.com:443'))
-        ->toThrow(Infocyph\Runwire\Exception\ListenerException::class);
+        ->toThrow(\Infocyph\Runwire\Exception\ListenerException::class);
 });
 
 
@@ -190,4 +201,21 @@ it('cancels its UDP deadline after the first real response without duplicate com
         ->and($timeoutCount)->toBe(0)
         ->and($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('rolls back rejected UDP deadline admission without retaining a receive watcher', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $client = DatagramClient::bind('127.0.0.1:0');
+
+    try {
+        $reactor->rejectNextAfter = true;
+        expect(fn() => $client->receiveOnce($loop, 1.0, static function (): void {}, static function (): void {}))
+            ->toThrow(RuntimeException::class, 'Injected host timer rejection.')
+            ->and($client->isClosed())->toBeTrue()
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $client->close();
+    }
 });

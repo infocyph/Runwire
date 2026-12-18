@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\WebSocket;
 
+use Infocyph\Runwire\WebSocket\Internal\WebSocketCompressionSelection;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
 use InvalidArgumentException;
 
 /**
@@ -11,6 +13,8 @@ use InvalidArgumentException;
  */
 final readonly class WebSocketOptions
 {
+    private WebSocketCompressionSelection $compression;
+
     /**
      * Create and validate native WebSocket limits.
      * @throws \InvalidArgumentException
@@ -25,6 +29,7 @@ final readonly class WebSocketOptions
         public float $idleTimeoutSeconds = 60.0,
         public float $closeTimeoutSeconds = 5.0,
     ) {
+        $this->compression = new WebSocketCompressionSelection();
         self::validateIntegerLimits(
             $maxFramePayloadBytes,
             $maxMessageBytes,
@@ -37,6 +42,40 @@ final readonly class WebSocketOptions
             $idleTimeoutSeconds,
             $closeTimeoutSeconds,
         );
+    }
+
+    /** Whether the explicitly selected native compression profile is enabled. */
+    public function compressionEnabled(): bool
+    {
+        return $this->compression->enabled;
+    }
+
+    /**
+     * Retain every transport limit while selecting the negotiated compression state.
+     * @throws \InvalidArgumentException
+     */
+    public function withCompression(bool $enabled): self
+    {
+        if ($enabled === $this->compressionEnabled()) {
+            return $this;
+        }
+
+        if ($enabled && !WebSocketDeflate::supported()) {
+            throw new InvalidArgumentException('WebSocket deflate requires the optional native zlib capability.');
+        }
+        $options = new self(
+            $this->maxFramePayloadBytes,
+            $this->maxMessageBytes,
+            $this->maxBufferedBytes,
+            $this->maxReadBytesPerTurn,
+            $this->maxFramesPerTurn,
+            $this->heartbeatIntervalSeconds,
+            $this->idleTimeoutSeconds,
+            $this->closeTimeoutSeconds,
+        );
+        $options->compression->enabled = $enabled;
+
+        return $options;
     }
 
     /**

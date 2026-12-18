@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Coroutine;
 
 use Infocyph\Runwire\Coroutine\Exception\ChannelClosedException;
 use Infocyph\Runwire\Coroutine\Exception\CoroutineOverflowException;
+use Infocyph\Runwire\Coroutine\Internal\ChannelSelectionWaiter;
 use Infocyph\Runwire\Coroutine\Internal\ChannelSendWaiter;
 use Infocyph\Runwire\Coroutine\Internal\FiberScheduler;
 use Infocyph\Runwire\Coroutine\Internal\PrimitiveWaiter;
@@ -22,10 +23,10 @@ final class Channel
 
     private int $nextWaiterId = 1;
 
-    /** @var array<int, PrimitiveWaiter> */
+    /** @var array<int, PrimitiveWaiter|ChannelSelectionWaiter> */
     private array $receivers = [];
 
-    /** @var array<int, ChannelSendWaiter> */
+    /** @var array<int, ChannelSendWaiter|ChannelSelectionWaiter> */
     private array $senders = [];
 
     /**
@@ -87,24 +88,16 @@ final class Channel
         $cancellation = $this->scheduler->currentCancellation();
         $cancellation->throwIfCancelled();
 
-        if (!$this->buffer->isEmpty()) {
-            $value = $this->buffer->dequeue();
-            $this->promoteSender();
-
+        $value = null;
+        if ($this->receiveAvailable($value)) {
             return $value;
         }
 
-        $sender = $this->takeSender();
-        if ($sender !== null) {
-            $sender->deferred->resolve(null);
-
-            return $sender->value;
-        }
-        if ($this->closed) {
-            throw new ChannelClosedException('Cannot receive from a closed and drained coroutine channel.');
-        }
-
         $this->assertWaiterCapacity();
+        if ($this->nextWaiterId === PHP_INT_MAX) {
+            throw new CoroutineOverflowException('Coroutine primitive waiter handle space is exhausted.');
+        }
+
         $id = $this->nextWaiterId++;
         $waiter = new PrimitiveWaiter($this->scheduler->deferred(), $cancellation);
         $this->receivers[$id] = $waiter;
@@ -112,6 +105,41 @@ final class Channel
         try {
             return $waiter->deferred->future()->awaitCommitted();
         } finally {
+            unset($this->receivers[$id]);
+        }
+    }
+
+    /**
+     * Register one already validated, non-ready selection case.
+     * @internal
+     * @throws \Infocyph\Runwire\Coroutine\Exception\CoroutineOverflowException
+     * @throws \Infocyph\Runwire\Coroutine\Exception\ChannelClosedException
+     */
+    public function registerSelection(ChannelSelectionWaiter $waiter, bool $sending): int
+    {
+        if ($this->closed) {
+            throw new ChannelClosedException('Cannot register a selection on a closed channel.');
+        }
+        $this->assertWaiterCapacity();
+        if ($this->nextWaiterId === PHP_INT_MAX) {
+            throw new CoroutineOverflowException('Coroutine primitive waiter handle space is exhausted.');
+        }
+        $id = $this->nextWaiterId++;
+        if ($sending) {
+            $this->senders[$id] = $waiter;
+        } else {
+            $this->receivers[$id] = $waiter;
+        }
+
+        return $id;
+    }
+
+    /** @internal Remove only the selection's own registration. */
+    public function removeSelection(int $id, bool $sending): void
+    {
+        if ($sending) {
+            unset($this->senders[$id]);
+        } else {
             unset($this->receivers[$id]);
         }
     }
@@ -126,23 +154,15 @@ final class Channel
     {
         $cancellation = $this->scheduler->currentCancellation();
         $cancellation->throwIfCancelled();
-        if ($this->closed) {
-            throw new ChannelClosedException('Cannot send to a closed coroutine channel.');
-        }
-
-        $receiver = $this->takeReceiver();
-        if ($receiver !== null) {
-            $receiver->deferred->resolve($value);
-
-            return;
-        }
-        if ($this->capacity > $this->buffer->count()) {
-            $this->buffer->enqueue($value);
-
+        if ($this->sendAvailable($value)) {
             return;
         }
 
         $this->assertWaiterCapacity();
+        if ($this->nextWaiterId === PHP_INT_MAX) {
+            throw new CoroutineOverflowException('Coroutine primitive waiter handle space is exhausted.');
+        }
+
         $id = $this->nextWaiterId++;
         $waiter = new ChannelSendWaiter($this->scheduler->deferred(), $cancellation, $value);
         $this->senders[$id] = $waiter;
@@ -158,6 +178,46 @@ final class Channel
     public function size(): int
     {
         return $this->buffer->count();
+    }
+
+    /**
+     * Attempt one selection case without yielding or registering a waiter.
+     * @internal
+     * @throws \Infocyph\Runwire\Coroutine\Exception\ChannelClosedException
+     * @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException
+     */
+    public function trySelection(ChannelSelectionWaiter $waiter, bool $sending): bool
+    {
+        $value = null;
+        if ($sending ? !$this->sendAvailable($waiter->value) : !$this->receiveAvailable($value)) {
+            return false;
+        }
+        self::deliver($waiter, $value);
+
+        return true;
+    }
+
+    /** @internal Selection never registers on another scheduler. */
+    public function usesScheduler(FiberScheduler $scheduler): bool
+    {
+        return $this->scheduler === $scheduler;
+    }
+
+    /**
+     * Deliver ordinary values unchanged; selection cases share one committed result.
+     * @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException
+     */
+    private static function deliver(PrimitiveWaiter|ChannelSendWaiter|ChannelSelectionWaiter $waiter, mixed $value): void
+    {
+        $waiter->deferred->resolve($waiter instanceof ChannelSelectionWaiter
+            ? ['index' => $waiter->index, 'value' => $value]
+            : $value);
+    }
+
+    private static function eligible(PrimitiveWaiter|ChannelSendWaiter|ChannelSelectionWaiter $waiter): bool
+    {
+        return !$waiter->cancellation->isCancelled()
+            && (!$waiter instanceof ChannelSelectionWaiter || !$waiter->deferred->future()->isComplete());
     }
 
     /**
@@ -181,7 +241,7 @@ final class Channel
                 return;
             }
 
-            $receiver->deferred->resolve($this->buffer->dequeue());
+            self::deliver($receiver, $this->buffer->dequeue());
         }
     }
 
@@ -200,7 +260,34 @@ final class Channel
         }
 
         $this->buffer->enqueue($sender->value);
-        $sender->deferred->resolve(null);
+        self::deliver($sender, null);
+    }
+
+    /**
+     * Try a receive without suspending, preserving null/false values.
+     * @throws \Infocyph\Runwire\Coroutine\Exception\ChannelClosedException
+     * @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException
+     */
+    private function receiveAvailable(mixed &$value): bool
+    {
+        if (!$this->buffer->isEmpty()) {
+            $value = $this->buffer->dequeue();
+            $this->promoteSender();
+
+            return true;
+        }
+        $sender = $this->takeSender();
+        if ($sender !== null) {
+            $value = $sender->value;
+            self::deliver($sender, null);
+
+            return true;
+        }
+        if ($this->closed) {
+            throw new ChannelClosedException('Cannot receive from a closed and drained coroutine channel.');
+        }
+
+        return false;
     }
 
     /**
@@ -212,7 +299,7 @@ final class Channel
         $this->receivers = [];
 
         foreach ($waiters as $waiter) {
-            if (!$waiter->cancellation->isCancelled()) {
+            if (self::eligible($waiter)) {
                 $waiter->deferred->reject(
                     new ChannelClosedException('Coroutine channel closed before a value was received.'),
                 );
@@ -229,19 +316,44 @@ final class Channel
         $this->senders = [];
 
         foreach ($waiters as $waiter) {
-            if (!$waiter->cancellation->isCancelled()) {
+            if (self::eligible($waiter)) {
                 $waiter->deferred->reject(new ChannelClosedException('Coroutine channel closed before send completed.'));
             }
         }
     }
 
-    private function takeReceiver(): ?PrimitiveWaiter
+    /**
+     * Try a send without suspending.
+     * @throws \Infocyph\Runwire\Coroutine\Exception\ChannelClosedException
+     * @throws \Infocyph\Runwire\Coroutine\Exception\FutureCompletedException
+     */
+    private function sendAvailable(mixed $value): bool
+    {
+        if ($this->closed) {
+            throw new ChannelClosedException('Cannot send to a closed coroutine channel.');
+        }
+        $receiver = $this->takeReceiver();
+        if ($receiver !== null) {
+            self::deliver($receiver, $value);
+
+            return true;
+        }
+        if ($this->capacity > $this->buffer->count()) {
+            $this->buffer->enqueue($value);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private function takeReceiver(): PrimitiveWaiter|ChannelSelectionWaiter|null
     {
         while ($this->receivers !== []) {
             $id = array_key_first($this->receivers);
             $waiter = $this->receivers[$id];
             unset($this->receivers[$id]);
-            if (!$waiter->cancellation->isCancelled()) {
+            if (self::eligible($waiter)) {
                 return $waiter;
             }
         }
@@ -249,13 +361,13 @@ final class Channel
         return null;
     }
 
-    private function takeSender(): ?ChannelSendWaiter
+    private function takeSender(): ChannelSendWaiter|ChannelSelectionWaiter|null
     {
         while ($this->senders !== []) {
             $id = array_key_first($this->senders);
             $waiter = $this->senders[$id];
             unset($this->senders[$id]);
-            if (!$waiter->cancellation->isCancelled()) {
+            if (self::eligible($waiter)) {
                 return $waiter;
             }
         }

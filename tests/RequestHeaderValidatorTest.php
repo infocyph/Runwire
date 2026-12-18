@@ -129,3 +129,56 @@ it('validates method and scheme syntax while allowing OPTIONS asterisk-form', fu
             [':path', '/'],
         ]))->toThrow(HeaderValidationException::class);
 });
+
+it('does not advertise or accept HTTP/2 extended CONNECT while retaining ordinary CONNECT validation', function (): void {
+    $settings = \Infocyph\Runwire\Http\Http2\PeerSettings::local(new \Infocyph\Runwire\Http\Http2\Http2Limits());
+    $validator = new RequestHeaderValidator('HTTP/2');
+    $ordinary = $validator->request([[':method', 'CONNECT'], [':authority', 'example.test:443']]);
+    expect(array_key_exists(0x8, $settings))->toBeFalse()
+        ->and($ordinary->target)->toBe('example.test:443')
+        ->and(fn() => $validator->request([
+            [':method', 'CONNECT'], [':protocol', 'websocket'], [':scheme', 'https'],
+            [':authority', 'example.test'], [':path', '/ws'],
+        ]))->toThrow(HeaderValidationException::class, 'Unsupported')
+        ->and(fn() => $validator->request([
+            [':method', 'CONNECT'], [':authority', 'example.test:443'], [':path', '/ws'],
+        ]))->toThrow(HeaderValidationException::class);
+});
+
+it('preserves ordered H2 trailer metadata and rejects late routing authentication and content fields', function (): void {
+    $validator = new RequestHeaderValidator('HTTP/2');
+    $trailers = $validator->trailers([['x-proof', 'first'], ['x-proof', 'second']]);
+    expect($trailers->all('x-proof'))->toBe(['first', 'second']);
+    foreach (['authorization', 'cookie', 'content-type', 'content-encoding', 'trailer', 'te', 'host', 'content-length', ':path'] as $name) {
+        expect(fn() => $validator->trailers([[$name, 'late']]))->toThrow(HeaderValidationException::class);
+    }
+});
+
+it('rejects HTTP/2 leading or trailing field whitespace before normalization', function (string $value): void {
+    $validator = new RequestHeaderValidator('HTTP/2');
+    $head = [
+        [':method', 'GET'], [':scheme', 'https'], [':authority', 'example.test'], [':path', '/'],
+    ];
+    expect(fn() => $validator->request([...$head, ['x-test', $value]]))->toThrow(HeaderValidationException::class)
+        ->and(fn() => $validator->trailers([['x-test', $value]]))->toThrow(HeaderValidationException::class)
+        ->and($validator->request([...$head, ['x-test', 'a b']])->headers->first('x-test'))->toBe('a b')
+        ->and($validator->request([...$head, ['x-test', '']])->headers->first('x-test'))->toBe('');
+})->with([" leading", "trailing ", "\tleading", "trailing\t"]);
+
+it('retains exact duplicate length agreement and rejects conflicts in H1 and H2', function (): void {
+    $h1 = new \Infocyph\Runwire\Http\Http1\Internal\RequestHeadValidator();
+    $h2 = new RequestHeaderValidator('HTTP/2');
+    $pseudo = [[':method', 'POST'], [':scheme', 'https'], [':authority', 'example.test'], [':path', '/']];
+    $headers = \Infocyph\Runwire\Http\Headers::fromArray(['host' => 'example.test', 'content-length' => ['2, 02', '002']]);
+    expect($h1->validate($headers, 16)->contentLength)->toBe(2)
+        ->and($h2->request([...$pseudo, ['content-length', '2'], ['content-length', '02']])->contentLength)->toBe(2);
+    $conflict = \Infocyph\Runwire\Http\Headers::fromArray(['host' => 'example.test', 'content-length' => ['2', '3']]);
+    expect(fn() => $h1->validate($conflict, 16))->toThrow(\Infocyph\Runwire\Http\Http1\Internal\ParseFailure::class)
+        ->and(fn() => $h2->request([...$pseudo, ['content-length', '2'], ['content-length', '3']]))->toThrow(HeaderValidationException::class);
+});
+
+it('does not disclose arbitrary peer pseudo-header names in diagnostics', function (): void {
+    $validator = new RequestHeaderValidator('HTTP/2');
+    expect(fn() => $validator->request([[':private-token-marker', 'value']]))
+        ->toThrow(HeaderValidationException::class, 'Unsupported HTTP/2 pseudo-header.');
+});

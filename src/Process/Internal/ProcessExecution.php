@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Process\Internal;
 
+use Infocyph\Runwire\Coroutine\CoroutineScope;
+use Infocyph\Runwire\Exception\ProcessException;
+use Infocyph\Runwire\Exception\ProcessStartException;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Process\Command;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
@@ -24,7 +27,11 @@ final class ProcessExecution
 
     private readonly ProcessTermination $termination;
 
+    private bool $cancellationRequested = false;
+
     private ?int $nextHeartbeatAt;
+
+    private int $nextWaitMicros = 0;
 
     private ?int $postExitDeadline = null;
 
@@ -46,9 +53,15 @@ final class ProcessExecution
      * @param array<int, resource> $pipes
      * @throws \Throwable
      */
-    public function execute(array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr): ProcessResult
+    public function advanceNonblocking(array &$pipes, ProcessIo $io): ?ProcessResult
     {
-        $io = new ProcessIo(
+        return $this->advance($pipes, $io, false);
+    }
+
+    /** Create the I/O budget for this invocation. */
+    public function createIo(InputSource $input, OutputSink $stdout, OutputSink $stderr): ProcessIo
+    {
+        return new ProcessIo(
             $input,
             $stdout,
             $stderr,
@@ -56,25 +69,91 @@ final class ProcessExecution
             $this->control?->unlimitedStreaming === true ? PHP_INT_MAX : $this->control?->streamLimitBytes,
             $this->control?->idleTimeoutNanoseconds === null ? null : $this->startedAt,
         );
+    }
 
-        while (true) {
-            $now = MonotonicTime::nowNanoseconds();
-            $status = $this->process->status();
-            $running = $status['running'];
-            $now = $this->observeControls($running, $now);
-            $treeActive = !$running && $this->process->hasLiveDescendants();
-            $this->termination->observe($this->process, $this->command, $running || $treeActive, $now);
-            $idleDeadline = $this->observeIdle($io->lastActivityAt, $running, $now);
-            $this->closeFinishedPipes($pipes, $io, $running, $treeActive, $now);
-            if ($this->finished($running || $treeActive, $pipes, $this->postExitDeadline, $now)) {
-                break;
+    /** Return elapsed monotonic execution time without altering supervision state. */
+    public function elapsedSeconds(): float
+    {
+        return (MonotonicTime::nowNanoseconds() - $this->startedAt) / MonotonicTime::NANOSECONDS_PER_SECOND;
+    }
+
+    /**
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    public function execute(array &$pipes, InputSource $input, OutputSink $stdout, OutputSink $stderr): ProcessResult
+    {
+        return $this->executeIo($pipes, $this->createIo($input, $stdout, $stderr), null);
+    }
+
+    /**
+     * Drive a prepared invocation with the blocking or coroutine driver.
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    public function executeIo(array &$pipes, ProcessIo $io, ?CoroutineScope $scope): ProcessResult
+    {
+        while (($result = $this->advance($pipes, $io, $scope === null)) === null) {
+            if ($scope !== null) {
+                $io->waitInScope($scope, $pipes, $this->nextWaitMicros);
             }
-
-            $overflowed = $io->pump($pipes, $this->waitMicros($now, $running, $treeActive, $idleDeadline));
-            $this->termination->observeOutputLimit($this->process, $this->command, $overflowed, $running);
         }
 
-        return $this->result($status, $io);
+        return $result;
+    }
+
+    /** Return the next status/deadline fallback interval. */
+    public function nextWaitMicros(): int
+    {
+        return $this->nextWaitMicros;
+    }
+
+    /** Request cancellation without closing live pipes inside caller callbacks. */
+    public function requestCancellation(): void
+    {
+        $this->cancellationRequested = true;
+    }
+
+    /**
+     * Advance one bounded supervision and I/O turn.
+     * @param array<int, resource> $pipes
+     * @throws \Throwable
+     */
+    private function advance(array &$pipes, ProcessIo $io, bool $blocking): ?ProcessResult
+    {
+        $now = MonotonicTime::nowNanoseconds();
+        $status = $this->process->status();
+        $running = $status['running'];
+        $now = $this->observeControls($running, $now);
+        $io->checkTerminalStartup($pipes, $this->termination->reason() === TerminationReason::EXITED);
+        if ($running && $this->process->isTerminal()) {
+            $this->process->trackTerminalDescendants($now);
+        }
+        $treeActive = !$running && $this->process->hasLiveDescendants();
+        $this->observeTerminalDescendants($treeActive, $now);
+        $this->termination->observe($this->process, $this->command, $running || $treeActive, $now);
+        $idleDeadline = $this->observeIdle($io->lastActivityAt, $running, $now);
+        $this->closeFinishedPipes($pipes, $io, $running, $treeActive, $now);
+        if ($this->finished($running || $treeActive, $pipes, $this->postExitDeadline, $now)) {
+            if (isset($pipes[3])) {
+                throw new ProcessStartException('Native terminal startup did not complete.');
+            }
+
+            return $this->result($status, $io);
+        }
+
+        $overflowed = $io->pump($pipes, $blocking ? $this->waitMicros($now, $running, $treeActive, $idleDeadline) : 0);
+        $this->termination->observeOutputLimit($this->process, $this->command, $overflowed, $running);
+        if (!$blocking) {
+            $this->nextWaitMicros = $this->waitMicros(
+                MonotonicTime::nowNanoseconds(),
+                $running,
+                $treeActive,
+                $this->idleDeadline($io->lastActivityAt),
+            );
+        }
+
+        return null;
     }
 
     /**
@@ -101,6 +180,9 @@ final class ProcessExecution
      */
     private function exitCode(array $status, ?int $closeCode): ?int
     {
+        if (PHP_OS_FAMILY !== 'Windows' && $status['signaled']) {
+            return null;
+        }
         $statusCode = $status['exitcode'];
         if ($statusCode >= 0 || (PHP_OS_FAMILY === 'Windows' && $statusCode !== -1)) {
             return $statusCode;
@@ -124,6 +206,17 @@ final class ProcessExecution
         return !$hasOutputPipes || ($postExitDeadline !== null && $now >= $postExitDeadline);
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \OverflowException
+     */
+    private function idleDeadline(?int $activity): ?int
+    {
+        $timeout = $this->control?->idleTimeoutNanoseconds;
+
+        return $activity === null || $timeout === null ? null : MonotonicTime::addNanoseconds($activity, $timeout);
+    }
+
     /** @throws \Throwable */
     private function observeControls(bool $running, int $now): int
     {
@@ -131,32 +224,42 @@ final class ProcessExecution
             $this->termination->request($this->process, $this->command, TerminationReason::INTERRUPTED, $now, $running);
         }
         $control = $this->control;
-        if (!$running || $control === null || $this->termination->reason() !== TerminationReason::EXITED) {
+        if (!$running || $this->termination->reason() !== TerminationReason::EXITED) {
             return $now;
         }
 
-        if ($control->isCancelled($now)) {
+        if ($this->cancellationRequested || $control?->isCancelled($now) === true) {
             $this->termination->request($this->process, $this->command, TerminationReason::CANCELLED, MonotonicTime::nowNanoseconds(), true);
-        } else {
-            $this->renewHeartbeat($control, $now);
+
+            return MonotonicTime::nowNanoseconds();
         }
 
-        return MonotonicTime::nowNanoseconds();
+        return $control === null ? $now : $this->renewHeartbeat($control, MonotonicTime::nowNanoseconds());
     }
 
     /** @throws \Throwable */
     private function observeIdle(?int $activity, bool $running, int $now): ?int
     {
-        $timeout = $this->control?->idleTimeoutNanoseconds;
-        if ($activity === null || $timeout === null) {
-            return null;
-        }
-        $deadline = MonotonicTime::addNanoseconds($activity, $timeout);
-        if ($running && $now >= $deadline) {
+        $deadline = $this->idleDeadline($activity);
+        if ($running && $deadline !== null && $now >= $deadline) {
             $this->termination->request($this->process, $this->command, TerminationReason::IDLE_TIMEOUT, $now, true);
         }
 
         return $deadline;
+    }
+
+    /**
+     * On normal terminal leader exit, retire identified live jobs rather than orphaning them.
+     * @throws \Throwable
+     */
+    private function observeTerminalDescendants(bool $treeActive, int $now): void
+    {
+        if (!$treeActive || !$this->process->isTerminal() || $this->termination->reason() !== TerminationReason::EXITED) {
+            return;
+        }
+        if (($this->postExitDeadline !== null && $now >= $this->postExitDeadline) || !$this->process->abort()) {
+            throw new ProcessException('Unable to retire owned native terminal jobs within the drain budget.');
+        }
     }
 
     private function pollMicros(int $now, ?int ...$deadlines): int
@@ -174,21 +277,23 @@ final class ProcessExecution
     }
 
     /** @throws \Throwable */
-    private function renewHeartbeat(ProcessControl $control, int $now): void
+    private function renewHeartbeat(ProcessControl $control, int $now): int
     {
         $interval = $control->heartbeatIntervalNanoseconds;
         $heartbeat = $control->heartbeat;
         if ($this->nextHeartbeatAt === null || $now < $this->nextHeartbeatAt || $heartbeat === null || $interval === null) {
-            return;
+            return $now;
         }
         $renewed = $heartbeat();
         $now = MonotonicTime::nowNanoseconds();
         if (!$renewed) {
             $this->termination->request($this->process, $this->command, TerminationReason::HEARTBEAT_LOST, $now, true);
 
-            return;
+            return MonotonicTime::nowNanoseconds();
         }
         $this->nextHeartbeatAt = MonotonicTime::addNanoseconds($now, $interval);
+
+        return $now;
     }
 
     /**
@@ -210,7 +315,7 @@ final class ProcessExecution
             stderrTruncated: $io->stderr->truncated(),
             terminationReason: $this->termination->reason(),
             terminationSignal: $signal === 0 ? null : $signal,
-            durationSeconds: (MonotonicTime::nowNanoseconds() - $this->startedAt) / MonotonicTime::NANOSECONDS_PER_SECOND,
+            durationSeconds: $this->elapsedSeconds(),
             interruptionSignal: $this->termination->reason() === TerminationReason::INTERRUPTED ? $this->signals?->received() : null,
         );
     }

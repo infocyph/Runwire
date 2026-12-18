@@ -7,16 +7,22 @@ namespace Infocyph\Runwire\Http\Client;
 use Closure;
 use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Http\Client\Internal\ClientExchangeDeadline;
+use Infocyph\Runwire\Http\Client\Internal\ClientReceiveFlow;
+use Infocyph\Runwire\Http\Client\Internal\ClientUploadWakeup;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
-use Infocyph\Runwire\Network\Enum\ConnectionState;
+use Infocyph\Runwire\Network\Enum\CloseReason;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
+use WeakReference;
 
 /**
  * Experimental one-request HTTP/1.1 exchange on an already verified socket.
@@ -34,11 +40,17 @@ final class Http1ConnectedExchange
 
     private readonly Http1ClientResponseParser $parser;
 
+    private readonly ?ClientReceiveFlow $receiveFlow;
+
+    private readonly ?ClientResponseBodyObserver $responseObserver;
+
     private readonly Http1ClientRequestWriter $writer;
 
     private ?int $closeObserver = null;
 
-    private bool $ownsCallbacks = false;
+    private bool $pumping = false;
+
+    private bool $receivePaused = false;
 
     private bool $settled = false;
 
@@ -47,6 +59,8 @@ final class Http1ConnectedExchange
     private ?CancellationSubscription $subscription = null;
 
     private ?int $timer = null;
+
+    private ?ClientUploadWakeup $uploadWakeup = null;
 
     /**
      * @param callable(int, \Infocyph\Runwire\Http\Headers):void $onHeaders
@@ -81,8 +95,10 @@ final class Http1ConnectedExchange
             }
         };
         $this->completion = Closure::fromCallable($onComplete);
+        $this->responseObserver = $onBody instanceof ClientResponseBodyObserver ? $onBody : null;
+        $this->receiveFlow = $this->responseObserver?->receiveFlow();
         $this->writer = new Http1ClientRequestWriter($request);
-        $this->parser = new Http1ClientResponseParser(strcasecmp($request->method, 'HEAD') === 0);
+        $this->parser = new Http1ClientResponseParser($request->method === 'HEAD');
     }
 
     /**
@@ -92,6 +108,11 @@ final class Http1ConnectedExchange
      */
     public function close(): void
     {
+        if ($this->settled) {
+            $this->retireTimer();
+
+            return;
+        }
         $this->finish(new RuntimeException('HTTP/1.1 exchange was closed before completion.'));
     }
 
@@ -121,6 +142,7 @@ final class Http1ConnectedExchange
         $this->started = true;
 
         try {
+            $this->receiveFlow?->attachH1($this->resumeReceive(...));
             $this->connection->handoffCallbacks(
                 $this,
                 function (): void {
@@ -133,11 +155,18 @@ final class Http1ConnectedExchange
                     $this->endOfInput();
                 },
             );
-            $this->ownsCallbacks = true;
-            $this->closeObserver = $this->connection->registerCloseObserver(function (): void {
-                $this->finish(new RuntimeException('HTTP/1.1 connection closed during response.'));
+            $this->closeObserver = $this->connection->registerCloseObserver(function (Connection $connection): void {
+                $message = 'HTTP/1.1 connection closed during response.';
+                $this->finish(match ($connection->closeReason()) {
+                    CloseReason::PEER_CLOSED, CloseReason::READ_ERROR, CloseReason::WRITE_ERROR => new TransientTransportException($message),
+                    default => new RuntimeException($message),
+                });
             });
+            if ($this->isSettled()) {
+                return;
+            }
             $this->armDeadline();
+            $this->attachUploadWakeup();
             $this->pump();
         } catch (Throwable $error) {
             $this->finish($error);
@@ -151,24 +180,29 @@ final class Http1ConnectedExchange
     private function armDeadline(): void
     {
         $token = $this->request->cancellation;
-        if ($token !== null && $token->isCancelled()) {
-            throw new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED);
-        }
-        $timeout = min(
-            10.0,
-            $this->request->deadline?->remainingSeconds() ?? INF,
-            $token?->deadline()->remainingSeconds() ?? INF,
-        );
-        if ($timeout <= 0) {
-            throw new RuntimeException('HTTP/1.1 request deadline has expired.');
-        }
+        $timeout = ClientExchangeDeadline::seconds($this->request, 'HTTP/1.1');
 
-        $this->timer = $this->loop->delay($timeout, function (): void {
-            $this->finish(new RuntimeException('HTTP/1.1 response deadline expired.'));
+        $owner = WeakReference::create($this);
+        $this->timer = $this->loop->delay($timeout, static function () use ($owner): void {
+            $exchange = $owner->get();
+            if ($exchange instanceof self) {
+                $exchange->timer = null;
+                $exchange->finish(new RuntimeException('HTTP/1.1 response deadline expired.'));
+            }
         });
         $this->subscription = $token?->onCancel(function () use ($token): void {
             $this->finish(new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
         });
+    }
+
+    private function attachUploadWakeup(): void
+    {
+        if ($this->settled || !$this->request->body instanceof ClientBodyReadyInterface) {
+            return;
+        }
+        $owner = new ClientUploadWakeup($this->resumeUpload(...));
+        $this->uploadWakeup = $owner;
+        $owner->start($this->request->body);
     }
 
     /**
@@ -177,7 +211,7 @@ final class Http1ConnectedExchange
      */
     private function consume(): void
     {
-        if ($this->settled) {
+        if ($this->settled || $this->receivePaused) {
             return;
         }
 
@@ -194,15 +228,32 @@ final class Http1ConnectedExchange
                         $this->finish(null);
                     },
                 );
+                if ($this->receiveFlow !== null && $this->pauseReceive()) {
+                    return;
+                }
             }
-            if (!$this->isSettled() && $this->connection->receivedBytes() > 0) {
-                $this->loop->defer(function (): void {
-                    $this->consume();
-                });
-            }
+            $this->continueReceive();
         } catch (Throwable $error) {
             $this->finish($error);
         }
+    }
+
+    /** @throws \Throwable */
+    private function continueReceive(): void
+    {
+        if ($this->isSettled()) {
+            return;
+        }
+        if ($this->connection->receivedBytes() > 0) {
+            $this->loop->defer($this->consume(...));
+        } elseif ($this->receiveFlow !== null && $this->connection->peerReadClosed()) {
+            $this->endOfInput();
+        }
+    }
+
+    private function deliverTrailers(?Throwable $error): ?Throwable
+    {
+        return $this->responseObserver === null ? $error : ClientResponseBodyObserver::complete($this->responseObserver, $this->parser->trailers(), $error);
     }
 
     /**
@@ -212,6 +263,13 @@ final class Http1ConnectedExchange
     private function endOfInput(): void
     {
         if ($this->settled) {
+            return;
+        }
+
+        if ($this->receiveFlow !== null && $this->connection->receivedBytes() > 0) {
+            $this->connection->preservePeerEof();
+            $this->consume();
+
             return;
         }
 
@@ -234,25 +292,32 @@ final class Http1ConnectedExchange
             return;
         }
         $this->settled = true;
+        $wakeup = $this->uploadWakeup;
+        $this->uploadWakeup = null;
+
+        try {
+            $wakeup?->close();
+        } catch (Throwable $failure) {
+            $error ??= $failure;
+        }
         $this->subscription?->unsubscribe();
         $this->subscription = null;
+        $error = ConnectionCallbackDispatcher::retire($error, $this->retireTimer(...));
         if ($this->timer !== null) {
-            $this->loop->cancel($this->timer);
-            $this->timer = null;
+            ConnectionCallbackDispatcher::retire($error, $this->retireTimer(...));
         }
         if ($this->closeObserver !== null) {
             $this->connection->unregisterCloseObserver($this->closeObserver);
             $this->closeObserver = null;
         }
-        $canReuse = $error === null && $this->writer->done() && $this->parser->keepAlive()
-            && $this->connection->state() === ConnectionState::OPEN;
-        if ($this->ownsCallbacks) {
+        if ($this->connection->callbacksOwnedBy($this)) {
             $this->connection->releaseCallbacks($this);
-            $this->ownsCallbacks = false;
         }
-        $canReuse = $canReuse && $this->connection->isPoolIdleSafe();
+        $error = $this->deliverTrailers($error);
+        $canReuse = $error === null && $this->writer->done() && $this->parser->keepAlive()
+            && $this->connection->isPoolIdleSafe();
         if (!$canReuse) {
-            $this->connection->abort();
+            $error = ConnectionCallbackDispatcher::retire($error, $this->connection->abort(...));
         }
         ($this->completion)($canReuse ? $this->connection : null, $error);
     }
@@ -262,15 +327,28 @@ final class Http1ConnectedExchange
         return $this->settled;
     }
 
+    /** @throws \Throwable */
+    private function pauseReceive(): bool
+    {
+        if ($this->isSettled() || $this->receiveFlow?->body->pressured() !== true) {
+            return false;
+        }
+        $this->receivePaused = true;
+        $this->connection->pauseReads();
+
+        return true;
+    }
+
     /**
      * @throws \LogicException
      * @throws \Throwable
      */
     private function pump(): void
     {
-        if ($this->settled || $this->writer->done()) {
+        if ($this->settled || $this->pumping || $this->writer->done()) {
             return;
         }
+        $this->pumping = true;
 
         try {
             for ($frames = 0; $frames < 8; ++$frames) {
@@ -287,6 +365,35 @@ final class Http1ConnectedExchange
             }
         } catch (Throwable $error) {
             $this->finish($error);
+        } finally {
+            $this->pumping = false;
+        }
+    }
+
+    /** @throws \Throwable */
+    private function resumeReceive(): void
+    {
+        if ($this->settled || !$this->receivePaused) {
+            return;
+        }
+        $this->receivePaused = false;
+
+        try {
+            $this->connection->resumeReads();
+            $this->consume();
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, fn() => $this->finish($error));
+
+            throw $error;
+        }
+    }
+
+    /** Preserve a rejected native timer handle for bounded retry. @throws \Throwable */
+    private function retireTimer(): void
+    {
+        if ($this->timer !== null) {
+            $this->loop->cancel($this->timer);
+            $this->timer = null;
         }
     }
 

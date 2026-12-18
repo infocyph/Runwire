@@ -99,7 +99,9 @@ AsyncDnsResolver delegates A/AAAA lookup to bounded ProcessExecutor PHP
 subprocesses so the reactor never falls back to blocking name resolution.
 HappyEyeballsDialer stages verified IPv4/IPv6 numeric candidates over
 the common Dialer, aborts losers and respects one caller timeout and
-cancellation owner.
+cancellation owner. An explicit ``SwooleDnsResolver`` is available on
+Swoole/OpenSwoole host reactors, with the same numeric dialing and
+address-policy boundary; see :doc:`outbound-handbook-3.0`.
 
 .. code-block:: php
 
@@ -171,3 +173,58 @@ enable this public-only policy and should use a separate explicit allowlist.
 
 No implicit SSRF protection is asserted for dial calls without a policy;
 HTTP redirect and cross-origin credential policies remain independent.
+
+
+Explicit Linux socket activation
+--------------------------------
+
+The optional small native extension in ``native/runwire_native`` supports
+service-manager-provided listening TCP, filesystem Unix stream, and
+unconnected UDP endpoints on Linux non-thread-safe CLI PHP. Build it with
+the deployed PHP toolchain; ordinary listeners do not require it.
+
+.. code-block:: console
+
+   cd native/runwire_native
+   phpize
+   ./configure --enable-runwire-native
+   make
+
+Load the resulting extension in the CLI configuration and use
+``SocketActivation::supported()`` before enabling the capability. Call
+``SocketActivation::fromEnvironment()`` immediately on process startup,
+before creating processes, threads or other descriptor owners. Pass the
+complete ordered canonical endpoint list; the original descriptors must
+be numbered from 3, with the exact active process ID and descriptor count
+in LISTEN_PID and LISTEN_FDS. Addresses are numeric IPv4/IPv6 or absolute
+filesystem Unix paths; scoped IPv6 and abstract Unix sockets are not
+supported. A manifest mismatch, connected UDP socket, duplicate socket,
+wrong protocol or non-listening descriptor fails closed. Once adopted,
+all descriptors are close-on-exec, original handles are closed, and
+each index can be transferred only once.
+
+.. code-block:: php
+
+   use Infocyph\Runwire\Network\SocketActivation;
+   use Infocyph\Runwire\Network\TcpListener;
+
+   $activation = SocketActivation::fromEnvironment(['tcp://127.0.0.1:8080']);
+   $listener = TcpListener::fromActivation($activation, 0);
+   $activation->close(); // closes only sockets not transferred
+   // Start and retire $listener using the existing listener lifecycle.
+
+Managed native Server, StreamServer and DatagramServer definitions can
+instead be registered using ``Runtime::listenActivated($server, $activation, $index)``.
+The registered endpoint must exactly match the manifest. Runtime retires unclaimed sockets in its registered activation owners
+before starting workers; close the owner if configuration or startup
+fails before listener binding.
+Service-manager ownership of bind options and Unix path permissions is
+preserved; set ``UnixListenerOptions(unlinkOnClose: false)`` for a managed
+Unix server. Existing bind paths are unchanged. Inherited TCP TLS is
+explicitly rejected: PHP's exported inherited-socket stream operations
+do not provide the OpenSSL transport. Do not silently downgrade a TLS
+listener; use separately terminated TLS or the existing TLS bind route.
+
+The native build and real descriptor/exec, direct listener and managed
+portable runtime fixtures run in the dedicated GitHub Actions matrix.
+

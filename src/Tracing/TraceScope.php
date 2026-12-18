@@ -17,8 +17,8 @@ final class TraceScope
 {
     private readonly int $pid;
 
-    /** @var WeakMap<object, mixed> */
-    private WeakMap $fibers;
+    /** @var WeakMap<object, TraceContext>|null */
+    private ?WeakMap $fibers = null;
 
     private ?TraceContext $root = null;
 
@@ -28,7 +28,6 @@ final class TraceScope
      */
     public function __construct()
     {
-        $this->fibers = new WeakMap();
         $pid = getmypid();
         if (!is_int($pid)) {
             throw new LogicException('Trace scope requires a process owner.');
@@ -43,14 +42,8 @@ final class TraceScope
     public function current(): ?TraceContext
     {
         $this->assertOwner();
-        $fiber = Fiber::getCurrent();
 
-        if ($fiber === null) {
-            return $this->root;
-        }
-        $context = $this->fibers[$fiber] ?? null;
-
-        return $context instanceof TraceContext ? $context : null;
+        return $this->contextFor(Fiber::getCurrent());
     }
 
     /**
@@ -61,7 +54,7 @@ final class TraceScope
     {
         $this->assertOwner();
         $fiber = Fiber::getCurrent();
-        $previous = $this->current();
+        $previous = $this->contextFor($fiber);
         $this->set($fiber, $context);
 
         try {
@@ -77,7 +70,6 @@ final class TraceScope
      */
     public function wrap(callable $callback): Closure
     {
-        $this->assertOwner();
         $context = $this->current();
         $closure = Closure::fromCallable($callback);
         if ($context === null) {
@@ -104,6 +96,19 @@ final class TraceScope
      * @phpstan-param Fiber<mixed, mixed, mixed, mixed>|null $fiber
      * @psalm-param Fiber[impure]|null $fiber
      */
+    private function contextFor(?Fiber $fiber): ?TraceContext
+    {
+        if ($fiber === null) {
+            return $this->root;
+        }
+
+        return $this->fibers[$fiber] ?? null;
+    }
+
+    /**
+     * @phpstan-param Fiber<mixed, mixed, mixed, mixed>|null $fiber
+     * @psalm-param Fiber[impure]|null $fiber
+     */
     private function set(?Fiber $fiber, ?TraceContext $context): void
     {
         if ($fiber === null) {
@@ -112,10 +117,13 @@ final class TraceScope
             return;
         }
         if ($context === null) {
-            unset($this->fibers[$fiber]);
+            if ($this->fibers !== null) {
+                unset($this->fibers[$fiber]);
+            }
 
             return;
         }
+        $this->fibers ??= new WeakMap();
         $this->fibers[$fiber] = $context;
     }
 }

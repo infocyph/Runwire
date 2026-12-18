@@ -37,7 +37,9 @@ Dialing and cancellation
 ========================
 
 The Fiber-facing ``AsyncDialer`` delegates to the common hostname
-racer, DNS process executor and TCP/TLS connector. A call-specific token
+racer, selected DNS resolver and TCP/TLS connector. Native Swoole-family
+hosts can explicitly opt into ``SwooleDnsResolver`` instead of a DNS process
+executor; see :doc:`outbound-handbook-3.0`. A call-specific token
 does not replace the containing scope's token: both are observed, and
 the earlier cancellation or deadline takes effect. A successful socket
 that arrives during cancellation is aborted instead of handed off.
@@ -59,6 +61,20 @@ that arrives during cancellation is aborted instead of handed off.
        // Read/write operations use the same established core connection.
        // The connection is closed when this scope exits unless transferred.
    };
+
+The outbound H1, H2 and negotiated TLS clients likewise compose the
+request token and dial-specific token during connection establishment.
+The earlier request/dial deadline (including token deadlines) bounds DNS,
+TCP and TLS admission. The linked dial observers are removed at connection
+handoff or failed admission; the original request token and deadline
+continue to govern the exchange. A dial-specific token is not a
+response-lifetime cancellation owner. The Fiber adapter also preserves the
+optional public-IP address policy when reconstructing dial options.
+
+Automatic H1 policy retries require an explicitly classified transient
+transport failure, a safe bodyless request and an unexhausted retry budget
+before a response has been exposed. Malformed response framing, TLS
+verification and destination-policy errors do not qualify for replay.
 
 A hostname is resolved off-loop, not through a synchronous DNS query
 in the event-loop thread. An unbounded or blocked worker queue is never
@@ -96,7 +112,13 @@ The event loop does not create unbounded work when an executor or
 connection queue is full. ``CoroutinePolicy`` independently limits task
 count, runnable backlog, future waiters, and waiters per primitive.
 ``ProcessExecutor`` has bounded worker and queue capacity for
-DNS/filesystem jobs. ``HappyEyeballsDialer`` applies a separate maximum
+DNS/filesystem jobs. Cancelled active workers retain their process slot
+until the reactor's shared reap timer observes exit. Cancellation callbacks
+do not wait for normal process reaping; drain notifications wait for both
+accepted jobs and retiring processes. Explicit executor close and failed
+timer-registration rollback still perform synchronous cleanup, including
+when the loop has stopped. This is not a bounded asynchronous shutdown
+guarantee for an uninterruptible OS process. ``HappyEyeballsDialer`` applies a separate maximum
 to outstanding logical hostname races. At saturation, new work fails
 with an overload error without displacing previously admitted work.
 
@@ -145,7 +167,7 @@ Standalone native mode can own its ``SelectLoop`` or optional
          |
          +--> CoroutineScope --> child Task / Future
          |           |
-         |           +--> AsyncDialer --> DNS worker --> Dialer
+         |           +--> AsyncDialer --> DNS resolver --> Dialer
          |                                   |
          |                                   v
          |                              Connection
@@ -173,3 +195,17 @@ never changes the socket's request owner.
 A host-managed event loop survives an individual request. Standalone
 loop shutdown waits for owned watchers/timers to settle. This lifecycle
 diagram is development documentation, not a performance certification.
+
+Relay failure ownership
+-----------------------
+
+A failed relay deadline registration or retirement does not prevent
+independent closure of either endpoint. Explicit close retries unresolved
+native handles without redispatching terminal connection observers. The
+initial admission failure remains primary; raw half-close remains restricted
+to cleartext transports.
+
+Relay forwarding owns at most one deferred continuation per direction.
+Source reads pause while that continuation is pending and resume when
+buffered work drains and downstream capacity permits. Close revokes both
+continuations and the exclusive callback slots before releasing endpoints.

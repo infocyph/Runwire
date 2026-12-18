@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Runtime\Internal;
 
 use Closure;
+use Infocyph\Runwire\Loop\LoopInterface;
+use Throwable;
 
 /**
  * Controls one native worker attachment without owning its event loop.
@@ -21,6 +23,8 @@ final class NativeWorkerHandle
 
     private bool $closed = false;
 
+    private bool $closing = false;
+
     /**
      * @param callable(): void $stop
      * @param callable(): void $forceStop
@@ -36,16 +40,35 @@ final class NativeWorkerHandle
     }
 
     /**
+     * Cancel an attachment watcher, retaining its handle on rejection.
+     * @param-out null $watcher
+     * @throws \Throwable
+     */
+    public static function cancelWatcher(LoopInterface $loop, ?int &$watcher): void
+    {
+        if ($watcher !== null) {
+            $loop->cancel($watcher);
+            $watcher = null;
+        }
+    }
+
+    /**
      * Release resources owned by the attachment.
      */
     public function close(): void
     {
-        if ($this->closed) {
+        if ($this->closed || $this->closing) {
             return;
         }
 
-        $this->closed = true;
-        ($this->closeCallback)();
+        $this->closing = true;
+
+        try {
+            ($this->closeCallback)();
+            $this->closed = true;
+        } finally {
+            $this->closing = false;
+        }
     }
 
     /**
@@ -54,6 +77,25 @@ final class NativeWorkerHandle
     public function drained(): bool
     {
         return $this->closed || ($this->drainedCallback)();
+    }
+
+    /**
+     * Drive an owned loop, preserving its primary failure through teardown.
+     * @throws \Throwable
+     */
+    public function drive(LoopInterface $loop): void
+    {
+        $failure = null;
+
+        try {
+            $loop->run();
+        } catch (Throwable $error) {
+            $failure = $error;
+        }
+
+        $failures = [];
+        ApplicationShutdown::collect($failures, $this->close(...));
+        ApplicationShutdown::resolve($failure, $failures);
     }
 
     /**

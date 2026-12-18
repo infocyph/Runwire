@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Network;
 
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 
 /**
  * Client-facing connected and unconnected UDP API.
@@ -43,21 +44,41 @@ final class DatagramClient
         return $this->socket->address();
     }
 
-    /** Release the underlying socket and any loop watchers idempotently. */
+    /**
+     * Release the underlying socket and any loop watchers idempotently.
+     * @throws \Throwable
+     */
     public function close(): void
     {
-        if ($this->deadlineLoop !== null && $this->deadlineTimer !== null) {
-            $this->deadlineLoop->cancel($this->deadlineTimer);
+        $failure = ConnectionCallbackDispatcher::retire(
+            null,
+            function (): void {
+                if ($this->deadlineLoop !== null && $this->deadlineTimer !== null) {
+                    $this->deadlineLoop->cancel($this->deadlineTimer);
+                }
+                $this->deadlineTimer = null;
+                $this->deadlineLoop = null;
+            },
+            $this->socket->close(...),
+        );
+        if ($failure !== null) {
+            throw $failure;
         }
-        $this->deadlineTimer = null;
-        $this->deadlineLoop = null;
-        $this->socket->close();
     }
 
     /** Return the optional connected destination. */
     public function connectedPeer(): ?string
     {
         return $this->socket->connectedPeer();
+    }
+
+    /**
+     * Observable UDP pressure, not a measurement of network or kernel loss.
+     * @return array{receivedDatagrams:int,rejectedDatagrams:int,receiveBatchLimitHits:int,sendOutcomes:array<string,int>,kernelDroppedDatagrams:null}
+     */
+    public function diagnostics(): array
+    {
+        return $this->socket->diagnostics();
     }
 
     /** Return whether this client has released its single owned UDP socket. */
@@ -79,6 +100,7 @@ final class DatagramClient
      * @param callable(self):void $onTimeout
      * @throws \InvalidArgumentException
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function receiveOnce(
         LoopInterface $loop,
@@ -94,10 +116,19 @@ final class DatagramClient
             $onDatagram($packet, $this);
         });
         $this->deadlineLoop = $loop;
-        $this->deadlineTimer = $loop->delay($seconds, function () use ($onTimeout): void {
-            $this->close();
-            $onTimeout($this);
-        });
+
+        try {
+            $this->deadlineTimer = $loop->delay($seconds, function () use ($onTimeout): void {
+                $this->close();
+                $onTimeout($this);
+            });
+        } catch (\Throwable $error) {
+            try {
+                $this->close();
+            } finally {
+                throw $error;
+            }
+        }
     }
 
     /** Return datagrams rejected by invalid metadata or size limits. */
@@ -124,6 +155,7 @@ final class DatagramClient
     /**
      * Register one bounded receive callback on the shared datagram engine.
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function start(LoopInterface $loop, callable $completion): void
     {

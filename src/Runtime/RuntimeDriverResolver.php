@@ -56,15 +56,16 @@ final class RuntimeDriverResolver
                 return $driver;
             }
 
-            throw new RuntimeUnavailableException('The native runtime requires the CLI SAPI.');
+            throw new RuntimeUnavailableException('The native runtime requires an unhosted CLI SAPI.');
         }
 
         if ($driver === RuntimeDriver::SWOOLE) {
-            if ($environment->isAvailable($driver)) {
+            if ($environment->isHostedBy($driver)
+                || ($environment->nativeEligible() && $environment->isAvailable($driver))) {
                 return $driver;
             }
 
-            throw new RuntimeUnavailableException('The Swoole/OpenSwoole runtime is not available.');
+            throw new RuntimeUnavailableException('The Swoole/OpenSwoole runtime is not available in the active host.');
         }
 
         if ($environment->isHostedBy($driver)) {

@@ -79,6 +79,7 @@ final readonly class AsyncDialer
                     connectionLimits: $options->connectionLimits,
                     tcpNoDelay: $options->tcpNoDelay,
                     tls: $options->tls,
+                    addressPolicy: $options->addressPolicy,
                 ),
             );
 

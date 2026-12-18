@@ -6,9 +6,12 @@ on:
     branches: [ "main", "master" ]
     paths:
       - src/**
-      - tools/public-api-manifest.php
-      - tools/public-api-diff.php
-      - tools/public-api-migration-audit.php
+      - runtime/**
+      - docs/plans/**
+      - tools/**
+      - benchmarks/**
+      - .github/workflows/**
+      - qa/**
       - qa/release-baseline/**
       - tests/**
       - composer.json
@@ -28,9 +31,12 @@ on:
   pull_request:
     paths:
       - src/**
-      - tools/public-api-manifest.php
-      - tools/public-api-diff.php
-      - tools/public-api-migration-audit.php
+      - runtime/**
+      - docs/plans/**
+      - tools/**
+      - benchmarks/**
+      - .github/workflows/**
+      - qa/**
       - qa/release-baseline/**
       - tests/**
       - composer.json
@@ -61,6 +67,9 @@ jobs:
     steps:
       - name: Checkout Runwire
         uses: actions/checkout@v7 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2 # v2
@@ -83,7 +92,7 @@ jobs:
           baseline="$(git -C published-3.1 rev-parse HEAD)"
           test "$baseline" = "$(jq -er '.baselineRevision' qa/release-baseline/runwire-4-api-removals.json)"
           php tools/public-api-manifest.php published-3.1/src "$baseline" --with-properties > api-baseline/published-3.1.json
-          php tools/public-api-manifest.php src "${GITHUB_SHA}" --with-properties > api-baseline/current.json
+          php tools/public-api-manifest.php src "$(git rev-parse HEAD)" --with-properties > api-baseline/current.json
           jq -cn --slurpfile baseline api-baseline/published-3.1.json --slurpfile candidate api-baseline/current.json '{baseline: $baseline[0], candidate: $candidate[0]}' | php tools/public-api-diff.php > api-baseline/migration-source-diff.json
           jq --slurpfile policy qa/release-baseline/runwire-4-api-removals.json '
             {unexpectedRemoved: ([.breaking[] | select(.type == "removed_type") | .symbol] - $policy[0].removedTypes),
@@ -105,6 +114,58 @@ jobs:
           sha256sum api-baseline/*.json | tee api-baseline/sha256sums.txt
           echo "Reviewed 4.0 source declarations; behavioral certification remains separate." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Checkout immutable published 4.1.1 comparator
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/4.1.1
+          path: published-4.1.1
+          persist-credentials: false
+
+      - name: Capture 4.1.1 declarations and enforce frozen package dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$(git -C published-4.1.1 rev-parse HEAD)"
+          test "$baseline" = "0576e233b99b67489e41258837f5ea01b1c6944d"
+          test "$(git -C published-4.1.1 hash-object composer.json)" = "285e7113c98ed0c94161f7a07b9505fa4a014e25"
+          jq -S '{require, "require-dev": .["require-dev"], suggest: (.suggest + {"ext-zlib": "Enables explicit streaming gzip request and response compression."})}' published-4.1.1/composer.json > api-baseline/frozen-dependencies.json
+          jq -S '{require, "require-dev": .["require-dev"], suggest}' composer.json > api-baseline/current-dependencies.json
+          diff -u api-baseline/frozen-dependencies.json api-baseline/current-dependencies.json
+          php tools/public-api-manifest.php published-4.1.1/src "$baseline" --with-properties > api-baseline/published-4.1.1.json
+          jq -cn --slurpfile baseline api-baseline/published-4.1.1.json --slurpfile candidate api-baseline/current.json '{baseline: $baseline[0], candidate: $candidate[0]}' | php tools/public-api-diff.php > api-baseline/4.1.1-source-diff.json
+          jq -e --arg baseline "$baseline" --arg candidate "$(git rev-parse HEAD)" '
+            .baselineRevision == $baseline and .candidateRevision == $candidate and .propertyInventoryCompared
+          ' api-baseline/4.1.1-source-diff.json
+          sha256sum api-baseline/*.json | tee api-baseline/sha256sums.txt
+          echo "4.1.1 declaration comparison captured; explicit compatibility dispositions and behavior remain required." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Reject unapproved changes to existing 4.1.1 declarations
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e '
+            .breakingCount == 0 and
+            ([.changed[] | select(.type != "source_changed")] | length == 0)
+          ' api-baseline/4.1.1-source-diff.json
+          jq -n --slurpfile old api-baseline/published-4.1.1.json --slurpfile new api-baseline/current.json '
+            [
+              $old[0].symbols | to_entries[] |
+              .key as $name | .value as $before |
+              $new[0].symbols[$name] as $after |
+              select($after != null) |
+              if $before.kind == "interface" then
+                (($after.methods | keys) - ($before.methods | keys))[] |
+                {symbol: $name, type: "added_interface_method", declaration: .}
+              elif $before.kind == "enum" then
+                ($after.enumCases - $before.enumCases)[] |
+                {symbol: $name, type: "added_enum_case", declaration: .}
+              else empty end
+            ]
+          ' > api-baseline/4.1.1-additive-contract-risks.json
+          cat api-baseline/4.1.1-additive-contract-risks.json
+          jq -e 'length == 0' api-baseline/4.1.1-additive-contract-risks.json
+          sha256sum api-baseline/*.json | tee api-baseline/sha256sums.txt
+
       - name: Reject removed protocol references in production
         if: always()
         shell: bash
@@ -116,22 +177,57 @@ jobs:
           fi
           jq -e '((.require // {}) | has("ext-quic") | not) and ((.suggest // {}) | has("ext-quic") | not)' composer.json
 
-      - name: Preserve reproducible API baselines
+      - name: Record exact tracked audit scope and lint every production PHP file
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p api-baseline
+          python3 - <<'PY'
+          import collections
+          import hashlib
+          import json
+          import pathlib
+          import subprocess
+
+          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          entries = subprocess.check_output(["git", "ls-tree", "-r", "-z", "HEAD"]).split(b"\0")
+          files = []
+          counts = collections.Counter()
+          for entry in entries:
+              if not entry:
+                  continue
+              metadata, raw_path = entry.split(b"\t", 1)
+              mode, kind, blob = metadata.decode().split()
+              name = raw_path.decode()
+              path = pathlib.Path(name)
+              production = name.startswith(("src/", "runtime/")) and name.endswith(".php")
+              if production and (mode not in ("100644", "100755") or kind != "blob" or path.is_symlink()):
+                  raise SystemExit(f"Unexpected production PHP entry: {name}")
+              group = "production" if production else name.split("/", 1)[0]
+              counts[group] += 1
+              files.append({"path": name, "git_object": blob, "mode": mode, "scope": group})
+              if production:
+                  subprocess.run(["php", "-l", name], check=True, stdout=subprocess.DEVNULL)
+                  files[-1]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+                  files[-1]["bytes"] = path.stat().st_size
+                  files[-1]["lint"] = "passed"
+          if not counts["production"]:
+              raise SystemExit("No production files found")
+          report = {"source_revision": revision, "counts": dict(counts), "files": files,
+                    "semantic_review_complete": False,
+                    "scope": "tracked inventory and syntax evidence; not a semantic-review verdict"}
+          pathlib.Path("api-baseline/tracked-audit-inventory.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps({"source_revision": revision, "counts": dict(counts)}))
+          PY
+
+      - name: Preserve reproducible API baselines and source inventory
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: runwire-public-api-manifests
           path: api-baseline/
           retention-days: 90
-
-      - name: Syntax check source
-        shell: bash
-        run: |
-          set -euo pipefail
-          while IFS= read -r -d '' file; do
-            php -l "$file" >/dev/null
-          done < <(find src -type f -name '*.php' -print0 | sort -z)
-          printf 'syntax-ok files=%s\n' "$(find src -type f -name '*.php' | wc -l)"
 
       - name: Check public 4.0 feature contracts and unsupported claims
         shell: bash
@@ -144,4 +240,4 @@ jobs:
           printf '%s\n' '=== RISK PATTERN SCAN ==='
           grep -RInE --include='*.php' \
             '(TODO|FIXME|HACK|XXX|\beval\s*\(|\bexec\s*\(|\bshell_exec\s*\(|\bpassthru\s*\(|\bsystem\s*\(|\bproc_open\s*\(|\bunserialize\s*\(|\bserialize\s*\(|\bsleep\s*\(|\busleep\s*\(|\bexit\s*\(|\bdie\s*\()' \
-            src || true
+            src runtime || true

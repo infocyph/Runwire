@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Loop;
 
 use Closure;
+use Infocyph\Runwire\Internal\MonotonicTime;
+use Infocyph\Runwire\Loop\Internal\LoopTiming;
 use Infocyph\Runwire\Loop\Internal\NativeSwooleReactor;
+use Infocyph\Runwire\Loop\Internal\ReadinessRegistration;
 use Infocyph\Runwire\Loop\Internal\SwooleReactorInterface;
 use InvalidArgumentException;
 use LogicException;
@@ -18,16 +21,26 @@ use Throwable;
  */
 final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterface
 {
+    private const int CALLBACK_OVERRUN_NANOSECONDS = 50_000_000;
+
     private const int MILLISECONDS_PER_SECOND = 1_000;
 
     private const int NANOS_PER_SECOND = 1_000_000_000;
 
     private readonly SwooleReactorInterface $reactor;
 
+    private int $callbackOverrunsTotal = 0;
+
     /** @var array<int, Closure> */
     private array $deferred = [];
 
     private bool $idleCheckScheduled = false;
+
+    private int $lastTickNanoseconds = 0;
+
+    private int $maxLagNanoseconds = 0;
+
+    private int $maxTickNanoseconds = 0;
 
     private int $nextId = 1;
 
@@ -44,7 +57,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
     private bool $stopRequested = false;
 
-    /** @var array<int, int> */
+    /** @var array<int, array{native:int, callback:Closure|null}> */
     private array $timers = [];
 
     private ?int $waitingCoroutineId = null;
@@ -85,26 +98,23 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     /**
      * Queue a callback on the host reactor.
      * @throws \OverflowException
+     * @throws \Throwable
      */
     #[\Override]
     public function defer(callable $callback): int
     {
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $this->deferred[$id] = Closure::fromCallable($callback);
-        $this->reactor->defer(function () use ($id): void {
-            $callback = $this->deferred[$id] ?? null;
-            if ($callback === null) {
-                return;
-            }
 
+        try {
+            $this->reactor->defer(function () use ($id): void {
+                $this->dispatchDeferred($id);
+            });
+        } catch (Throwable $error) {
             unset($this->deferred[$id]);
 
-            try {
-                $callback($id);
-            } finally {
-                $this->scheduleIdleCheck();
-            }
-        });
+            throw $error;
+        }
 
         return $id;
     }
@@ -113,6 +123,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      * Schedule a one-shot timer.
      * @throws \InvalidArgumentException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     #[\Override]
     public function delay(float $seconds, callable $callback): int
@@ -122,22 +133,24 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             return $this->defer($callback);
         }
 
-        $id = $this->allocateId();
-        $closure = Closure::fromCallable($callback);
-        $nativeId = $this->reactor->after($milliseconds, function () use ($id, $closure): void {
-            if (!isset($this->timers[$id])) {
+        $id = ReadinessRegistration::nextHandle($this->nextId);
+        $scheduledAt = MonotonicTime::nowNanoseconds();
+        $nativeId = $this->reactor->after($milliseconds, function () use ($id, $scheduledAt, $milliseconds): void {
+            $closure = $this->timers[$id]['callback'] ?? null;
+            if ($closure === null) {
                 return;
             }
 
             unset($this->timers[$id]);
+            $this->recordTimerLag($scheduledAt, $milliseconds);
 
             try {
-                $closure($id);
+                $this->invoke($closure, $id);
             } finally {
                 $this->scheduleIdleCheck();
             }
         });
-        $this->timers[$id] = $nativeId;
+        $this->timers[$id] = ['native' => $nativeId, 'callback' => $callback(...)];
 
         return $id;
     }
@@ -156,6 +169,10 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             deferredBacklog: count($this->deferred),
             readWatchers: count($this->readWatchers),
             writeWatchers: count($this->writeWatchers),
+            lastTickNanoseconds: $this->lastTickNanoseconds,
+            maxTickNanoseconds: $this->maxTickNanoseconds,
+            maxLagNanoseconds: $this->maxLagNanoseconds,
+            callbackOverrunsTotal: $this->callbackOverrunsTotal,
         );
     }
 
@@ -199,22 +216,31 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
     public function repeat(float $interval, callable $callback): int
     {
         $milliseconds = self::milliseconds($interval, false);
-        $id = $this->allocateId();
-        $closure = Closure::fromCallable($callback);
-        $nativeId = $this->reactor->repeat($milliseconds, function () use ($id, $closure): void {
-            if (!isset($this->timers[$id])) {
+        $id = ReadinessRegistration::nextHandle($this->nextId);
+        $scheduledAt = MonotonicTime::nowNanoseconds();
+        $nativeId = $this->reactor->repeat($milliseconds, function () use ($id, $milliseconds, &$scheduledAt): void {
+            $closure = $this->timers[$id]['callback'] ?? null;
+            if ($closure === null) {
                 return;
             }
 
-            try {
-                $closure($id);
-            } catch (Throwable $error) {
-                $this->cancelTimer($id);
+            $scheduledAt = $this->recordTimerLag($scheduledAt, $milliseconds);
 
-                throw $error;
+            try {
+                $this->invoke($closure, $id);
+            } catch (Throwable $error) {
+                if (isset($this->timers[$id])) {
+                    $this->timers[$id]['callback'] = null;
+                }
+
+                try {
+                    $this->cancelTimer($id);
+                } finally {
+                    throw $error;
+                }
             }
         });
-        $this->timers[$id] = $nativeId;
+        $this->timers[$id] = ['native' => $nativeId, 'callback' => $callback(...)];
 
         return $id;
     }
@@ -224,6 +250,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      * Host coroutine callbacks may request stop while suspended.
      * @throws \LogicException
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     #[\Override]
     public function run(): void
@@ -245,7 +272,6 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         $this->running = true;
         $this->stopRequested = false;
         $this->waitingCoroutineId = $coroutineId;
-        $this->scheduleIdleCheck();
 
         try {
             $this->reactor->suspendCoroutine();
@@ -261,6 +287,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
 
     /**
      * Request that the running bridge resume its host coroutine and stop.
+     * @throws \Throwable
      */
     #[\Override]
     public function stop(): void
@@ -289,31 +316,22 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         if ($seconds === 0.0) {
             return 0;
         }
-        if ($seconds > PHP_INT_MAX / self::MILLISECONDS_PER_SECOND) {
+        $milliseconds = ceil($seconds * (float) self::MILLISECONDS_PER_SECOND);
+        // PHP_INT_MAX rounds to 2^63 as a float; equality is already unsafe.
+        if ($milliseconds >= (float) PHP_INT_MAX) {
             throw new OverflowException('Timer duration exceeds the platform integer range.');
         }
 
-        return max(1, (int) ceil($seconds * (float) self::MILLISECONDS_PER_SECOND));
-    }
-
-    /**
-     * @throws \OverflowException
-     */
-    private function allocateId(): int
-    {
-        if ($this->nextId === PHP_INT_MAX) {
-            throw new OverflowException('Event loop handle space is exhausted.');
-        }
-
-        return $this->nextId++;
+        return max(1, (int) $milliseconds);
     }
 
     /**
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     private function cancelTimer(int $id): bool
     {
-        $nativeId = $this->timers[$id] ?? null;
+        $nativeId = $this->timers[$id]['native'] ?? null;
         if ($nativeId === null) {
             return false;
         }
@@ -373,26 +391,36 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         return true;
     }
 
-    private function dispatchAndReturn(int $resourceId, bool $readable): null
+    private function dispatchAndReturn(int $id, bool $readable): null
     {
-        $this->dispatchWatcher($resourceId, $readable);
+        $this->dispatchWatcher($id, $readable);
 
         return null;
     }
 
-    private function dispatchWatcher(int $resourceId, bool $readable): void
+    private function dispatchDeferred(int $id): void
     {
-        $id = $readable ? ($this->readIndex[$resourceId] ?? null) : ($this->writeIndex[$resourceId] ?? null);
-        if ($id === null) {
+        $callback = $this->deferred[$id] ?? null;
+        if ($callback === null) {
             return;
         }
+        unset($this->deferred[$id]);
 
+        try {
+            $this->invoke($callback, $id);
+        } finally {
+            $this->scheduleIdleCheck();
+        }
+    }
+
+    private function dispatchWatcher(int $id, bool $readable): void
+    {
         $watcher = $readable ? ($this->readWatchers[$id] ?? null) : ($this->writeWatchers[$id] ?? null);
         if ($watcher === null || !is_resource($watcher['stream'])) {
             return;
         }
 
-        ($watcher['callback'])($watcher['stream'], $id);
+        $this->invoke($watcher['callback'], $watcher['stream'], $id);
     }
 
     private function hasReferences(): bool
@@ -403,10 +431,34 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             || $this->writeWatchers !== [];
     }
 
+    /** Measure only Runwire-owned callbacks, not the host reactor's entire tick. */
+    private function invoke(Closure $callback, mixed ...$arguments): void
+    {
+        $started = MonotonicTime::nowNanoseconds();
+
+        try {
+            $callback(...$arguments);
+        } finally {
+            $elapsed = MonotonicTime::nowNanoseconds() - $started;
+            $this->lastTickNanoseconds = $elapsed;
+            $this->maxTickNanoseconds = max($this->maxTickNanoseconds, $elapsed);
+            $this->callbackOverrunsTotal = LoopTiming::overruns($this->callbackOverrunsTotal, $elapsed, self::CALLBACK_OVERRUN_NANOSECONDS);
+        }
+    }
+
     /** Re-read the state modified by suspended host coroutines. */
     private function isStopRequested(): bool
     {
         return $this->stopRequested;
+    }
+
+    /** Measure positive observed timer-delivery lateness without duration multiplication overflow. */
+    private function recordTimerLag(int $scheduledAt, int $milliseconds): int
+    {
+        $now = MonotonicTime::nowNanoseconds();
+        $this->maxLagNanoseconds = max($this->maxLagNanoseconds, LoopTiming::millisecondLag($now - $scheduledAt, $milliseconds));
+
+        return $now;
     }
 
     /**
@@ -421,25 +473,35 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         unset($this->registeredStreams[$resourceId]);
     }
 
+    /**
+     * @throws \Throwable
+     */
     private function scheduleIdleCheck(): void
     {
-        if (!$this->running || $this->idleCheckScheduled) {
+        if (!$this->running || $this->idleCheckScheduled || (!$this->stopRequested && $this->hasReferences())) {
             return;
         }
 
         $this->idleCheckScheduled = true;
-        $this->reactor->defer(function (): void {
+
+        try {
+            $this->reactor->defer(function (): void {
+                $this->idleCheckScheduled = false;
+                if (!$this->running || $this->waitingCoroutineId === null) {
+                    return;
+                }
+                if (!$this->stopRequested && $this->hasReferences()) {
+                    return;
+                }
+                if (!$this->reactor->resumeCoroutine($this->waitingCoroutineId)) {
+                    throw new RuntimeException('Swoole/OpenSwoole failed to resume the Runwire host coroutine.');
+                }
+            });
+        } catch (Throwable $error) {
             $this->idleCheckScheduled = false;
-            if (!$this->running || $this->waitingCoroutineId === null) {
-                return;
-            }
-            if (!$this->stopRequested && $this->hasReferences()) {
-                return;
-            }
-            if (!$this->reactor->resumeCoroutine($this->waitingCoroutineId)) {
-                throw new RuntimeException('Swoole/OpenSwoole failed to resume the Runwire host coroutine.');
-            }
-        });
+
+            throw $error;
+        }
     }
 
     /**
@@ -448,18 +510,18 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
      */
     private function syncWatcher(mixed $stream, int $resourceId): void
     {
-        $readable = isset($this->readIndex[$resourceId]);
-        $writable = isset($this->writeIndex[$resourceId]);
-        if (!$readable && !$writable) {
+        $readId = $this->readIndex[$resourceId] ?? null;
+        $writeId = $this->writeIndex[$resourceId] ?? null;
+        if ($readId === null && $writeId === null) {
             $this->removeRegisteredWatcher($stream, $resourceId);
 
             return;
         }
 
-        $flags = ($readable ? $this->reactor->readFlag() : 0)
-            | ($writable ? $this->reactor->writeFlag() : 0);
-        $read = $readable ? fn(): null => $this->dispatchAndReturn($resourceId, true) : null;
-        $write = $writable ? fn(): null => $this->dispatchAndReturn($resourceId, false) : null;
+        $flags = ($readId !== null ? $this->reactor->readFlag() : 0)
+            | ($writeId !== null ? $this->reactor->writeFlag() : 0);
+        $read = $readId === null ? null : fn(): null => $this->dispatchAndReturn($readId, true);
+        $write = $writeId === null ? null : fn(): null => $this->dispatchAndReturn($writeId, false);
 
         if (isset($this->registeredStreams[$resourceId])) {
             if (!$this->reactor->set($stream, $read, $write, $flags)) {
@@ -494,7 +556,7 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
             ));
         }
 
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $watcher = [
             'stream' => $stream,
             'resource_id' => $resourceId,

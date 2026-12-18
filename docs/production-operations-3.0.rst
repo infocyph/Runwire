@@ -4,7 +4,7 @@ Production operations and deployment runbooks
 Deployment prerequisites
 ------------------------
 
-This guide covers Runwire 4.0 deployment, staged rollout, monitoring
+This guide covers Runwire 4.2 deployment, staged rollout, monitoring
 and rollback. Validate host features and application-specific behavior
 before exposing network-facing listeners.
 
@@ -46,7 +46,12 @@ Host selection matrix
 Do not assume an extension can be loaded merely because a protocol
 name is configured. Native HTTP/3 is no longer provided. Plain HTTP/1.1,
 portable TCP/UDP and host-owned features should be evaluated
-independently.
+independently. Build optional native socket activation and PTY artifacts
+with the deployed non-thread-safe Linux CLI toolchain, keep them in trusted
+operator-controlled paths, and check the relevant capability before enabling
+those features. Do not pass inherited TLS listeners to socket activation.
+For deployment details see :doc:`transport-guide-3.0` and
+:doc:`process-supervision-4.1`.
 
 Preflight checklist
 -------------------
@@ -221,3 +226,56 @@ separately test certificate renewal and application data rollback
 because GitHub-hosted CI cannot certify those site-specific actions.
 This page documents a procedure, not an automatically executed
 deployment. See :doc:`operations-exercises-3.0`.
+
+Native descriptor startup budget
+--------------------------------
+
+On Linux, ``Runtime::descriptorReserve($additionalDescriptors)`` opts in
+to a conservative startup connection ceiling. The finite soft open-files
+limit is reduced by the existing descriptor inventory, all configured
+listener sockets, and the requested additional reserve. Prefork workers
+each retain their own process-local ceiling; portable native mode divides
+the remaining capacity across all stream listeners. The result only lowers
+existing listener, worker and admission limits. Zero disables the policy.
+Unavailable or exhausted opt-in budgets reject startup before binding.
+
+Reserve capacity for control channels, event-loop internals, outgoing
+connections, subprocess pipes, logs and files. This is a startup estimate,
+not a dynamic descriptor lease, global system-wide limit, or guarantee
+against later descriptor exhaustion. No descriptor scan is performed in
+the connection accept path. Host-owned drivers must use their own limits.
+
+Externally activated listener descriptors
+-----------------------------------------
+
+Runwire can bind its own listeners or explicitly adopt an ordered socket
+activation manifest using the optional Linux NTS CLI native extension.
+``SocketActivation::fromEnvironment()`` validates the entire manifest against
+LISTEN_PID/FDS, bound addresses, families, socket identities and listening
+state, protects descriptors against exec, and transfers ownership exactly
+once. No environment auto-discovery or arbitrary php://fd adoption occurs.
+
+Use canonical tcp://, tls://, udp:// or filesystem unix:// endpoints and
+register each index using ``Runtime::listenActivated()`` or a corresponding
+listener factory. A tls:// manifest entry requires a TCP listener plus the
+native PHP OpenSSL transport and explicit TlsOptions; it cannot be claimed
+as plaintext and cannot silently downgrade. The service manager owns socket
+options and Unix paths. Runwire will not rebind or unlink those paths.
+Unclaimed descriptors retire before workers fork. The optional extension
+rejects threaded PHP and unsupported TLS transport ABIs before adopting
+descriptors.
+
+References: https://www.php.net/manual/en/wrappers.php.php and
+https://www.freedesktop.org/software/systemd/man/latest/sd_listen_fds.html
+
+Native error accounting
+-----------------------
+
+Native HTTP rejection and HTTP/2 stream failure paths classify fixed protocol,
+deadline, capacity and transport events without using exception messages.
+Connection closure records one terminal failure, preferring the protocol's
+specific reason over the fallback transport close classification. Normal idle
+and graceful retirement are not connection errors. These event counts do not
+increment the admitted-request failure total: request finalization retains its
+existing exactly-once cancellation and failure accounting. Error categories
+therefore describe events, not a sum of unique failed requests.

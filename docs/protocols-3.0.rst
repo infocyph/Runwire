@@ -12,7 +12,7 @@ body size, parser budgets and connection idle timeout. The
 Http1ClientRequestWriter and Http1ClientResponseParser handle
 incremental bodies, chunked responses, trailers and malformed
 messages. Runwire also provides experimental ``Http1ConnectedExchange`` which streams one request and one response over an already verified established TCP/TLS connection; it offers no DNS dialing, redirecting or active pooling. It releases a fully framed, empty keep-alive socket only after response completion. The experimental ``Http1OutboundClient`` now connects via the shared off-loop DNS and verified Happy Eyeballs dialer, enforcing exact origin TLS identity and HTTP/1.1 ALPN; independent numeric TCP response tests are present. The opt-in ``Http1PolicyClient`` enforces bodyless GET/HEAD redirects, bounded retries, and cross-origin secret stripping. ``BoundedConnectionPool`` supports isolated lease admission and idle reuse but is not automatically wired into the client. The H2 client now has one-shot and live shared-connection paths;
-A unified automatic H1/H2 session pool is not advertised.
+Explicit HttpSessionManager registration provides scoped H1/H2 session pooling and negotiated physical quotas, not automatic cross-origin or proxy coalescing.
 
 .. code-block:: console
 
@@ -28,7 +28,7 @@ RST_STREAM and GOAWAY. The experimental internal
 client preface, bounded bodyless HPACK request HEADERS and connection
 PING/GOAWAY responses. Independent reference tests now exercise a verified
 TLS/ALPN H2 client, concurrent streams, received flow credit, cancellation
-and CONTINUATION handling. H2 extended CONNECT WebSocket remains open. The new
+and CONTINUATION handling. Native H2 WebSocket extended CONNECT is explicitly opt-in. The new
 internal ``Http2ClientSession`` composes bounded single-stream response
 HEADERS/CONTINUATION/HPACK and DATA callbacks with control-frame validation
 and receive-window credit. The new experimental ``Http2ConnectedExchange``
@@ -62,16 +62,37 @@ HTTP/1.1 or HTTP/2 to Runwire. There is no WebTransport implementation.
 WebSocket status
 ----------------
 
+Deferred inbound WebSocket dispatch is owned by the session. Terminal
+closure revokes application callbacks and buffered messages even if a
+native one-shot rejects cancellation. A late delivery cannot retain or
+reactivate the closed session; explicit repeated close retries the
+retained registration while the owner is still available. Application
+callback failures retain the existing sanitized 1011 close policy;
+deferred reactor failures preserve the initiating exception through cleanup. Independent peer churn remains a
+release qualification requirement.
+
+
 Inbound HTTP/1.1 WebSocket upgrade validates request headers, masking,
 bounded fragmentation, UTF-8, ping/pong, close and session ownership.
-Runwire 4.0 also has an **experimental** outbound
+Runwire 4.2 supports outbound HTTP/1.1
 ``WebSocketClient::connect()`` for ws/wss over the verified nonblocking
 Happy Eyeballs dialer. It validates an HTTP/1.1 101 response and
 subprotocol, preserves coalesced frames, and uses the same WebSocket
-session lifecycle with client masking. Real independent WSS/close and 128 concurrent-peer fragmentation and
-heartbeat regression suites have passed the branch PHPForge matrices;
-host support and safe usage depend on the configured runtime and TLS policy.
-HTTP/2 extended CONNECT are not implemented.
+session lifecycle with client masking. Independent TCP and verified TLS
+peers exercise both roles, repeated fragmented messages, ping/pong, clean
+close and stalled-reader sibling progress. Supported operation depends on
+the configured runtime and TLS policy. Sustained release performance
+certification is separate. Bounded no-context-takeover per-message deflate is
+opt-in. An inbound native HTTP/2 server may opt in to RFC 8441 through
+``Http2Limits::withWebSocketConnect()`` and the same application-level
+``WebSocketUpgrade::accept()`` call. The server advertises SETTINGS 0x8,
+validates extended CONNECT metadata and returns status 200, not 101.
+The session owns only its H2 stream, including DATA queues, receive credit,
+RST_STREAM, close and graceful drain. Other streams share the connection
+and remain independently schedulable. Browser Origin and subprotocol
+policies are unchanged. The outbound Runwire WebSocket client continues to
+use explicit H1 ws/wss; server support is independently exercised by
+hyper-h2 and websockets.
 For excluded protocols and retired protocol scope, see the limitations
 in :doc:`features`.
 
@@ -105,7 +126,7 @@ bounded concurrent same-origin GET/HEAD streams, reuses one HPACK decoder,
 prevents cross-stream CONTINUATION interleaving and isolates client CANCEL,
 peer RST and GOAWAY. **It does not itself own a socket, TLS identity, deadline, write budget
 or event loop.** The separate Http2MultiplexConnection supplies that
-callback/transport integration. Automatic cross-protocol HTTP pooling remains out of scope, while independently qualified five-pair H2/WS and full mixed 1800s gates have accepted release evidence.
+callback/transport integration. Explicit scoped HTTP session pooling uses the managed connection owner; arbitrary cross-origin or proxy reuse remains outside the contract. Independent protocol and release-performance gates remain distinct.
 
 .. code-block:: console
 
@@ -125,8 +146,8 @@ pretending the fixture performs TLS verification. The independent
 ``hyper-h2`` TLS suite separately verifies the real shared-connection
 multiplexer with reversed responses, large flow windows, authenticated
 cancellation and slow sibling completion. HTTP/2 interoperability tests
-is covered; full automatic pooling and frozen-release performance
-certification remain separate gates. The specified API and protocol limits apply.
+is covered; explicit scoped session pooling and release performance
+certification have their own verification gates. The specified API and protocol limits apply.
 
 .. code-block:: console
 
@@ -197,3 +218,38 @@ out-of-order response, 131072-byte flow-window, and authenticated RST modes.
 It tests stream-local fairness and cancellation, not the final multi-hour
 release performance and leak certification. A new exact-source QA run is
 required to validate protocol security beyond basic interoperability.
+
+Native request upload deadline
+------------------------------
+
+When ``RequestExecutionPolicy::maxExecutionSeconds`` is configured, the native
+HTTP/1 and HTTP/2 request body also has an absolute upload ceiling beginning at
+validated header admission. Body progress cannot renew this ceiling. HTTP/1
+uses its existing 408 failure path and HTTP/2 cancels only the affected stream;
+other HTTP/2 streams retain their own independent lifetimes. The ceiling is
+retired at the end of the request upload and does not constrain a subsequent
+response. With the default null setting the existing idle/size protections
+remain unchanged. Host-owned ingress deadlines remain the host's responsibility.
+
+
+Explicit outbound gzip streaming
+--------------------------------
+
+Call ``ClientRequest::withGzipBody()`` for a single-use, uncoded streaming
+upload. Runwire adds the content coding without guessing an encoded length.
+The source's readiness notification and terminal trailers are retained; a
+cancelled encoder is retired rather than replayed. Existing manually coded
+body sources are unchanged. The optional native zlib extension is required.
+
+For a response, construct ``ClientGzipResponse`` with the request and the
+header, body and trailer callbacks, then pass its ``headers`` callable and
+``observer()`` to the existing outbound client. Explicitly set the request's
+Accept-Encoding header if negotiation is desired. The adapter accepts gzip
+or identity and preserves the original wire header fields (including encoded
+Content-Length). Decoded bytes are subject to configured total and per-turn
+limits, and bounded native input slices limit transient expansion. Gzip member
+integrity, including concatenated members, is verified before successful
+terminal completion; a corrupt or incomplete member fails the exchange.
+Streaming consumers must not treat an incomplete result as committed data.
+HTTP/1.1 and HTTP/2 framing, redirect and retry policy remain transport-owned.
+Independent sustained compression qualification remains a release gate.

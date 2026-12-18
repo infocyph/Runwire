@@ -48,6 +48,8 @@ final class SignalBridge
      */
     public function close(): void
     {
+        $this->consumer = null;
+        $this->pending = [];
         $failure = ShutdownCoordinator::cleanup(
             null,
             $this->restoreHandlers(...),
@@ -59,9 +61,14 @@ final class SignalBridge
             },
             $this->closeStreams(...),
         );
-        $this->pending = [];
-        $this->consumer = null;
         if ($failure !== null) {
+            ShutdownCoordinator::cleanup($failure, function (): void {
+                if ($this->watcherId !== null) {
+                    $this->loop->cancel($this->watcherId);
+                    $this->watcherId = null;
+                }
+            });
+
             throw $failure;
         }
     }
@@ -114,14 +121,31 @@ final class SignalBridge
         }
     }
 
+    /**
+     * @throws \Infocyph\Runwire\Exception\SupervisorException
+     */
     private function dispatch(): void
     {
         if ($this->consumer === null || $this->pending === []) {
             return;
         }
 
-        $signals = array_map(intval(...), array_keys($this->pending));
-        $this->pending = [];
+        // An asynchronous signal may arrive between taking the snapshot and
+        // clearing the pending map. Block the owned signals for that transfer.
+        $previousMask = [];
+        if (!pcntl_sigprocmask(SIG_BLOCK, [SIGTERM, SIGINT, SIGHUP, SIGCHLD], $previousMask)) {
+            throw new SupervisorException('Unable to block supervisor signals for dispatch.');
+        }
+        /** @var list<int> $previousMask */
+
+        try {
+            $signals = array_map(intval(...), array_keys($this->pending));
+            $this->pending = [];
+        } finally {
+            if (!pcntl_sigprocmask(SIG_SETMASK, $previousMask)) {
+                throw new SupervisorException('Unable to restore supervisor signal mask.');
+            }
+        }
         ($this->consumer)($signals);
     }
 

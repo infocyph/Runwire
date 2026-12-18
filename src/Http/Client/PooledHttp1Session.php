@@ -14,6 +14,7 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\DialEndpoint;
 use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\PoolIsolationKey;
 use Infocyph\Runwire\Network\TlsClientOptions;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
@@ -107,22 +108,41 @@ final class PooledHttp1Session
     }
 
     /**
+     * Create a managed session without optional pool timing and counters.
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     * @throws \LogicException
+     */
+    public static function withoutMetrics(
+        LoopInterface $loop,
+        HappyEyeballsDialer $dialer,
+        string $origin,
+        string $scope,
+        ?DialOptions $options = null,
+        ?string $tlsPolicyIdentity = null,
+        int $maxConnections = 8,
+    ): self {
+        $session = new self($loop, $dialer, $origin, $scope, $options, $tlsPolicyIdentity, $maxConnections);
+        $session->pool->disableMetrics();
+
+        return $session;
+    }
+
+    /**
      * Close idle connections and cancel active work; remaining callbacks settle once.
      * @throws \Throwable
      */
     public function close(): void
     {
-        if ($this->closed) {
-            return;
-        }
         $this->closed = true;
-
-        try {
-            $this->pool->close();
-        } finally {
-            foreach ($this->inFlight as $handle) {
+        $failure = ConnectionCallbackDispatcher::retire(null, $this->pool->close(...));
+        foreach ($this->inFlight as $handle) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, static function () use ($handle): void {
                 $handle->cancel();
-            }
+            });
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -160,6 +180,7 @@ final class PooledHttp1Session
         $handle = new OutboundHttpHandle($source);
         $owned = $request->withCancellation($source->token());
         $admitted = false;
+        $pendingId = null;
 
         try {
             $pendingId = $this->pool->acquire(
@@ -176,6 +197,11 @@ final class PooledHttp1Session
                     $cancelWait = $this->admissionWaits[$lease] ?? null;
                     unset($this->admissionWaits[$lease]);
                     $cancelWait?->close();
+                    if ($handle->settled()) {
+                        $this->pool->release($lease, $connection);
+
+                        return;
+                    }
                     $this->startLease(
                         $lease,
                         $connection,
@@ -199,8 +225,13 @@ final class PooledHttp1Session
                 $cancelWait->start();
             }
         } catch (Throwable $error) {
-            $handle->cancel();
-            $handle->complete();
+            if (!$admitted && $pendingId !== null) {
+                $handle->complete();
+                $this->pool->cancel($pendingId);
+            } else {
+                $handle->cancel();
+                $handle->complete();
+            }
 
             throw $error;
         }

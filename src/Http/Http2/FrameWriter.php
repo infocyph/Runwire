@@ -67,6 +67,9 @@ final class FrameWriter
         }
         $payload = '';
         foreach ($settings as $identifier => $value) {
+            if ($identifier < 0 || $identifier > 0xFFFF || $value < 0 || $value > 0xFFFF_FFFF) {
+                throw new \InvalidArgumentException('HTTP/2 settings identifier or value exceeds its wire range.');
+            }
             $payload .= pack('nN', $identifier, $value);
         }
 

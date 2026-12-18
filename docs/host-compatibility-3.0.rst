@@ -101,13 +101,13 @@ Transport and workload features
      - Release throughput, full hostility matrix and cross-protocol churn remain gated
    * - HTTP clients
      - Verified H1/H2 clients with independent protocol acceptance
-     - Exact-source H2/WS paired comparison and full 1800s resource certification accepted; unified HTTP pooling remains separate
+     - Explicit scoped H1/H2 pooling and independent protocol acceptance; host-specific qualification and release benchmarking remain separate
    * - WebSocket
-     - Inbound HTTP/1.1 upgrade and experimental outbound ws/wss TLS upgrade with shared masking, fragmentation and close
-     - Outbound ws/wss client tests pass on supported paths; H2 extended CONNECT remains unavailable
+     - Native inbound H1 and opt-in H2 upgrade; outbound H1 ws/wss with shared session framing and optional compression
+     - H2 extended CONNECT is server-side only; ext-zlib is required for explicit deflate; host-managed response writers do not implement native upgrade
    * - Asynchronous file I/O
-     - Bounded off-loop subprocess read/write/stat/rename/unlink, development-scoped Fiber adapter and file-to-network bridge
-     - No persistent file handles, symlink-safe sandbox, crash-atomic fsync, platform native AIO or final throughput certification
+     - Bounded off-loop operations, exclusive persistent worker handles, descriptor copy, opt-in same-directory replacement, native file fsync and scoped chunk adapters
+     - Requires CLI/process pipes and qualified host filesystem; no race-free sandbox, directory durability, native kernel AIO or final throughput certification
    * - Autoscaling
      - Real native fork/retire autoscale, crash restart, readiness and rolling generations
      - Native scaling, tested with mixed worker/resource workloads
@@ -261,3 +261,74 @@ Swoole/OpenSwoole interoperability workflow.
 **Limitations:** host compatibility is not proof of background-process permissions. Compare actual extension
 availability, response semantics and worker ownership per host
 rather than copying a native deployment recipe into FPM.
+
+Each FrankenPHP worker turn admits at most one synchronous host callback.
+A duplicate or retired callback cannot dispatch another request or increment
+recycle accounting. A callback failure contained by the host is still
+reported to the driver before it can reuse the application. Native request
+cancellation remains cooperative at transport activity and checkpoints.
+
+Native PHP dispatch owns the output stream independently of the application
+response callback, closes it even when application handling fails before
+normal response completion, and restores the prior user-abort policy.
+Only the exact HEAD method suppresses response content at the Runwire layer.
+The FastCGI qualification asserts host-exposed POST body, status, length,
+HEAD suppression and ordered repeated Set-Cookie fields without pretending
+that PHP-FPM exposes raw request framing or inbound trailers.
+
+Hosted header fidelity uses only the metadata actually provided by the host.
+Swoole-family request adapters retain exposed list-valued fields and case
+variants; raw Cookie fragments are joined with a semicolon, never reconstructed
+from decoded maps. Response fields with the same name are passed as one native
+array-valued header operation so the extension emits individual values rather
+than overwriting earlier values. RoadRunner and native PHP already preserve
+repeated response values. Hosted trailer capability remains explicitly absent;
+raw fields consumed by a host cannot be recovered. Real-host probes assert
+ordered repeated Set-Cookie and ordinary fields plus exposed raw cookie bytes.
+
+Persistent-worker resource qualification
+----------------------------------------
+
+The live FrankenPHP, RoadRunner and Swoole-family lanes run the same 33-request
+resource churn probe in one actual worker. Each turn validates a fresh
+request ID, release of the previous context's weakly observed attribute,
+exact prior completion count, a temporary file roundtrip, scoped socket
+pool lease/reborrow/retirement, and zero remaining portable loop handles.
+The existing FPM request-scope and RoadRunner strict descriptor tests remain
+separate. Allocator and process FD series are reported, not represented as
+complete host-native memory or kernel resource certification.
+
+Synchronous host reset boundary
+-------------------------------
+
+The common lifecycle treats host-owned response completion as a synchronous
+request boundary. A host callback cannot return with unsettled request-owned
+work or silently fail to reach terminal response ownership. Such a turn
+fences the application against reuse, cancels outstanding owned work and
+retains admission until that work settles. A normally joined task remains
+supported. Native asynchronous response ownership is unchanged. Cancellation
+is cooperative; a noncooperative operation requires host worker retirement.
+
+Host ownership selection
+------------------------
+
+A CLI SAPI is not by itself evidence of native runtime ownership: RoadRunner
+workers also use CLI. An active hosted driver takes precedence, including for
+explicit native or Swoole listener selection. Existing hosted Swoole may be
+selected, but an installed extension cannot authorize a competing server in
+another host. Standalone CLI can still explicitly launch Swoole or native.
+
+Request-local Swoole coroutine handlers
+---------------------------------------
+
+Pass ``CoroutineRequestHandler::forSwoole($handler)`` to ``Runtime::serve()``
+with the Swoole driver selected. The callback receives the request, writer,
+coroutine scope and its Swoole loop. Use that loop for timers, the dialer and
+outbound transports. Each request owns its scheduler and registrations.
+The worker retains its reactor and owns the inbound transport. The handler
+rejects a foreign context or inactive host coroutine before application work.
+Close request-owned connections in a finally block. Do not retain this loop
+in a worker-wide pool or start a second reactor.
+
+FPM, FrankenPHP and RoadRunner keep their existing request and response
+adapters. They do not expose this coroutine reactor contract.

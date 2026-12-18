@@ -82,6 +82,103 @@ For example, a native 120-second harness recorded low loop jitter
 and successful HTTP local-client p99 separately. Those measurements
 are staging diagnostics, not general production performance promises.
 
+Optional instrumentation cost
+-----------------------------
+
+Disabled H1/H2 pool instrumentation does not allocate a wait collector,
+read an additional timing clock, or mutate instrumentation counters.
+H1 allocates its optional collector on first enabled admission; the
+manager disables unused metrics before that point. Trace scopes allocate
+Fiber storage only for an actual Fiber context, and an empty scope returns
+the original callable closure. The optional latency and on-demand pressure
+views likewise do not allocate samples or perform additional clock reads
+when unused. Mandatory protocol, ownership, lifecycle and resource counters
+remain active; they are not debug instrumentation and must not be removed.
+Matched disabled-overhead measurements are a separate release gate.
+
+Optional duration distributions
+-------------------------------
+
+Call ``RuntimeMetrics::enableLatencyDistributions()`` before serving traffic
+and sample ``latencyDistributions()`` on demand. Disabled collectors return
+null and allocate no histogram. Four fixed series distinguish HTTP/1.1 and
+HTTP/2 request completions and recorded connection closes. Samples include
+failed and cancelled completions. A nonpositive connection duration is
+unavailable under the existing close-counter contract and is not sampled;
+no extra clock reads, request identifiers
+or raw URLs are retained. The 16 ascending inclusive nanosecond bounds span
+100 microseconds to 60 seconds; the seventeenth bucket records longer samples.
+Counts are noncumulative; sum and counters saturate at the integer ceiling.
+Estimate percentile upper bounds by accumulating the buckets, not by claiming
+exact percentiles. The overflow bucket has no finite upper bound.
+A snapshot is a worker-local value copy; enabling twice does not reset it.
+Aggregate network and loop high-water observations cannot reconstruct event
+samples and are not added to these distributions. The existing versioned
+worker IPC snapshot is unchanged; hosts may explicitly export the optional
+worker-local histogram through their own metrics collector. This is not
+end-to-end outbound latency or a supervisor-wide histogram.
+
+Native HTTP backpressure
+------------------------
+
+Read ``RuntimeMetrics::httpBackpressure()`` on demand within an attached
+native HTTP worker. The result contains fixed ``http1`` and ``http2``
+groups, counting live HTTP connections, unread request body bytes and
+pressured request bodies, transport read/write queued bytes, and
+transport read/write pressure. HTTP/2 also reports queued response
+stream bytes, pressured response streams, streams with pending DATA
+blocked by the connection or stream send window, and encoded protocol
+wire bytes not yet accepted by the socket queue. These are live gauges,
+not cumulative events, and do not count the same queued bytes in both
+protocol and transport queues. HTTP/1.1 does not expose HTTP/2-only fields.
+A connection upgraded to WebSocket is no longer an HTTP pressure owner.
+
+The view reads the existing bounded connection and stream inventories
+only when called. No per-request allocation, extra clock, polling timer,
+or automatic export is added. A native worker with no active HTTP
+connections returns zero gauges; an unattached or host-owned runtime
+returns null. The versioned supervisor IPC snapshot is unchanged:
+collect this view explicitly within the native HTTP worker, not as a
+supervisor-wide, host-native, outbound, or kernel buffer measurement.
+
+Outbound pool accounting
+------------------------
+
+H1 ``BoundedConnectionPool::metrics()`` (enabled by the H1 session)
+counts leases, fresh dial permits, and healthy idle reuse. H2
+``PooledHttp2Session::metrics()`` is opt-in through ``enableMetrics``;
+counts physical dial reservations, first admitted stream per connection,
+subsequent admitted streams, queue rejections and waiter overflow. H2
+reuse means another stream on an established connection, not necessarily
+an idle socket. Both report the count, sum and maximum of monotonic queue
+wait durations on grant or rejection, including cancellation. Immediate H1
+lease grants and overflow before queue admission are not wait samples.
+No tenant, URI or credential labels are exported. Disabled timing does
+not read a separate clock or allocate a timing collector. Queue counts
+and lifetime samples describe admission, not successful HTTP responses.
+
+OpenTelemetry semantic mapping
+------------------------------
+
+``RuntimeTelemetryView::scalars()`` and ``histograms()`` are on-demand
+external-producer views, not an OTLP exporter or an SDK. They use seconds
+for durations, ``By`` for byte measures, explicit counter/gauge kinds and
+fixed ``network.protocol.version`` attributes for worker-local histograms.
+The OpenTelemetry HTTP conventions require attributes this aggregate does
+not retain (including method and conditional error classification), so
+names remain in the ``runwire.*`` namespace rather than impersonating
+``http.server.request.duration``. Requests admitted are not successful
+completions. Counts and histograms describe cumulative worker-local state;
+never add cumulative observations repeatedly to a synchronous counter.
+Histogram counts are noncumulative per bucket; the overflow bucket has
+no explicit upper bound. Saturated series are omitted because a clamped
+sum/count is not exact. Disabled collection returns null. An external
+producer supplies resource identity, worker generation, temporality and
+Unix-epoch observation timestamps; the runtime's monotonic timestamp is
+not a Unix timestamp. No SDK, wire format or automatic export is added.
+See https://opentelemetry.io/docs/specs/otel/metrics/data-model/ and
+https://opentelemetry.io/docs/specs/semconv/http/http-metrics/.
+
 Structured logging
 ------------------
 
@@ -269,3 +366,38 @@ count, RSS and the first terminal failure. Run
 file/network fairness independently of production credentials.
 Observability is evidence for an operational decision, not a reason to
 relax queue or body limits.
+
+UDP pressure and loss
+---------------------
+
+The additive DatagramListener and DatagramClient diagnostics snapshots
+separate accepted datagrams, application size/metadata rejections, full
+receive batches and local send outcomes. A full batch signals work-budget
+saturation, not proven packet loss. A successful send reports local socket
+acceptance, not remote delivery. Portable PHP streams do not expose a
+verified per-socket kernel drop count; kernelDroppedDatagrams is therefore
+null, never an invented zero. Use protocol sequence numbers or qualified
+external host telemetry for loss measurement.
+
+Request failure classification
+------------------------------
+
+The first recorded request cancellation maps through one fixed error taxonomy
+for direct metrics and the shared application lifecycle. A scope failure is a
+handler exception; deadline expiry is distinct from a peer cancellation;
+host cancellation and worker shutdown use the transport-error category.
+Cancellation takes precedence over handler and reset failures for the single
+request-failure count. Cleanup failures still mark the worker unhealthy and
+retain their exception evidence, without counting the same request twice.
+
+Bounded diagnostic exports
+--------------------------
+
+Both direct serialization and received metric snapshots project only the
+fixed error/protocol enum keys. Unknown or negative counters cannot add
+labels, and nonfinite worker durations become zero at export. Aggregation
+ignores nonfinite direct duration samples rather than poisoning other workers'
+values. Worker reporting returns before JSON encoding when no receiver exists.
+The existing schema version and fixed keys remain unchanged. The projection
+has bounded work independent of the size of an externally supplied label map;
+matched export cost is still measured separately.

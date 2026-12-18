@@ -106,3 +106,76 @@ it('requires an explicit CA and bounded verification for mandatory client certif
         ->and($context['capture_peer_cert'])->toBeTrue()
         ->and($context['verify_depth'])->toBe(8);
 });
+
+it('accepts only DNS hostnames or unbracketed IP literals as TLS peer identities', function (string $name): void {
+    expect((new TlsClientOptions($name))->peerName)->toBe($name);
+})->with(['localhost', 'example.com', 'xn--bcher-kva.example', '127.0.0.1', '::1']);
+
+it('rejects wildcard, URI, port and invalid DNS identities before dialing', function (string $name): void {
+    expect(fn() => new TlsClientOptions($name))->toThrow(InvalidArgumentException::class);
+})->with(['*.example.com', 'https://example.com', 'example.com:443', 'bad/name', 'bad\\name', '-bad.example', 'bad..example', '[::1]']);
+
+it('suppresses SNI for IP literals without relaxing peer identity verification', function (string $peer): void {
+    $context = (new TlsClientOptions($peer))->context();
+    expect($context['SNI_enabled'])->toBeFalse()
+        ->and(array_key_exists('SNI_server_name', $context))->toBeFalse()
+        ->and($context['peer_name'])->toBe($peer)
+        ->and($context['verify_peer'])->toBeTrue()
+        ->and($context['verify_peer_name'])->toBeTrue();
+})->with(['127.0.0.1', '::1']);
+
+it('rejects oversized ALPN vectors consistently on both TLS roles', function (): void {
+    $protocols = array_map(static fn(int $index): string => str_pad((string) $index, 255, 'x'), range(0, 255));
+    expect(fn() => new TlsClientOptions('localhost', alpnProtocols: $protocols))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => new \Infocyph\Runwire\Network\TlsOptions(__FILE__, alpnProtocols: $protocols))->toThrow(InvalidArgumentException::class);
+});
+
+it('does not allow server extra context to re-enable explicitly disabled ALPN', function (): void {
+    $context = (new \Infocyph\Runwire\Network\TlsOptions(__FILE__, alpnProtocols: [], extraContext: ['alpn_protocols' => 'h2']))->context();
+    expect(array_key_exists('alpn_protocols', $context))->toBeFalse();
+});
+
+it('rejects any malformed explicit mutual TLS trust setting even when the other setting exists', function (): void {
+    expect(fn() => new \Infocyph\Runwire\Network\TlsOptions(
+        __FILE__, extraContext: ['cafile' => __FILE__, 'capath' => '/missing/runwire-ca'], requireClientCertificate: true,
+    ))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => new \Infocyph\Runwire\Network\TlsOptions(
+            __FILE__, extraContext: ['cafile' => false, 'capath' => __DIR__], requireClientCertificate: true,
+        ))->toThrow(InvalidArgumentException::class);
+});
+
+it('applies the entire verified TLS policy through the supported native bulk context setter', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$stream, $peer] = $pair;
+    try {
+        stream_context_set_options($stream, ['ssl' => [
+            'verify_peer' => false,
+            'verify_peer_name' => false,
+            'allow_self_signed' => true,
+        ]]);
+        $policy = new TlsClientOptions('example.com', alpnProtocols: ['http/1.1']);
+        $options = $policy->context();
+        stream_context_set_options($stream, ['ssl' => $options]);
+        $configured = stream_context_get_options($stream)['ssl'] ?? null;
+        \PHPUnit\Framework\Assert::assertIsArray($configured);
+        ksort($configured);
+        ksort($options);
+        expect($configured)->toBe($options);
+    } finally {
+        fclose($stream);
+        fclose($peer);
+    }
+});
+
+it('creates the native server TLS context once with complete verified policy options', function (): void {
+    $options = (new \Infocyph\Runwire\Network\TlsOptions(
+        __FILE__,
+        alpnProtocols: ['http/1.1'],
+        extraContext: ['cafile' => __FILE__],
+        requireClientCertificate: true,
+    ))->context();
+    $context = stream_context_create(['ssl' => $options]);
+    expect(stream_context_get_options($context))->toBe(['ssl' => $options]);
+});

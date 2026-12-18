@@ -25,6 +25,7 @@ final readonly class AsyncDnsResolver implements DnsResolverInterface
     /**
      * Cancel one pending DNS operation, completing its callback exactly once.
      * @throws \LogicException
+     * @throws \Throwable
      */
     #[\Override]
     public function cancel(int $id): bool
@@ -39,6 +40,7 @@ final readonly class AsyncDnsResolver implements DnsResolverInterface
      * @throws \InvalidArgumentException
      * @throws \LogicException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     #[\Override]
     public function resolve(
@@ -81,10 +83,12 @@ final readonly class AsyncDnsResolver implements DnsResolverInterface
 
         try {
             $addresses = self::validatedAddresses($result);
-            $completion($addresses, null);
         } catch (RuntimeException $failure) {
             $completion([], $failure);
+
+            return;
         }
+        $completion($addresses, null);
     }
 
     /**

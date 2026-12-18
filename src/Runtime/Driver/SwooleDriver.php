@@ -18,6 +18,7 @@ use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\DynamicHostObject;
 use Infocyph\Runwire\Runtime\Host\HostDriverInterface;
 use Infocyph\Runwire\Runtime\Host\HostProtocolVersion;
+use Infocyph\Runwire\Runtime\Host\HostRequestFactory;
 use Infocyph\Runwire\Runtime\Internal\ApplicationShutdown;
 use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
 use Infocyph\Runwire\Runtime\RuntimeApplicationInterface;
@@ -160,28 +161,47 @@ final class SwooleDriver implements HostDriverInterface
 
     /**
      * @param array<string, mixed> $headers
-     * @return array<string, string>
+     * @return array<string, string|list<string>>
      */
     private static function headers(array $headers): array
     {
         $normalized = [];
+        $cookies = [];
         foreach ($headers as $name => $value) {
             if ($name === '') {
                 continue;
             }
-            $name = strtolower($name);
-            if (is_string($value) || is_int($value) || is_float($value)) {
-                $normalized[$name] = (string) $value;
-            } elseif ($name === 'cookie' && is_array($value) && $value !== [] && array_is_list($value)) {
-                // HTTP/2 permits Cookie field splitting. Preserve the raw values in wire order.
-                $fields = array_filter($value, is_string(...));
-                if (count($fields) === count($value)) {
-                    $normalized[$name] = implode('; ', $fields);
-                }
+            $fields = self::headerValues($value);
+            if ($fields === []) {
+                continue;
             }
+
+            if (strcasecmp($name, 'cookie') === 0) {
+                $cookies = array_merge($cookies, $fields);
+            } else {
+                // Headers validates and normalizes names, preserving exposed case variants.
+                $normalized[$name] = $fields;
+            }
+        }
+        if ($cookies !== []) {
+            $normalized['cookie'] = implode('; ', $cookies);
         }
 
         return $normalized;
+    }
+
+    /** @return list<string> */
+    private static function headerValues(mixed $value): array
+    {
+        if (is_string($value) || is_int($value) || is_float($value)) {
+            return [(string) $value];
+        }
+        if (!is_array($value) || !array_is_list($value)) {
+            return [];
+        }
+        $fields = array_filter($value, is_string(...));
+
+        return count($fields) === count($value) ? array_values($fields) : [];
     }
 
     /** @return Closure(string, int): object */
@@ -234,6 +254,20 @@ final class SwooleDriver implements HostDriverInterface
         $query = self::serverString($server, 'query_string');
 
         return $query === '' || str_contains($target, '?') ? $target : $target . '?' . $query;
+    }
+
+    /** @throws \RuntimeException */
+    private static function writeHeaders(Headers $headers, Closure $header): void
+    {
+        $fields = [];
+        foreach ($headers->fields() as $field) {
+            $fields[$field->name][] = $field->value;
+        }
+        foreach ($fields as $name => $values) {
+            if ($header($name, count($values) === 1 ? $values[0] : $values) === false) {
+                throw new RuntimeException('Swoole/OpenSwoole rejected an HTTP response header.');
+            }
+        }
     }
 
     /**
@@ -324,6 +358,7 @@ final class SwooleDriver implements HostDriverInterface
 
     /**
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     private function request(object $request): HttpRequest
@@ -344,7 +379,7 @@ final class SwooleDriver implements HostDriverInterface
             method: self::serverString($server, 'request_method', 'GET'),
             target: self::target($server),
             version: HostProtocolVersion::from(self::serverString($server, 'server_protocol', 'HTTP/1.1')),
-            headers: Headers::fromArray(self::headers(DynamicHostObject::arrayProperty($request, 'header'))),
+            headers: HostRequestFactory::headersForBody(self::headers(DynamicHostObject::arrayProperty($request, 'header')), $this->options->maxRequestBodyBytes),
             body: new BufferedRequestBody($body),
             peerAddress: self::address($server, 'remote_addr', 'remote_port'),
             localAddress: self::address($server, 'server_addr', 'server_port'),
@@ -358,14 +393,13 @@ final class SwooleDriver implements HostDriverInterface
      */
     private function runServer(?RuntimeApplicationInterface $application, ?Closure $factory = null): void
     {
-        $server = ($this->serverFactory)($this->options->host, $this->options->port);
-        $this->server = $server;
         $this->application = $application;
         $this->draining = false;
-
         $failure = null;
 
         try {
+            $server = ($this->serverFactory)($this->options->host, $this->options->port);
+            $this->server = $server;
             $this->configure($server, $factory);
             $started = DynamicHostObject::method($server, 'start')();
             if ($started === false) {
@@ -431,11 +465,7 @@ final class SwooleDriver implements HostDriverInterface
                 if ($status($code, ResponseSemantics::reasonPhrase($code)) === false) {
                     throw new RuntimeException('Swoole/OpenSwoole rejected the HTTP response status.');
                 }
-                foreach ($headers->fields() as $field) {
-                    if ($header($field->name, $field->value) === false) {
-                        throw new RuntimeException('Swoole/OpenSwoole rejected an HTTP response header.');
-                    }
-                }
+                self::writeHeaders($headers, $header);
             },
             static function (string $chunk) use ($write): void {
                 if ($write($chunk) === false) {
@@ -448,7 +478,7 @@ final class SwooleDriver implements HostDriverInterface
                 }
             },
             $this->options->maxResponseBytes,
-            strtoupper($request->method) === 'HEAD',
+            $request->method === 'HEAD',
             $request->context,
         );
     }

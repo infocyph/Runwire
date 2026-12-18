@@ -7,6 +7,7 @@ require_once __DIR__ . '/Support/SocketFixture.php';
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Supervisor\Enum\SupervisorEventType;
 use Infocyph\Runwire\Supervisor\Internal\LifecycleEmitter;
+use Infocyph\Runwire\Supervisor\Internal\SignalBridge;
 use Infocyph\Runwire\Supervisor\RestartPolicy;
 use Infocyph\Runwire\Supervisor\Supervisor;
 use Infocyph\Runwire\Supervisor\SupervisorEvent;
@@ -39,6 +40,45 @@ it('initializes lifecycle event counters without temporary maps and isolates lis
     expect($emitter->failureCounts())->toBe($expected)
         ->and($emitter->listenerFailures())->toBe(1)
         ->and($delivered)->toBe(1);
+});
+
+it('delivers signals arriving during a supervisor signal consumer and restores the mask', function (): void {
+    $loop = new SelectLoop();
+    $bridge = new SignalBridge($loop);
+    $delivered = [];
+    $before = [];
+    expect(pcntl_sigprocmask(SIG_BLOCK, [SIGUSR1], $before))->toBeTrue();
+    /** @var list<int> $before */
+
+    try {
+        $bridge->open(static function (array $signals) use ($loop, &$delivered): void {
+            $delivered[] = $signals;
+            if (count($delivered) === 1) {
+                posix_kill(posix_getpid(), SIGCHLD);
+
+                return;
+            }
+            $loop->stop();
+        });
+        $watchdog = $loop->delay(1.0, $loop->stop(...));
+        try {
+            expect(posix_kill(posix_getpid(), SIGHUP))->toBeTrue();
+            $loop->run();
+        } finally {
+            $loop->cancel($watchdog);
+        }
+        $after = [];
+        expect(pcntl_sigprocmask(SIG_BLOCK, [SIGUSR1], $after))->toBeTrue();
+        /** @var list<int> $after */
+        $expected = array_unique([...$before, SIGUSR1]);
+        sort($expected);
+        sort($after);
+        expect($after)->toBe($expected)
+            ->and($delivered)->toBe([[SIGHUP], [SIGCHLD]]);
+    } finally {
+        $bridge->close();
+        pcntl_sigprocmask(SIG_SETMASK, $before);
+    }
 });
 
 it('recycles one worker after replacement readiness and restores normal restart ownership', function (): void {
@@ -389,5 +429,65 @@ it('reaps stopping workers when the SIGCHLD notification is deliberately lost', 
     expect($ready)->toBeTrue()
         ->and($timedOut)->toBeFalse()
         ->and($supervisor->status()->workerCount)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('does not fork a replacement after recycle observers reenter or request shutdown', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $results = new ArrayObject();
+    $events = new ArrayObject();
+    $supervisor->group(WorkerGroup::callbacks(
+        'reentrant-recycle', 1,
+        static function (WorkerContext $context): void { while (!$context->stopping()) { usleep(1_000); } },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $safety = $loop->delay(2.0, static fn() => $supervisor->stop(true));
+    $supervisor->onEvent(static function (SupervisorEvent $event) use ($supervisor, $loop, $results, $events, $safety): void {
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            $events->append($event->type);
+        }
+        if ($event->type === SupervisorEventType::WORKER_READY && $results->count() === 0) {
+            $loop->defer(static function () use ($supervisor, $results): void {
+                $results->append($supervisor->recycle('reentrant-recycle', 0));
+            });
+        }
+        if ($event->type === SupervisorEventType::WORKER_RECYCLE_STARTED && $results->count() === 0) {
+            $results->append('entered');
+            $results->append($supervisor->recycle('reentrant-recycle', 0));
+            $loop->cancel($safety);
+            $supervisor->stop();
+        }
+    });
+    $supervisor->run();
+
+    expect($results->getArrayCopy())->toBe(['entered', false, false])
+        ->and($events->count())->toBe(1)
+        ->and($supervisor->status()->workers)->toBe([])
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('publishes current slot ownership before spawn observers and does not start observations after stop', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $snapshots = new ArrayObject();
+    $supervisor->group(WorkerGroup::callbacks(
+        'spawn-observer', 2,
+        static function (WorkerContext $context): void { while (!$context->stopping()) { usleep(1_000); } },
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $supervisor->observeProcessMemory(static function (): void {
+        throw new RuntimeException('Memory observation should not start after stop.');
+    }, 0.001);
+    $supervisor->onEvent(static function (SupervisorEvent $event) use ($supervisor, $snapshots): void {
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            $snapshots->append($supervisor->status()->currentWorkerCount);
+            $supervisor->stop();
+        }
+    });
+    $supervisor->run();
+    expect($snapshots->getArrayCopy())->toBe([1])
+        ->and($supervisor->processMemoryObserverFailures())->toBe(0)
+        ->and($supervisor->status()->workers)->toBe([])
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });

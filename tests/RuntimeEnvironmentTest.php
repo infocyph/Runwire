@@ -47,3 +47,16 @@ it('requires the complete process baseline only for native prefork mode', functi
 it('rejects auto as an environment capability', function (): void {
     new RuntimeEnvironment(sapi: 'cli', availableDrivers: [RuntimeDriver::AUTO]);
 })->throws(InvalidArgumentException::class);
+
+it('distinguishes a CLI worker host from a standalone CLI process', function (): void {
+    $environment = new RuntimeEnvironment(
+        sapi: 'cli',
+        hostedDrivers: [RuntimeDriver::ROADRUNNER],
+        availableDrivers: [RuntimeDriver::NATIVE],
+        supportsFork: true,
+        supportsSignals: true,
+        supportsPosix: true,
+    );
+    expect($environment->nativeEligible())->toBeFalse()
+        ->and($environment->nativePreforkEligible())->toBeFalse();
+});

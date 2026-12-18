@@ -86,10 +86,12 @@ final class WorkerRecycleState
         ?int $currentMemoryBytes = null,
         ?int $peakMemoryBytes = null,
     ): bool {
-        ++$this->requestsTotal;
-        $this->currentMemoryBytes = $currentMemoryBytes ?? memory_get_usage(true);
+        if ($this->requestsTotal < PHP_INT_MAX) {
+            ++$this->requestsTotal;
+        }
+        $this->currentMemoryBytes = max(0, $currentMemoryBytes ?? memory_get_usage(true));
         $observedPeak = $peakMemoryBytes ?? memory_get_peak_usage(true);
-        $this->peakMemoryBytes = max($this->peakMemoryBytes, $observedPeak);
+        $this->peakMemoryBytes = max($this->peakMemoryBytes, $this->currentMemoryBytes, $observedPeak);
 
         return $this->recycleReason($enforceRequestLimit, $nowNs) !== null;
     }

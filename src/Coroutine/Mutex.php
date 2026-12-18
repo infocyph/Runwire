@@ -59,6 +59,10 @@ final class Mutex
             throw new CoroutineOverflowException('Coroutine mutex waiter limit exceeded.');
         }
 
+        if ($this->nextWaiterId === PHP_INT_MAX) {
+            throw new CoroutineOverflowException('Coroutine primitive waiter handle space is exhausted.');
+        }
+
         $id = $this->nextWaiterId++;
         $waiter = new PrimitiveWaiter($this->scheduler->deferred(), $cancellation, $taskId);
         $this->waiters[$id] = $waiter;

@@ -15,6 +15,8 @@ final class CachedDnsFakeResolver implements DnsResolverInterface
 
     public int $cancelled = 0;
 
+    public int $rejectCancelCount = 0;
+
     /** @var array<int, callable(list<string>, ?Throwable): void> */
     public array $jobs = [];
 
@@ -37,9 +39,15 @@ final class CachedDnsFakeResolver implements DnsResolverInterface
         return $this->requests;
     }
 
+    /** @throws \RuntimeException */
     #[\Override]
     public function cancel(int $id): bool
     {
+        if ($this->rejectCancelCount > 0) {
+            --$this->rejectCancelCount;
+
+            throw new \RuntimeException('Injected DNS cancellation rejection.');
+        }
         if (!isset($this->jobs[$id])) {
             return false;
         }

@@ -2,13 +2,13 @@ name: "Release Certification"
 
 # Intentionally opt-in: a 30-minute soak and full A/A then A/B paired comparisons
 # are run for a selected final candidate, never on routine PR synchronize.
-# A new commit does not silently cancel an earlier manual certification run.
+# Distinct immutable candidates retain independent evidence; duplicate runs cancel.
 
 on:
   workflow_dispatch:
     inputs:
       candidate_sha:
-        description: "Exact 40-character Runwire 4.1 release candidate SHA (never default to main)"
+        description: "Exact 40-character Runwire 4.2 release candidate SHA (never default to main)"
         required: true
         type: string
   pull_request:
@@ -16,15 +16,15 @@ on:
     branches: [ "main", "master", "develop", "development" ]
 
 concurrency:
-  group: release-certification-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: release-certification-${{ inputs.candidate_sha || github.event.pull_request.head.sha }}-${{ github.event.label.name && github.event.label.name != 'release-certification' && github.event.label.name || 'candidate' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  BASELINE_TAG: '4.0.1'
-  PUBLISHED_BASELINE_SHA: '97b3be57f5d1c3f502cee685bc5ee8a9cc9a49cf'
+  BASELINE_TAG: '4.1.1'
+  PUBLISHED_BASELINE_SHA: '0576e233b99b67489e41258837f5ea01b1c6944d'
   CANDIDATE_SHA: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
 
 jobs:
@@ -103,9 +103,9 @@ jobs:
             echo "::error::Checkout revision does not match frozen candidate SHA."
             exit 1
           }
-          printf 'Frozen 4.1 candidate: %s\n' "$actual"
+          printf 'Frozen 4.2 candidate: %s\n' "$actual"
 
-      - name: Checkout published 4.0.1 baseline
+      - name: Checkout published 4.1.1 baseline
         uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.BASELINE_TAG }}
@@ -148,11 +148,59 @@ jobs:
           }
           '
 
+      - name: Verify strict matched-runner CPU affinity and topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v taskset >/dev/null
+          output="release-certification/matched"
+          mkdir -p "$output"
+          GITHUB_SHA="$(git -C candidate rev-parse HEAD)" python3 candidate/benchmarks/release_topology_inventory.py > "$output/release-topology-inventory.json"
+          jq -e --arg baseline "$BASELINE_SHA" --arg candidate "${CANDIDATE_SHA,,}" '
+            .schema == "runwire-comparator-topology-v1"
+            and .published_baseline == $baseline
+            and .candidate_source == $candidate
+            and .experiment.paired_trials == 5
+            and .experiment.comparison_modes == ["aa", "ab"]
+            and .experiment.same_runner_calibration == true
+            and .experiment.regression_budget_percent == 2
+            and .experiment.trial_seconds == 180
+            and .experiment.warmup_seconds == 30
+            and .experiment.soak_seconds == 1800
+            and .isolation.mode == "pinned_distinct_physical_cores"
+            and .isolation.same_server_cpu_for_baseline_and_candidate == true
+            and .isolation.client_separate_physical_core == true
+            and .isolation.server_cpu != .isolation.client_cpu
+            and (.runner.allowed_logical_cores | length >= 2)
+          ' "$output/release-topology-inventory.json"
+          taskset -c "$(jq -r '.isolation.server_cpu' "$output/release-topology-inventory.json")" true
+          taskset -c "$(jq -r '.isolation.client_cpu' "$output/release-topology-inventory.json")" true
+
       - name: Install candidate and baseline dependencies
         shell: bash
         run: |
           composer install --working-dir=candidate --no-interaction --prefer-dist --no-progress
           composer install --working-dir=baseline --no-interaction --prefer-dist --no-progress
+
+      - name: Record matched dependency and tooling provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="release-certification/matched"
+          mkdir -p "$output"
+          php -v > "$output/php-version.txt"
+          php -m > "$output/php-extensions.txt"
+          composer --version > "$output/composer-version.txt"
+          for revision in baseline candidate; do
+            test -s "$revision/composer.lock"
+            jq -S '{
+              packages: [.packages[] | {name, version, source: .source.reference, dist: .dist.reference}],
+              dev: .["packages-dev"] | map({name, version, source: .source.reference, dist: .dist.reference})
+            }' "$revision/composer.lock" > "$output/$revision-resolved-packages.json"
+            sha256sum "$revision/composer.lock" >> "$output/lock-sha256sums.txt"
+            sha256sum "$revision/vendor/infocyph/phpforge/resources/engineering-principles.md" >> "$output/phpforge-principles-sha256sums.txt"
+          done
+          diff -u "$output/baseline-resolved-packages.json" "$output/candidate-resolved-packages.json"
 
       - name: Test sustained benchmark accounting
         working-directory: candidate
@@ -268,7 +316,7 @@ jobs:
             echo "::error::Checkout revision does not match frozen candidate SHA."
             exit 1
           }
-          printf 'Frozen 4.1 candidate: %s\n' "$actual"
+          printf 'Frozen 4.2 candidate: %s\n' "$actual"
 
 
       - name: Setup release PHP runtime
@@ -338,7 +386,7 @@ jobs:
             sleep 0.02
           done
 
-          export RUNWIRE_RUNTIME_VERSION="4.1.x-candidate"
+          export RUNWIRE_RUNTIME_VERSION="4.2.x-candidate"
           export RUNWIRE_RUNTIME_BUILD="$RUNWIRE_CANDIDATE_BUILD"
           export RUNWIRE_PHP_VERSION="$(php -r 'echo PHP_VERSION;')"
           export RUNWIRE_INSTRUMENTATION="release-certification-soak"
@@ -468,16 +516,16 @@ jobs:
             "name": "runwire/standalone-release-smoke",
             "type": "project",
             "repositories": [
-              {"type": "path", "url": "../package", "options": {"symlink": false, "versions": {"infocyph/runwire": "4.1.x-dev"}}}
+              {"type": "path", "url": "../package", "options": {"symlink": false, "versions": {"infocyph/runwire": "4.2.x-dev"}}}
             ],
-            "require": {"infocyph/runwire": "4.1.x-dev"},
+            "require": {"infocyph/runwire": "4.2.x-dev"},
             "minimum-stability": "dev",
             "prefer-stable": true
           }
           JSON
           composer install --working-dir="$workspace/consumer" --no-interaction --no-progress --prefer-dist --no-scripts --no-plugins
           composer show --working-dir="$workspace/consumer" --format=json infocyph/runwire \
-            | jq -e '.versions | index("4.1.x-dev") != null' >/dev/null
+            | jq -e '.versions | index("4.2.x-dev") != null' >/dev/null
           composer check-platform-reqs --working-dir="$workspace/consumer" --no-dev
           cmp runwire/src/RuntimeOptions.php "$workspace/consumer/vendor/infocyph/runwire/src/RuntimeOptions.php"
           cmp runwire/composer.json "$workspace/consumer/vendor/infocyph/runwire/composer.json"
@@ -603,7 +651,7 @@ jobs:
             echo "::error::Checkout revision does not match frozen candidate SHA."
             exit 1
           }
-          printf 'Frozen 4.1 candidate: %s\n' "$actual"
+          printf 'Frozen 4.2 candidate: %s\n' "$actual"
 
 
       - name: Setup release-analysis runtime

@@ -8,8 +8,10 @@ use Closure;
 use Infocyph\Runwire\Http\Http2\Enum\StreamState;
 use Infocyph\Runwire\Http\Http2\Http2ResponseWriter;
 use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
+use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\ByteQueue;
+use Infocyph\Runwire\WebSocket\WebSocketSession;
 
 /**
  * Stores mutable state for one HTTP/2 stream.
@@ -28,6 +30,8 @@ final class Http2Stream
 
     public bool $endPending = false;
 
+    public bool $extendedConnect = false;
+
     public bool $headersReceived = false;
 
     public ?int $idleTimer = null;
@@ -37,6 +41,12 @@ final class Http2Stream
     public StreamState $state = StreamState::IDLE;
 
     public bool $trailersReceived = false;
+
+    public ?float $uploadDeadlineAt = null;
+
+    public ?WebSocketSession $webSocket = null;
+
+    public ?Http2WebSocketTransport $webSocketTransport = null;
 
     public bool $writePressured = false;
 
@@ -113,5 +123,11 @@ final class Http2Stream
         $this->outbound->clear();
         $this->endPending = false;
         $this->body->cancel();
+    }
+
+    /** @internal Check an enabled upload ceiling without reading the clock when disabled. */
+    public function uploadExpired(LoopInterface $loop): bool
+    {
+        return $this->uploadDeadlineAt !== null && $loop->now() >= $this->uploadDeadlineAt;
     }
 }

@@ -49,6 +49,27 @@ final class ChildSet
     }
 
     /**
+     * An admitted slot settles only with one serving owner, or after removal and reaping.
+     * @param array<string, WorkerGroup> $groups
+     * @param array<int, ChildRecord> $children
+     */
+    public static function memoryReservationSettled(string $group, int $slot, array $groups, array $children): bool
+    {
+        $owners = array_filter(
+            $children,
+            static fn(ChildRecord $child): bool => $child->group->name === $group && $child->slot === $slot,
+        );
+        if ($slot >= ($groups[$group]->count ?? 0)) {
+            return $owners === [];
+        }
+
+        return count($owners) === 1 && array_all(
+            $owners,
+            static fn(ChildRecord $child): bool => $child->state->serving() && !$child->expectedStop,
+        );
+    }
+
+    /**
      * @param array<string, WorkerGroup> $groups
      * @param array<string, array<int, int>> $currentSlots
      * @param array<int, ChildRecord> $children

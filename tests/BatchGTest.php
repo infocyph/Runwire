@@ -235,14 +235,31 @@ it('routes development file changes through the existing rolling reload path', f
             },
             shutdownTimeoutSeconds: 0.1,
         ));
-        $loop->delay(0.08, static function () use ($watched): void {
-            file_put_contents($watched, 'changed-content');
+        // Wait for actual startup and replacement rather than guessing runner scheduling latency.
+        $changed = false;
+        $poll = $loop->repeat(0.02, static function () use ($supervisor, $generations, $watched, &$changed): void {
+            $observed = file($generations, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            if ($observed === false) {
+                return;
+            }
+            if (!$changed && in_array('1', $observed, true)) {
+                file_put_contents($watched, 'changed-content');
+                $changed = true;
+            }
+            if ($changed && in_array('2', $observed, true)) {
+                $supervisor->stop();
+            }
         });
-        $loop->delay(0.25, static function () use ($supervisor): void {
+        $watchdog = $loop->delay(5.0, static function () use ($supervisor): void {
             $supervisor->stop();
         });
 
-        $supervisor->run();
+        try {
+            $supervisor->run();
+        } finally {
+            $loop->cancel($poll);
+            $loop->cancel($watchdog);
+        }
 
         $observed = file($generations, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         expect($observed)->toContain('1')->toContain('2')

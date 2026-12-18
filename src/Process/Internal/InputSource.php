@@ -66,6 +66,12 @@ final class InputSource
         $this->eof = true;
     }
 
+    /** Return bytes acquired from the source, not a guarantee of child consumption. */
+    public function bytesProduced(): int
+    {
+        return $this->bytesProduced;
+    }
+
     /**
      * Restores the original blocking mode of a stream-backed source.
      */
@@ -116,10 +122,11 @@ final class InputSource
             return '';
         }
 
-        $this->bytesProduced += strlen($chunk);
-        if ($this->bytesProduced > $this->maxBytes) {
+        $length = strlen($chunk);
+        if ($length > $this->maxBytes - $this->bytesProduced) {
             throw new ProcessException('stdin exceeds the process policy byte limit.');
         }
+        $this->bytesProduced += $length;
 
         return $chunk;
     }

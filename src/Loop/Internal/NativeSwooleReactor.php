@@ -109,11 +109,14 @@ final readonly class NativeSwooleReactor implements SwooleReactorInterface
 
     /**
      * Defer a callback onto the reactor.
+     * @throws \RuntimeException
      */
     #[\Override]
     public function defer(Closure $callback): void
     {
-        ($this->eventDefer)($callback);
+        if (($this->eventDefer)($callback) === false) {
+            throw new RuntimeException('Swoole/OpenSwoole rejected the deferred callback.');
+        }
     }
 
     /**

@@ -16,5 +16,7 @@ final class Http1PolicyAttempt
 
     public bool $responseStarted = false;
 
+    public ?int $retryAfter = null;
+
     public bool $suppressBody = false;
 }

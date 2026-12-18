@@ -106,11 +106,11 @@ function adaptiveMatrixCv(array $values): float
     if ($count < 2) {
         throw new RuntimeException('Adaptive variance needs repeated positive throughput samples.');
     }
-    $mean = array_sum($values) / (float) $count;
+    $mean = (float) array_sum($values) / (float) $count;
     if ($mean <= 0) {
         throw new RuntimeException('Adaptive variance needs repeated positive throughput samples.');
     }
-    $squares = array_sum(array_map(static fn(float $value): float => ($value - $mean) ** 2.0, $values));
+    $squares = (float) array_sum(array_map(static fn(float $value): float => ($value - $mean) ** 2.0, $values));
 
     return sqrt($squares / (float) (count($values) - 1)) / $mean * 100.0;
 }

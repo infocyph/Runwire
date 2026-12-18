@@ -109,6 +109,19 @@ final class CancellationSource
         return $child;
     }
 
+    /**
+     * Create a structured child constrained by the current caller as well as
+     * the owning scope and requested deadline.
+     * @internal
+     * @throws \Throwable
+     */
+    public function childForCaller(CancellationToken $caller, ?RequestDeadline $deadline = null): self
+    {
+        $caller->throwIfCancelled();
+
+        return $this->child(self::earliestDeadline($caller->deadline(), $deadline ?? RequestDeadline::unlimited()));
+    }
+
     /** Disposes the source and releases parent links, structured children, and observers. */
     public function dispose(): void
     {

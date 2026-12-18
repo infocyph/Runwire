@@ -9,7 +9,9 @@ require_once __DIR__ . '/Support/ProcessFixture.php';
 use Infocyph\Runwire\CancellationSource;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Executor\ProcessExecutor;
+use Infocyph\Runwire\Filesystem\AsyncFileHandleInterface;
 use Infocyph\Runwire\Filesystem\AsyncFileSystem;
+use Infocyph\Runwire\Filesystem\Enum\FileAccessMode;
 
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\RequestDeadline;
@@ -253,12 +255,12 @@ it('retires an active filesystem read on a paused worker exactly once', function
             },
         );
         // The executor's deferred pump assigns the read before this callback runs.
-        $loop->defer(static function () use ($executor, $filesystem, $id, $loop): void {
+        $loop->defer(static function () use ($executor, $filesystem, $id): void {
             expect($executor->diagnostics()['active'])->toBe(1)
                 ->and($filesystem->cancel($id))->toBeTrue()
                 ->and($filesystem->cancel($id))->toBeFalse();
-            $loop->stop();
         });
+        $executor->onDrained($loop->stop(...));
         $loop->run();
 
         expect($callbacks)->toHaveCount(1)
@@ -318,5 +320,150 @@ it('exposes host rename replacement and failed target path without pretending cr
             unlink($to);
         }
         rmdir($directory);
+    }
+});
+
+it('rejects overflowing file ranges before allocating any worker job', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $files = new AsyncFileSystem($executor);
+
+    try {
+        expect(fn() => $files->read('/tmp/runwire-range', 2, static function (): void {}, PHP_INT_MAX - 1))
+            ->toThrow(InvalidArgumentException::class)
+            ->and(fn() => $files->write('/tmp/runwire-range', 'ab', static function (): void {}, PHP_INT_MAX - 1))
+            ->toThrow(InvalidArgumentException::class)
+            ->and($executor->diagnostics()['submitted'])->toBe(0)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+    }
+});
+
+it('reuses one executor worker after a large packet has been transmitted', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-packet-reuse-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $files = new AsyncFileSystem($executor);
+    $bytes = str_repeat("ab\0\xff", 65_536);
+    $results = [];
+
+    try {
+        $files->write($path, $bytes, static function (int $written, ?Throwable $error) use (&$results): void {
+            $results[] = [$written, $error];
+        });
+        $files->read($path, strlen($bytes), static function (string $read, ?Throwable $error) use (&$results): void {
+            $results[] = [hash('sha256', $read), $error];
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+
+        expect($results)->toBe([[strlen($bytes), null], [hash('sha256', $bytes), null]])
+            ->and($executor->diagnostics()['completed'])->toBe(2)
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
+
+it('does not mutate a file when a queued write expires before dispatch', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-expired-write-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'original');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $files = new AsyncFileSystem($executor);
+    $results = [];
+    try {
+        $files->write($path, 'changed', static function (int $value, ?Throwable $error) use (&$results): void {
+            $results[] = [$value, $error];
+        }, deadline: new \Infocyph\Runwire\RequestDeadline(0));
+        $loop->run();
+        expect($results)->toHaveCount(1)
+            ->and($results[0][0])->toBe(0)
+            ->and($results[0][1])->toBeInstanceOf(CancelledException::class)
+            ->and(file_get_contents($path))->toBe('original')
+            ->and($executor->diagnostics()['workers'])->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
+
+it('retires an unacknowledged idle descriptor close before reusing capacity', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-close-timeout-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, 'fixture');
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $files = new AsyncFileSystem($executor);
+    $handle = null;
+    $read = false;
+
+    try {
+        $files->open($path, FileAccessMode::READ, static function (?AsyncFileHandleInterface $opened, ?Throwable $error) use ($loop, &$handle): void {
+            expect($error)->toBeNull();
+            $handle = $opened;
+            $loop->stop();
+        });
+        $loop->run();
+        \PHPUnit\Framework\Assert::assertInstanceOf(AsyncFileHandleInterface::class, $handle);
+        pauseAsyncFileTestWorker($executor);
+        $handle->close();
+        $files->read($path, 7, static function (string $bytes, ?Throwable $error) use (&$read): void {
+            expect($error)->toBeNull()->and($bytes)->toBe('fixture');
+            $read = true;
+        }, deadline: RequestDeadline::afterSeconds(10.0, hrtime(true)));
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+
+        expect($read)->toBeTrue()
+            ->and((new ReflectionProperty(ProcessExecutor::class, 'nextWorkerId'))->getValue($executor))->toBe(3)
+            ->and($executor->diagnostics()['workers'])->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(0);
+    } finally {
+        $executor->close();
+        unlink($path);
+    }
+});
+
+it('uses the same bounded regular-descriptor read semantics for path and persistent jobs', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'runwire-file-range-parity-');
+    \PHPUnit\Framework\Assert::assertIsString($path);
+    file_put_contents($path, "a\0b");
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 4);
+    $files = new AsyncFileSystem($executor);
+    $results = [];
+    $capture = static function (string $bytes, ?Throwable $error) use (&$results): void {
+        $results[] = [$bytes, $error];
+    };
+    try {
+        $files->read($path, 0, $capture, offset: 1);
+        $files->read($path, 2, $capture, offset: 10);
+        $files->read($path, 3, $capture, offset: 1);
+        $files->open($path, \Infocyph\Runwire\Filesystem\Enum\FileAccessMode::READ, static function (?\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface $handle, ?Throwable $error) use ($capture): void {
+            expect($error)->toBeNull();
+            \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Filesystem\AsyncFileHandleInterface::class, $handle);
+            $handle->read(0, static function (string $bytes, ?Throwable $error) use ($handle, $capture): void {
+                $capture($bytes, $error);
+                $handle->read(2, static function (string $bytes, ?Throwable $error) use ($handle, $capture): void {
+                    $capture($bytes, $error);
+                    $handle->read(3, static function (string $bytes, ?Throwable $error) use ($handle, $capture): void {
+                        $capture($bytes, $error);
+                        $handle->close();
+                    }, offset: 1);
+                }, offset: 10);
+            }, offset: 1);
+        });
+        $executor->onDrained($executor->close(...));
+        $loop->run();
+        expect($results)->toBe([['', null], ['', null], ["\0b", null], ['', null], ['', null], ["\0b", null]])
+            ->and(file_get_contents($path))->toBe("a\0b");
+    } finally {
+        $executor->close();
+        unlink($path);
     }
 });

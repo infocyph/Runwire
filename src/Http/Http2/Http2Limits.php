@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Http\Http2;
 
 use Infocyph\Runwire\Http\AdaptiveProtocolPolicy;
 use Infocyph\Runwire\Http\Enum\AdaptivePolicyMode;
+use Infocyph\Runwire\Http\Internal\ExtendedConnectMetadata;
 use InvalidArgumentException;
 
 /**
@@ -13,6 +14,8 @@ use InvalidArgumentException;
  */
 final readonly class Http2Limits
 {
+    private ExtendedConnectMetadata $webSocketConnect;
+
     /**
      * Create and validate HTTP/2 connection limits.
      * @throws \InvalidArgumentException
@@ -47,6 +50,7 @@ final readonly class Http2Limits
             highWatermarkBasisPoints: 3_000,
         ),
     ) {
+        $this->webSocketConnect = new ExtendedConnectMetadata();
         if ($maxInboundFrameSize < 16_384 || $maxInboundFrameSize > 0xFF_FFFF) {
             throw new InvalidArgumentException('HTTP/2 maximum inbound frame size must be between 16384 and 16777215.');
         }
@@ -92,7 +96,53 @@ final readonly class Http2Limits
      */
     public function initialReceiveWindow(): int
     {
-        return min(65_535, $this->maxPendingBodyBytesPerStream);
+        return min(0x7FFF_FFFF, $this->maxPendingBodyBytesPerStream);
+    }
+
+    /** Return whether RFC 8441 is explicitly enabled for these limits. */
+    public function webSocketConnectEnabled(): bool
+    {
+        return $this->webSocketConnect->value !== null;
+    }
+
+    /**
+     * Return an immutable opt-in configuration without changing existing constructors.
+     * @throws \InvalidArgumentException
+     */
+    public function withWebSocketConnect(): self
+    {
+        if ($this->webSocketConnectEnabled()) {
+            return $this;
+        }
+        $limits = new self(
+            $this->maxInboundFrameSize,
+            $this->maxHeaderBlockBytes,
+            $this->maxContinuationFrames,
+            $this->maxHeaderListBytes,
+            $this->maxHeaderCount,
+            $this->maxDynamicTableBytes,
+            $this->maxConcurrentStreams,
+            $this->maxStreamsPerConnection,
+            $this->maxBodyBytes,
+            $this->maxPendingBodyBytesPerStream,
+            $this->bodyLowWatermarkBytes,
+            $this->bodyHighWatermarkBytes,
+            $this->maxPendingResponseBytesPerStream,
+            $this->responseLowWatermarkBytes,
+            $this->responseHighWatermarkBytes,
+            $this->maxPendingResponseBytesPerConnection,
+            $this->maxWireQueueBytes,
+            $this->maxFramesPerTurn,
+            $this->maxFramesPerFlush,
+            $this->maxControlFramesPerSecond,
+            $this->headerBlockTimeoutSeconds,
+            $this->streamIdleTimeoutSeconds,
+            $this->drainTimeoutSeconds,
+            $this->adaptive,
+        );
+        $limits->webSocketConnect->value = 'websocket';
+
+        return $limits;
     }
 
     /**

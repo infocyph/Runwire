@@ -17,9 +17,14 @@ use Infocyph\Runwire\Http\Http2\Internal\ResponseScheduler;
 use Infocyph\Runwire\Http\Http2\Internal\StreamError;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Metrics\Enum\ApplicationErrorClass;
+use Infocyph\Runwire\Metrics\RuntimeMetrics;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\WriteState;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
+use Infocyph\Runwire\Runtime\RequestExecutionPolicy;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -45,11 +50,15 @@ final class Http2Connection
 
     private bool $closed = false;
 
+    private ?ApplicationErrorClass $connectionFailure = null;
+
     private bool $draining = false;
 
     private ?int $drainTimer = null;
 
     private bool $errorClosePending = false;
+
+    private ?RuntimeMetrics $errorMetrics = null;
 
     private bool $firstFrame = true;
 
@@ -84,6 +93,7 @@ final class Http2Connection
         $this->controlBudget = new ControlFrameBudget($loop, $limits->maxControlFramesPerSecond);
 
         $this->output = self::createOutput($this);
+        $this->output->setContinuationLoop($loop);
         $this->requests = self::createRequests($this, $handlerClosure);
         $this->output->setActiveStreamCount(fn(): int => $this->requests->count());
         $connection->onData(fn() => $this->pump());
@@ -95,6 +105,14 @@ final class Http2Connection
         }
         $this->armSettingsAckTimer();
         $this->output->sendControl(FrameWriter::settings(PeerSettings::local($limits)));
+        $window = min($limits->initialReceiveWindow(), $connection->bufferBudget()?->limit() ?? PHP_INT_MAX);
+        foreach ($this->flow->creditReceive(null, $window - 65_535) as $frame) {
+            if (!$this->output->sendControl($frame)->accepted()) {
+                $connection->abort();
+
+                break;
+            }
+        }
     }
 
     /**
@@ -103,6 +121,49 @@ final class Http2Connection
     public function activeStreams(): int
     {
         return $this->requests->count();
+    }
+
+    /**
+     * Read live stream pressure without adding per-frame instrumentation.
+     * @return array<string, int>|null
+     * @internal
+     */
+    public function backpressureSnapshot(): ?array
+    {
+        if ($this->closed) {
+            return null;
+        }
+
+        $sample = [
+            'request_body_bytes' => 0,
+            'pressured_request_bodies' => 0,
+            'response_stream_bytes' => 0,
+            'pressured_response_streams' => 0,
+            'flow_blocked_streams' => 0,
+            'protocol_wire_bytes' => $this->output->queuedWireBytes(),
+        ];
+        foreach ($this->requests->streams() as $stream) {
+            $queued = $stream->outbound->bytes();
+            $sample['request_body_bytes'] += $stream->body->bufferedBytes();
+            $sample['pressured_request_bodies'] += (int) $stream->body->pressured();
+            $sample['response_stream_bytes'] += $queued;
+            $sample['pressured_response_streams'] += (int) $stream->writePressured;
+            $sample['flow_blocked_streams'] += (int) ($queued > 0 && $this->flow->availableSend($stream) === 0);
+        }
+
+        return $sample;
+    }
+
+    /** @internal Configure the native upload ceiling before request admission. */
+    public function configureUploadDeadline(RequestExecutionPolicy $policy): void
+    {
+        $this->requests->configureUploadDeadline($policy);
+    }
+
+    /** @internal Return the specific native protocol failure, if any. */
+    public function connectionFailure(): ?ApplicationErrorClass
+    {
+        return $this->connectionFailure;
     }
 
     /**
@@ -119,19 +180,19 @@ final class Http2Connection
 
         $this->draining = true;
         $this->requests->setDraining(true);
-        $this->output->sendControl(FrameWriter::goAway($this->requests->lastAcceptedStreamId(), ErrorCode::NO_ERROR));
-        $this->finishDrainIfReady();
-        if ($this->isClosedState()) {
-            return;
-        }
 
-        $this->drainTimer = $this->loop->delay($this->limits->drainTimeoutSeconds, function (): void {
-            $this->drainTimer = null;
-            if (!$this->closed) {
-                $this->closed = true;
-                $this->connection->abort(CloseReason::LOCAL_ABORT);
+        try {
+            $this->armDrainTimer();
+            if (!$this->output->sendControl(FrameWriter::goAway($this->requests->lastAcceptedStreamId(), ErrorCode::NO_ERROR))->accepted()) {
+                throw new RuntimeException('HTTP/2 GOAWAY could not be admitted.');
             }
-        });
+            $this->requests->drainWebSockets();
+            $this->finishDrainIfReady();
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, $this->connection->abort(...));
+
+            throw $error;
+        }
     }
 
     /** @internal Reports an accepted header block awaiting request dispatch. */
@@ -146,6 +207,12 @@ final class Http2Connection
     public function lastClientStreamId(): int
     {
         return $this->requests->lastClientStreamId();
+    }
+
+    /** @internal Observe stream-scoped failures on their existing terminal path. */
+    public function observeStreamErrors(RuntimeMetrics $metrics): void
+    {
+        $this->errorMetrics = $metrics;
     }
 
     /**
@@ -201,12 +268,23 @@ final class Http2Connection
         $this->settingsAckTimer = null;
     }
 
+    private function armDrainTimer(): void
+    {
+        $this->drainTimer = $this->loop->delay($this->limits->drainTimeoutSeconds, function (): void {
+            $this->drainTimer = null;
+            if (!$this->closed) {
+                $this->closed = true;
+                $this->connection->abort(CloseReason::LOCAL_ABORT);
+            }
+        });
+    }
+
     private function armSettingsAckTimer(): void
     {
         $this->settingsAckTimer = $this->loop->delay($this->limits->headerBlockTimeoutSeconds, function (): void {
             $this->settingsAckTimer = null;
             if (!$this->closed && !$this->settingsAcked) {
-                $this->failConnection(ErrorCode::SETTINGS_TIMEOUT, 'Peer did not acknowledge server SETTINGS in time.');
+                $this->failConnection(ErrorCode::SETTINGS_TIMEOUT);
             }
         });
     }
@@ -228,14 +306,17 @@ final class Http2Connection
         }
     }
 
+    /** @throws \Throwable */
     private function cleanup(): void
     {
         $this->closed = true;
-        $this->cancelRuntimeTimers();
-        $this->requests->cleanup();
-        $this->output->cleanup();
+        $failure = ConnectionCallbackDispatcher::retire(null, $this->cancelRuntimeTimers(...), $this->requests->cleanup(...), $this->output->cleanup(...));
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
+    /** @throws \Throwable */
     private function cleanupClosed(Http2Stream $stream): void
     {
         $this->requests->cleanupIfClosed($stream);
@@ -273,12 +354,13 @@ final class Http2Connection
      * @throws \OverflowException
      * @throws \Throwable
      */
-    private function failConnection(ErrorCode $code, string $message): void
+    private function failConnection(ErrorCode $code): void
     {
         if ($this->closed) {
             return;
         }
 
+        $this->connectionFailure = ApplicationErrorClass::fromHttp2Failure($code);
         $this->closed = true;
         $this->cancelRuntimeTimers();
         $this->requests->cleanup();
@@ -290,9 +372,9 @@ final class Http2Connection
         }
 
         $result = $this->output->sendControl(FrameWriter::goAway(
-            $this->requests->lastClientStreamId(),
+            $this->requests->lastAcceptedStreamId(),
             $code,
-            substr($message, 0, 128),
+            $code->name,
         ));
         if ($result->state === WriteState::CLOSED) {
             $this->connection->abort(CloseReason::PROTOCOL_ERROR);
@@ -322,6 +404,7 @@ final class Http2Connection
         $this->connection->closeGracefully();
     }
 
+    /** @throws \Throwable */
     private function handleEof(): void
     {
         if ($this->closed) {
@@ -333,6 +416,7 @@ final class Http2Connection
 
     /**
      * @throws \Infocyph\Runwire\Http\Http2\Internal\ConnectionError
+     * @throws \Throwable
      */
     private function handleGoAway(Frame $frame): void
     {
@@ -342,6 +426,7 @@ final class Http2Connection
         if (strlen($frame->payload) < 8) {
             throw new ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'HTTP/2 GOAWAY payload must contain at least eight bytes.');
         }
+        $this->drain();
     }
 
     /**
@@ -403,6 +488,7 @@ final class Http2Connection
 
     /**
      * @throws \Infocyph\Runwire\Http\Http2\Internal\ConnectionError
+     * @throws \Throwable
      */
     private function handleReset(Frame $frame): void
     {
@@ -462,6 +548,7 @@ final class Http2Connection
             return;
         }
 
+        $this->errorMetrics?->recordError($error->classification());
         $this->output->sendControl(FrameWriter::rstStream($error->streamId, $error->errorCode));
         $stream = $this->requests->stream($error->streamId);
         if ($stream !== null) {
@@ -502,13 +589,7 @@ final class Http2Connection
             return;
         }
         $this->flow->updateStreamSend($stream, $increment);
-        $this->requests->touch($stream);
         $this->output->flush();
-    }
-
-    private function isClosedState(): bool
-    {
-        return $this->closed;
     }
 
     /**
@@ -528,11 +609,12 @@ final class Http2Connection
             return;
         }
 
-        $this->parserDeferred = $this->loop->defer(function (): void {
-            $this->parserDeferred = null;
-            if (!$this->closed) {
-                $this->processBufferedFrames('');
+        $this->parserDeferred = $this->loop->defer(function (int $handle): void {
+            if ($this->parserDeferred !== $handle) {
+                return;
             }
+            $this->parserDeferred = null;
+            $this->pump();
         });
     }
 
@@ -592,21 +674,16 @@ final class Http2Connection
         }
 
         try {
-            $data = $this->connection->read();
-            if ($data === '') {
-                return;
-            }
-
-            $data = $this->consumePreface($data);
-            if ($data === '' || !$this->prefaceComplete) {
+            $data = $this->consumePreface($this->connection->read());
+            if (!$this->prefaceComplete) {
                 return;
             }
 
             $this->processBufferedFrames($data);
         } catch (ConnectionError $error) {
-            $this->failConnection($error->errorCode, $error->getMessage());
+            $this->failConnection($error->errorCode);
         } catch (Throwable) {
-            $this->failConnection(ErrorCode::INTERNAL_ERROR, 'Internal server error.');
+            $this->failConnection(ErrorCode::INTERNAL_ERROR);
         }
     }
 
@@ -617,7 +694,9 @@ final class Http2Connection
 
     private function touch(Http2Stream $stream): void
     {
-        $this->requests->touch($stream);
+        if ($stream->localOpen() || $stream->remoteOpen()) {
+            $this->requests->touch($stream);
+        }
     }
 
     /**

@@ -15,6 +15,10 @@ use Infocyph\Runwire\Supervisor\WorkerGroup;
  */
 final class ChildRecord
 {
+    public bool $discardingLifecycleFrame = false;
+
+    public ?int $lastHeartbeatNs = null;
+
     /**
      * Create a child-process supervision record.
      *

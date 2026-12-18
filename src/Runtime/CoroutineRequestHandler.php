@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Runtime;
 
 use Closure;
+use Infocyph\Runwire\Coroutine\CoroutinePolicy;
 use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Coroutine\Task;
+use Infocyph\Runwire\Exception\RuntimeUnavailableException;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
+use Infocyph\Runwire\Loop\Internal\NativeSwooleReactor;
 use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Loop\SwooleLoop;
+use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Throwable;
 
 /**
@@ -61,6 +66,35 @@ final class CoroutineRequestHandler implements LoopAwareRequestHandlerInterface
 
             throw $error;
         }
+    }
+
+    /**
+     * Bind each hosted request to its own scheduler on the worker's existing reactor.
+     *
+     * @param callable(HttpRequest, ResponseWriterInterface, CoroutineScope, SwooleLoop): void $handler
+     * @return Closure(HttpRequest, ResponseWriterInterface): void
+     */
+    public static function forSwoole(callable $handler, ?CoroutinePolicy $policy = null): Closure
+    {
+        return static function (HttpRequest $request, ResponseWriterInterface $writer) use ($handler, $policy): void {
+            $host = $request->context->runtime();
+            if ($host->driver !== RuntimeDriver::SWOOLE || !$host->capabilities->hostNativeCoroutines) {
+                throw new RuntimeUnavailableException('The handler requires a Swoole/OpenSwoole request context.');
+            }
+
+            // Cache only immutable native method bindings, never a request or loop.
+            static $reactor = null;
+            if (!$reactor instanceof NativeSwooleReactor) {
+                $reactor = new NativeSwooleReactor();
+            }
+            if ($reactor->coroutineId() < 0) {
+                throw new RuntimeUnavailableException('The handler requires an active host coroutine.');
+            }
+            $loop = new SwooleLoop($reactor);
+            new CoroutineRuntime($loop, $policy)->runRequest($request->context, static function (CoroutineScope $scope) use ($handler, $request, $writer, $loop): void {
+                $handler($request, $writer, $scope, $loop);
+            });
+        };
     }
 
     /**

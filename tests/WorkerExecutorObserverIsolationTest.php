@@ -2,9 +2,13 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Supervisor\WorkerContext;
+use RuntimeException;
+use Throwable;
 
 it('drains every owned executor even when one completion observer throws', function (): void {
     $loop = new SelectLoop();
@@ -40,5 +44,40 @@ it('drains every owned executor even when one completion observer throws', funct
         $first->close();
         $second->close();
         $worker->close();
+    }
+});
+
+it('retains worker-owned executors until rejected cleanup handles are retired', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $worker = new WorkerContext('executor-retry', 0, 1, posix_getpid(), posix_getpid());
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $events = [];
+    try {
+        $worker->ownExecutor($executor);
+        $executor->submit(
+            'sleep',
+            ['milliseconds' => 1],
+            static function (mixed $value, ?Throwable $error) use (&$events): void {
+                expect($value)->toBeNull()
+                    ->and($error)->toBeInstanceOf(\Infocyph\Runwire\Exception\CancelledException::class);
+                $events[] = 'cancelled';
+            },
+            deadline: \Infocyph\Runwire\RequestDeadline::afterSeconds(60.0, hrtime(true)),
+        );
+        $reactor->rejectClearCount = 2;
+        expect(fn() => $worker->requestStop())->toThrow(RuntimeException::class, 'Worker executor retirement remains unresolved')
+            ->and($executor->retirementPending())->toBeTrue()
+            ->and($events)->toBe(['cancelled'])
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $worker->close();
+        $loop->run();
+        expect($executor->retirementPending())->toBeFalse()
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($events)->toBe(['cancelled']);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $worker->close();
+        $executor->close();
     }
 });

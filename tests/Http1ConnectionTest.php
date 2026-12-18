@@ -449,3 +449,144 @@ it('preserves HEAD semantics and falls back when a coalesced write exceeds the s
     $connection->abort();
     fclose($client);
 });
+
+it('accepts an exact-limit request line with fragmented CRLF and rejects a longer line', function (bool $tooLong): void {
+    [$server, $client] = runwireHttpPair();
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $server);
+    $line = 'GET /boundary HTTP/1.1';
+    $requests = 0;
+    new Http1Connection(
+        $loop,
+        $connection,
+        new Http1Limits(maxRequestLineBytes: strlen($line)),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$requests): void {
+            expect($request->target)->toBe('/boundary');
+            ++$requests;
+            $writer->end('ok');
+        },
+    );
+
+    try {
+        fwrite($client, $line . ($tooLong ? 'X' : '') . "\r");
+        $loop->delay(0.01, $loop->stop(...));
+        $loop->run();
+        expect($requests)->toBe(0);
+        if (!$tooLong) {
+            fwrite($client, "\nHost: x\r\nConnection: close\r\n\r\n");
+        }
+        $loop->delay(0.1, $loop->stop(...));
+        $loop->run();
+        stream_set_blocking($client, false);
+        $response = stream_get_contents($client);
+        expect($requests)->toBe($tooLong ? 0 : 1)
+            ->and($response)->toStartWith($tooLong ? 'HTTP/1.1 414' : 'HTTP/1.1 200');
+    } finally {
+        $connection->abort();
+        fclose($client);
+    }
+})->with([false, true]);
+
+it('rejects ambiguous transfer coding fields without dispatching either request', function (string $fields): void {
+    $calls = 0;
+    $response = runwireHttpExchange(
+        "POST / HTTP/1.1\r\nHost: x\r\n{$fields}\r\n0\r\n\r\nGET /next HTTP/1.1\r\nHost: x\r\n\r\n",
+        static function () use (&$calls): void {
+            ++$calls;
+        },
+    );
+    expect($calls)->toBe(0)
+        ->and($response)->toStartWith('HTTP/1.1 400 Bad Request')
+        ->and(substr_count($response, 'HTTP/1.1 '))->toBe(1);
+})->with([
+    'empty coding' => "Transfer-Encoding: \r\n",
+    'leading empty coding' => "Transfer-Encoding: ,chunked\r\n",
+    'trailing empty coding' => "Transfer-Encoding: chunked,\r\n",
+    'duplicate field with empty value' => "Transfer-Encoding: chunked\r\nTransfer-Encoding: \r\n",
+    'duplicate coding' => "Transfer-Encoding: chunked, chunked\r\n",
+]);
+
+it('treats request method names as case-sensitive for special target forms', function (): void {
+    foreach (["options * HTTP/1.1", "connect x:443 HTTP/1.1"] as $line) {
+        expect(runwireHttpExchange("{$line}\r\nHost: x:443\r\n\r\n", static function (): void {}))
+            ->toStartWith('HTTP/1.1 400 Bad Request');
+    }
+    $response = runwireHttpExchange(
+        "connect /custom HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        static fn (HttpRequest $request, ResponseWriterInterface $writer) => $writer->end($request->method),
+    );
+    expect($response)->toEndWith("\r\n\r\nconnect");
+});
+
+it('writes native HTTP/1 informational responses without starting the final head', function (): void {
+    $response = runwireHttpExchange(
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            expect($request->method)->toBe('GET');
+            \PHPUnit\Framework\Assert::assertInstanceOf(\Infocyph\Runwire\Http\InformationalResponseWriterInterface::class, $writer);
+            expect($writer->informational(103, Headers::fromArray(['link' => '</style.css>; rel=preload']))->accepted())->toBeTrue()
+                ->and($writer->isStarted())->toBeFalse();
+            expect(fn() => $writer->informational(101))->toThrow(RuntimeException::class);
+            expect($writer->end('ok')->accepted())->toBeTrue();
+        },
+    );
+    expect($response)->toStartWith("HTTP/1.1 103 Early Hints\r\nlink: </style.css>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\n")
+        ->and($response)->toEndWith("\r\n\r\nok");
+});
+
+it('preserves ordered duplicate request trailers and refuses late security or framing fields', function (): void {
+    $values = [];
+    $handler = static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$values): void {
+        expect($request->body->trailers())->toBeNull();
+        $request->body->onData(static function ($body): void { $body->read(); });
+        $request->body->onEnd(static function ($body) use (&$values, $writer): void {
+            $values[] = $body->trailers()?->all('x-proof');
+            $writer->end('finished');
+        });
+    };
+    $prefix = "POST /upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\na\r\n0\r\n";
+    expect(runwireHttpExchange($prefix . "X-Proof: first\r\nX-Proof: second\r\n\r\n", $handler))->toEndWith('finished')
+        ->and($values)->toBe([['first', 'second']]);
+    expect(runwireHttpExchange($prefix . "Authorization: late\r\n\r\n", $handler))->toStartWith('HTTP/1.1 400')
+        ->and($values)->toBe([['first', 'second']]);
+});
+
+it('preserves bounded incremental fixed and chunked upload progress across many parser turns', function (bool $chunked): void {
+    $payload = str_repeat("x\0y\xff", 8_192);
+    $wire = $chunked
+        ? "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n" . dechex(strlen($payload)) . "\r\n" . $payload . "\r\n0\r\n\r\n"
+        : "Content-Length: " . strlen($payload) . "\r\nConnection: close\r\n\r\n" . $payload;
+    $received = '';
+    $response = runwireHttpExchange(
+        "POST /body HTTP/1.1\r\nHost: x\r\n" . $wire,
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$received): void {
+            $request->body->onData(static function ($body) use (&$received): void {
+                expect($body->bufferedBytes())->toBeLessThanOrEqual(1_024);
+                $received .= $body->read();
+            });
+            $request->body->onEnd(static function () use ($writer): void {
+                $writer->end('ok');
+            });
+        },
+        new Http1Limits(
+            bodyLowWatermarkBytes: 128,
+            bodyHighWatermarkBytes: 512,
+            maxPendingBodyBytes: 1_024,
+            maxParserStepsPerTick: 2,
+        ),
+    );
+
+    expect($received)->toBe($payload)
+        ->and($response)->toEndWith("\r\n\r\nok");
+})->with([false, true]);
+
+it('rejects malformed chunk extensions before exposing the chunk to a handler', function (string $line): void {
+    $wire = "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+    $received = '';
+    $response = runwireHttpExchange($wire . $line . "\r\nX\r\n0\r\n\r\n", static function (HttpRequest $request) use (&$received): void {
+        $request->body->onData(static function ($body) use (&$received): void {
+            $received .= $body->read();
+        });
+    });
+    expect($response)->toStartWith('HTTP/1.1 400')->and($received)->toBe('');
+})->with(['1;', '1;key=', '1;key="unterminated', '1;key="a"tail']);

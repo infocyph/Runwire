@@ -26,7 +26,7 @@ final readonly class SystemResourceProbe
         private ?int $hostMemoryBytes = null,
     ) {
         $this->assertConfiguredLimits();
-        $this->reader = $reader === null ? self::readFile(...) : $reader(...);
+        $this->reader = $reader === null ? KernelResourceReader::read(...) : $reader(...);
     }
 
     /**
@@ -49,19 +49,17 @@ final readonly class SystemResourceProbe
      */
     public function probe(): SystemResources
     {
+        $directories = CgroupHierarchy::directories($this->read(...));
         $hostCpu = $this->hostCpuCount ?? $this->detectHostCpuCount();
-        $cpuCandidates = [$hostCpu];
-        $quotaCpu = $this->quotaCpuCount();
-        if ($quotaCpu !== null) {
-            $cpuCandidates[] = $quotaCpu;
-        }
-        $cpusetCpu = $this->cpusetCpuCount();
-        if ($cpusetCpu !== null) {
-            $cpuCandidates[] = $cpusetCpu;
-        }
+        $effectiveCpu = min(
+            $hostCpu,
+            $this->affinityCpuCount() ?? $hostCpu,
+            $this->quotaCpuCount($directories) ?? $hostCpu,
+            $this->cpusetCpuCount($directories) ?? $hostCpu,
+        );
 
         $hostMemory = $this->hostMemoryBytes ?? $this->detectHostMemoryBytes();
-        $cgroupMemory = $this->cgroupMemoryBytes();
+        $cgroupMemory = $this->cgroupMemoryBytes($directories);
         $effectiveMemory = match (true) {
             $hostMemory !== null && $cgroupMemory !== null => min($hostMemory, $cgroupMemory),
             $hostMemory !== null => $hostMemory,
@@ -69,7 +67,7 @@ final readonly class SystemResourceProbe
         };
 
         return new SystemResources(
-            effectiveCpuCount: max(1, min($cpuCandidates)),
+            effectiveCpuCount: max(1, $effectiveCpu),
             effectiveMemoryBytes: $effectiveMemory,
         );
     }
@@ -95,14 +93,33 @@ final readonly class SystemResourceProbe
                 return null;
             }
 
-            $count += $last - $first + 1;
-            if ($count > 1_000_000) {
+            $span = $last - $first;
+            if ($span >= 1_000_000 - $count) {
                 return null;
             }
+            $count += $span + 1;
             $previousEnd = $last;
         }
 
         return $count > 0 ? $count : null;
+    }
+
+    private static function parseUnifiedQuota(string $value): ?int
+    {
+        $parts = preg_split('/\s+/', $value);
+        if (!is_array($parts) || count($parts) !== 2) {
+            return 1;
+        }
+        $period = filter_var($parts[1], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($period === false) {
+            return 1;
+        }
+        if ($parts[0] === 'max') {
+            return null;
+        }
+        $quota = filter_var($parts[0], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        return $quota === false ? 1 : self::quotaToCpuCount($quota, $period);
     }
 
     private static function quotaToCpuCount(int $quota, int $period): ?int
@@ -114,17 +131,6 @@ final readonly class SystemResourceProbe
         return max(1, intdiv($quota, $period));
     }
 
-    private static function readFile(string $path): ?string
-    {
-        if (!is_file($path) || !is_readable($path)) {
-            return null;
-        }
-
-        $value = file_get_contents($path);
-
-        return is_string($value) ? $value : null;
-    }
-
     private static function reasonableMemoryLimit(int $bytes): ?int
     {
         if ($bytes <= 0 || $bytes >= 1_152_921_504_606_846_976) {
@@ -134,11 +140,32 @@ final readonly class SystemResourceProbe
         return $bytes;
     }
 
-    private function cgroupMemoryBytes(): ?int
+    private function affinityCpuCount(): ?int
     {
-        $v2 = $this->read('/sys/fs/cgroup/memory.max');
-        if ($v2 !== null && self::isDecimal($v2)) {
-            return self::reasonableMemoryLimit((int) $v2);
+        $status = $this->read('/proc/self/status');
+        if ($status === null || preg_match('/^Cpus_allowed_list:[ \t]*([^\r\n]*)/m', $status, $match) !== 1) {
+            return null;
+        }
+
+        return self::parseCpuSet($match[1]) ?? 1;
+    }
+
+    /** @param list<string> $directories */
+    private function cgroupMemoryBytes(array $directories): ?int
+    {
+        $limit = null;
+        foreach ($directories as $directory) {
+            $value = $this->read($directory . '/memory.max');
+            if ($value === null || !self::isDecimal($value)) {
+                continue;
+            }
+            $bytes = self::reasonableMemoryLimit((int) $value);
+            if ($bytes !== null) {
+                $limit = $limit === null ? $bytes : min($limit, $bytes);
+            }
+        }
+        if ($limit !== null) {
+            return $limit;
         }
 
         $v1 = $this->read('/sys/fs/cgroup/memory/memory.limit_in_bytes');
@@ -149,28 +176,28 @@ final readonly class SystemResourceProbe
         return null;
     }
 
-    private function cpusetCpuCount(): ?int
+    /** @param list<string> $directories */
+    private function cpusetCpuCount(array $directories): ?int
     {
-        $malformed = false;
-        foreach ([
-            '/sys/fs/cgroup/cpuset.cpus.effective',
-            '/sys/fs/cgroup/cpuset.cpus',
-            '/sys/fs/cgroup/cpuset/cpuset.cpus',
-        ] as $path) {
-            $value = $this->read($path);
+        $limit = null;
+        foreach ($directories as $directory) {
+            $value = $this->read($directory . '/cpuset.cpus.effective')
+                ?? $this->read($directory . '/cpuset.cpus');
             if ($value === null) {
                 continue;
             }
-
             $count = self::parseCpuSet($value);
-            if ($count !== null) {
-                return $count;
+            if ($count === null) {
+                return 1;
             }
-            $malformed = true;
+            $limit = $limit === null ? $count : min($limit, $count);
         }
+        if ($limit !== null) {
+            return $limit;
+        }
+        $legacy = $this->read('/sys/fs/cgroup/cpuset/cpuset.cpus');
 
-        // A malformed effective cpuset must not silently grant every host CPU.
-        return $malformed ? 1 : null;
+        return $legacy === null ? null : (self::parseCpuSet($legacy) ?? 1);
     }
 
     private function detectHostCpuCount(): int
@@ -206,33 +233,41 @@ final readonly class SystemResourceProbe
         return $kilobytes * 1_024;
     }
 
-    private function quotaCpuCount(): ?int
+    private function legacyQuotaCpuCount(): ?int
     {
-        $v2 = $this->read('/sys/fs/cgroup/cpu.max');
-        if ($v2 !== null) {
-            $parts = preg_split('/\s+/', trim($v2));
-            if (
-                is_array($parts)
-                && count($parts) >= 2
-                && self::isDecimal($parts[0])
-                && self::isDecimal($parts[1])
-            ) {
-                return self::quotaToCpuCount((int) $parts[0], (int) $parts[1]);
+        $quota = $this->read('/sys/fs/cgroup/cpu/cpu.cfs_quota_us');
+        $period = $this->read('/sys/fs/cgroup/cpu/cpu.cfs_period_us');
+        if ($quota === null && $period === null) {
+            return null;
+        }
+        if ($quota === null || $period === null) {
+            return 1;
+        }
+        $quotaValue = filter_var($quota, FILTER_VALIDATE_INT, ['options' => ['min_range' => -1]]);
+        $periodValue = filter_var($period, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($quotaValue === false || $quotaValue === 0 || $periodValue === false) {
+            return 1;
+        }
+
+        return self::quotaToCpuCount($quotaValue, $periodValue);
+    }
+
+    /** @param list<string> $directories */
+    private function quotaCpuCount(array $directories): ?int
+    {
+        $limit = null;
+        foreach ($directories as $directory) {
+            $v2 = $this->read($directory . '/cpu.max');
+            if ($v2 === null) {
+                continue;
+            }
+            $count = self::parseUnifiedQuota($v2);
+            if ($count !== null) {
+                $limit = $limit === null ? $count : min($limit, $count);
             }
         }
 
-        $quota = $this->read('/sys/fs/cgroup/cpu/cpu.cfs_quota_us');
-        $period = $this->read('/sys/fs/cgroup/cpu/cpu.cfs_period_us');
-        if (
-            $quota !== null
-            && $period !== null
-            && preg_match('/^-?\d+$/D', $quota) === 1
-            && self::isDecimal($period)
-        ) {
-            return self::quotaToCpuCount((int) $quota, (int) $period);
-        }
-
-        return null;
+        return $limit ?? $this->legacyQuotaCpuCount();
     }
 
     private function read(string $path): ?string

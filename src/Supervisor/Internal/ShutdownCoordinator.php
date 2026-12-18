@@ -14,6 +14,9 @@ final class ShutdownCoordinator
 {
     private ?float $deadline = null;
 
+    /** @var array<int, ChildRecord> */
+    private array $retiring = [];
+
     private ?int $timer = null;
 
     /** Attach the shutdown coordinator to its owning event loop. */
@@ -47,43 +50,120 @@ final class ShutdownCoordinator
      *
      * @param array<int, ChildRecord> $children
      * @param callable(): void $reap
+     * @throws \Throwable
      */
     public function begin(array $children, bool $force, callable $reap): void
     {
         if ($children === []) {
-            $this->cancel();
-            $this->loop->stop();
+            $failure = self::cleanup(null, $this->cancel(...), $this->loop->stop(...));
+            if ($failure !== null) {
+                throw $failure;
+            }
 
             return;
         }
 
-        $grace = 0.0;
-        if (!$force) {
-            foreach ($children as $record) {
-                $grace = max($grace, $record->group->shutdownTimeoutSeconds);
-            }
-        }
-        $deadline = $this->loop->now() + $grace + 1.0;
+        $deadline = $this->loop->now() + ($force ? 0.0 : self::gracePeriod($children)) + 1.0;
         if ($this->deadline !== null && $this->deadline <= $deadline) {
             return;
         }
         $this->cancel();
-        $this->deadline = $deadline;
-        $this->timer = $this->loop->repeat(0.1, function () use ($deadline, $reap): void {
+        $this->timer = $this->loop->repeat(0.1, function (int $timer) use ($deadline, $reap): void {
+            if ($this->timer !== $timer || $this->deadline !== $deadline) {
+                return;
+            }
+
             $reap();
-            if ($this->loop->now() >= $deadline) {
+            if ($this->deadline === $deadline && $this->loop->now() >= $deadline) {
                 $this->loop->stop();
             }
         });
+        $this->deadline = $deadline;
     }
 
-    /** Cancel the shutdown fallback and clear its deadline. */
+    /** Revoke the shutdown fallback before attempting retryable native cancellation. */
     public function cancel(): void
     {
+        $this->deadline = null;
         if ($this->timer !== null) {
             $this->loop->cancel($this->timer);
             $this->timer = null;
         }
-        $this->deadline = null;
+    }
+
+    /**
+     * Retire an exited child's channel and escalation timer independently.
+     * Retain failed ownership by object identity, never by reusable PID.
+     */
+    public function retireChild(ChildRecord $record): ?Throwable
+    {
+        $key = spl_object_id($record);
+        $failure = self::cleanup(
+            null,
+            function () use ($record): void {
+                ReadinessChannel::close($this->loop, $record);
+            },
+            function () use ($record): void {
+                if ($record->killTimerId !== null) {
+                    $this->loop->cancel($record->killTimerId);
+                    $record->killTimerId = null;
+                }
+            },
+        );
+        if ($failure === null) {
+            unset($this->retiring[$key]);
+        } else {
+            $this->retiring[$key] = $record;
+        }
+
+        return $failure;
+    }
+
+    /** Retry retained child handles without signaling their former PIDs. */
+    public function retryRetired(?Throwable $failure): ?Throwable
+    {
+        foreach ($this->retiring as $record) {
+            $error = $this->retireChild($record);
+            $failure ??= $error;
+        }
+
+        return $failure;
+    }
+
+    /**
+     * Signal every owned child and preserve failure while establishing the reap fallback.
+     * @param array<int, ChildRecord> $children
+     * @param callable(ChildRecord): void $stop
+     * @param callable(): void $reap
+     */
+    public function stopChildren(array $children, bool $force, callable $stop, callable $reap, ?Throwable $failure): ?Throwable
+    {
+        foreach ($children as $record) {
+            $failure = self::cleanup($failure, static function () use ($stop, $record): void {
+                $stop($record);
+            });
+        }
+
+        try {
+            $this->begin($children, $force, $reap);
+        } catch (Throwable $error) {
+            return self::cleanup($failure ?? $error, $this->loop->stop(...));
+        }
+
+        return $failure;
+    }
+
+    /**
+     * Compute the longest owned child's graceful shutdown allowance.
+     * @param array<int, ChildRecord> $children
+     */
+    private static function gracePeriod(array $children): float
+    {
+        $grace = 0.0;
+        foreach ($children as $record) {
+            $grace = max($grace, $record->group->shutdownTimeoutSeconds);
+        }
+
+        return $grace;
     }
 }

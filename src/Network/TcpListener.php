@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\Exception\ListenerException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
+use Infocyph\Runwire\Network\Internal\ListenerSocketRetirement;
 use Infocyph\Runwire\Network\Internal\TlsHandshake;
 use LogicException;
 use Throwable;
@@ -46,19 +47,14 @@ final class TcpListener
 
     private int $rejectedConnections = 0;
 
-    /** @var resource|null */
-    private mixed $stream;
-
-    /** @param resource $stream */
+    /** @param resource|null $stream */
     private function __construct(
-        mixed $stream,
+        private mixed $stream,
         private readonly string $address,
         private readonly ListenerOptions $options,
         private readonly ConnectionLimits $connectionLimits,
         private readonly ?TlsOptions $tls,
-    ) {
-        $this->stream = $stream;
-    }
+    ) {}
 
     /**
      * Binds a TCP listener to the supplied address.
@@ -89,13 +85,19 @@ final class TcpListener
         $context = stream_context_create($contextOptions);
         $errno = 0;
         $error = '';
-        $stream = stream_socket_server(
-            $uri,
-            $errno,
-            $error,
-            STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,
-            $context,
-        );
+        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
+
+        try {
+            $stream = stream_socket_server(
+                $uri,
+                $errno,
+                $error,
+                STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,
+                $context,
+            );
+        } finally {
+            restore_error_handler();
+        }
         if (!is_resource($stream)) {
             throw new ListenerException(sprintf(
                 'Unable to bind TCP listener "%s": %s (%d).',
@@ -122,6 +124,43 @@ final class TcpListener
     }
 
     /**
+     * Take a validated inherited listener with explicit plaintext or TLS ownership, without rebinding.
+     * @throws \Infocyph\Runwire\Exception\ListenerException
+     */
+    public static function fromActivation(
+        SocketActivation $activation,
+        int $index,
+        ?ListenerOptions $options = null,
+        ?ConnectionLimits $connectionLimits = null,
+        ?TlsOptions $tls = null,
+    ): self {
+        $options ??= new ListenerOptions();
+        $connectionLimits ??= new ConnectionLimits();
+        if ($options->socketContext !== []) {
+            throw new ListenerException('Inherited TCP requires service-manager-owned socket options.');
+        }
+        [$stream, $address] = $activation->take($index, $tls === null ? 'tcp' : 'tls');
+        if ($tls !== null) {
+            try {
+                if (!extension_loaded('openssl') || stream_get_meta_data($stream)['stream_type'] !== 'tcp_socket/ssl') {
+                    throw new ListenerException('Inherited TLS requires a verified native OpenSSL transport.');
+                }
+                stream_context_set_options($stream, ['ssl' => $tls->context()]);
+            } catch (Throwable $error) {
+                try {
+                    fclose($stream);
+                } catch (Throwable) {
+                    // Preserve the TLS setup failure.
+                }
+
+                throw new ListenerException('Unable to configure inherited TLS listener.', previous: $error);
+            }
+        }
+
+        return new self($stream, $address, $options, $connectionLimits, $tls);
+    }
+
+    /**
      * Immediately aborts every active connection.
      * @throws \LogicException
      * @throws \Throwable
@@ -129,8 +168,16 @@ final class TcpListener
     public function abortConnections(): void
     {
         $this->assertActiveProcessOwner();
+        $failure = null;
         foreach ($this->connections as $connection) {
-            $connection->abort();
+            try {
+                $connection->abort();
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -187,27 +234,21 @@ final class TcpListener
     /**
      * Closes the listener and cancels pending TLS handshakes.
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function close(): void
     {
         $this->assertActiveProcessOwner();
-        if ($this->closed) {
-            return;
-        }
-
         $this->closed = true;
-        $this->syncAcceptWatcher();
-        foreach ($this->handshakes as $handshake) {
-            $handshake->cancel();
-        }
-        $this->handshakes = [];
-        $stream = $this->stream;
-        $this->stream = null;
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
         $this->connectionCallback = null;
-        $this->loop = null;
+        $failure = ListenerSocketRetirement::close($this->loop, $this->acceptWatcher, $this->stream);
+        $failure = $this->retireHandshakes($failure);
+        if ($this->acceptWatcher === null) {
+            $this->loop = null;
+        }
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -218,8 +259,16 @@ final class TcpListener
     public function closeConnectionsGracefully(): void
     {
         $this->assertActiveProcessOwner();
+        $failure = null;
         foreach ($this->connections as $connection) {
-            $connection->closeGracefully();
+            try {
+                $connection->closeGracefully();
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -376,20 +425,27 @@ final class TcpListener
             return;
         }
 
-        $connection = ConnectionFactory::accepted(
-            $loop,
-            $stream,
-            $this->connectionLimits,
-            $peer,
-            $local,
-            $protocol,
-            $this->tls !== null,
-            $this->bufferBudget,
-            tcpTransport: true,
-            tcpNoDelayOverride: array_key_exists('tcp_nodelay', $this->options->socketContext)
-                ? (bool) $this->options->socketContext['tcp_nodelay']
-                : null,
-        );
+        try {
+            $connection = ConnectionFactory::accepted(
+                $loop,
+                $stream,
+                $this->connectionLimits,
+                $peer,
+                $local,
+                $protocol,
+                $this->tls !== null,
+                $this->bufferBudget,
+                tcpTransport: true,
+                tcpNoDelayOverride: array_key_exists('tcp_nodelay', $this->options->socketContext)
+                    ? (bool) $this->options->socketContext['tcp_nodelay']
+                    : null,
+            );
+        } catch (Throwable $error) {
+            fclose($stream);
+            ++$this->rejectedConnections;
+
+            throw $error;
+        }
         $id = spl_object_id($connection);
         $this->connections[$id] = $connection;
         $connection->onClose(function (Connection $closed) use ($id): void {
@@ -470,6 +526,22 @@ final class TcpListener
     private function load(): int
     {
         return count($this->connections) + count($this->handshakes);
+    }
+
+    /** Retain rejected handshake retirement for an explicit close retry. */
+    private function retireHandshakes(?Throwable $failure): ?Throwable
+    {
+        foreach ($this->handshakes as $id => $handshake) {
+            try {
+                $handshake->cancel();
+                unset($this->handshakes[$id]);
+            } catch (Throwable $error) {
+                $this->handshakes[$id] = $handshake;
+                $failure ??= $error;
+            }
+        }
+
+        return $failure;
     }
 
     /**

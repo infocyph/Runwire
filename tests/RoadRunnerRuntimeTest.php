@@ -37,14 +37,17 @@ function roadRunnerRuntimeRequest(string $target): HttpRequest
     );
 }
 
-it('normalizes RoadRunner host requests into the common HTTP contract', function (): void {
-    $hostRequest = new class {
+it('normalizes RoadRunner host requests into the common HTTP contract', function (string $uri, string $target, bool $conflict = false): void {
+    $hostRequest = new class($uri) {
         public string $body = '{"ok":true}';
 
         /** @var array<string, list<string>> */
         public array $headers = [
             'x-trace-id' => ['one', 'two'],
+            'X-Trace-Id' => ['three'],
             'content-type' => ['application/json'],
+            'Content-Length' => ['11'],
+            'content-length' => ['11'],
         ];
 
         public string $method = 'POST';
@@ -53,7 +56,7 @@ it('normalizes RoadRunner host requests into the common HTTP contract', function
 
         public string $remoteAddr = '203.0.113.7:44321';
 
-        public string $uri = 'https://example.test/rr?q=1';
+        public function __construct(public string $uri) {}
 
         public function getRemoteAddr(): string
         {
@@ -85,17 +88,29 @@ it('normalizes RoadRunner host requests into the common HTTP contract', function
         }
     };
 
-    $request = new RoadRunnerSession($worker, $httpWorker)->waitRequest(1_024);
+    $session = new RoadRunnerSession($worker, $httpWorker);
+    if ($conflict) {
+        $hostRequest->headers['content-length'] = ['12'];
+        expect(fn() => $session->waitRequest(1_024))->toThrow(InvalidArgumentException::class);
+
+        return;
+    }
+    $request = $session->waitRequest(1_024);
     \PHPUnit\Framework\Assert::assertNotNull($request);
 
     expect($request->method)->toBe('POST')
-        ->and($request->target)->toBe('/rr?q=1')
+        ->and($request->target)->toBe($target)
         ->and($request->version)->toBe(ProtocolVersion::HTTP_2)
-        ->and($request->headers->all('x-trace-id'))->toBe(['one', 'two'])
+        ->and($request->headers->all('x-trace-id'))->toBe(['one', 'two', 'three'])
         ->and($request->body->read())->toBe('{"ok":true}')
         ->and($request->peerAddress)->toBe('203.0.113.7:44321')
         ->and($request->encrypted)->toBeTrue();
-});
+})->with([
+    ['https://example.test/rr?q=1', '/rr?q=1'],
+    ['https://example.test/rr?', '/rr?'],
+    ['https://example.test', '/'],
+    ['https://example.test', '/', true],
+]);
 
 it('streams RoadRunner response frames and recycles after the generic request budget', function (): void {
     $session = new class implements RoadRunnerSessionInterface {
@@ -108,8 +123,6 @@ it('streams RoadRunner response frames and recycles after the generic request bu
 
         /** @var list<HttpRequest> */
         private array $requests;
-
-        private bool $stopped = false;
 
         /**
          * @throws \OverflowException
@@ -138,7 +151,6 @@ it('streams RoadRunner response frames and recycles after the generic request bu
         #[\Override]
         public function stop(): void
         {
-            $this->stopped = true;
             ++$this->stops;
         }
 
@@ -151,7 +163,7 @@ it('streams RoadRunner response frames and recycles after the generic request bu
             if ($maxRequestBodyBytes < 1) {
                 throw new RuntimeException('Unexpected RoadRunner request limit.');
             }
-            if ($this->stopped || !isset($this->requests[$this->index])) {
+            if (!isset($this->requests[$this->index])) {
                 return null;
             }
 
@@ -304,6 +316,13 @@ it('enforces declared Content-Length in RoadRunner response writers', function (
     expect(fn () => $short->end())
         ->toThrow(LogicException::class, 'shorter than declared Content-Length')
         ->and($session->responses)->toHaveCount(1);
+
+    $retry = new RoadRunnerResponseWriter($session, 64);
+    $retry->start(200, Headers::fromArray(['content-length' => '3']));
+    expect(fn() => $retry->end('a'))->toThrow(LogicException::class, 'shorter than declared Content-Length');
+    expect($retry->end('abc')->accepted())->toBeTrue()
+        ->and($session->responses)->toHaveCount(2)
+        ->and($session->responses[1][1])->toBe('abc');
 });
 
 it('closes only the bound RoadRunner request on acknowledged stream cancellation', function (bool $failEnd): void {
@@ -358,3 +377,61 @@ it('closes only the bound RoadRunner request on acknowledged stream cancellation
         ->and($session->frames)->toBe(1)
         ->and($terminal)->toBe(1);
 })->with([false, true]);
+
+it('preserves a RoadRunner session factory failure while finishing application ownership', function (): void {
+    $primary = new RuntimeException('session factory failure');
+    $driver = new RoadRunnerDriver(new RoadRunnerOptions(), static function () use ($primary): never {
+        throw $primary;
+    });
+    $application = new RuntimeApplication(static function (): void {});
+    expect(fn() => $driver->run($application))->toThrow(RuntimeException::class, 'session factory failure');
+    expect($application->start(...))->toThrow(LogicException::class);
+    $driver->stop();
+});
+
+
+it('preserves RoadRunner final body accounting on a rejected host operation', function (): void {
+    $session = new class implements RoadRunnerSessionInterface {
+        public bool $reject = true;
+
+        /** @var list<string> */
+        public array $bodies = [];
+
+        /** @throws \RuntimeException */
+        #[\Override]
+        public function respond(int $status, string $body, array $headers, bool $endOfStream): void
+        {
+            expect($status)->toBe(200)
+                ->and($headers)->toBe(['content-length' => ['3']]);
+            if ($endOfStream && $this->reject) {
+                throw new RuntimeException('Host rejected final frame.');
+            }
+
+            $this->bodies[] = $body;
+        }
+
+        #[\Override]
+        public function stop(): void {}
+
+        #[\Override]
+        public function waitRequest(int $maxRequestBodyBytes): ?HttpRequest
+        {
+            unset($maxRequestBodyBytes);
+
+            return null;
+        }
+    };
+    $writer = new RoadRunnerResponseWriter($session, 3);
+    $writer->start(200, Headers::fromArray(['content-length' => '3']));
+    $writer->write('a');
+
+    expect(fn() => $writer->write('abc'))->toThrow(LogicException::class, 'exceeds declared Content-Length.')
+        ->and(fn() => $writer->end('b'))->toThrow(LogicException::class, 'shorter than declared Content-Length.');
+    expect(fn() => $writer->end('bc'))->toThrow(RuntimeException::class, 'Host rejected final frame.')
+        ->and($writer->isEnded())->toBeFalse();
+
+    $session->reject = false;
+    expect($writer->end('bc')->accepted())->toBeTrue()
+        ->and($session->bodies)->toBe(['a', 'bc'])
+        ->and($writer->isEnded())->toBeTrue();
+});

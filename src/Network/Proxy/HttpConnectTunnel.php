@@ -5,14 +5,12 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Network\Proxy;
 
 use Closure;
-use Infocyph\Runwire\CancellationSubscription;
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
-use Infocyph\Runwire\Network\Enum\ConnectionState;
-use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
 use Infocyph\Runwire\Network\OutboundAddressPolicy;
+use Infocyph\Runwire\Network\Proxy\Internal\ProxyTunnelLifecycle;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use LogicException;
@@ -27,18 +25,14 @@ use Throwable;
  */
 final class HttpConnectTunnel
 {
+    use ProxyTunnelLifecycle;
+
     /** @var Closure(?Connection, ?Throwable):void */
     private readonly Closure $completion;
-
-    private ?int $closeObserver = null;
 
     private string $header = '';
 
     private string $state = 'new';
-
-    private ?CancellationSubscription $subscription = null;
-
-    private ?int $timer = null;
 
     /**
      * @param callable(?Connection, ?Throwable):void $completion
@@ -89,111 +83,17 @@ final class HttpConnectTunnel
         if ($this->state !== 'new') {
             throw new LogicException('HTTP CONNECT tunnel may start exactly once.');
         }
+        $this->assertFreshTunnel();
         $this->token?->throwIfCancelled();
         if ($this->handshake->usesAuthentication()) {
-            $this->assertVerifiedProxyPeer();
+            $this->assertVerifiedProxyPeer('HTTP CONNECT');
         }
 
         $request = $this->handshake->request($this->host, $this->port);
         $this->assertTargetPolicy();
         $this->state = 'pending';
 
-        try {
-            $this->connection->claimCallbacks(
-                $this,
-                function (Connection $connection): void {
-                    $this->receive($connection);
-                },
-                $this->onDrain(...),
-                function (): void {
-                    $this->fail(new RuntimeException('Proxy closed before CONNECT tunnel establishment.'));
-                },
-            );
-            if (!$this->isPending()) {
-                return;
-            }
-            $this->closeObserver = $this->connection->registerCloseObserver(
-                function (): void {
-                    $this->fail(new RuntimeException('Proxy connection closed during CONNECT negotiation.'));
-                },
-            );
-            if (!$this->isPending()) {
-                return;
-            }
-            $delay = $this->timeoutSeconds;
-            $remaining = $this->token?->deadline()->remainingSeconds();
-            if ($remaining !== null) {
-                $delay = min($delay, $remaining);
-            }
-            $this->timer = $this->loop->delay(max(0, $delay), function (): void {
-                $this->fail(new RuntimeException('HTTP CONNECT tunnel negotiation timed out.'));
-            });
-            $this->subscription = $this->token?->onCancel(function (CancellationToken $token): void {
-                $this->fail(new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED));
-            });
-            if (!$this->isPending()) {
-                return;
-            }
-            if (!$this->connection->write($request)->accepted()) {
-                $this->fail(new RuntimeException('Proxy CONNECT request could not enter bounded send queue.'));
-            }
-        } catch (Throwable $error) {
-            if ($this->state === 'pending') {
-                $this->fail($error);
-            } else {
-                throw $error;
-            }
-        }
-    }
-
-    /** Execute the bounded proxy exchange phase. */
-    /**
-     * Fail closed when a remote proxy cannot prove an approved destination IP.
-     * @throws \RuntimeException
-     */
-    private function assertTargetPolicy(): void
-    {
-        if ($this->targetAddressPolicy === null) {
-            return;
-        }
-        $target = trim($this->host, '[]');
-        if (filter_var($target, FILTER_VALIDATE_IP) === false) {
-            throw new RuntimeException('Proxy destination IP policy requires a pre-resolved numeric target.');
-        }
-        $this->targetAddressPolicy->assertCandidate($target);
-    }
-
-    /**
-     * Permit credentials only on a matching, dialer-verified outbound TLS channel.
-     * @throws \LogicException
-     */
-    private function assertVerifiedProxyPeer(): void
-    {
-        $verified = VerifiedOutboundTlsPeers::peerName($this->connection);
-        if ($this->verifiedProxyPeerName === null || $verified === null
-            || strcasecmp($this->verifiedProxyPeerName, $verified) !== 0) {
-            throw new LogicException('HTTP CONNECT credentials require a verified proxy TLS identity matching the configured peer.');
-        }
-    }
-
-    /**
-     * @throws \LogicException
-     */
-    private function cleanup(): void
-    {
-        if ($this->timer !== null) {
-            $this->loop->cancel($this->timer);
-            $this->timer = null;
-        }
-        $this->subscription?->unsubscribe();
-        $this->subscription = null;
-        if ($this->closeObserver !== null) {
-            $this->connection->unregisterCloseObserver($this->closeObserver);
-            $this->closeObserver = null;
-        }
-        if ($this->connection->callbacksOwnedBy($this)) {
-            $this->connection->releaseCallbacks($this);
-        }
+        $this->beginTunnel($request, 'HTTP CONNECT');
     }
 
     /**
@@ -207,29 +107,12 @@ final class HttpConnectTunnel
             return;
         }
         $this->state = 'closed';
-        $ownsTransport = $this->connection->callbacksOwnedBy($this);
-        $this->cleanup();
-        if ($ownsTransport) {
-            $this->connection->abort();
-        }
-        ($this->completion)(null, $error);
+        $this->finishTunnel($error);
     }
 
-    private function isPending(): bool
+    private function pending(): bool
     {
         return $this->state === 'pending';
-    }
-
-    /**
-     * Reject a closed proxy transport during send-drain handoff.
-     * @throws \LogicException
-     * @throws \Throwable
-     */
-    private function onDrain(Connection $connection): void
-    {
-        if ($connection->state() === ConnectionState::CLOSED) {
-            $this->fail(new RuntimeException('Proxy connection closed before tunnel negotiation completed.'));
-        }
     }
 
     /**
@@ -244,6 +127,7 @@ final class HttpConnectTunnel
         }
 
         try {
+            $this->assertTunnelWireStarted();
             while ($connection->receivedBytes() > 0) {
                 // Consume only CONNECT header bytes. Any bytes following the
                 // 200 response remain in Connection for the next protocol owner.
@@ -256,12 +140,14 @@ final class HttpConnectTunnel
                     throw new RuntimeException('CONNECT header boundary is inconsistent.');
                 }
                 $this->state = 'ready';
-                $this->cleanup();
-                ($this->completion)($connection, null);
+                $this->finishTunnel(null);
 
                 return;
             }
         } catch (Throwable $error) {
+            if (!$this->pending()) {
+                throw $error;
+            }
             $this->fail($error);
         }
     }

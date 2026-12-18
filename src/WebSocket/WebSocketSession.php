@@ -5,36 +5,39 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\WebSocket;
 
 use Closure;
+use Infocyph\Runwire\Http\Http2\Internal\Http2WebSocketTransport;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\WriteResult;
-use Infocyph\Runwire\WebSocket\Internal\WebSocketFrame;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketFrameParser;
-use Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketHeartbeatTrait;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketMessageStreamTrait;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketReceiveTrait;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketWireCodec;
 use InvalidArgumentException;
+use LogicException;
 use OverflowException;
+use ReflectionClass;
+use ReflectionProperty;
 use Throwable;
 
 /**
- * Owns one bounded native RFC 6455 WebSocket connection after HTTP/1 upgrade.
+ * Owns one bounded native RFC 6455 session over an upgraded socket or HTTP/2 stream.
  */
 final class WebSocketSession
 {
+    use WebSocketHeartbeatTrait;
+    use WebSocketMessageStreamTrait;
+    use WebSocketReceiveTrait;
+
     private const int MAX_DRAIN_OBSERVERS = 16;
 
-    private readonly ?ByteBudget $budget;
-
-    private readonly Connection $connection;
-
-    private readonly LoopInterface $loop;
-
-    private readonly WebSocketOptions $options;
-
-    private readonly WebSocketFrameParser $parser;
+    private ?ByteBudget $budget;
 
     /** @var Closure(self, int, string): void|null */
     private ?Closure $closeCallback = null;
@@ -51,28 +54,21 @@ final class WebSocketSession
 
     private bool $closing = false;
 
+    private Connection|Http2WebSocketTransport $connection;
+
     /** @var list<Closure(self): void> */
     private array $drainCallbacks = [];
 
-    private int $fragmentBudgetBytes = 0;
+    private LoopInterface $loop;
 
-    private string $fragmentBuffer = '';
+    private WebSocketOptions $options;
 
-    private ?int $fragmentOpcode = null;
-
-    private ?int $heartbeatTimer;
-
-    private float $lastActivityAt;
-
-    /** @var Closure(self, WebSocketMessage): void|null */
-    private ?Closure $messageCallback = null;
+    private WebSocketFrameParser $parser;
 
     private bool $peerCloseReceived = false;
 
-    private bool $pumpScheduled = false;
-
     /**
-     * @internal WebSocket sessions are created by the HTTP/1 upgrade owner.
+     * @internal Created by an HTTP/1 upgrade or an HTTP/2 extended CONNECT owner.
      * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
      * @throws \LogicException
      * @throws \OverflowException
@@ -86,47 +82,27 @@ final class WebSocketSession
         string $initialBytes = '',
         private readonly bool $clientMode = false,
     ) {
-        $this->budget = $connection->bufferBudget();
-        $this->connection = $connection;
-        $this->loop = self::retainLoop($loop);
-        $this->options = self::retainOptions($options);
-        $this->parser = new WebSocketFrameParser($this->options, $this->budget, expectMasked: !$this->clientMode);
-        $this->lastActivityAt = $this->loop->now();
+        $this->initialize($loop, $connection, $options, $initialBytes);
+    }
 
-        $connection->handoffCallbacks(
-            $this,
-            function (): void {
-                $this->schedulePump();
-            },
-            function (): void {
-                $this->notifyDrain();
-            },
-            function (): void {
-                $this->handleEof();
-            },
-        );
-        $connection->onClose(function (): void {
-            $this->finishClosed();
-        });
+    /**
+     * Construct the same closed session type over an H2 stream without changing the published socket constructor.
+     * @internal
+     * @throws \Throwable
+     */
+    public static function forHttp2(
+        LoopInterface $loop,
+        Http2WebSocketTransport $transport,
+        WebSocketOptions $options,
+        ?string $subprotocol,
+    ): self {
+        // Only this final class is allocated here; no external type or constructor is bypassed.
+        $session = new ReflectionClass(self::class)->newInstanceWithoutConstructor();
+        new ReflectionProperty(self::class, 'selectedSubprotocol')->setValue($session, $subprotocol);
+        new ReflectionProperty(self::class, 'clientMode')->setValue($session, false);
+        $session->initialize($loop, $transport, $options, '');
 
-        $this->heartbeatTimer = $this->loop->repeat(
-            $this->options->heartbeatIntervalSeconds,
-            function (): void {
-                $this->heartbeat();
-            },
-        );
-
-        if ($initialBytes !== '') {
-            $this->parser->append($initialBytes);
-            $this->schedulePump();
-        } elseif ($connection->receivedBytes() > 0) {
-            $this->schedulePump();
-        }
-        if ($connection->peerReadClosed()) {
-            $this->loop->defer(function (): void {
-                $this->handleEof();
-            });
-        }
+        return $session;
     }
 
     /**
@@ -138,6 +114,11 @@ final class WebSocketSession
     public function close(int $code = 1000, string $reason = ''): WriteResult
     {
         if ($this->closed) {
+            $failure = $this->retireTimers();
+            if ($failure !== null) {
+                throw $failure;
+            }
+
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
         }
         WebSocketWireCodec::assertCloseCode($code);
@@ -155,6 +136,12 @@ final class WebSocketSession
         return $this->sendClosePayload(pack('n', $code) . $reason, $code, $reason);
     }
 
+    /** Report whether the no-context-takeover compression profile was negotiated. */
+    public function compressionNegotiated(): bool
+    {
+        return $this->options->compressionEnabled();
+    }
+
     /**
      * Ask an upgraded session to stop accepting application work during worker drain.
      * @throws \InvalidArgumentException
@@ -167,10 +154,7 @@ final class WebSocketSession
             return;
         }
 
-        $result = $this->close(1001, 'server shutdown');
-        if (!$result->accepted()) {
-            $this->connection->abort(CloseReason::LOCAL_ABORT);
-        }
+        $this->close(1001, 'server shutdown');
     }
 
     /**
@@ -216,6 +200,9 @@ final class WebSocketSession
      */
     public function onDrain(callable $callback): self
     {
+        if ($this->closed) {
+            return $this;
+        }
         if (count($this->drainCallbacks) >= self::MAX_DRAIN_OBSERVERS) {
             throw new OverflowException('WebSocket drain observer limit exceeded.');
         }
@@ -227,12 +214,34 @@ final class WebSocketSession
 
     /**
      * Register the message consumer for fully reassembled text and binary messages.
+     * After opting into streaming, the chunk consumer remains the sole owner.
      *
      * @param callable(self, WebSocketMessage): void $callback
      */
     public function onMessage(callable $callback): self
     {
-        $this->messageCallback = $callback(...);
+        if (!$this->closed && $this->chunkCallback === null) {
+            $this->messageCallback = $callback(...);
+        }
+
+        return $this;
+    }
+
+    /**
+     * Receive bounded provisional message chunks; final=true commits whole-message validity.
+     * The consumer must discard uncommitted chunks on close. Register before any message.
+     * @param callable(self, string, bool, bool):void $callback Session, bytes, binary, final.
+     * @throws \LogicException
+     */
+    public function onMessageChunk(callable $callback): self
+    {
+        if ($this->closed) {
+            return $this;
+        }
+        if ($this->messageCallback !== null || $this->fragmentOpcode !== null || $this->chunkCallback !== null) {
+            throw new LogicException('WebSocket chunk consumers must be selected before message delivery.');
+        }
+        $this->chunkCallback = $callback(...);
 
         return $this;
     }
@@ -255,6 +264,7 @@ final class WebSocketSession
     /**
      * Send one bounded binary message.
      * @throws \InvalidArgumentException
+     * @throws \LogicException
      * @throws \OverflowException
      * @throws \Throwable
      */
@@ -266,8 +276,40 @@ final class WebSocketSession
     }
 
     /**
+     * Explicitly compress one binary message, with a fresh dictionary for this message alone.
+     * @throws \Throwable
+     */
+    public function sendCompressedBinary(string $payload): WriteResult
+    {
+        return $this->sendCompressedMessage(0x2, $payload);
+    }
+
+    /**
+     * Explicitly compress one UTF-8 text message; do not combine secrets with untrusted input.
+     * @throws \Throwable
+     */
+    public function sendCompressedText(string $payload): WriteResult
+    {
+        return $this->sendCompressedMessage(0x1, $payload);
+    }
+
+    /**
+     * Send one incremental fragment. Retry the same fragment after write rejection.
+     * A final accepted fragment commits the message; close to abandon an unfinished message.
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     * @throws \OverflowException
+     * @throws \Throwable
+     */
+    public function sendMessageFragment(string $payload, bool $binary, bool $final): WriteResult
+    {
+        return $this->writeMessageFragment($payload, $binary, $final);
+    }
+
+    /**
      * Send one bounded UTF-8 text message.
      * @throws \InvalidArgumentException
+     * @throws \LogicException
      * @throws \OverflowException
      * @throws \Throwable
      */
@@ -286,33 +328,6 @@ final class WebSocketSession
         return $this->selectedSubprotocol;
     }
 
-    private static function retainLoop(LoopInterface $loop): LoopInterface
-    {
-        return $loop;
-    }
-
-    private static function retainOptions(WebSocketOptions $options): WebSocketOptions
-    {
-        return $options;
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
-     */
-    private function appendFragment(string $payload): void
-    {
-        $length = strlen($payload);
-        if (strlen($this->fragmentBuffer) + $length > $this->options->maxMessageBytes) {
-            throw new WebSocketProtocolException(1009, 'Fragmented WebSocket message exceeds the configured ceiling.');
-        }
-        if ($this->budget !== null && !$this->budget->reserve($length)) {
-            throw new WebSocketProtocolException(1009, 'WebSocket worker byte budget is exhausted by fragmented input.');
-        }
-
-        $this->fragmentBudgetBytes += $length;
-        $this->fragmentBuffer .= $payload;
-    }
-
     /**
      * @throws \InvalidArgumentException
      */
@@ -326,60 +341,25 @@ final class WebSocketSession
         }
     }
 
+    /** @throws \Throwable */
     private function cancelTimer(?int $timer): void
     {
-        if ($timer !== null) {
-            $this->loop->cancel($timer);
-        }
-    }
-
-    private function clearFragment(): void
-    {
-        if ($this->fragmentBudgetBytes > 0) {
-            $this->budget?->release($this->fragmentBudgetBytes);
-        }
-        $this->fragmentBudgetBytes = 0;
-        $this->fragmentBuffer = '';
-        $this->fragmentOpcode = null;
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
-     * @throws \Throwable
-     */
-    private function deliver(int $opcode, string $payload): void
-    {
-        if ($opcode === 0x1 && $payload !== '' && preg_match('//u', $payload) !== 1) {
-            throw new WebSocketProtocolException(1007, 'WebSocket text message contains invalid UTF-8.');
-        }
-        if (strlen($payload) > $this->options->maxMessageBytes) {
-            throw new WebSocketProtocolException(1009, 'WebSocket message exceeds the configured ceiling.');
-        }
-        if ($this->messageCallback === null) {
-            throw new WebSocketProtocolException(1008, 'WebSocket message arrived before a message handler was registered.');
+        if ($timer === null) {
+            return;
         }
 
         try {
-            ($this->messageCallback)($this, new WebSocketMessage($payload, $opcode === 0x2));
-        } catch (Throwable) {
-            $this->protocolFailure(1011, 'message handler failed');
+            $this->loop->cancel($timer);
+        } catch (Throwable $failure) {
+            try {
+                $this->loop->cancel($timer);
+            } catch (Throwable) {
+                throw $failure;
+            }
         }
     }
 
-    private function dispatchFrame(WebSocketFrame $frame): void
-    {
-        $this->lastActivityAt = $this->loop->now();
-
-        match ($frame->opcode) {
-            0x0 => $this->handleContinuation($frame),
-            0x1, 0x2 => $this->handleDataFrame($frame),
-            0x8 => $this->handlePeerClose($frame->payload),
-            0x9 => $this->handlePing($frame->payload),
-            0xA => null,
-            default => throw new WebSocketProtocolException(1002, 'Unsupported WebSocket opcode.'),
-        };
-    }
-
+    /** @throws \Throwable */
     private function finishClosed(): void
     {
         if ($this->closed) {
@@ -388,11 +368,19 @@ final class WebSocketSession
 
         $this->closed = true;
         $this->closing = true;
-        $this->cancelTimer($this->heartbeatTimer);
-        $this->cancelTimer($this->closeTimer);
-        $this->heartbeatTimer = $this->closeTimer = null;
-        $this->clearFragment();
-        $this->parser->discardBuffered();
+        $callback = $this->closeCallback;
+        $this->closeCallback = null;
+        $this->messageCallback = null;
+        $this->chunkCallback = null;
+        $this->outboundOpcode = null;
+        $this->outboundBytes = 0;
+        $this->outboundTail = '';
+        $this->drainCallbacks = [];
+        $failure = ConnectionCallbackDispatcher::retire(
+            $this->retireTimers(),
+            $this->clearFragment(...),
+            $this->parser->discardBuffered(...),
+        );
 
         try {
             $this->connection->releaseCallbacks($this);
@@ -400,56 +388,14 @@ final class WebSocketSession
             // Connection teardown owns callback release if the transport already discarded them.
         }
 
-        $callback = $this->closeCallback;
-        $this->closeCallback = null;
-        $this->drainCallbacks = [];
-
         try {
             $callback?->__invoke($this, $this->closeCode, $this->closeReason);
         } catch (Throwable) {
             // Close observers are isolated from transport teardown.
         }
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
-     * @throws \Throwable
-     */
-    private function handleContinuation(WebSocketFrame $frame): void
-    {
-        if ($this->fragmentOpcode === null) {
-            throw new WebSocketProtocolException(1002, 'Unexpected WebSocket continuation frame.');
+        if ($failure !== null) {
+            throw $failure;
         }
-
-        $opcode = $this->fragmentOpcode;
-        $this->appendFragment($frame->payload);
-        if (!$frame->fin) {
-            return;
-        }
-
-        $payload = $this->fragmentBuffer;
-        $this->clearFragment();
-        $this->deliver($opcode, $payload);
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\WebSocket\Internal\WebSocketProtocolException
-     * @throws \Throwable
-     */
-    private function handleDataFrame(WebSocketFrame $frame): void
-    {
-        if ($this->fragmentOpcode !== null) {
-            throw new WebSocketProtocolException(1002, 'New WebSocket data frame arrived during fragmentation.');
-        }
-
-        if ($frame->fin) {
-            $this->deliver($frame->opcode, $frame->payload);
-
-            return;
-        }
-
-        $this->fragmentOpcode = $frame->opcode;
-        $this->appendFragment($frame->payload);
     }
 
     private function handleEof(): void
@@ -502,29 +448,46 @@ final class WebSocketSession
         }
     }
 
-    /**
-     * @throws \InvalidArgumentException
-     * @throws \OverflowException
-     * @throws \Throwable
-     */
-    private function heartbeat(): void
+    /** @throws \Throwable */
+    private function initialize(LoopInterface $loop, Connection|Http2WebSocketTransport $connection, WebSocketOptions $options, string $initialBytes): void
     {
-        if ($this->closed || $this->closing) {
-            return;
-        }
+        $this->budget = $connection->bufferBudget();
+        $this->connection = $connection;
+        $this->loop = $loop;
+        $this->options = $options;
+        $this->parser = new WebSocketFrameParser($this->options, $this->budget, expectMasked: !$this->clientMode);
+        $this->lastActivityAt = $this->loop->now();
 
-        if ($this->loop->now() - $this->lastActivityAt >= $this->options->idleTimeoutSeconds) {
-            $result = $this->close(1001, 'idle timeout');
-            if (!$result->accepted()) {
-                $this->connection->abort(CloseReason::LOCAL_ABORT);
+        $connection->handoffCallbacks(
+            $this,
+            function (): void {
+                $this->receiveReady();
+            },
+            function (): void {
+                $this->notifyDrain();
+            },
+            function (): void {
+                $this->handleEof();
+            },
+        );
+
+        try {
+            $connection->onClose(function (): void {
+                $this->finishClosed();
+            });
+            if ($this->isClosed()) {
+                return;
             }
 
-            return;
-        }
+            $this->parser->append($initialBytes);
+            if ($initialBytes !== '' || $connection->receivedBytes() > 0) {
+                $this->schedulePump();
+            }
+            $this->scheduleHeartbeat($this->options->heartbeatIntervalSeconds);
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, static fn() => $connection->abort(CloseReason::LOCAL_ABORT));
 
-        $result = $this->ping();
-        if (!$result->accepted()) {
-            $this->connection->abort(CloseReason::WRITE_ERROR);
+            throw $error;
         }
     }
 
@@ -539,13 +502,13 @@ final class WebSocketSession
 
         $this->connection->resumeReads();
         $this->schedulePump();
-        if ($this->drainCallbacks === []) {
-            return;
-        }
+        $remaining = count($this->drainCallbacks);
+        while ($remaining-- > 0 && !$this->isClosed() && !$this->connection->isWritePressured()) {
+            $callback = array_shift($this->drainCallbacks);
+            if ($callback === null) {
+                return;
+            }
 
-        $callbacks = $this->drainCallbacks;
-        $this->drainCallbacks = [];
-        foreach ($callbacks as $callback) {
             try {
                 $callback($this);
             } catch (Throwable) {
@@ -565,82 +528,35 @@ final class WebSocketSession
             return;
         }
 
+        $this->clearFragment();
+        $this->parser->discardBuffered();
         $reason = substr($reason, 0, 123);
 
         try {
-            $result = $this->close($code, $reason);
+            $this->close($code, $reason);
         } catch (Throwable) {
             $this->connection->abort(CloseReason::PROTOCOL_ERROR);
-
-            return;
         }
+    }
 
-        if (!$result->accepted()) {
-            $this->connection->abort(CloseReason::PROTOCOL_ERROR);
-        }
+    private function retireTimers(): ?Throwable
+    {
+        return ConnectionCallbackDispatcher::retire(
+            null,
+            $this->retireHeartbeat(...),
+            function (): void {
+                $this->cancelTimer($this->closeTimer);
+                $this->closeTimer = null;
+            },
+            function (): void {
+                $this->cancelTimer($this->pumpHandle);
+                $this->pumpHandle = null;
+            },
+        );
     }
 
     /**
-     * @throws \InvalidArgumentException
-     * @throws \Throwable
-     */
-    private function pump(): void
-    {
-        $this->pumpScheduled = false;
-        if ($this->closed) {
-            return;
-        }
-
-        try {
-            $available = $this->connection->receivedBytes();
-            if ($available > 0) {
-                $this->parser->append($this->connection->read(min(
-                    $available,
-                    $this->options->maxReadBytesPerTurn,
-                )));
-            }
-
-            $processed = 0;
-            while ($processed < $this->options->maxFramesPerTurn && !$this->connection->isWritePressured()) {
-                $frames = $this->parser->parse(1);
-                if ($frames === []) {
-                    break;
-                }
-
-                $this->dispatchFrame($frames[0]);
-                ++$processed;
-                if ($this->isClosed()) {
-                    return;
-                }
-            }
-
-            if (
-                !$this->connection->isWritePressured()
-                && (
-                    $this->connection->receivedBytes() > 0
-                    || $processed === $this->options->maxFramesPerTurn
-                )
-            ) {
-                $this->schedulePump();
-            }
-        } catch (WebSocketProtocolException $error) {
-            $this->protocolFailure($error->closeCode, $error->getMessage());
-        }
-    }
-
-    private function schedulePump(): void
-    {
-        if ($this->closed || $this->pumpScheduled) {
-            return;
-        }
-
-        $this->pumpScheduled = true;
-        $this->loop->defer(function (): void {
-            $this->pump();
-        });
-    }
-
-    /**
+     * @throws \LogicException
      * @throws \OverflowException
      * @throws \Throwable
      */
@@ -648,6 +564,10 @@ final class WebSocketSession
     {
         if ($this->closed || $this->closing) {
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
+        }
+
+        if ($opcode < 0x8 && $this->outboundOpcode !== null) {
+            throw new LogicException('Finish the fragmented WebSocket message before starting another.');
         }
 
         return $this->sendFrame($opcode, $payload, false);
@@ -663,20 +583,36 @@ final class WebSocketSession
         $this->closeSent = true;
         $this->closeCode = $code;
         $this->closeReason = $reason;
+        $this->clearFragment();
 
-        $result = $this->sendFrame(0x8, $payload, true);
-        if (!$result->accepted()) {
-            return $result;
+        try {
+            $this->retireHeartbeat();
+            $result = $this->sendFrame(0x8, $payload, true);
+            if (!$result->accepted()) {
+                $this->connection->abort(CloseReason::LOCAL_ABORT);
+
+                return $result;
+            }
+            if ($this->closed) {
+                return $result;
+            }
+            $this->closeTimer ??= $this->loop->delay(
+                $this->options->closeTimeoutSeconds,
+                function (int $handle): void {
+                    if ($this->closeTimer !== $handle) {
+                        return;
+                    }
+                    $this->closeTimer = null;
+                    if (!$this->closed) {
+                        $this->connection->abort(CloseReason::LOCAL_ABORT);
+                    }
+                },
+            );
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, fn() => $this->connection->abort(CloseReason::LOCAL_ABORT));
+
+            throw $error;
         }
-
-        $this->closeTimer ??= $this->loop->delay(
-            $this->options->closeTimeoutSeconds,
-            function (): void {
-                if (!$this->closed) {
-                    $this->connection->abort(CloseReason::LOCAL_ABORT);
-                }
-            },
-        );
 
         if ($this->peerCloseReceived) {
             $this->connection->closeGracefully();
@@ -686,18 +622,41 @@ final class WebSocketSession
     }
 
     /**
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
+    private function sendCompressedMessage(int $opcode, string $payload): WriteResult
+    {
+        if ($this->closed || $this->closing) {
+            return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
+        }
+        if (!$this->options->compressionEnabled() || $this->outboundOpcode !== null) {
+            throw new LogicException('Compressed messages require negotiated deflate and no unfinished message.');
+        }
+        $this->assertOutboundMessage($payload, $opcode === 0x1);
+        $encoded = WebSocketDeflate::encode($payload);
+        if (strlen($encoded) > $this->options->maxFramePayloadBytes) {
+            throw new InvalidArgumentException('Compressed WebSocket message exceeds the frame ceiling.');
+        }
+
+        return $this->sendFrame($opcode, $encoded, false, compressed: true);
+    }
+
+    /**
      * @throws \OverflowException
      * @throws \Throwable
      */
-    private function sendFrame(int $opcode, string $payload, bool $allowClosing): WriteResult
+    private function sendFrame(int $opcode, string $payload, bool $allowClosing, bool $final = true, bool $compressed = false): WriteResult
     {
         if ($this->closed || (!$allowClosing && $this->closing)) {
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
         }
 
         $wire = $this->clientMode
-            ? WebSocketWireCodec::clientFrame($opcode, $payload)
-            : WebSocketWireCodec::frame($opcode, $payload);
+            ? WebSocketWireCodec::clientFragment($opcode, $payload, $final, $compressed)
+            : ($final && !$compressed ? WebSocketWireCodec::frame($opcode, $payload) : WebSocketWireCodec::serverFragment($opcode, $payload, $final, $compressed));
         $result = $this->connection->write($wire);
         if ($result->pressured()) {
             $this->connection->pauseReads();

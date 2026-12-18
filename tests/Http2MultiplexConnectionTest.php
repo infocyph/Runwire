@@ -88,6 +88,26 @@ it('routes two live H2 streams over one callback-owned established connection', 
             &$codes, &$bodies, &$finished, &$ready, $loop,
         ): void {
             ++$ready;
+            $source = new CancellationSource();
+            try {
+                for ($i = 0; $i < 64; ++$i) {
+                    $source->token()->onCancel(static function (): void {});
+                }
+                $before = $loop->diagnostics()->timersActive;
+                expect(fn() => $multiplex->request(
+                    new ClientRequest('GET', 'https://example.test/rejected', cancellation: $source->token()),
+                    static function (): void {},
+                    static function (): void {},
+                    static function (): void {
+                        throw new RuntimeException('Rejected admission must not complete.');
+                    },
+                ))->toThrow(\OverflowException::class);
+                expect($multiplex->activeCount())->toBe(0)
+                    ->and($loop->diagnostics()->timersActive)->toBe($before);
+            } finally {
+                $source->dispose();
+            }
+
             foreach (['one', 'two'] as $path) {
                 $multiplex->request(
                     new ClientRequest('GET', 'https://example.test/' . $path),
@@ -278,4 +298,197 @@ it('sends GOAWAY for invalid peer SETTINGS without admitting a multiplex request
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
+});
+
+it('drains accepted H2 responses after GOAWAY and retires the transport without admitting another stream', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $loop = new SelectLoop();
+    $connection = new Connection($loop, $socket, negotiatedProtocol: 'h2', encrypted: true);
+    VerifiedOutboundTlsPeers::register($connection, 'example.test');
+    $errors = [];
+    $body = '';
+    $slots = [];
+    $owner = new Http2MultiplexConnection($loop, $connection, static function (Http2MultiplexConnection $mux) use (&$errors, &$body, &$slots): void {
+        $slots[] = $mux->availableStreamSlots();
+        foreach ([1, 3] as $stream) {
+            $mux->request(
+                new ClientRequest('GET', 'https://example.test/' . $stream),
+                static function (): void {},
+                static function (string $chunk) use (&$body): void { $body .= $chunk; },
+                static function (?Throwable $error) use (&$errors, $stream, &$slots, $mux): void {
+                    $errors[$stream] = $error;
+                    $slots[] = $mux->availableStreamSlots();
+                },
+            );
+        }
+    }, maxConcurrentStreams: 2);
+    $wire = '';
+    $preface = false;
+    $requests = 0;
+    stream_set_blocking($peer, false);
+    $parser = new FrameParser();
+    $watcher = $loop->onReadable($peer, static function () use ($peer, $parser, &$wire, &$preface, &$requests): void {
+        $chunk = fread($peer, 8_192);
+        if (is_string($chunk)) {
+            $wire .= $chunk;
+        }
+        if (!$preface) {
+            if (strlen($wire) < strlen(Http2Connection::CLIENT_PREFACE)) {
+                return;
+            }
+            $preface = true;
+            $wire = substr($wire, strlen(Http2Connection::CLIENT_PREFACE));
+            fwrite($peer, FrameWriter::encode(FrameWriter::settings()));
+        }
+        foreach ($parser->push($wire) as $frame) {
+            if ($frame->knownType() === FrameType::HEADERS && ++$requests === 2) {
+                $head = (new Encoder())->encode([[':status', '200']]);
+                fwrite($peer, FrameWriter::encode(FrameWriter::goAway(1, ErrorCode::NO_ERROR))
+                    . FrameWriter::encode(new Frame(FrameType::HEADERS->value, 0x4, 1, $head))
+                    . FrameWriter::encode(new Frame(FrameType::DATA->value, 0x1, 1, 'accepted')));
+            }
+        }
+        $wire = '';
+    });
+    $watchdog = $loop->delay(2.0, static fn() => $loop->stop());
+    try {
+        $owner->start();
+        $connection->onClose(static function () use ($loop): void { $loop->stop(); });
+        $loop->run();
+        expect($requests)->toBe(2)
+            ->and($body)->toBe('accepted')
+            ->and($errors)->toHaveCount(2)
+            ->and(array_key_exists(1, $errors))->toBeTrue()
+            ->and($errors[1] ?? null)->toBeNull()
+            ->and($errors[3] ?? null)->toBeInstanceOf(RuntimeException::class)
+            ->and($slots)->toBe([2, 0, 0])
+            ->and($owner->availableStreamSlots())->toBe(0)
+            ->and($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED);
+    } finally {
+        $owner->close();
+        $loop->cancel($watchdog);
+        $loop->cancel($watcher);
+        fclose($peer);
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0);
+});
+
+it('settles all H2 requests and retries persistent native request timer retirement', function (bool $persistent): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket, negotiatedProtocol: 'h2', encrypted: true);
+    VerifiedOutboundTlsPeers::register($connection, 'example.test');
+    $completed = [];
+    $owner = new Http2MultiplexConnection($loop, $connection, static function (): void {});
+    try {
+        $owner->start();
+        fwrite($peer, FrameWriter::encode(FrameWriter::settings()));
+        expect($reactor->fireReadable($socket))->toBeTrue();
+        foreach (['one', 'two'] as $path) {
+            $owner->request(
+                new ClientRequest('GET', 'https://example.test/' . $path),
+                static function (): void {},
+                static function (): void {},
+                static function (?Throwable $error) use (&$completed, $path): void {
+                    $completed[$path] = $error;
+                },
+            );
+        }
+        $reactor->rejectClearCount = $persistent ? 20 : 1;
+        if ($persistent) {
+            expect(fn() => $owner->close(new RuntimeException('test retirement')))->toThrow(RuntimeException::class)
+                ->and($completed)->toHaveCount(2)
+                ->and($owner->activeCount())->toBe(0)
+                ->and($owner->closed())->toBeTrue()
+                ->and($loop->diagnostics()->timersActive)->toBeGreaterThan(0);
+            $reactor->rejectClearCount = 0;
+        }
+        $owner->close(new RuntimeException('test retirement'));
+        expect($completed)->toHaveCount(2)
+            ->and($owner->activeCount())->toBe(0)
+            ->and($owner->closed())->toBeTrue()
+            ->and($connection->state())->toBe(\Infocyph\Runwire\Network\Enum\ConnectionState::CLOSED)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $owner->close();
+        $connection->abort();
+        fclose($peer);
+    }
+})->with([false, true]);
+
+it('preserves rejected H2 admission and retains failed native timer retirement for retry', function (bool $persistent): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket, negotiatedProtocol: 'h2', encrypted: true);
+    VerifiedOutboundTlsPeers::register($connection, 'example.test');
+    $source = new CancellationSource();
+    $owner = new Http2MultiplexConnection($loop, $connection, static function (): void {});
+    try {
+        $owner->start();
+        fwrite($peer, FrameWriter::encode(FrameWriter::settings()));
+        expect($reactor->fireReadable($socket))->toBeTrue();
+        $reactor->rejectClearCount = $persistent ? 20 : 1;
+        expect(fn() => $owner->request(
+            new ClientRequest('POST', 'https://example.test/rejected', cancellation: $source->token()),
+            static function (): void {},
+            static function (): void {},
+            static function (): void { throw new RuntimeException('Rejected request must not complete.'); },
+        ))->toThrow(\InvalidArgumentException::class, 'HTTP/2 multiplex request requires a verified bodyless HTTPS origin.')
+            ->and($source->token()->subscriptionCount())->toBe(0)
+            ->and($owner->activeCount())->toBe(0)
+            ->and($owner->closed())->toBe($persistent);
+        if ($persistent) {
+            expect($loop->diagnostics()->timersActive)->toBeGreaterThan(0);
+        } else {
+            expect($loop->diagnostics()->timersActive)->toBe(0);
+        }
+        $reactor->rejectClearCount = 0;
+        $owner->close();
+        expect($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $owner->close();
+        $connection->abort();
+        fclose($peer);
+    }
+})->with([false, true]);
+
+it('coalesces bounded H2 read continuations and retires the exact pending handle on close', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $peer] = $pair;
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket, negotiatedProtocol: 'h2', encrypted: true);
+    $owner = new Http2MultiplexConnection($loop, $connection, static function (): void {});
+    try {
+        $owner->start();
+        $extension = FrameWriter::encode(new Frame(0xfa, 0, 0));
+        fwrite($peer, FrameWriter::encode(FrameWriter::settings()) . str_repeat($extension, 257));
+        expect($reactor->fireReadable($socket))->toBeTrue()
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(1);
+        fwrite($peer, $extension);
+        expect($reactor->fireReadable($socket))->toBeTrue()
+            ->and($loop->diagnostics()->deferredBacklog)->toBe(1);
+        $owner->close();
+        expect($loop->diagnostics()->deferredBacklog)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+    } finally {
+        $owner->close();
+        $connection->abort();
+        fclose($peer);
+    }
 });

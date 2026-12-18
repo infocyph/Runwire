@@ -11,7 +11,7 @@ final class FakeSwooleResponse
 
     public int $ends = 0;
 
-    /** @var list<array{0: string, 1: string}> */
+    /** @var list<array{0: string, 1: string|list<string>}> */
     public array $headers = [];
 
     /** @var list<string> */
@@ -34,7 +34,8 @@ final class FakeSwooleResponse
         return !$this->failEnd;
     }
 
-    public function header(string $name, string $value): bool
+    /** @param string|list<string> $value */
+    public function header(string $name, string|array $value): bool
     {
         $this->headers[] = [$name, $value];
 

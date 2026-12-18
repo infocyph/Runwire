@@ -21,12 +21,79 @@ final class WorkerChildRuntime
 
     public const int WARMUP_FAILURE_EXIT_CODE = 78;
 
+    /**
+     * Create a readiness channel and fork one child; only the parent returns.
+     *
+     * @param callable(resource): never $run
+     * @return array{int, resource}
+     * @throws \Infocyph\Runwire\Exception\SupervisorException
+     */
+    public static function fork(string $group, int $slot, callable $run): array
+    {
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        if ($pair === false) {
+            throw new SupervisorException('Unable to create worker readiness channel.');
+        }
+
+        [$parentReady, $childReady] = $pair;
+        if (!stream_set_blocking($parentReady, false)) {
+            fclose($parentReady);
+            fclose($childReady);
+
+            throw new SupervisorException('Unable to configure worker readiness channel.');
+        }
+
+        $pid = pcntl_fork();
+        if ($pid === -1) {
+            fclose($parentReady);
+            fclose($childReady);
+
+            throw new SupervisorException(sprintf('Unable to fork worker %s[%d].', $group, $slot));
+        }
+        if ($pid === 0) {
+            fclose($parentReady);
+
+            try {
+                $run($childReady);
+            } catch (Throwable $error) {
+                self::terminateFailure(null, $error);
+            }
+        }
+
+        fclose($childReady);
+
+        return [$pid, $parentReady];
+    }
+
     /** @param resource $readyStream */
     public static function run(
         WorkerGroup $group,
         int $slot,
         int $generation,
         mixed $readyStream,
+    ): never {
+        self::runConfigured($group, $slot, $generation, $readyStream, 0);
+    }
+
+    /** @param resource $readyStream */
+    public static function runConfigured(
+        WorkerGroup $group,
+        int $slot,
+        int $generation,
+        mixed $readyStream,
+        int $maxRssBytes,
+    ): never {
+        self::runWithResources($group, $slot, $generation, $readyStream, $maxRssBytes, 0.0);
+    }
+
+    /** @param resource $readyStream */
+    public static function runWithResources(
+        WorkerGroup $group,
+        int $slot,
+        int $generation,
+        mixed $readyStream,
+        int $maxRssBytes,
+        float $heartbeatSeconds,
     ): never {
         $context = null;
 
@@ -42,6 +109,8 @@ final class WorkerChildRuntime
                 admissionPolicy: $group->admissionPolicy,
                 role: $group->role,
             );
+            $context->enableRssRecycle($maxRssBytes);
+            $context->enableHeartbeat($heartbeatSeconds);
             $backgroundLoop = self::prepareBackgroundLoop($group, $context);
             self::installSignalHandlers($context);
 
@@ -57,28 +126,7 @@ final class WorkerChildRuntime
             $context->close();
             self::terminate($exitCode);
         } catch (Throwable $error) {
-            // Fatal-only diagnostics: omit exception messages, stack arguments,
-            // and absolute paths because they may contain request credentials.
-            for ($cause = $error, $depth = 0; $cause !== null && $depth < 3; $cause = $cause->getPrevious(), ++$depth) {
-                // Anonymous class names append a NUL and their absolute source path.
-                $type = explode("\0", $cause::class, 2)[0];
-                $file = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($cause->getFile()));
-                error_log(sprintf(
-                    'Runwire worker fatal: depth=%d type=%s file=%s line=%d',
-                    $depth,
-                    $type,
-                    $file ?? 'unknown',
-                    $cause->getLine(),
-                ));
-            }
-
-            $warmupFailure = $error instanceof ApplicationStartupException
-                && $error->phase === ApplicationStartupPhase::WARMUP;
-            if ($warmupFailure) {
-                $context?->reportWarmupFailure();
-            }
-            $context?->close();
-            self::terminate($warmupFailure ? self::WARMUP_FAILURE_EXIT_CODE : 70);
+            self::terminateFailure($context, $error);
         }
     }
 
@@ -98,9 +146,31 @@ final class WorkerChildRuntime
     }
 
     /**
-     * @throws \InvalidArgumentException
-     * @throws \LogicException
-     * @throws \OverflowException
+     * Best-effort fatal diagnostics without exception messages, stack arguments or paths.
+     */
+    private static function logFailure(string $category, Throwable $error): void
+    {
+        try {
+            for ($cause = $error, $depth = 0; $cause !== null && $depth < 3; $cause = $cause->getPrevious(), ++$depth) {
+                // Anonymous class names append a NUL and their absolute source path.
+                $type = explode("\0", $cause::class, 2)[0];
+                $file = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($cause->getFile()));
+                error_log(sprintf(
+                    'Runwire worker %s: depth=%d type=%s file=%s line=%d',
+                    $category,
+                    $depth,
+                    $type,
+                    $file ?? 'unknown',
+                    $cause->getLine(),
+                ));
+            }
+        } catch (Throwable) {
+            // A failing log sink cannot prevent classified process exit.
+        }
+    }
+
+    /**
+     * @throws \Throwable
      */
     private static function prepareBackgroundLoop(WorkerGroup $group, WorkerContext $context): ?SelectLoop
     {
@@ -143,5 +213,28 @@ final class WorkerChildRuntime
     private static function terminate(int $status): never
     {
         (\exit(...))($status);
+    }
+
+    /** Complete the fatal-exit path without losing its original classification. */
+    private static function terminateFailure(?WorkerContext $context, Throwable $error): never
+    {
+        self::logFailure('fatal', $error);
+        $warmupFailure = $error instanceof ApplicationStartupException
+            && $error->phase === ApplicationStartupPhase::WARMUP;
+        if ($warmupFailure) {
+            try {
+                $context?->reportWarmupFailure();
+            } catch (Throwable $notificationFailure) {
+                self::logFailure('warmup notification', $notificationFailure);
+            }
+        }
+
+        try {
+            $context?->close();
+        } catch (Throwable $cleanupFailure) {
+            self::logFailure('cleanup', $cleanupFailure);
+        }
+
+        self::terminate($warmupFailure ? self::WARMUP_FAILURE_EXIT_CODE : 70);
     }
 }

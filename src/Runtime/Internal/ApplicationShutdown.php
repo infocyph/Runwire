@@ -15,6 +15,23 @@ use Throwable;
 final readonly class ApplicationShutdown
 {
     /**
+     * Attempt independent shutdown steps without hiding earlier failures.
+     *
+     * @param list<Throwable> $failures
+     * @param callable(): void ...$steps
+     */
+    public static function collect(array &$failures, callable ...$steps): void
+    {
+        foreach ($steps as $step) {
+            try {
+                $step();
+            } catch (Throwable $error) {
+                $failures[] = $error;
+            }
+        }
+    }
+
+    /**
      * @param list<Throwable> $additionalFailures
      * @throws \Infocyph\Runwire\Exception\ApplicationShutdownException
      * @throws \Throwable

@@ -4,18 +4,23 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Tests;
 
+use Infocyph\Runwire\CancellationSource;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Http1ConnectedExchange;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\Connection;
+use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 use InvalidArgumentException;
+use RuntimeException;
 use Throwable;
 
 
-it('streams an independent HTTP/1.1 server response without retaining a body or reusing an unsafe socket', function (): void {
+it('streams an independent HTTP/1.1 server response without retaining a body or reusing an unsafe socket', function (string $method): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     \PHPUnit\Framework\Assert::assertIsArray($pair);
     \PHPUnit\Framework\Assert::assertCount(2, $pair);
@@ -25,7 +30,7 @@ it('streams an independent HTTP/1.1 server response without retaining a body or 
     $loop = new SelectLoop();
     $connection = new Connection($loop, $socket);
     $request = new ClientRequest(
-        'GET',
+        $method,
         'http://example.test/path?q=1',
         protocol: new ClientProtocolPolicy(
             preferred: ProtocolVersion::HTTP_1_1,
@@ -71,7 +76,7 @@ it('streams an independent HTTP/1.1 server response without retaining a body or 
     try {
         $exchange->start();
         $loop->run();
-        expect($wire)->toContain('GET /path?q=1 HTTP/1.1')
+        expect($wire)->toContain($method . ' /path?q=1 HTTP/1.1')
             ->and($status)->toBe(200)
             ->and($received)->toBe('hello')
             ->and($failure)->toBeNull()
@@ -88,7 +93,7 @@ it('streams an independent HTTP/1.1 server response without retaining a body or 
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
-});
+})->with(['GET', 'head', 'Head']);
 
 it('rejects silent plaintext fallback when a secure URI is requested', function (): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
@@ -146,3 +151,48 @@ it('rejects a different origin on a recorded authenticated H1 peer before reques
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
 });
+
+it('settles a completed H1 exchange once despite native deadline retirement failure', function (bool $persistent): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    \PHPUnit\Framework\Assert::assertCount(2, $pair);
+    [$socket, $server] = $pair;
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $connection = new Connection($loop, $socket);
+    $source = new CancellationSource();
+    $request = new ClientRequest('GET', 'http://example.test/', protocol: new ClientProtocolPolicy(
+        ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true,
+    ), cancellation: $source->token());
+    $results = [];
+    $exchange = new Http1ConnectedExchange(
+        $loop, $connection, $request,
+        static function (): void {},
+        static function (): void {},
+        static function (?Connection $returned, ?Throwable $error) use (&$results): void {
+            $results[] = [$returned, $error];
+        },
+    );
+
+    try {
+        $exchange->start();
+        $reactor->rejectClearCount = $persistent ? 2 : 1;
+        $reply = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        expect(fwrite($server, $reply))->toBe(strlen($reply))
+            ->and($reactor->fireReadable($socket))->toBeTrue();
+        expect($results)->toHaveCount(1)
+            ->and($results[0][0])->toBeNull()
+            ->and($results[0][1])->toBeInstanceOf(RuntimeException::class)
+            ->and($connection->state())->toBe(ConnectionState::CLOSED)
+            ->and($loop->diagnostics()->timersActive)->toBe($persistent ? 1 : 0);
+        $exchange->close();
+        expect($results)->toHaveCount(1)
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0);
+    } finally {
+        $exchange->close();
+        $connection->abort();
+        fclose($server);
+    }
+})->with([false, true]);

@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Http\Http1\Internal;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Internal\AuthorityValidator;
 use Infocyph\Runwire\Http\Internal\ContentLengthParser;
+use Infocyph\Runwire\Http\Internal\RequestExpectation;
 use InvalidArgumentException;
 use OverflowException;
 
@@ -26,35 +27,30 @@ final class RequestHeadValidator
         string $target = '/',
     ): RequestHead {
         $this->validateHost($headers, $method, $target);
-        $contentLengths = $this->contentLengths($headers);
-        $transferValues = $headers->all('transfer-encoding');
-        $transfer = $this->tokens($transferValues);
-
-        if ($transferValues !== [] && $contentLengths !== []) {
+        $contentLength = $this->contentLength($headers);
+        $transfer = $headers->all('transfer-encoding');
+        $chunked = $transfer !== [];
+        if ($chunked && $contentLength !== null) {
             throw new ParseFailure(400, 'Transfer-Encoding with Content-Length is rejected.');
         }
-        if ($transferValues !== [] && $transfer === []) {
-            throw new ParseFailure(400, 'Transfer-Encoding must contain a valid transfer coding.');
-        }
-
-        if ($transfer !== [] && $transfer !== ['chunked']) {
+        if ($chunked && (count($transfer) !== 1 || strtolower(trim($transfer[0], " \t")) !== 'chunked')) {
             throw new ParseFailure(400, 'Only a single final chunked transfer coding is accepted.');
         }
 
-        $length = $contentLengths[0] ?? 0;
+        $length = $contentLength ?? 0;
         if ($length > $maxBodyBytes) {
             throw new ParseFailure(413, 'Request body exceeds configured limit.');
         }
 
-        $expect = $this->tokens($headers->all('expect'));
-        if ($expect !== [] && $expect !== ['100-continue']) {
+        $expect = RequestExpectation::status($headers);
+        if ($expect === 417) {
             throw new ParseFailure(417, 'Unsupported Expect header.');
         }
 
         return new RequestHead(
             contentLength: $length,
-            chunked: $transfer === ['chunked'],
-            expectContinue: $expect === ['100-continue'],
+            chunked: $chunked,
+            expectContinue: $expect === 100,
             closeRequested: in_array('close', $this->tokens($headers->all('connection')), true),
         );
     }
@@ -82,23 +78,25 @@ final class RequestHeadValidator
     }
 
     /**
-     * @return list<int>
      * @throws \Infocyph\Runwire\Http\Http1\Internal\ParseFailure
      */
-    private function contentLengths(Headers $headers): array
+    private function contentLength(Headers $headers): ?int
     {
-        $lengths = [];
+        $first = null;
+        $conflict = false;
         foreach ($headers->all('content-length') as $value) {
             foreach (explode(',', $value) as $part) {
-                $lengths[] = $this->parseContentLength(trim($part));
+                $length = $this->parseContentLength($part);
+                $first ??= $length;
+                $conflict = $conflict || $first !== $length;
             }
         }
 
-        if ($lengths !== [] && count(array_unique($lengths)) !== 1) {
+        if ($conflict) {
             throw new ParseFailure(400, 'Conflicting Content-Length fields.');
         }
 
-        return $lengths;
+        return $first;
     }
 
     /**
@@ -150,7 +148,7 @@ final class RequestHeadValidator
             throw new ParseFailure(400, 'HTTP/1.1 Host field contains an invalid authority.');
         }
 
-        if (strcasecmp($method, 'CONNECT') === 0) {
+        if ($method === 'CONNECT') {
             try {
                 $normalizedTarget = AuthorityValidator::normalize($target);
             } catch (InvalidArgumentException) {

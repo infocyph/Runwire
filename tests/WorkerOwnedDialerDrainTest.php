@@ -2,14 +2,21 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 require_once __DIR__ . '/Support/ProcessFixture.php';
 
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
 use Infocyph\Runwire\Supervisor\WorkerContext;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
+use LogicException;
+use RuntimeException;
+use Throwable;
 
 it('rejects inherited outbound dial state but keeps the original process owner valid', function (): void {
     $loop = new SelectLoop();
@@ -89,6 +96,41 @@ it('closes real pending dial sockets through worker ownership once', function ()
         fclose($server);
         $context->close();
         $dialer->close();
+    }
+});
+
+it('retains unresolved dial timer ownership through worker close and retries without duplicate settlement', function (): void {
+    $server = stream_socket_server('tcp://127.0.0.1:0', $code, $error);
+    \PHPUnit\Framework\Assert::assertIsResource($server);
+    $address = stream_socket_get_name($server, false);
+    \PHPUnit\Framework\Assert::assertIsString($address);
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $dialer = new Dialer($loop, 1);
+    $context = new WorkerContext('dial-retirement', 0, 1, posix_getpid(), posix_getpid());
+    $settled = [];
+
+    try {
+        $context->ownDialer($dialer);
+        $dialer->connect('tcp://' . $address, static function (mixed $connection, ?Throwable $error) use (&$settled): void {
+            $settled[] = [$connection, $error];
+        });
+        $reactor->rejectClearCount = 3;
+        expect($context->close(...))->toThrow(RuntimeException::class, 'Worker dialer retirement remains unresolved')
+            ->and($dialer->retirementPending())->toBeTrue()
+            ->and($dialer->pendingCount())->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(1)
+            ->and($settled)->toHaveCount(1);
+        $context->close();
+        expect($dialer->retirementPending())->toBeFalse()
+            ->and($loop->diagnostics()->timersActive)->toBe(0)
+            ->and($settled)->toHaveCount(1);
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $context->close();
+        $dialer->close();
+        fclose($server);
     }
 });
 

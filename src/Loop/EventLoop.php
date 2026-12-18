@@ -8,9 +8,10 @@ use Closure;
 use Event;
 use EventBase;
 use Infocyph\Runwire\Internal\MonotonicTime;
+use Infocyph\Runwire\Loop\Internal\LoopTiming;
+use Infocyph\Runwire\Loop\Internal\ReadinessRegistration;
 use InvalidArgumentException;
 use LogicException;
-use OverflowException;
 use RuntimeException;
 use Throwable;
 
@@ -57,12 +58,9 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
         if (!self::supported()) {
             throw new RuntimeException('EventLoop requires the ext-event extension.');
         }
-        if (!is_finite($callbackOverrunSeconds) || $callbackOverrunSeconds <= 0 || $callbackOverrunSeconds > 60.0) {
-            throw new InvalidArgumentException('Callback overrun threshold must be finite and between 0 and 60 seconds.');
-        }
 
+        $this->callbackOverrunNanoseconds = LoopTiming::overrunThreshold($callbackOverrunSeconds);
         $this->base = new EventBase();
-        $this->callbackOverrunNanoseconds = MonotonicTime::secondsToNanoseconds($callbackOverrunSeconds);
     }
 
     /**
@@ -77,6 +75,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
 
     /**
      * Cancel a watcher, timer, or deferred callback handle.
+     * @throws \RuntimeException
      */
     #[\Override]
     public function cancel(int $id): bool
@@ -86,7 +85,9 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
             return false;
         }
 
-        $event->del();
+        if (!$event->del()) {
+            throw new RuntimeException('Unable to cancel an active event-loop registration.');
+        }
         unset($this->events[$id]);
 
         // A timer has no watcher index; stream watcher removal is O(1).
@@ -107,6 +108,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
     /**
      * Queue a callback for the next event-loop turn.
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     #[\Override]
@@ -118,6 +120,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
     /**
      * Schedule a one-shot timer.
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     #[\Override]
@@ -183,6 +186,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
     /**
      * Schedule a repeating timer.
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     #[\Override]
@@ -232,15 +236,44 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
     }
 
     /**
-     * @throws \OverflowException
+     * Keep the initiating callback or rearm failure primary on native retirement rejection.
+     * @throws \Throwable
      */
-    private function allocateId(): int
+    private function cancelAfterFailure(int $id, Throwable $error): never
     {
-        if ($this->nextId === PHP_INT_MAX) {
-            throw new OverflowException('Event loop handle space is exhausted.');
+        try {
+            $this->cancel($id);
+        } finally {
+            throw $error;
+        }
+    }
+
+    /**
+     * Retire a one-shot or rearm a still-owned repeat, preserving its checked deadline.
+     * @throws \Throwable
+     */
+    private function finishTimer(int $id, bool $repeat, float $seconds, int $interval, int $deadline): int
+    {
+        if (!$repeat) {
+            unset($this->events[$id]);
+
+            return $deadline;
+        }
+        $event = $this->events[$id] ?? null;
+        if ($event === null) {
+            return $deadline;
         }
 
-        return $this->nextId++;
+        try {
+            $next = MonotonicTime::addNanoseconds(MonotonicTime::nowNanoseconds(), $interval);
+            if (!$event->add($seconds)) {
+                throw new RuntimeException('Unable to rearm event-loop timer.');
+            }
+
+            return $next;
+        } catch (Throwable $error) {
+            $this->cancelAfterFailure($id, $error);
+        }
     }
 
     /**
@@ -264,14 +297,13 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
             $elapsed = MonotonicTime::nowNanoseconds() - $started;
             $this->lastTickNanoseconds = $elapsed;
             $this->maxTickNanoseconds = max($this->maxTickNanoseconds, $elapsed);
-            if ($elapsed >= $this->callbackOverrunNanoseconds) {
-                ++$this->callbackOverrunsTotal;
-            }
+            $this->callbackOverrunsTotal = LoopTiming::overruns($this->callbackOverrunsTotal, $elapsed, $this->callbackOverrunNanoseconds);
         }
     }
 
     /**
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     private function timer(float $seconds, callable $callback, bool $repeat): int
@@ -280,12 +312,16 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
             throw new InvalidArgumentException('Timer delay must be finite and non-negative.');
         }
 
-        $id = $this->allocateId();
+        // libevent's timeval resolution is microseconds; a positive repeat
+        // must not become an immediate zero-duration rearm.
+        $seconds = $seconds === 0.0 ? 0.0 : max(0.000001, $seconds);
+        $interval = MonotonicTime::secondsToNanoseconds($seconds, true);
+        $deadline = MonotonicTime::addNanoseconds(MonotonicTime::nowNanoseconds(), $interval);
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $closure = Closure::fromCallable($callback);
-        $deadline = MonotonicTime::nowNanoseconds() + MonotonicTime::secondsToNanoseconds($seconds);
         $event = Event::timer(
             $this->base,
-            function () use ($id, $closure, $repeat, $seconds, &$deadline): void {
+            function () use ($id, $closure, $repeat, $seconds, $interval, &$deadline): void {
                 if (!isset($this->events[$id])) {
                     return;
                 }
@@ -296,21 +332,10 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
                 try {
                     $this->invoke($closure, $id);
                 } catch (Throwable $error) {
-                    $this->cancel($id);
-
-                    throw $error;
+                    $this->cancelAfterFailure($id, $error);
                 }
 
-                $event = $this->events[$id] ?? null;
-                if (!$repeat) {
-                    unset($this->events[$id]);
-
-                    return;
-                }
-                if ($event !== null) {
-                    $deadline = MonotonicTime::nowNanoseconds() + MonotonicTime::secondsToNanoseconds($seconds);
-                    $event->add($seconds);
-                }
+                $deadline = $this->finishTimer($id, $repeat, $seconds, $interval, $deadline);
             },
         );
         if (!$event->add($seconds)) {
@@ -337,7 +362,7 @@ final class EventLoop implements LoopDiagnosticsProviderInterface, LoopInterface
             throw new InvalidArgumentException(sprintf('Stream %d already has a %s watcher.', $resourceId, $direction));
         }
 
-        $id = $this->allocateId();
+        $id = ReadinessRegistration::nextHandle($this->nextId);
         $closure = Closure::fromCallable($callback);
         $event = new Event(
             $this->base,

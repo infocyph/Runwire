@@ -9,18 +9,21 @@ use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Enum\WriteState;
+use Infocyph\Runwire\Network\Internal\AdaptiveIoWindow;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\ByteQueue;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackOwnership;
 use Infocyph\Runwire\Network\Internal\ConnectionCloseObserverTrait;
 use Infocyph\Runwire\Network\Internal\ConnectionLifecycleOperationsTrait;
+use Infocyph\Runwire\Network\Internal\ConnectionReadOperationsTrait;
 use Infocyph\Runwire\Network\Internal\ConnectionScopeOwnership;
 use Infocyph\Runwire\Network\Internal\ConnectionTimeouts;
 use Infocyph\Runwire\Network\Internal\StreamWriter;
 use Infocyph\Runwire\Network\Internal\TcpSocketTuner;
 use Infocyph\Runwire\Network\Internal\VerifiedTargetTlsUpgrade;
 use InvalidArgumentException;
+use LogicException;
 use RuntimeException;
 use Throwable;
 
@@ -31,8 +34,7 @@ final class Connection
 {
     use ConnectionCloseObserverTrait;
     use ConnectionLifecycleOperationsTrait;
-
-    private readonly ConnectionCallbackOwnership $callbackOwnership;
+    use ConnectionReadOperationsTrait;
 
     private readonly int $id;
 
@@ -42,7 +44,7 @@ final class Connection
 
     private readonly int $startedAtNanoseconds;
 
-    private readonly ConnectionTimeouts $timeouts;
+    private readonly ?ConnectionTimeouts $timeouts;
 
     private int $backpressureEvents = 0;
 
@@ -50,9 +52,14 @@ final class Connection
 
     private int $bytesWritten = 0;
 
+    private ?ConnectionCallbackOwnership $callbackOwnership = null;
+
     private ?CloseReason $closeReason = null;
 
     private ?Closure $dataCallback = null;
+
+    /** @var (Closure(): void)|null */
+    private ?Closure $descriptorRelease = null;
 
     private ?Closure $drainCallback = null;
 
@@ -69,6 +76,8 @@ final class Connection
     private bool $pressureReadPause = false;
 
     private ?int $readWatcher = null;
+
+    private ?AdaptiveIoWindow $readWindow = null;
 
     private int $rejectedWrites = 0;
 
@@ -87,10 +96,13 @@ final class Connection
 
     private ?int $writeWatcher = null;
 
+    private ?AdaptiveIoWindow $writeWindow = null;
+
     /**
      * @param resource|closed-resource $stream
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     public function __construct(
         private readonly LoopInterface $loop,
@@ -115,12 +127,12 @@ final class Connection
         $this->startedAtNanoseconds = self::nowNanoseconds();
         $this->receiveBuffer = new ByteQueue($bufferBudget);
         $this->sendBuffer = new ByteQueue($bufferBudget);
-        $this->callbackOwnership = new ConnectionCallbackOwnership();
-        $this->timeouts = self::createTimeouts($this);
         if (!stream_set_blocking($stream, false)) {
             throw new RuntimeException('Unable to configure connection stream as non-blocking.');
         }
-        $this->syncReadWatcher();
+        $this->timeouts = self::createTimeouts($this);
+
+        $this->admitReadWatcher();
     }
 
     /**
@@ -130,6 +142,11 @@ final class Connection
     public function abort(CloseReason $reason = CloseReason::LOCAL_ABORT): void
     {
         if ($this->state === ConnectionState::CLOSED) {
+            $failure = $this->retireLoopResources();
+            if ($failure !== null) {
+                throw $failure;
+            }
+
             return;
         }
 
@@ -193,7 +210,7 @@ final class Connection
     /** Only the current protocol adapter may release or abort its claimed callbacks. */
     public function callbacksOwnedBy(object $owner): bool
     {
-        return $this->callbackOwnership->ownedBy($owner);
+        return $this->callbackOwnership !== null && $this->callbackOwnership->ownedBy($owner);
     }
 
     /**
@@ -210,7 +227,7 @@ final class Connection
         callable $onDrain,
         callable $onEof,
     ): void {
-        $this->callbackOwnership->claim(
+        ($this->callbackOwnership ??= new ConnectionCallbackOwnership())->claim(
             $owner,
             $this->dataCallback !== null || $this->drainCallback !== null || $this->eofCallback !== null,
             $this->state === ConnectionState::CLOSED,
@@ -264,7 +281,7 @@ final class Connection
         callable $onDrain,
         callable $onEof,
     ): void {
-        $this->callbackOwnership->handoff(
+        ($this->callbackOwnership ??= new ConnectionCallbackOwnership())->handoff(
             $owner,
             $this->state === ConnectionState::CLOSED,
         );
@@ -481,7 +498,8 @@ final class Connection
      */
     public function releaseCallbacks(object $owner): void
     {
-        $this->callbackOwnership->release($owner);
+        $ownership = $this->callbackOwnership ?? throw new LogicException('Only the exclusive callback owner may release connection callback slots.');
+        $ownership->release($owner);
         $this->dataCallback = null;
         $this->drainCallback = null;
         $this->eofCallback = null;
@@ -526,9 +544,8 @@ final class Connection
 
         /** @var resource $stream */
         $stream = $this->stream;
-        $this->stream = null;
-        $this->finalize(CloseReason::LOCAL_GRACEFUL);
-        VerifiedTargetTlsUpgrade::start(
+        $completion = $this->retireForTlsUpgrade($stream, VerifiedTargetTlsUpgrade::bindTunnelPort($this, $policy, $completion));
+        VerifiedTargetTlsUpgrade::startWithBudget(
             $this->loop,
             $stream,
             $policy,
@@ -536,11 +553,19 @@ final class Connection
             $this->tcpTransport,
             $this->tcpNoDelayOverride,
             $completion,
+            $this->bufferBudget,
         );
     }
 
-    private static function createTimeouts(self $owner): ConnectionTimeouts
+    /** @throws \Throwable */
+    private static function createTimeouts(self $owner): ?ConnectionTimeouts
     {
+        if ($owner->limits->idleTimeoutSeconds === null && $owner->limits->lifetimeTimeoutSeconds === null) {
+            ConnectionTimeouts::recoverFailedAdmissions($owner->loop);
+
+            return null;
+        }
+
         return new ConnectionTimeouts(
             $owner->loop,
             $owner->limits->idleTimeoutSeconds,
@@ -561,84 +586,13 @@ final class Connection
      */
     private function assertCallbackSlotsUnclaimed(): void
     {
-        $this->callbackOwnership->assertUnclaimed();
+        $this->callbackOwnership?->assertUnclaimed();
     }
 
     private function cancelWatcher(?int $id): void
     {
         if ($id !== null) {
             $this->loop->cancel($id);
-        }
-    }
-
-    /**
-     * @throws \Throwable
-     */
-    private function finalize(CloseReason $reason): void
-    {
-        if ($this->state === ConnectionState::CLOSED) {
-            return;
-        }
-
-        $this->state = ConnectionState::CLOSED;
-        $this->closeReason = $reason;
-        $this->scopeOwnership?->dispose();
-        $this->scopeOwnership = null;
-        $readWatcher = $this->readWatcher;
-        $writeWatcher = $this->writeWatcher;
-        $this->cancelWatcher($readWatcher);
-        $this->cancelWatcher($writeWatcher);
-        $this->readWatcher = $this->writeWatcher = null;
-        $this->timeouts->cancel();
-
-        $stream = $this->stream;
-        $this->stream = null;
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
-        $this->receiveBuffer->clear();
-        $this->sendBuffer->clear();
-        $this->writeShutdownCallback = null;
-        $this->writeShutdownPending = false;
-
-        $callbacks = $this->closeCallbacks;
-        $this->closeCallbacks = [];
-        ConnectionCallbackDispatcher::dispatch(array_values($callbacks), $this, $reason);
-    }
-
-    /**
-     * Reader callbacks can synchronously close the transport.
-     *
-     * @throws \Throwable
-     */
-    private function handleReadable(): void
-    {
-        if (($this->state !== ConnectionState::OPEN && $this->state !== ConnectionState::HALF_CLOSED)
-            || $this->isReadPaused() || $this->peerReadClosed) {
-            return;
-        }
-
-        $stream = $this->stream;
-        if (!is_resource($stream)) {
-            $this->finalize(CloseReason::READ_ERROR);
-
-            return;
-        }
-
-        $received = false;
-        $sawEof = false;
-        $this->readAvailable($stream, $received, $sawEof);
-
-        if ($received && !$this->isClosedState()) {
-            $this->invoke($this->dataCallback);
-        }
-        if ($sawEof && !$this->isClosedState()) {
-            if ($this->encrypted && $this->strictTlsPeerEof) {
-                // The PHP stream API cannot authenticate close_notify on bare EOF.
-                $this->finalize(CloseReason::TLS_UNVERIFIED_EOF);
-            } else {
-                $this->markPeerEof();
-            }
         }
     }
 
@@ -661,7 +615,10 @@ final class Connection
 
         $writtenThisTick = 0;
         while (!$this->sendBuffer->isEmpty() && $writtenThisTick < $this->limits->maxWriteBytesPerTick) {
-            $chunk = $this->sendBuffer->front($this->limits->maxWriteBytesPerTick - $writtenThisTick);
+            $chunk = $this->sendBuffer->frontBatch(min(
+                $this->writeWindow?->bytes() ?? $this->limits->maxWriteBytesPerTick,
+                $this->limits->maxWriteBytesPerTick - $writtenThisTick,
+            ));
             if ($chunk === '') {
                 break;
             }
@@ -672,6 +629,7 @@ final class Connection
 
                 return;
             }
+            $this->writeWindow?->observe(strlen($chunk), $written);
             if ($written === 0) {
                 break;
             }
@@ -679,7 +637,7 @@ final class Connection
             $this->sendBuffer->discard($written);
             $this->bytesWritten += $written;
             $writtenThisTick += $written;
-            $this->timeouts->touch();
+            $this->timeouts?->touch();
         }
 
         $this->updateWritePressure();
@@ -708,15 +666,6 @@ final class Connection
         return $this->state === ConnectionState::CLOSED;
     }
 
-    private function pauseForPressure(): void
-    {
-        if (!$this->pressureReadPause) {
-            ++$this->backpressureEvents;
-        }
-        $this->pressureReadPause = true;
-        $this->syncReadWatcher();
-    }
-
     private function poolBuffersQuiescent(): bool
     {
         return !$this->manualReadPause
@@ -733,82 +682,7 @@ final class Connection
             && $this->drainCallback === null
             && $this->eofCallback === null
             && $this->closeCallbacks === []
-            && $this->callbackOwnership->unclaimed();
-    }
-
-    /**
-     * @param resource $stream
-     * @throws \Throwable
-     */
-    private function readAvailable(mixed $stream, bool &$received, bool &$sawEof): void
-    {
-        $readThisTick = 0;
-
-        while ($readThisTick < $this->limits->maxReadBytesPerTick) {
-            $capacity = min(
-                $this->limits->maxReceiveBufferBytes - $this->receiveBuffer->bytes(),
-                $this->receiveBuffer->budgetAvailable(),
-            );
-            if ($capacity <= 0) {
-                $this->pauseForPressure();
-
-                break;
-            }
-
-            $length = max(1, min(
-                $this->limits->readChunkBytes,
-                $this->limits->maxReadBytesPerTick - $readThisTick,
-                $capacity,
-            ));
-            $chunk = fread($stream, $length);
-            if ($chunk === false) {
-                $this->finalize(CloseReason::READ_ERROR);
-
-                return;
-            }
-            if ($chunk === '') {
-                $sawEof = feof($stream);
-
-                break;
-            }
-
-            $bytes = strlen($chunk);
-            $this->receiveBuffer->append($chunk);
-            $this->bytesRead += $bytes;
-            $readThisTick += $bytes;
-            $received = true;
-            $this->timeouts->touch();
-
-            if ($this->receiveBuffer->bytes() >= $this->limits->receiveHighWatermarkBytes) {
-                $this->pauseForPressure();
-
-                break;
-            }
-        }
-
-    }
-
-    private function syncReadWatcher(): void
-    {
-        $stream = $this->stream;
-        $shouldWatch = ($this->state === ConnectionState::OPEN || $this->state === ConnectionState::HALF_CLOSED)
-            && !$this->manualReadPause
-            && !$this->pressureReadPause
-            && !$this->peerReadClosed
-            && is_resource($stream);
-
-        if ($shouldWatch) {
-            $this->readWatcher ??= $this->loop->onReadable(
-                $stream,
-                function (): void {
-                    $this->handleReadable();
-                },
-            );
-
-            return;
-        }
-        $this->cancelWatcher($this->readWatcher);
-        $this->readWatcher = null;
+            && ($this->callbackOwnership === null || $this->callbackOwnership->unclaimed());
     }
 
     private function syncWriteWatcher(): void
@@ -861,7 +735,7 @@ final class Connection
 
             return new WriteResult(WriteState::CLOSED, 0);
         }
-        $attempt = max(0, min($length, $this->limits->maxWriteBytesPerTick));
+        $attempt = max(0, min($length, $this->writeWindow?->bytes() ?? $this->limits->maxWriteBytesPerTick));
         $written = StreamWriter::write($stream, $data, $attempt);
         if ($written === false) {
             $this->finalize(CloseReason::WRITE_ERROR);
@@ -869,9 +743,10 @@ final class Connection
             return new WriteResult(WriteState::CLOSED, 0);
         }
 
+        $this->writeWindow?->observe($attempt, $written);
         if ($written > 0) {
             $this->bytesWritten += $written;
-            $this->timeouts->touch();
+            $this->timeouts?->touch();
             if ($written === $length) {
                 return $this->writeResult();
             }

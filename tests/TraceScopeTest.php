@@ -56,3 +56,17 @@ it('captures only explicitly requested parent context in deferred callbacks', fu
         ->and($callbacks[1]())->toBeNull()
         ->and($scope->current())->toBeNull();
 });
+
+it('does not allocate Fiber trace storage or wrap callbacks without a trace context', function (): void {
+    $scope = new TraceScope();
+    $storage = new \ReflectionProperty($scope, 'fibers');
+    $callback = static fn(): string => 'unchanged';
+    expect($storage->getValue($scope))->toBeNull()
+        ->and($scope->wrap($callback))->toBe($callback);
+    $fiber = new \Fiber(static function () use ($scope, $callback): void {
+        expect($scope->current())->toBeNull()
+            ->and($scope->wrap($callback))->toBe($callback);
+    });
+    $fiber->start();
+    expect($storage->getValue($scope))->toBeNull();
+});

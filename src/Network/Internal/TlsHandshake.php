@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\TlsOptions;
 use InvalidArgumentException;
+use Throwable;
 
 /**
  * Drives a non-blocking server-side TLS handshake on the event loop.
@@ -40,6 +41,7 @@ final class TlsHandshake
      * @param callable(resource, ?string): void $onSuccess
      * @param callable(): void $onFailure
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     public static function start(
         LoopInterface $loop,
@@ -61,30 +63,54 @@ final class TlsHandshake
             $successClosure,
             $failureClosure,
         );
-        $loop->defer(function () use ($handshake): void {
-            $handshake->begin();
-        });
+
+        try {
+            $loop->defer(function () use ($handshake): void {
+                $handshake->begin();
+            });
+        } catch (Throwable $error) {
+            fclose($stream);
+
+            throw $error;
+        }
 
         return $handshake;
     }
 
     /**
      * Cancels the handshake and triggers failure cleanup if it is still active.
+     * @throws \Throwable
      */
     public function cancel(): void
     {
         if (!$this->finished) {
             $this->fail();
+
+            return;
         }
+        $this->retireReadiness();
     }
 
+    /** @param resource $stream */
+    private function acceptsCertificate(mixed $stream): bool
+    {
+        if (!$this->options->requireClientCertificate) {
+            return true;
+        }
+        $options = stream_context_get_options($stream);
+
+        return is_array($options['ssl'] ?? null)
+            && ($options['ssl']['peer_certificate'] ?? null) instanceof \OpenSSLCertificate;
+    }
+
+    /** @throws \Throwable */
     private function attempt(): void
     {
         $stream = $this->stream;
         if ($this->finished || !is_resource($stream)) {
             return;
         }
-        $result = stream_socket_enable_crypto($stream, true, $this->options->method());
+        $result = $this->enableCrypto($stream);
         if ($result === 0) {
             return;
         }
@@ -94,25 +120,33 @@ final class TlsHandshake
             return;
         }
 
-        if ($this->options->requireClientCertificate) {
-            $ssl = stream_context_get_options($stream)['ssl'] ?? null;
-            $certificate = is_array($ssl) ? ($ssl['peer_certificate'] ?? null) : null;
-            if (!$certificate instanceof \OpenSSLCertificate) {
-                $this->fail();
+        if (!$this->acceptsCertificate($stream)) {
+            $this->fail();
 
-                return;
-            }
+            return;
         }
 
         $meta = stream_get_meta_data($stream);
         /** @var array<string, mixed>|null $crypto Native TLS metadata can include negotiated ALPN. */
         $crypto = $meta['crypto'] ?? null;
-        $protocol = null;
-        if (is_array($crypto) && array_key_exists('alpn_protocol', $crypto)) {
-            $protocol = $crypto['alpn_protocol'];
+        $protocol = is_string($crypto['alpn_protocol'] ?? null) ? $crypto['alpn_protocol'] : null;
+
+        if ($protocol !== null && !in_array($protocol, $this->options->alpnProtocols, true)) {
+            $this->fail();
+
+            return;
         }
-        $this->finish();
-        ($this->onSuccess)($stream, is_string($protocol) ? $protocol : null);
+
+        try {
+            $this->retireReadiness();
+        } catch (Throwable $error) {
+            $this->fail($error);
+
+            return;
+        }
+        $this->finished = true;
+        $this->stream = null;
+        ($this->onSuccess)($stream, $protocol);
     }
 
     /**
@@ -130,33 +164,61 @@ final class TlsHandshake
             return;
         }
         $this->readiness = new TlsHandshakeReadiness($this->loop);
-        $this->readiness->start(
-            $stream,
-            $this->options->handshakeTimeoutSeconds,
-            fn() => $this->attempt(),
-            fn() => $this->fail(),
-            false,
-        );
+
+        try {
+            $this->readiness->start(
+                $stream,
+                $this->options->handshakeTimeoutSeconds,
+                fn() => $this->attempt(),
+                fn() => $this->fail(),
+                false,
+            );
+        } catch (Throwable $error) {
+            $this->fail($error);
+        }
     }
 
-    private function fail(): void
+    /**
+     * Keep peer-triggered OpenSSL warnings inside this native handshake.
+     * @param resource $stream
+     */
+    private function enableCrypto(mixed $stream): bool|int
+    {
+        set_error_handler(static fn(int $severity): bool => $severity === E_WARNING);
+
+        try {
+            return stream_socket_enable_crypto($stream, true, $this->options->method());
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /** @throws \Throwable */
+    private function fail(?Throwable $primary = null): void
     {
         if ($this->finished) {
             return;
         }
+        $this->finished = true;
         $stream = $this->stream;
-        $this->finish();
+        $this->stream = null;
+        $failure = ConnectionCallbackDispatcher::retire($primary, $this->retireReadiness(...));
         if (is_resource($stream)) {
             fclose($stream);
         }
-        ($this->onFailure)();
+        if ($failure !== null) {
+            ConnectionCallbackDispatcher::retire($failure, $this->retireReadiness(...));
+        }
+        $failure = ConnectionCallbackDispatcher::retire($failure, $this->onFailure);
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
-    private function finish(): void
+    /** @throws \Throwable */
+    private function retireReadiness(): void
     {
-        $this->finished = true;
         $this->readiness?->close();
         $this->readiness = null;
-        $this->stream = null;
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__, 2) . '/benchmarks/cli_local_paths.php';
 
+use Infocyph\Runwire\Control\ControlOptions;
 use Infocyph\Runwire\DatagramServer;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
@@ -96,7 +97,8 @@ $udp = DatagramServer::udp(
 $runtime = Runtime::create(new RuntimeOptions(driver: RuntimeDriver::NATIVE))
     ->listen($http)
     ->listen($tcp)
-    ->listen($udp);
+    ->listen($udp)
+    ->control(new ControlOptions($eventLog . '.sock'));
 
 $runtime->onEvent(static function (SupervisorEvent $event) use ($eventLog, $runtime): void {
     $record = json_encode([
@@ -111,13 +113,14 @@ $runtime->onEvent(static function (SupervisorEvent $event) use ($eventLog, $runt
     }
 
     if ($event->type === SupervisorEventType::RELOAD_COMPLETED) {
-        $accepted = $runtime->recycle('mixed-http', 0);
         $result = json_encode([
-            'type' => 'manual_recycle_requested',
-            'accepted' => $accepted,
+            'type' => 'reentrant_recycle',
+            'accepted' => $runtime->recycle('mixed-http', 0),
             'time' => hrtime(true),
         ], JSON_THROW_ON_ERROR);
-        file_put_contents($eventLog, $result . PHP_EOL, FILE_APPEND | LOCK_EX);
+        if (file_put_contents($eventLog, $result . PHP_EOL, FILE_APPEND | LOCK_EX) === false) {
+            throw new RuntimeException('Could not persist reentrant recycle decision.');
+        }
     }
 });
 $runtime->run();

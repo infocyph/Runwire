@@ -113,3 +113,35 @@ function runwireOwnedTlsHandshakeReadinessTestCase03(): void
         expect(runwireTlsHandshakeFdCount() - $beforeFds)->toBeLessThanOrEqual(2);
     }
 }
+
+it('retires independent TLS handles and fences rejected callbacks until retry', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    $owner = new TlsHandshakeReadiness($loop);
+    $calls = 0;
+    $marker = new \stdClass();
+    $reference = \WeakReference::create($marker);
+    $owner->start($pair[0], 1.0, static function () use (&$calls): void {
+        ++$calls;
+    }, static function () use (&$calls, $marker): void {
+        ++$calls;
+        $marker->called = true;
+    }, true);
+    unset($marker);
+    try {
+        $reactor->rejectClearCount = 1;
+        expect($owner->close(...))->toThrow(\RuntimeException::class)
+            ->and($loop->diagnostics()->readWatchers)->toBe(0)
+            ->and($loop->diagnostics()->writeWatchers)->toBe(0)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        expect($reference->get())->toBeNull();
+        $owner->close();
+        expect($loop->diagnostics()->timersActive)->toBe(0)->and($calls)->toBe(0);
+    } finally {
+        $owner->close();
+        fclose($pair[0]);
+        fclose($pair[1]);
+    }
+});

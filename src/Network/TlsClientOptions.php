@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Network;
 
+use Infocyph\Runwire\Network\Internal\AlpnProtocols;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -31,7 +32,7 @@ final readonly class TlsClientOptions
     ) {
         self::validateIdentity($peerName, $caFile, $caPath);
         self::validateClientIdentity($clientCertificate, $clientPrivateKey, $clientPassphrase);
-        self::validateProtocols($alpnProtocols);
+        AlpnProtocols::validate($alpnProtocols);
         if (!is_finite($handshakeTimeoutSeconds) || $handshakeTimeoutSeconds <= 0) {
             throw new InvalidArgumentException('Client TLS handshake timeout must be finite and positive.');
         }
@@ -49,18 +50,21 @@ final readonly class TlsClientOptions
             throw new RuntimeException('Client TLS requires ext-openssl and available crypto primitives; no plaintext downgrade is allowed.');
         }
 
+        $dnsIdentity = filter_var($this->peerName, FILTER_VALIDATE_IP) === false;
         $options = [
             'verify_peer' => true,
             'verify_peer_name' => true,
             'peer_name' => $this->peerName,
-            'SNI_enabled' => true,
-            'SNI_server_name' => $this->peerName,
+            'SNI_enabled' => $dnsIdentity,
             'allow_self_signed' => false,
             'capture_peer_cert' => true,
             'disable_compression' => true,
             'verify_depth' => 8,
             'crypto_method' => $this->method(),
         ];
+        if ($dnsIdentity) {
+            $options['SNI_server_name'] = $this->peerName;
+        }
         if ($this->caFile !== null) {
             $options['cafile'] = $this->caFile;
         }
@@ -70,19 +74,8 @@ final readonly class TlsClientOptions
         if ($this->alpnProtocols !== []) {
             $options['alpn_protocols'] = implode(',', $this->alpnProtocols);
         }
-        if ($this->clientCertificate !== null) {
-            $certificate = realpath($this->clientCertificate);
-            $options['local_cert'] = $certificate === false ? $this->clientCertificate : $certificate;
-        }
-        if ($this->clientPrivateKey !== null) {
-            $privateKey = realpath($this->clientPrivateKey);
-            $options['local_pk'] = $privateKey === false ? $this->clientPrivateKey : $privateKey;
-        }
-        if ($this->clientPassphrase !== null) {
-            $options['passphrase'] = $this->clientPassphrase;
-        }
 
-        return $options;
+        return $this->withClientIdentity($options);
     }
 
     /**
@@ -123,8 +116,9 @@ final readonly class TlsClientOptions
      */
     private static function validateIdentity(string $peerName, ?string $caFile, ?string $caPath): void
     {
-        if ($peerName === '' || strlen($peerName) > 253
-            || str_contains($peerName, "\0") || preg_match('/\s/', $peerName)) {
+        if ($peerName === '' || strlen($peerName) > 253 || preg_match('/[\x00-\x20\x7f]/', $peerName) === 1
+            || (filter_var($peerName, FILTER_VALIDATE_IP) === false
+                && filter_var($peerName, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === false)) {
             throw new InvalidArgumentException('Client TLS peer hostname must be nonempty and valid.');
         }
         if ($caFile !== null && ($caFile === '' || !is_file($caFile))) {
@@ -136,19 +130,23 @@ final readonly class TlsClientOptions
     }
 
     /**
-     * @param list<string> $alpnProtocols
-     * @throws \InvalidArgumentException
+     * @param array<string, bool|int|string> $options
+     * @return array<string, bool|int|string>
      */
-    private static function validateProtocols(array $alpnProtocols): void
+    private function withClientIdentity(array $options): array
     {
-        foreach ($alpnProtocols as $protocol) {
-            if ($protocol === '' || strlen($protocol) > 255
-                || str_contains($protocol, ',') || str_contains($protocol, "\0")) {
-                throw new InvalidArgumentException('Client TLS ALPN identifiers must be distinct, valid tokens.');
-            }
+        if ($this->clientCertificate !== null) {
+            $certificate = realpath($this->clientCertificate);
+            $options['local_cert'] = $certificate === false ? $this->clientCertificate : $certificate;
         }
-        if (count(array_unique($alpnProtocols)) !== count($alpnProtocols)) {
-            throw new InvalidArgumentException('Client TLS ALPN identifiers must not repeat.');
+        if ($this->clientPrivateKey !== null) {
+            $privateKey = realpath($this->clientPrivateKey);
+            $options['local_pk'] = $privateKey === false ? $this->clientPrivateKey : $privateKey;
         }
+        if ($this->clientPassphrase !== null) {
+            $options['passphrase'] = $this->clientPassphrase;
+        }
+
+        return $options;
     }
 }

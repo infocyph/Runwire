@@ -84,6 +84,8 @@ function runwireOwnedHttp2ClientResponseParserTestCase03(): void
         [[':status', '200'], [':status', '204']],
         [[':status', '103']],
         [[':status', '200'], ['connection', 'close']],
+        [[':status', '200'], ['content-type', ' text/plain']],
+        [[':status', '200'], ['content-type', "text/plain\t"]],
     ];
     foreach ($failures as $headers) {
         $parser = new Http2ClientResponseParser();
@@ -403,3 +405,132 @@ function runwireOwnedHttp2ResponseParserCase04(bool $head, int $status): void
         ->toThrow(RuntimeException::class);
     expect($body)->toBe('')->and($parser->done())->toBeFalse();
 }
+
+it('consumes provisional H2 blocks including continuation before publishing the final head', function (): void {
+    $parser = new Http2ClientResponseParser();
+    $encoder = new Encoder();
+    $seen = [];
+    $header = static function (int $status) use (&$seen): void {
+        $seen[] = $status;
+    };
+    $body = static function (): void {};
+    $block = $encoder->encode([[':status', '103'], ['link', '</style.css>; rel=preload']]);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0, 1, substr($block, 0, 1)), $header, $body);
+    $parser->push(new Frame(FrameType::CONTINUATION->value, 0x4, 1, substr($block, 1)), $header, $body);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x4, 1, $encoder->encode([[':status', '100']])), $header, $body);
+    expect($seen)->toBe([])->and($parser->done())->toBeFalse();
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x5, 1, $encoder->encode([[':status', '204']])), $header, $body);
+    expect($seen)->toBe([204])->and($parser->done())->toBeTrue();
+});
+
+it('rejects invalid or excessive provisional H2 responses before final publication', function (string $status, int $flags, bool $framing, int $count): void {
+    $parser = new Http2ClientResponseParser();
+    $encoder = new Encoder();
+    $pairs = [[':status', $status]];
+    if ($framing) {
+        $pairs[] = ['content-length', '0'];
+    }
+    $header = static function (): void {
+        throw new \LogicException('Informational head must not be published as final.');
+    };
+    $body = static function (): void {};
+    for ($index = 1; $index < $count; ++$index) {
+        $parser->push(new Frame(FrameType::HEADERS->value, $flags, 1, $encoder->encode($pairs)), $header, $body);
+    }
+    expect(fn() => $parser->push(new Frame(FrameType::HEADERS->value, $flags, 1, $encoder->encode($pairs)), $header, $body))
+        ->toThrow(RuntimeException::class);
+    expect($parser->done())->toBeFalse();
+})->with([
+    'switching' => ['101', 0x4, false, 1],
+    'ended' => ['103', 0x5, false, 1],
+    'length' => ['100', 0x4, true, 1],
+    'count' => ['100', 0x4, false, 17],
+]);
+
+it('preserves encoded H2 representation bytes and their original content length', function (): void {
+    $parser = new Http2ClientResponseParser();
+    $coded = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xcb\x48\xcd\xc9\xc9\x07\x00\x86\xa6\x10\x36\x05\x00\x00\x00";
+    $body = '';
+    $head = static function (int $status, Headers $headers): void {
+        expect($status)->toBe(200)
+            ->and($headers->first('content-encoding'))->toBe('gzip')
+            ->and($headers->first('content-length'))->toBe('25');
+    };
+    $read = static function (string $chunk) use (&$body): void {
+        $body .= $chunk;
+    };
+    $block = new Encoder()->encode([[':status', '200'], ['content-encoding', 'gzip'], ['content-length', '25']]);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x4, 1, $block), $head, $read);
+    $parser->push(new Frame(FrameType::DATA->value, 0, 1, substr($coded, 0, 4)), $head, $read);
+    expect($parser->done())->toBeFalse();
+    $parser->push(new Frame(FrameType::DATA->value, 0x1, 1, substr($coded, 4)), $head, $read);
+    expect($body)->toBe($coded)
+        ->and($parser->done())->toBeTrue();
+});
+
+it('counts only application bytes in padded H2 DATA and validates terminal fragmented trailers', function (): void {
+    $parser = new Http2ClientResponseParser(maxBodyBytes: 3);
+    $encoder = new Encoder();
+    $statuses = [];
+    $body = '';
+    $head = static function (int $status) use (&$statuses): void {
+        $statuses[] = $status;
+    };
+    $onBody = static function (string $bytes) use (&$body): void {
+        $body .= $bytes;
+    };
+    $block = $encoder->encode([[':status', '200'], ['content-length', '3']]);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x2C, 1, chr(2) . pack('NC', 0, 15) . $block . "\0\0"), $head, $onBody);
+    $parser->push(new Frame(FrameType::DATA->value, 0x8, 1, chr(2) . 'abc' . "\0\0"), $head, $onBody);
+    $trailers = $encoder->encode([['x-checksum', 'one'], ['x-checksum', 'two']]);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x1, 1, substr($trailers, 0, 1)), $head, $onBody);
+    expect($parser->done())->toBeFalse()
+        ->and($parser->trailers())->toBeNull();
+    $parser->push(new Frame(FrameType::CONTINUATION->value, 0x4, 1, substr($trailers, 1)), $head, $onBody);
+    expect($parser->done())->toBeTrue()
+        ->and($parser->trailers()?->all('x-checksum'))->toBe(['one', 'two'])
+        ->and($statuses)->toBe([200])
+        ->and($body)->toBe('abc');
+});
+
+it('rejects ambiguous H2 terminal metadata without publishing a completed trailer section', function (string $name, string $value, int $flags, bool $short): void {
+    $parser = new Http2ClientResponseParser();
+    $encoder = new Encoder();
+    $noop = static function (): void {};
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x4, 1, $encoder->encode([[':status', '200'], ['content-length', $short ? '2' : '1']])), $noop, $noop);
+    $parser->push(new Frame(FrameType::DATA->value, 0, 1, 'a'), $noop, $noop);
+    expect(fn() => $parser->push(new Frame(FrameType::HEADERS->value, $flags, 1, $encoder->encode([[$name, $value]])), $noop, $noop))
+        ->toThrow(RuntimeException::class)
+        ->and($parser->done())->toBeFalse()
+        ->and($parser->trailers())->toBeNull();
+})->with([
+    [':status', '200', 0x5, false],
+    ['content-length', '1', 0x5, false],
+    ['x-ok', 'yes', 0x4, false],
+    ['x-ok', 'yes', 0x5, true],
+]);
+
+it('rejects truncated H2 padding and self-dependent priority before delivering body bytes', function (): void {
+    $parser = new Http2ClientResponseParser();
+    $noop = static function (): void {};
+    $block = (new Encoder())->encode([[':status', '200']]);
+    expect(fn() => $parser->push(new Frame(FrameType::HEADERS->value, 0x24, 1, pack('NC', 1, 15) . $block), $noop, $noop))
+        ->toThrow(RuntimeException::class);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x4, 1, $block), $noop, $noop);
+    expect(fn() => $parser->push(new Frame(FrameType::DATA->value, 0x9, 1, chr(3) . 'a'), $noop, $noop))
+        ->toThrow(RuntimeException::class, 'padding')
+        ->and($parser->done())->toBeFalse();
+});
+
+it('preserves ordered H2 response fields including interleaved duplicates', function (): void {
+    $parser = new Http2ClientResponseParser();
+    $block = (new Encoder())->encode([
+        [':status', '200'], ['set-cookie', 'a=1'], ['x-trace', 'trace'], ['set-cookie', 'b=2'],
+    ]);
+    $parser->push(new Frame(FrameType::HEADERS->value, 0x5, 1, $block), static function (int $status, Headers $headers): void {
+        expect($status)->toBe(200)
+            ->and(array_map(static fn(\Infocyph\Runwire\Http\HeaderField $field): string => $field->name, $headers->fields()))->toBe(['set-cookie', 'x-trace', 'set-cookie'])
+            ->and($headers->all('set-cookie'))->toBe(['a=1', 'b=2']);
+    }, static function (): void {});
+    expect($parser->done())->toBeTrue();
+});

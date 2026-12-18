@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Process\Internal;
 
+use Closure;
+
 /**
  * Terminates owned child processes and their isolated POSIX process groups when available.
  *
@@ -50,6 +52,56 @@ final readonly class ProcessTerminator
         return $tracked !== [];
     }
 
+    /**
+     * Reap a direct child only after native status confirms it has exited.
+     * The caller must independently establish any descendant obligations.
+     * @param resource $process
+     */
+    public static function reapStopped(mixed $process): bool
+    {
+        if (self::running($process)) {
+            return false;
+        }
+        proc_close($process);
+
+        return true;
+    }
+
+    /**
+     * Signal through the owning handle's status observer, retaining the first terminal status.
+     * @param resource $process
+     * @param array<int, string> $tracked
+     * @param Closure(): bool $running
+     */
+    public static function signalOwned(mixed $process, ?int $pid, bool $processGroup, bool $force, array &$tracked, Closure $running): bool
+    {
+        return self::terminate(
+            $process,
+            $pid,
+            $processGroup,
+            $force ? self::FORCE_SIGNAL : self::GRACEFUL_SIGNAL,
+            $tracked,
+            $running,
+        );
+    }
+
+    /** Native terminal-session ownership needs safe POSIX group signalling. */
+    public static function terminalSignallingAvailable(): bool
+    {
+        return function_exists('posix_getpgid') && function_exists('posix_kill');
+    }
+
+    /**
+     * Track live descendants using the existing identity-fenced Linux discovery.
+     * @param array<int, string> $tracked
+     * @param Closure(): bool $running
+     */
+    public static function track(int $pid, array &$tracked, Closure $running): void
+    {
+        self::hasLiveDescendants($tracked);
+        self::discover($pid, $tracked, $running);
+    }
+
     private static function childIdentity(int $child, int $parent): ?string
     {
         $stat = self::stat($child);
@@ -79,20 +131,24 @@ final readonly class ProcessTerminator
         return $children;
     }
 
-    /** @param array<int, string> $tracked */
-    private static function discover(?int $root, array &$tracked): void
+    /**
+     * @param array<int, string> $tracked
+     * @param Closure(): bool $running
+     */
+    private static function discover(?int $root, array &$tracked, Closure $running): void
     {
         $queue = array_keys($tracked);
-        if ($root !== null) {
+        $rootIdentity = $root === null ? null : self::liveRootIdentity($root, $running);
+        if ($root !== null && $rootIdentity !== null) {
             $queue[] = $root;
         }
         $seen = array_fill_keys($queue, true);
         for ($offset = 0; isset($queue[$offset]) && count($tracked) < self::MAX_TRACKED_DESCENDANTS; ++$offset) {
             $parent = $queue[$offset];
-            if (isset($tracked[$parent]) && !self::matches($parent, $tracked[$parent])) {
-                continue;
+            $identity = $parent === $root ? $rootIdentity : ($tracked[$parent] ?? null);
+            if ($identity !== null) {
+                self::discoverChildren($parent, $identity, $queue, $seen, $tracked);
             }
-            self::discoverChildren($parent, $queue, $seen, $tracked);
         }
     }
 
@@ -101,8 +157,12 @@ final readonly class ProcessTerminator
      * @param array<int, true> $seen
      * @param array<int, string> $tracked
      */
-    private static function discoverChildren(int $parent, array &$queue, array &$seen, array &$tracked): void
+    private static function discoverChildren(int $parent, string $parentIdentity, array &$queue, array &$seen, array &$tracked): void
     {
+        if (!self::matches($parent, $parentIdentity)) {
+            return;
+        }
+        $discovered = [];
         foreach (self::directChildren($parent) as $child) {
             if (isset($seen[$child])) {
                 continue;
@@ -112,12 +172,29 @@ final readonly class ProcessTerminator
             if ($identity === null) {
                 continue;
             }
-            $tracked[$child] = $identity;
-            $queue[] = $child;
-            if (count($tracked) >= self::MAX_TRACKED_DESCENDANTS) {
-                return;
+            $discovered[$child] = $identity;
+            if (count($tracked) + count($discovered) >= self::MAX_TRACKED_DESCENDANTS) {
+                break;
             }
         }
+
+        // A recycled or exited parent must not authorize newly observed children.
+        $after = self::stat($parent);
+        if ($after !== null && $after['start'] === $parentIdentity && !in_array($after['state'], ['Z', 'X'], true)) {
+            $tracked += $discovered;
+            array_push($queue, ...array_keys($discovered));
+        }
+    }
+
+    /** @param Closure(): bool $running */
+    private static function liveRootIdentity(int $root, Closure $running): ?string
+    {
+        $stat = self::stat($root);
+        if ($stat === null || in_array($stat['state'], ['Z', 'X'], true) || !$running()) {
+            return null;
+        }
+
+        return $stat['start'];
     }
 
     private static function matches(int $pid, string $identity): bool
@@ -168,12 +245,12 @@ final readonly class ProcessTerminator
     }
 
     /**
-     * @param resource $process
+     * @param Closure(): bool $running
      */
-    private static function signalGroup(mixed $process, int $pid, int $signal): bool
+    private static function signalGroup(int $pid, int $signal, Closure $running): bool
     {
         return function_exists('posix_getpgid') && posix_getpgid($pid) === $pid
-            && self::running($process) && posix_kill(-$pid, $signal);
+            && $running() && posix_kill(-$pid, $signal);
     }
 
     /** @return array{parent: int, start: string, state: string}|null */
@@ -198,21 +275,23 @@ final readonly class ProcessTerminator
     /**
      * @param resource $process
      * @param array<int, string> $tracked
+     * @param (Closure(): bool)|null $observeRunning
      */
-    private static function terminate(mixed $process, ?int $pid, bool $processGroup, int $signal, array &$tracked): bool
+    private static function terminate(mixed $process, ?int $pid, bool $processGroup, int $signal, array &$tracked, ?Closure $observeRunning = null): bool
     {
-        $running = self::running($process);
+        $observeRunning ??= static fn(): bool => self::running($process);
+        $running = $observeRunning();
         $descendantsSignalled = true;
         if ($pid !== null && $pid > 1 && function_exists('posix_kill')) {
             self::hasLiveDescendants($tracked);
-            self::discover($running ? $pid : null, $tracked);
+            self::discover($running ? $pid : null, $tracked, $observeRunning);
             $descendantsSignalled = self::signalDescendants($tracked, $signal);
-            if ($processGroup && $running && self::signalGroup($process, $pid, $signal)) {
+            if ($processGroup && $running && self::signalGroup($pid, $signal, $observeRunning)) {
                 return $descendantsSignalled;
             }
         }
 
-        if (!$running || !self::running($process)) {
+        if (!$running || !$observeRunning()) {
             return $descendantsSignalled;
         }
 

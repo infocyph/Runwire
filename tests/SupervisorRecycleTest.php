@@ -10,7 +10,14 @@ use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerGroup;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
 
-it('replaces a self-recycling native worker without consuming the crash restart budget', function (): void {
+it('replaces a self-recycling native worker without consuming the crash restart budget', function (bool $rss): void {
+    if ($rss && PHP_OS_FAMILY !== 'Linux') {
+        $supervisor = new Supervisor(new SelectLoop());
+        $supervisor->group(WorkerGroup::callbacks('rss', 1, static function (): void {}));
+        expect(fn() => $supervisor->rssRecycle('rss', 1))->toThrow(InvalidArgumentException::class);
+
+        return;
+    }
     $counter = tempnam(sys_get_temp_dir(), 'runwire-recycle-');
     if ($counter === false) {
         throw new RuntimeException('Unable to allocate recycle counter.');
@@ -27,7 +34,7 @@ it('replaces a self-recycling native worker without consuming the crash restart 
         $supervisor->group(WorkerGroup::callbacks(
             name: 'self-recycle',
             count: 1,
-            factory: static function (WorkerContext $context) use ($counter): void {
+            factory: static function (WorkerContext $context) use ($counter, $rss): void {
                 $stream = fopen($counter, 'c+');
                 if ($stream === false) {
                     throw new RuntimeException('Unable to open recycle counter.');
@@ -43,7 +50,14 @@ it('replaces a self-recycling native worker without consuming the crash restart 
                 fclose($stream);
 
                 if ($attempt === 1) {
-                    $context->recordRequestCompleted();
+                    if ($rss) {
+                        $workerLoop = new SelectLoop();
+                        $context->attachLoop($workerLoop);
+                        $workerLoop->onReadable($context->stopStream(), $workerLoop->stop(...));
+                        $workerLoop->run();
+                    } else {
+                        $context->recordRequestCompleted();
+                    }
 
                     return;
                 }
@@ -53,11 +67,12 @@ it('replaces a self-recycling native worker without consuming the crash restart 
                 }
             },
             restartPolicy: new RestartPolicy(maxRestarts: 0),
-            recyclePolicy: new WorkerRecyclePolicy(maxRequests: 1),
+            recyclePolicy: new WorkerRecyclePolicy(maxRequests: $rss ? 0 : 1),
             shutdownTimeoutSeconds: 0.1,
         ));
+        $supervisor->rssRecycle('self-recycle', $rss ? 1 : 0);
 
-        $safety = $loop->delay(0.5, static function () use ($supervisor): void {
+        $safety = $loop->delay($rss ? 5.0 : 0.5, static function () use ($supervisor): void {
             $supervisor->stop(true);
         });
         $loop->repeat(0.005, static function (int $timer) use ($counter, $loop, $safety, $supervisor): void {
@@ -79,4 +94,4 @@ it('replaces a self-recycling native worker without consuming the crash restart 
             unlink($counter);
         }
     }
-});
+})->with([false, true]);

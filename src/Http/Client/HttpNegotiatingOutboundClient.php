@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Infocyph\Runwire\Exception\RuntimeUnavailableException;
+use Infocyph\Runwire\Http\Client\Internal\ClientAlpnOffer;
+use Infocyph\Runwire\Http\Client\Internal\OutboundDial;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
@@ -33,6 +35,7 @@ final readonly class HttpNegotiatingOutboundClient
      * @throws \InvalidArgumentException
      * @throws \LogicException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public static function connect(
         LoopInterface $loop,
@@ -70,8 +73,11 @@ final readonly class HttpNegotiatingOutboundClient
         $options = self::verifiedOptions($request, $options, trim($originHost, '[]'));
         $port = $parts['port'] ?? 443;
 
-        return $dialer->connect(
+        return OutboundDial::connect(
+            $dialer,
             'tcp://' . $originHost . ':' . $port,
+            $request,
+            $options,
             static function (?Connection $connection, ?Throwable $error) use (
                 $loop,
                 $request,
@@ -99,29 +105,7 @@ final readonly class HttpNegotiatingOutboundClient
                     $completion(null, $failure);
                 }
             },
-            $options,
         );
-    }
-
-    /**
-     * Return an ordered, bounded ALPN offer without unsupported protocol IDs.
-     *
-     * @return list<string>
-     */
-    private static function offeredProtocols(ClientProtocolPolicy $policy): array
-    {
-        $offered = [$policy->preferred === ProtocolVersion::HTTP_2 ? 'h2' : 'http/1.1'];
-        if (!$policy->allowFallback) {
-            return $offered;
-        }
-        foreach ($policy->allowedVersions as $version) {
-            $alpn = $version === ProtocolVersion::HTTP_2 ? 'h2' : 'http/1.1';
-            if (!in_array($alpn, $offered, true)) {
-                $offered[] = $alpn;
-            }
-        }
-
-        return $offered;
     }
 
     /**
@@ -171,7 +155,6 @@ final readonly class HttpNegotiatingOutboundClient
 
     /**
      * Validate a complete ALPN offer against original peer identity before DNS.
-     * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
      * @throws \InvalidArgumentException
      */
     private static function verifiedOptions(
@@ -179,10 +162,7 @@ final readonly class HttpNegotiatingOutboundClient
         DialOptions $options,
         string $peer,
     ): DialOptions {
-        $offered = self::offeredProtocols($request->protocol);
-        if ($request->body !== null && in_array('h2', $offered, true)) {
-            throw new RuntimeUnavailableException('Streaming request bodies require an explicitly selected HTTP/1.1 client.');
-        }
+        $offered = ClientAlpnOffer::forPolicy($request->protocol);
         $tls = $options->tls ?? new TlsClientOptions($peer, alpnProtocols: $offered);
         if (strcasecmp($tls->peerName, $peer) !== 0 || $tls->alpnProtocols !== $offered) {
             throw new InvalidArgumentException('Negotiating HTTP TLS must preserve the original peer and exact offered ALPN policy.');

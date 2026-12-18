@@ -5,18 +5,18 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Closure;
-use Infocyph\Runwire\CancellationSubscription;
-use Infocyph\Runwire\CancellationToken;
-use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Http\Client\Internal\ClientExchangeDeadline;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientMultiplexSession;
+use Infocyph\Runwire\Http\Client\Internal\Http2ClientRequestOwnershipTrait;
+use Infocyph\Runwire\Http\Client\Internal\Http2ClientWritePumpTrait;
 use Infocyph\Runwire\Http\Http2\FrameParser;
 use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
+use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
-use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -29,22 +29,27 @@ use Throwable;
  */
 final class Http2MultiplexConnection
 {
+    use Http2ClientRequestOwnershipTrait;
+    use Http2ClientWritePumpTrait;
+
     private readonly FrameParser $frames;
 
     private readonly Closure $readyCallback;
 
     private readonly Http2ClientMultiplexSession $session;
 
+    /** @var Closure():void|null */
+    private ?Closure $capacityObserver = null;
+
     private ?int $closeObserver = null;
+
+    private bool $closing = false;
 
     private string $outgoing = '';
 
     private bool $ownsCallbacks = false;
 
     private bool $readyNotified = false;
-
-    /** @var array<int, array{timer:?int, subscription:?CancellationSubscription}> */
-    private array $requestWatchers = [];
 
     private bool $settled = false;
 
@@ -76,6 +81,13 @@ final class Http2MultiplexConnection
         return $this->session->activeCount();
     }
 
+    /** Return the number of currently admissible streams without allocating a stream. */
+    public function availableStreamSlots(): int
+    {
+        return !$this->started || $this->settled || strlen($this->outgoing) > 240_000
+            ? 0 : $this->session->availableStreamSlots();
+    }
+
     /**
      * Cancel only the selected response, retaining unrelated stream owners.
      * @throws \InvalidArgumentException
@@ -87,8 +99,14 @@ final class Http2MultiplexConnection
         if ($this->isSettled()) {
             return;
         }
-        $this->queue($this->session->cancel($streamId));
-        $this->pump();
+
+        try {
+            $this->queue($this->session->cancel($streamId));
+            $this->retireDrained();
+            $this->pump();
+        } finally {
+            $this->capacityObserver?->__invoke();
+        }
     }
 
     /**
@@ -97,34 +115,43 @@ final class Http2MultiplexConnection
      */
     public function close(?Throwable $error = null): void
     {
-        if ($this->isSettled()) {
+        if ($this->closing) {
             return;
         }
+        $first = !$this->settled;
         $this->settled = true;
+        $this->closing = true;
 
         try {
-            $this->session->close($error);
+            $this->retireTransport($first, $error);
         } finally {
-            foreach (array_keys($this->requestWatchers) as $streamId) {
-                $this->releaseRequest($streamId);
-            }
-            if ($this->closeObserver !== null) {
-                $this->connection->unregisterCloseObserver($this->closeObserver);
-                $this->closeObserver = null;
-            }
-            if ($this->ownsCallbacks) {
-                $this->connection->releaseCallbacks($this);
-                $this->ownsCallbacks = false;
-            }
-            if ($error instanceof ConnectionError && $this->outgoing === '' && $this->connection->pendingWriteBytes() === 0) {
-                try {
-                    $this->connection->write(FrameWriter::encode(FrameWriter::goAway(0, $error->errorCode)));
-                } catch (Throwable) {
-                    // Best effort only: preserve the protocol error and abort even if the peer is gone.
-                }
-            }
-            $this->connection->abort();
+            $this->closing = false;
         }
+    }
+
+    /** Return whether the protocol owner has retired. */
+    public function closed(): bool
+    {
+        return $this->settled;
+    }
+
+    /** Whether a terminal native cleanup is currently executing. */
+    public function closing(): bool
+    {
+        return $this->closing;
+    }
+
+    /**
+     * @internal Install a pool-owned wakeup before starting the connection.
+     * @param callable():void $observer
+     * @throws \LogicException
+     */
+    public function observeCapacity(callable $observer): void
+    {
+        if ($this->started || $this->capacityObserver !== null) {
+            throw new \LogicException('H2 capacity observer must be installed once before start.');
+        }
+        $this->capacityObserver = $observer(...);
     }
 
     /**
@@ -143,42 +170,68 @@ final class Http2MultiplexConnection
         callable $onBody,
         callable $onComplete,
     ): int {
-        if (!$this->started || $this->settled || !$this->session->ready()
-            || strlen($this->outgoing) > 240_000) {
+        if ($this->availableStreamSlots() === 0) {
             throw new RuntimeException('H2 multiplex connection is not available for request admission.');
         }
         VerifiedOutboundTlsPeers::assertOrigin($this->connection, $request->uriForSend());
-        $seconds = self::requestDeadline($request);
-        $token = $request->cancellation;
+        $seconds = ClientExchangeDeadline::seconds($request, 'HTTP/2');
+        $streamId = 0;
+        $watchers = $this->watchAdmission($request, $seconds, $streamId);
 
-        $streamId = null;
-        $result = $this->session->request(
-            $request,
-            $onHeaders,
-            $onBody,
-            function (?Throwable $error) use (&$streamId, $onComplete): void {
-                $this->releaseRequest((int) $streamId);
-                $onComplete($error);
-            },
-        );
-        $streamId = $result['stream'];
-        $this->requestWatchers[$streamId] = ['timer' => null, 'subscription' => null];
-        $this->queue($result['wire']);
+        try {
+            $result = $this->session->request(
+                $request,
+                $onHeaders,
+                $onBody,
+                function (?Throwable $error) use (&$streamId, $onComplete): void {
+                    $failure = ConnectionCallbackDispatcher::retire(null, function () use (&$streamId): void {
+                        $this->releaseRequest($streamId);
+                    });
+                    $onComplete($error ?? $failure);
+                    if ($failure !== null) {
+                        throw $failure;
+                    }
+                },
+            );
+        } catch (Throwable $error) {
+            $this->rollbackAdmission($watchers, $error);
+            ConnectionCallbackDispatcher::retire($error, $this->retireDrained(...));
 
-        $this->requestWatchers[$streamId]['timer'] = $this->loop->delay($seconds, function () use ($streamId): void {
-            $this->cancelRequest($streamId, new RuntimeException('HTTP/2 request deadline expired.'));
-        });
-        $subscription = $token?->onCancel(function (CancellationToken $cancelled) use ($streamId): void {
-            $this->cancelRequest($streamId, new CancelledException($cancelled->reason() ?? CancellationReason::HOST_CANCELLED));
-        });
-        if (isset($this->requestWatchers[$streamId])) {
-            $this->requestWatchers[$streamId]['subscription'] = $subscription;
-        } else {
-            $subscription?->unsubscribe();
+            throw $error;
         }
+
+        $streamId = $result['stream'];
+        $this->requestWatchers[$streamId] = $watchers;
+
+        try {
+            if ($onBody instanceof ClientResponseBodyObserver) {
+                $onBody->receiveFlow()?->attachH2(function (int $bytes) use ($streamId): void {
+                    $this->resumeReceiveCredit($streamId, $bytes);
+                });
+            }
+            $this->queue($result['wire']);
+        } catch (Throwable $error) {
+            // HPACK state has advanced; the transport cannot safely skip the block.
+            $this->close($error);
+
+            throw $error;
+        }
+        $this->attachUploadWakeup($streamId, $request);
         $this->pump();
 
         return $streamId;
+    }
+
+    /**
+     * Resume temporarily starved upload production without polling.
+     * @throws \Throwable
+     */
+    public function resumeUpload(?int $stream = null): void
+    {
+        if ($this->started && !$this->settled) {
+            $this->session->resumeUpload($stream);
+            $this->pump();
+        }
     }
 
     /**
@@ -222,52 +275,11 @@ final class Http2MultiplexConnection
     }
 
     /**
-     * Enforce cancellation and the shortest monotonic request deadline.
-     * @throws \Infocyph\Runwire\Exception\CancelledException
-     * @throws \RuntimeException
-     */
-    private static function requestDeadline(ClientRequest $request): float
-    {
-        $token = $request->cancellation;
-        if ($token !== null && $token->isCancelled()) {
-            throw new CancelledException($token->reason() ?? CancellationReason::HOST_CANCELLED);
-        }
-        $seconds = min(
-            10.0,
-            $request->deadline?->remainingSeconds() ?? INF,
-            $token?->deadline()->remainingSeconds() ?? INF,
-        );
-        if ($seconds <= 0) {
-            throw new RuntimeException('HTTP/2 request deadline has expired.');
-        }
-
-        return $seconds;
-    }
-
-    /**
-     * Settle a timed-out or token-cancelled stream without abandoning its siblings.
-     * @throws \Throwable
-     */
-    private function cancelRequest(int $streamId, Throwable $error): void
-    {
-        if ($this->settled || !isset($this->requestWatchers[$streamId])) {
-            return;
-        }
-
-        try {
-            $this->queue($this->session->cancel($streamId, $error));
-            $this->pump();
-        } catch (Throwable $failure) {
-            $this->close($failure);
-        }
-    }
-
-    /**
      * @throws \Throwable
      */
     private function consume(): void
     {
-        if ($this->isSettled()) {
+        if ($this->isSettled() || $this->consumeHandle !== null) {
             return;
         }
 
@@ -285,13 +297,11 @@ final class Http2MultiplexConnection
                 }
             }
             $this->pump();
-            if ($this->connection->receivedBytes() > 0 || $this->frames->hasCompleteFrame()) {
-                $this->loop->defer(function (): void {
-                    $this->consume();
-                });
-            }
+            $this->scheduleConsume();
         } catch (Throwable $error) {
             $this->close($error);
+        } finally {
+            $this->capacityObserver?->__invoke();
         }
     }
 
@@ -300,11 +310,16 @@ final class Http2MultiplexConnection
         return $this->settled;
     }
 
+    private function notifyUnpressured(bool $pressured): void
+    {
+        if ($pressured && strlen($this->outgoing) <= 240_000) {
+            $this->capacityObserver?->__invoke();
+        }
+    }
+
     /**
      * Dispatch frames and emit connection-ready callback after validated SETTINGS.
-     * @throws \OverflowException
-     * @throws \InvalidArgumentException
-     * @throws \RuntimeException
+     * @throws \Throwable
      */
     private function processFrames(string $bytes): void
     {
@@ -314,40 +329,24 @@ final class Http2MultiplexConnection
                 $this->readyNotified = true;
                 ($this->readyCallback)($this);
             }
+            $this->retireDrained();
             if ($this->isSettled()) {
                 return;
             }
         }
     }
 
-    /**
-     * @throws \Throwable
-     */
+    /** @throws \Throwable */
     private function pump(): void
     {
-        if ($this->settled || $this->outgoing === '') {
-            return;
-        }
+        $pressured = strlen($this->outgoing) > 240_000;
 
         try {
-            for ($count = 0; $count < 8 && $this->outgoing !== ''; ++$count) {
-                $available = $this->connection->availableWriteBytes();
-                if ($available <= 0) {
-                    return;
-                }
-                $chunk = substr($this->outgoing, 0, min(8_192, $available));
-                if (!$this->connection->write($chunk)->accepted()) {
-                    throw new RuntimeException('HTTP/2 multiplex write budget exhausted.');
-                }
-                $this->outgoing = substr($this->outgoing, strlen($chunk));
-            }
-            if ($this->outgoing !== '' && !$this->connection->isWritePressured()) {
-                $this->loop->defer(function (): void {
-                    $this->pump();
-                });
-            }
+            $this->pumpTransport();
         } catch (Throwable $error) {
             $this->close($error);
+        } finally {
+            $this->notifyUnpressured($pressured);
         }
     }
 
@@ -365,16 +364,78 @@ final class Http2MultiplexConnection
         $this->outgoing .= $bytes;
     }
 
-    private function releaseRequest(int $streamId): void
+    /** @throws \Throwable */
+    private function resumeReceiveCredit(int $streamId, int $bytes): void
     {
-        $watchers = $this->requestWatchers[$streamId] ?? null;
-        if ($watchers === null) {
+        if ($this->settled) {
             return;
         }
-        unset($this->requestWatchers[$streamId]);
-        $watchers['subscription']?->unsubscribe();
-        if ($watchers['timer'] !== null) {
-            $this->loop->cancel($watchers['timer']);
+
+        try {
+            $this->queue(FrameWriter::encode(FrameWriter::windowUpdate($streamId, $bytes)));
+            $this->pump();
+        } catch (Throwable $error) {
+            ConnectionCallbackDispatcher::retire($error, fn() => $this->close($error));
+
+            throw $error;
+        }
+    }
+
+    /**
+     * Retire a GOAWAY/draining connection after its last accepted response settles.
+     * @throws \Throwable
+     */
+    private function retireDrained(): void
+    {
+        if (!$this->settled && $this->session->retiring() && $this->session->activeCount() === 0) {
+            $this->close();
+        }
+    }
+
+    /** @throws \Throwable */
+    private function retireTransport(bool $first, ?Throwable $error): void
+    {
+        $failure = $first ? ConnectionCallbackDispatcher::retire(null, function () use ($error): void {
+            $this->session->close($error);
+        }) : null;
+        foreach (array_keys($this->requestWatchers) as $streamId) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, function () use ($streamId): void {
+                $this->releaseRequest($streamId);
+            });
+        }
+        $failure = ConnectionCallbackDispatcher::retire(
+            $failure,
+            $this->retireContinuations(...),
+            function (): void {
+                if ($this->closeObserver !== null) {
+                    $this->connection->unregisterCloseObserver($this->closeObserver);
+                    $this->closeObserver = null;
+                }
+            },
+            function (): void {
+                if ($this->ownsCallbacks) {
+                    $this->connection->releaseCallbacks($this);
+                    $this->ownsCallbacks = false;
+                }
+            },
+        );
+        if ($first && $error instanceof ConnectionError && $this->outgoing === '' && $this->connection->pendingWriteBytes() === 0) {
+            try {
+                $this->connection->write(FrameWriter::encode(FrameWriter::goAway(0, $error->errorCode)));
+            } catch (Throwable) {
+                // Best effort only: preserve the protocol error and abort even if the peer is gone.
+            }
+        }
+
+        $observer = $this->capacityObserver;
+        $this->capacityObserver = null;
+        $this->outgoing = '';
+        $failure = ConnectionCallbackDispatcher::retire($failure, $this->connection->abort(...));
+        if ($observer !== null) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, $observer);
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 }

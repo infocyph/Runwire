@@ -20,6 +20,10 @@ final class AdmissionController
 
     private int $activeStreams = 0;
 
+    private ?Headers $http1OverloadHeaders = null;
+
+    private ?Headers $http2OverloadHeaders = null;
+
     /**
      * Creates an admission controller backed by runtime metrics.
      */
@@ -39,14 +43,15 @@ final class AdmissionController
             return false;
         }
 
-        if (self::isStream($version) && $this->policy->maxStreamsPerWorker > 0 && $this->activeStreams >= $this->policy->maxStreamsPerWorker) {
+        $stream = self::isStream($version);
+        if ($stream && $this->policy->maxStreamsPerWorker > 0 && $this->activeStreams >= $this->policy->maxStreamsPerWorker) {
             $this->metrics->recordRejectedRequest();
 
             return false;
         }
 
         ++$this->activeRequests;
-        if (self::isStream($version)) {
+        if ($stream) {
             ++$this->activeStreams;
         }
 
@@ -75,14 +80,7 @@ final class AdmissionController
         }
 
         if (!$writer->isStarted()) {
-            $headers = [
-                'content-length' => '0',
-                'retry-after' => (string) $this->policy->retryAfterSeconds,
-            ];
-            if ($request->version === ProtocolVersion::HTTP_1_1) {
-                $headers['connection'] = 'close';
-            }
-            $writer->start(503, Headers::fromArray($headers));
+            $writer->start(503, $this->overloadHeaders($request->version));
         }
 
         $writer->end();
@@ -91,5 +89,25 @@ final class AdmissionController
     private static function isStream(ProtocolVersion $version): bool
     {
         return $version === ProtocolVersion::HTTP_2;
+    }
+
+    /**
+     * Build immutable protocol-specific overload feedback only on first rejection.
+     * @throws \InvalidArgumentException
+     */
+    private function overloadHeaders(ProtocolVersion $version): Headers
+    {
+        if (self::isStream($version)) {
+            return $this->http2OverloadHeaders ??= Headers::fromArray([
+                'content-length' => '0',
+                'retry-after' => (string) $this->policy->retryAfterSeconds,
+            ]);
+        }
+
+        return $this->http1OverloadHeaders ??= Headers::fromArray([
+            'content-length' => '0',
+            'retry-after' => (string) $this->policy->retryAfterSeconds,
+            'connection' => 'close',
+        ]);
     }
 }

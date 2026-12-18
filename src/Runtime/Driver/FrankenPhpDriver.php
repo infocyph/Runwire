@@ -15,6 +15,7 @@ use Infocyph\Runwire\Runtime\Host\HostRequestFactory;
 use Infocyph\Runwire\Runtime\Host\NativePhpResponseWriterFactory;
 use Infocyph\Runwire\Runtime\Internal\ApplicationShutdown;
 use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
+use Infocyph\Runwire\Runtime\Internal\WorkerRequestTurn;
 use Infocyph\Runwire\Runtime\RuntimeApplicationInterface;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
 use Throwable;
@@ -102,6 +103,7 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
     /**
      * @throws \RuntimeException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     private function handleCurrentRequest(RuntimeApplicationInterface $application): void
     {
@@ -112,14 +114,7 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
             return;
         }
 
-        $previous = ignore_user_abort(true);
-
-        try {
-            $writer = new NativePhpResponseWriterFactory()->create($request->method, $this->options->maxResponseBytes, $request->context);
-            $application->handle($request, $writer, completeResponse: true);
-        } finally {
-            ignore_user_abort($previous !== 0);
-        }
+        new NativePhpResponseWriterFactory()->dispatch($application, $request, $this->options->maxResponseBytes);
     }
 
     private function mode(): FrankenPhpMode
@@ -139,6 +134,7 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
      * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
      * @throws \RuntimeException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     private function runWorker(RuntimeApplicationInterface $application): void
     {
@@ -147,18 +143,36 @@ final readonly class FrankenPhpDriver implements HostDriverInterface
         }
 
         $recycle = new WorkerRecycleState($this->recyclePolicy);
-        while (true) {
-            $recycleRequested = false;
-            $keepRunning = ($this->workerRequestHandler)(function () use ($application, $recycle, &$recycleRequested): void {
-                try {
-                    $this->handleCurrentRequest($application);
-                } finally {
-                    $recycleRequested = $recycle->recordRequestCompleted();
-                }
-            });
-            if ($recycleRequested || !$keepRunning || !$application->healthy()) {
-                return;
+        do {
+            $keepRunning = $this->runWorkerTurn($application, $recycle, $this->workerRequestHandler);
+        } while ($keepRunning);
+    }
+
+    /**
+     * @param Closure(callable): bool $handler
+     * @throws \Throwable
+     */
+    private function runWorkerTurn(RuntimeApplicationInterface $application, WorkerRecycleState $recycle, Closure $handler): bool
+    {
+        $turn = new WorkerRequestTurn(function () use ($application, $recycle): bool {
+            try {
+                $this->handleCurrentRequest($application);
+            } catch (Throwable $error) {
+                $recycle->recordRequestCompleted();
+
+                throw $error;
             }
+
+            return $recycle->recordRequestCompleted();
+        });
+
+        try {
+            $keepRunning = $handler($turn->dispatch(...));
+            $turn->throwIfFailed();
+
+            return $keepRunning && !$turn->recycleRequested() && $application->healthy();
+        } finally {
+            $turn->retire();
         }
     }
 }

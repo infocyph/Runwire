@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Http\Internal;
 
 use Infocyph\Runwire\Http\Headers;
 use InvalidArgumentException;
+use OverflowException;
 
 /**
  * Centralizes protocol-independent final-response body semantics.
@@ -35,40 +36,62 @@ final readonly class ResponseSemantics
     }
 
     /**
+     * Validate a bounded provisional response before final-response admission.
+     * @throws \RuntimeException
+     */
+    public static function assertInformational(int $status, Headers $headers, bool $endStream, int $count): void
+    {
+        if ($status < 100 || $status >= 200 || $status === 101 || $endStream || $headers->has('content-length') || $headers->has('transfer-encoding')) {
+            throw new \RuntimeException('Informational HTTP response cannot switch protocols, end the stream or declare framing.');
+        }
+        if ($count > 16) {
+            throw new \RuntimeException('HTTP informational response budget exceeded.');
+        }
+    }
+
+    /**
      * Return one validated response Content-Length value when declared.
      * @throws \InvalidArgumentException
      */
     public static function contentLength(Headers $headers): ?int
     {
-        $lengths = [];
-        foreach ($headers->all('content-length') as $value) {
-            $value = trim($value);
-            if ($value === '' || preg_match('/^[0-9]+$/D', $value) !== 1) {
-                throw new InvalidArgumentException('Invalid response Content-Length.');
+        $length = null;
+        foreach ($headers->fields() as $field) {
+            if ($field->name === 'content-length') {
+                $length = self::mergeContentLength($length, $field->value);
             }
-
-            $normalized = ltrim($value, '0');
-            $normalized = $normalized === '' ? '0' : $normalized;
-            $max = (string) PHP_INT_MAX;
-            if (strlen($normalized) > strlen($max)
-                || (strlen($normalized) === strlen($max) && strcmp($normalized, $max) > 0)) {
-                throw new InvalidArgumentException('Response Content-Length exceeds platform integer range.');
-            }
-
-            $lengths[] = (int) $normalized;
         }
 
-        if (count(array_unique($lengths, SORT_REGULAR)) > 1) {
+        return $length;
+    }
+
+    /**
+     * Validate and fold one field into the shared response framing decision.
+     * @throws \InvalidArgumentException
+     */
+    public static function mergeContentLength(?int $length, string $value): int
+    {
+        try {
+            $parsed = ContentLengthParser::parse($value);
+        } catch (OverflowException $error) {
+            throw new InvalidArgumentException('Response Content-Length exceeds platform integer range.', 0, $error);
+        } catch (InvalidArgumentException $error) {
+            throw new InvalidArgumentException('Invalid response Content-Length.', 0, $error);
+        }
+        if ($length !== null && $length !== $parsed) {
             throw new InvalidArgumentException('Conflicting response Content-Length fields are forbidden.');
         }
 
-        return $lengths[0] ?? null;
+        return $parsed;
     }
 
     /** Return a nonempty reason phrase, including for application-defined final statuses. */
     public static function reasonPhrase(int $status): string
     {
         return match ($status) {
+            100 => 'Continue',
+            102 => 'Processing',
+            103 => 'Early Hints',
             200 => 'OK',
             201 => 'Created',
             202 => 'Accepted',

@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
+use Closure;
 use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
@@ -23,6 +26,10 @@ use Infocyph\Runwire\Runtime\RequestResetterInterface;
 use Infocyph\Runwire\RuntimeContext;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
+use InvalidArgumentException;
+use LogicException;
+use ReflectionMethod;
+use RuntimeException;
 
 /**
  * @throws \RuntimeException
@@ -224,6 +231,8 @@ it('accounts rejected and synchronous failed native requests exactly once', func
 
 it('drains an attached native TCP worker after a late coroutine reset failure', function (): void {
     $loop = new SelectLoop();
+    $runtime = RuntimeContext::standalone();
+    expect($runtime->metrics->httpBackpressure())->toBeNull();
     $worker = new WorkerContext('test', 0, 1, nativeCompletionPid(), 0);
     $handler = new CoroutineRequestHandler(new CoroutineRuntime(), static function ($request, $writer, CoroutineScope $scope): void {
         unset($request);
@@ -234,7 +243,7 @@ it('drains an attached native TCP worker after a late coroutine reset failure', 
     $listener = \Infocyph\Runwire\Network\TcpListener::bind($server->address, $server->listener, $server->connection);
     $handle = NativeHttpWorker::attach(
         $loop, $worker, new \Infocyph\Runwire\Runtime\Internal\BoundServer($server, $listener),
-        RuntimeContext::standalone(), new \Infocyph\Runwire\Runtime\RequestExecutionPolicy(),
+        $runtime, new \Infocyph\Runwire\Runtime\RequestExecutionPolicy(),
         new ApplicationLifecycleHooks(resetters: [new class implements RequestResetterInterface {
             /**
              * @throws \RuntimeException
@@ -247,6 +256,7 @@ it('drains an attached native TCP worker after a late coroutine reset failure', 
             }
         }]),
     );
+    expect($runtime->metrics->httpBackpressure()['http1']['connections'] ?? null)->toBe(0);
     $client = stream_socket_client('tcp://' . $listener->address());
     if (!is_resource($client)) {
         throw new RuntimeException('Unable to connect native lifecycle test client.');
@@ -360,3 +370,135 @@ it('bounds accepted idle connections by the recycling grace period', function ()
         $worker->close();
     }
 });
+
+it('preserves native loop failure through teardown and retries unfinished attachment close', function (): void {
+    $loop = new SelectLoop();
+    $primary = new RuntimeException('loop failure');
+    $secondary = new RuntimeException('close failure');
+    $attempts = 0;
+    $handle = new \Infocyph\Runwire\Runtime\Internal\NativeWorkerHandle(
+        stop: static function (): void {},
+        forceStop: static function (): void {},
+        close: static function () use (&$attempts, $secondary): void {
+            if (++$attempts === 1) {
+                throw $secondary;
+            }
+        },
+        drained: static fn(): bool => false,
+    );
+    $loop->defer(static function () use ($primary): void {
+        throw $primary;
+    });
+
+    try {
+        $handle->drive($loop);
+        throw new LogicException('Expected combined shutdown failure.');
+    } catch (\Infocyph\Runwire\Exception\ApplicationShutdownException $error) {
+        expect($error->primaryFailure)->toBe($primary)
+            ->and($error->shutdownFailures)->toBe([$secondary]);
+    }
+
+    expect($handle->drained())->toBeFalse();
+    $handle->close();
+    $handle->close();
+    expect($attempts)->toBe(2)->and($handle->drained())->toBeTrue();
+});
+
+it('completes native HTTP application and listener shutdown despite a rejected stop watcher cancellation', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $worker = new WorkerContext('test', 0, 1, nativeCompletionPid(), 0);
+    $shutdowns = 0;
+    $server = \Infocyph\Runwire\Server::http('127.0.0.1:0', static function (): void {});
+    $listener = \Infocyph\Runwire\Network\TcpListener::bind($server->address, $server->listener, $server->connection);
+    $handle = NativeHttpWorker::attach(
+        $loop, $worker, new \Infocyph\Runwire\Runtime\Internal\BoundServer($server, $listener),
+        RuntimeContext::standalone(), new \Infocyph\Runwire\Runtime\RequestExecutionPolicy(),
+        new ApplicationLifecycleHooks(shutdown: static function () use (&$shutdowns): void {
+            ++$shutdowns;
+        }),
+    );
+
+    try {
+        $reactor->rejectDeleteIn = 1;
+        expect($handle->close(...))->toThrow(\Infocyph\Runwire\Exception\ApplicationShutdownException::class)
+            ->and($shutdowns)->toBe(1)
+            ->and($listener->isClosed())->toBeTrue();
+        $handle->close();
+        expect($shutdowns)->toBe(1)->and($handle->drained())->toBeTrue();
+    } finally {
+        $worker->close();
+    }
+});
+
+it('revokes and retries the owned native recycle deadline without dispatching stale force-close', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $state = new \Infocyph\Runwire\Runtime\Internal\WorkerStopState(false);
+    $calls = 0;
+    $state->stop();
+    $state->scheduleGrace($loop, 1.0, static function () use (&$calls): void {
+        ++$calls;
+    });
+    try {
+        $reactor->rejectClearCount = 1;
+        expect(fn() => $state->cancelGrace($loop))->toThrow(RuntimeException::class)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $state->cancelGrace($loop);
+        $state->scheduleGrace($loop, 1.0, static function () use (&$calls): void {
+            ++$calls;
+        });
+        expect($loop->diagnostics()->timersActive)->toBe(0)->and($calls)->toBe(0);
+    } finally {
+        $state->cancelGrace($loop);
+    }
+});
+
+it('retires native listeners even when forced stop encounters unresolved executor retirement', function (string $transport): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $worker = new WorkerContext('force-stop', 0, 1, nativeCompletionPid(), 0);
+    $executor = new \Infocyph\Runwire\Executor\ProcessExecutor($loop, 1, 1);
+
+    if ($transport === 'udp') {
+        $server = \Infocyph\Runwire\DatagramServer::udp('127.0.0.1:0', static function (): void {});
+        $listener = \Infocyph\Runwire\Network\DatagramListener::bind($server->address);
+        $handle = \Infocyph\Runwire\Runtime\Internal\NativeDatagramWorker::attach(
+            $loop, $worker, new \Infocyph\Runwire\Runtime\Internal\BoundDatagramServer($server, $listener),
+        );
+    } elseif ($transport === 'tcp') {
+        $server = \Infocyph\Runwire\StreamServer::tcp('127.0.0.1:0', static fn() => new \Infocyph\Runwire\Protocol\RawCodec(), static function (): void {});
+        $listener = \Infocyph\Runwire\Network\TcpListener::bind($server->address);
+        $handle = \Infocyph\Runwire\Runtime\Internal\NativeStreamWorker::attach(
+            $loop, $worker, new \Infocyph\Runwire\Runtime\Internal\BoundStreamServer($server, $listener),
+        );
+    } else {
+        $server = \Infocyph\Runwire\Server::http('127.0.0.1:0', static function (): void {});
+        $listener = \Infocyph\Runwire\Network\TcpListener::bind($server->address);
+        $handle = NativeHttpWorker::attach(
+            $loop, $worker, new \Infocyph\Runwire\Runtime\Internal\BoundServer($server, $listener),
+            RuntimeContext::standalone(), new \Infocyph\Runwire\Runtime\RequestExecutionPolicy(),
+            new ApplicationLifecycleHooks(),
+        );
+    }
+
+    try {
+        $worker->ownExecutor($executor);
+        $executor->submit(
+            'sleep', ['milliseconds' => 1], static function (): void {},
+            deadline: \Infocyph\Runwire\RequestDeadline::afterSeconds(60.0, hrtime(true)),
+        );
+        $reactor->rejectClearCount = 2;
+        expect(fn() => $handle->stop(true))->toThrow(\Infocyph\Runwire\Exception\ApplicationShutdownException::class)
+            ->and($worker->stopping())->toBeTrue()
+            ->and($listener->isClosed())->toBeTrue()
+            ->and($handle->drained())->toBeTrue();
+    } finally {
+        $reactor->rejectClearCount = 0;
+        $handle->close();
+        $worker->close();
+        $executor->close();
+    }
+    expect($loop->diagnostics()->readWatchers)->toBe(0)
+        ->and($loop->diagnostics()->timersActive)->toBe(0);
+})->with(['http', 'tcp', 'udp']);

@@ -19,6 +19,21 @@ spawn native worker processes. Review these boundaries independently:
 All controls must fail closed when a required capability is missing.
 Native HTTP/3 and WebTransport are unsupported; do not emulate either.
 
+HTTP framing boundaries
+-----------------------
+
+The native HTTP/1 request and response parsers share a chunk-size decoder.
+It checks the remaining body budget before accepting a chunk and validates
+extension names, tokens, quoted values and escapes. Applications receive
+only body bytes. A malformed chunk can follow a valid prefix, so commit
+side effects only after successful message completion. Never reuse a
+connection following a framing error.
+
+Only spaces and horizontal tabs are optional whitespace around decimal
+lengths. HTTP/2 additionally rejects surrounding whitespace in decoded
+field values. Hosted adapters can validate only the metadata exposed by
+the host. Raw framing remains the host's responsibility.
+
 Inbound defense in depth
 ------------------------
 
@@ -101,7 +116,21 @@ Process, file and host boundaries
 
 Use a dedicated service user with the least privileges needed for
 ports, certs and writable directories. Privilege dropping must
-be deliberate and must occur in the intended worker context.
+be deliberate and must occur in the intended worker context. A UID
+transition initializes the target account's supplementary groups, verifies
+the new effective GID before relinquishing UID privileges, and verifies
+the final effective identity before readiness or application bootstrap.
+A GID-only policy changes the primary group, not the UID or supplementary
+groups; an already matching identity is a no-op, not a group sanitization.
+Do not configure root as a security boundary. The native child closes
+inherited supervisor control and readiness endpoints, while explicitly
+prefork-bound listener ownership is retained. Inherited active reactor,
+executor and connection-pool ownership is rejected. The subprocess launcher
+configures only descriptors 0, 1 and 2, and stdio inheritance is explicit.
+Portable PHP cannot guarantee closure of arbitrary extension/application
+FDs or universal close-on-exec behavior; operators must create sensitive
+resources post-fork or establish their own descriptor hygiene. A UID/GID
+change does not revoke already-open descriptors or provide a sandbox.
 Native process supervision needs POSIX/PCNTL; request-driven hosts
 must not run arbitrary uncontrolled worker masters.
 
@@ -136,6 +165,15 @@ Adversarial verification
      - Caller directory policy and bounded IPC; no unadvertised durable write
    * - Workers
      - PID ownership, SIGKILL/reload recovery, no inherited live loop mutation
+
+Executor requests authenticate exact JSON bytes with HMAC-SHA256, using a
+distinct key for each worker generation and an implicit dispatch sequence.
+A captured packet cannot be replayed to its original worker or another
+generation. Dispatch order is independent of job identifiers so reserved
+file sessions may bypass blocked general work. Rejected authentication does
+not consume the sequence; authenticated malformed requests do. Replies
+remain private-pipe, exact-job correlated; this is not an isolation boundary
+against a compromised parent or operating-system process owner.
 
 Run the PHPForge security matrix, host integration acceptance,
 portable native probes and independent H2 reference tests on the
@@ -197,7 +235,14 @@ internal-service policy when loopback access is an explicit requirement.
 outbound TCP connection attempts and verifies the kernel-reported
 **connected peer** before handing the socket to application code.
 Checking only the hostname or a cached DNS answer would be insufficient
-against rebinding and cross-network redirects. The above example is a
+against rebinding and cross-network redirects. A resolver answer is limited
+to 16 numeric candidates; malformed, oversized and ambiguous empty answers
+fail without caching or starting sockets. A valid cached answer is still
+checked by the numeric dialer for each new connection. Remote proxy
+routing remains a trusted boundary: when a target IP policy is configured,
+CONNECT/SOCKS require an approved numeric target, not remote DNS; the
+proxy's ultimate routing cannot be independently verified by the client.
+The above example is a
 policy-construction check, not an actual network connection or proof of
 the target's legitimacy. Inspect ``tests/OutboundAddressPolicyTest.php``
 for IPv4, IPv6, mapped-IPv6 and hostile proxy failure cases. Standardized
@@ -268,3 +313,15 @@ plaintext. The complete network tests are
 ``tests/TlsClientDialerTest.php`` and
 ``tests/VerifiedOriginalTargetTlsInteropTest.php``.
 
+
+Lifecycle diagnostic boundary
+-----------------------------
+
+Startup, shutdown and request-reset aggregate exception messages expose only
+fixed phase and failure-count information. The initiating caller can inspect
+``getPrevious()`` and the typed failure lists; those original exceptions may
+contain sensitive application data and must not be logged or serialized into
+peer responses. Worker fatal logging emits bounded cause metadata, HTTP/2
+GOAWAY uses a fixed error-code name, and diagnostic metrics accept fixed labels.
+Executor task failure delivery remains a private owner-to-owner result, not a
+public diagnostic channel. Applications must redact their own custom logging.

@@ -62,7 +62,7 @@ $server = Server::http(
         $writer->end($body);
     },
     'benchmark',
-)->withWorkers(1);
+)->withWorkers(http1BenchWorkerCount());
 
 Runtime::create(new RuntimeOptions(driver: RuntimeDriver::NATIVE))
     ->listen($server)

@@ -49,6 +49,7 @@
         "ext-sockets": "Enables optional low-level socket capabilities and transport tuning.",
         "ext-swoole": "Enables the Swoole host runtime and coroutine/event-loop integration.",
         "ext-zend-opcache": "Enables persistent bytecode caching for lower startup and runtime overhead.",
+        "ext-zlib": "Enables explicit streaming gzip request and response compression.",
         "psr/http-factory": "Optional PSR-17 factories for constructing PHP-FIG response metadata and outbound requests.",
         "psr/http-message": "Optional PSR-7 message interfaces for header and bodyless client request interoperability."
     },
@@ -223,7 +224,7 @@
                         "reason": "Reviewed authenticated operational worker filesystem boundary and restricted-root/special-file regression coverage; unrestricted-root paths retain caller-owned authority.",
                         "security": {
                             "sanitizer": "runtime/executor-worker.php",
-                            "sha256": "865e810e80287aea2f88e9d3660075f63de88781b138f6b4a01af92206ee7548",
+                            "sha256": "bc39b74c31a4ab2f22865c8b8615ef89a7b14cf4cf4a1af753079a8b9178e93e",
                             "tests": [
                                 "tests/AsyncFilePathPolicyTest.php",
                                 "tests/AsyncFileSpecialFileSafetyTest.php"
@@ -239,7 +240,7 @@
                         "reason": "PHP filesystem APIs can dereference network URL wrappers; the HMAC-authorized worker's guard rejects :// wrappers, NUL bytes, and off-root/symlink paths before opening. Bounded filesystem security regressions enforce this contract.",
                         "security": {
                             "sanitizer": "runtime/executor-worker.php",
-                            "sha256": "865e810e80287aea2f88e9d3660075f63de88781b138f6b4a01af92206ee7548",
+                            "sha256": "bc39b74c31a4ab2f22865c8b8615ef89a7b14cf4cf4a1af753079a8b9178e93e",
                             "tests": [
                                 "tests/AsyncFilePathPolicyTest.php",
                                 "tests/AsyncFileSpecialFileSafetyTest.php"
@@ -255,7 +256,7 @@
                         "reason": "PHP file_get_contents() and fopen() interpret wrapper-capable path strings as URL components. Authenticated executor guardFilePath validates local path shape, rejects stream-wrapper syntax, and enforces restricted-root and file-kind checks; security tests cover the boundary.",
                         "security": {
                             "sanitizer": "runtime/executor-worker.php",
-                            "sha256": "865e810e80287aea2f88e9d3660075f63de88781b138f6b4a01af92206ee7548",
+                            "sha256": "bc39b74c31a4ab2f22865c8b8615ef89a7b14cf4cf4a1af753079a8b9178e93e",
                             "tests": [
                                 "tests/AsyncFilePathPolicyTest.php",
                                 "tests/AsyncFileSpecialFileSafetyTest.php"
@@ -271,7 +272,7 @@
                         "reason": "The worker's HMAC-authenticated and stream-wrapper-rejecting path guard feeds PHP fopen/file_get_contents, which Psalm models as URL-path sinks (TaintedUrlPath). Strict wrapper, null-byte, restricted-root/symlink and file-kind security regressions enforce the sanitized boundary.",
                         "security": {
                             "sanitizer": "runtime/executor-worker.php",
-                            "sha256": "865e810e80287aea2f88e9d3660075f63de88781b138f6b4a01af92206ee7548",
+                            "sha256": "bc39b74c31a4ab2f22865c8b8615ef89a7b14cf4cf4a1af753079a8b9178e93e",
                             "tests": [
                                 "tests/AsyncFilePathPolicyTest.php",
                                 "tests/AsyncFileSpecialFileSafetyTest.php"

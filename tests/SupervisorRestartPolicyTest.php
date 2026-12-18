@@ -622,3 +622,58 @@ it('restores the exact original two-argument signal callback without wrapping it
         ->and(pcntl_async_signals())->toBe($originalAsync)
         ->and($loop->diagnostics()->readWatchers)->toBe(0);
 });
+
+it('enforces bounded crash-loop backoff on actual fork and reap cycles without retaining children or timers', function (): void {
+    $loop = new SelectLoop();
+    $supervisor = new Supervisor($loop);
+    $spawns = [];
+    $exits = [];
+    $scheduled = [];
+    $supervisor->onEvent(static function (SupervisorEvent $event) use (&$spawns, &$exits, &$scheduled): void {
+        if ($event->type === SupervisorEventType::WORKER_SPAWNED) {
+            $spawns[] = $event;
+        } elseif ($event->type === SupervisorEventType::WORKER_EXITED) {
+            $exits[] = $event;
+        } elseif ($event->type === SupervisorEventType::WORKER_RESTART_SCHEDULED) {
+            $scheduled[] = $event;
+        }
+    });
+    $supervisor->group(WorkerGroup::callbacks(
+        name: 'real-backoff',
+        count: 1,
+        factory: static function (): void {
+            throw new RuntimeException('intentional crash-loop fixture');
+        },
+        restartPolicy: new RestartPolicy(
+            maxRestarts: 4,
+            initialBackoffSeconds: 0.02,
+            maxBackoffSeconds: 0.08,
+            budgetMode: RestartBudgetMode::SLOT_CONSECUTIVE,
+        ),
+        automaticReady: false,
+        shutdownTimeoutSeconds: 0.1,
+    ));
+    $watchdog = $loop->delay(5.0, static fn() => $supervisor->stop(true));
+    try {
+        expect($supervisor->run(...))->toThrow(SupervisorException::class, 'Restart budget exhausted');
+        expect($spawns)->toHaveCount(5)
+            ->and($exits)->toHaveCount(5)
+            ->and($scheduled)->toHaveCount(4);
+        foreach ([0.02, 0.04, 0.08, 0.08] as $index => $delay) {
+            expect($scheduled[$index]->restartDelaySeconds)->toBe($delay)
+                ->and($scheduled[$index]->restartCount)->toBe($index + 1)
+                ->and($spawns[$index + 1]->atMonotonic - $exits[$index]->atMonotonic)
+                ->toBeGreaterThanOrEqual($delay * 0.9);
+        }
+        foreach ($spawns as $index => $event) {
+            expect($exits[$index]->pid)->toBe($event->pid)
+                ->and($exits[$index]->exitReason)->toBe(WorkerExitReason::STARTUP_FAILURE);
+        }
+        expect($supervisor->status()->workerCount)->toBe(0)
+            ->and($supervisor->status()->pendingRestartCount)->toBe(0);
+    } finally {
+        $loop->cancel($watchdog);
+    }
+    expect($loop->diagnostics()->timersActive)->toBe(0)
+        ->and($loop->diagnostics()->readWatchers)->toBe(0);
+});

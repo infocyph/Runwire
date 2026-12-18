@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire;
 
+use Infocyph\Runwire\Http\HttpTransportCapabilities;
 use Infocyph\Runwire\Runtime\Enum\RuntimeCapability;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\SystemResources;
@@ -51,6 +52,14 @@ final readonly class RuntimeCapabilities
             || ($resources->effectiveMemoryBytes !== null && $resources->effectiveMemoryBytes < 1)) {
             throw new InvalidArgumentException('Runtime capability resources must be a valid system snapshot.');
         }
+    }
+
+    /**
+     * Return the detailed HTTP transport capability descriptor on demand.
+     */
+    public function httpTransport(): HttpTransportCapabilities
+    {
+        return HttpTransportCapabilities::fromRuntime($this);
     }
 
     /**

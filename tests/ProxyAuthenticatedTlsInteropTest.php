@@ -247,6 +247,8 @@ it('closes a real verified HTTPS CONNECT proxy when nested origin TLS is unavail
     $result = runwireAuthenticatedProxyInterop(
         'http',
         onTunnel: static function (Connection $proxy) use (&$nestedState, &$nestedCompleted): void {
+            expect(fn() => \Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers::assertOrigin($proxy, 'https://localhost/'))
+                ->toThrow(\InvalidArgumentException::class, 'Encrypted proxy tunnel');
             expect(fn() => $proxy->upgradeToVerifiedTls(
                 new TlsClientOptions('origin.example'),
                 static function () use (&$nestedCompleted): void {

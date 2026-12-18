@@ -246,6 +246,21 @@ telemetry should leave the system safe, not trigger arbitrary kill/fork.
 Hysteresis and cooldown
 -----------------------
 
+Memory-aware admission clamps the proposed expansion before a pressure
+vote or cooldown is committed. A denied expansion resets its pressure
+votes without consuming cooldown; an admitted partial expansion starts
+the normal cooldown. Memory headroom alone never requests scale-in.
+
+All memory-aware groups within one supervisor share estimated costs of
+newly admitted slots. Reservations remain through startup, replacement,
+and drain until the slot has one serving owner or is removed and reaped.
+Reconciliation precedes the next headroom observation. Supply fresh
+headroom for the same shared budget, without subtracting Runwire's
+reservations yourself. This is conservative admission for autoscale
+expansion, not an OS memory guarantee: legacy CPU-only groups, other
+supervisors, manual reloads and ordinary crash replacement are not
+covered by this estimate.
+
 The controller uses repeated high/low pressure windows and monotonic
 cooldown to prevent oscillation. Scale-out and scale-in must remain
 bounded by the configured min/max and maximum step. A fixed operator
@@ -350,3 +365,122 @@ sampling window. Confirm PID/generation reaping and client-level
 response completion during forced failure. On FPM/RoadRunner/
 FrankenPHP, configure autoscale in the host's process manager
 instead. See :doc:`production-operations-3.0`.
+
+Control socket ownership
+------------------------
+
+The control endpoint relies on Unix filesystem permissions; a runtime ID
+prevents stale-instance commands but is not a secret or authentication
+token. Deploy it in an operator-owned, non-hostile directory with one
+binder per path. Configured permissions constrain the socket's initial
+bind mode before the exact mode is applied, and the caller's umask is
+restored. Stale cleanup accepts only a refused connection and an
+unchanged socket device/inode; symlinks, ordinary files and ambiguous
+connection failures are rejected. Cleanup never intentionally removes a
+different entry. This is not an atomic dirfd-based defense against an
+attacker concurrently replacing directory entries; restrict directory
+write permissions and serialize binders.
+
+Synchronous lifecycle observers
+-------------------------------
+
+Lifecycle callbacks run synchronously in the supervisor. A spawned
+worker's current slot is published before its spawn notification.
+A manual recycle notification is non-reentrant: nested recycle calls
+are rejected and the original action rechecks shutdown, reload and
+worker ownership before forking. Readiness notification cannot promote
+a worker retired by a callback. If a spawn observer initiates shutdown,
+startup does not register additional periodic observation sources.
+
+Autoscale observation ownership
+-------------------------------
+
+Observation timer admission is transactional. A failed registration
+rolls back prior handles; shutdown revokes sampling authority before
+attempting every cancellation and retains failed handles for retry.
+A sampler that initiates shutdown or reload cannot authorize a new
+resize from its now-obsolete observation. Native child creation also
+refuses admission after shutdown.
+
+Reactor watchdog
+----------------
+
+``Supervisor::watchdog($group, $heartbeatSeconds, $timeoutSeconds)`` is an
+opt-in native supervisor policy for reactor-driven workers. The worker sends
+a bounded heartbeat through its existing lifecycle channel on the owning
+loop; the master checks serving, non-retiring workers independently. Missing
+heartbeats mark the worker unhealthy and terminate it, using the ordinary
+crash restart budget. ``watchdogTimeouts()`` exposes a separate saturating
+count. An interrupted master tick defers checking for a poll opportunity.
+Startup uses the existing readiness deadline; drain stops both heartbeat and
+watchdog timers. No extra timers are registered when disabled.
+
+Only enable this for groups that attach and regularly drive their worker
+loop. Choose a timeout above maximum expected callback stalls and scheduling
+jitter (at least three heartbeat intervals); a blocked reactor or blocked
+lifecycle channel can trigger a forced termination. This is not a request
+deadline, hard real-time guarantee or hosted-runtime watchdog. The existing
+restart budget remains authoritative.
+
+A reload owns topology changes until its synchronous completion notification
+returns. Status still reports the completed generation as not reloading during
+that notification, but nested reload requests are coalesced and recycle/scale
+admission is fenced. Shutdown during a readiness/completion notification revokes
+queued reload authority; an interrupted pump cannot announce stale completion.
+
+Native attachment teardown
+--------------------------
+
+HTTP, framed stream and datagram worker loops share primary/secondary
+shutdown failure resolution. Portable native shutdown attempts all attached
+workers and contexts in reverse order. A rejected stop watcher cancellation
+does not skip listener and application cleanup; a retained attachment handle
+can retry unfinished cancellation without repeating application shutdown.
+
+Established connection retirement closes the native stream and notifies close
+observers even when cancellation of a reactor handle fails. This releases
+outbound descriptor reservations after the socket is closed, rather than
+leaking reservations behind a terminal connection state. The first failure
+remains observable, failed loop handles can be retried, and cancelled idle
+and lifetime callbacks cannot rearm or change the close reason.
+
+TLS readiness revokes callback authority before attempting independent watcher
+and deadline cancellation. A failed readiness retirement cannot publish a
+successful handshake; failure completion retains socket-close ownership and
+unresolved handles remain retryable. This applies to server and client TLS.
+
+TCP, UDP and Unix listener shutdown now revokes admission before attempting
+watcher retirement, closes the native listening socket even on cancellation
+failure and retries retained handles. TCP pending TLS cancellation is attempted
+independently; Unix worker close retains its original no-unlink authority on
+retry. The original reactor failure remains observable.
+
+Exited child retirement independently closes the lifecycle stream, cancels
+readiness and escalation timers, and retains rejected handle ownership by
+record identity for final retry. A stale callback cannot operate on a later
+child that reused the PID. An unresolved retirement fault stops supervision
+rather than admitting a replacement with uncertain loop ownership.
+
+Crash-loop qualification includes a real repeated fork/reap regression with
+bounded exponential restart delays, exact attempts and exit reason counts,
+and zero retained child or loop handles after budget exhaustion. Scheduling
+jitter may extend restart intervals; the backoff is a minimum delay, not a
+hard real-time upper bound on actual process creation.
+
+Control-server shutdown revokes supervisor command authority before closing
+the listener and attempting every active connection retirement. One rejected
+reactor cancellation cannot preserve the listening pathname or skip another
+connection. Failed close ownership remains available for retry.
+
+Worker-owned outbound connections, dial attempts and pools revoke their
+logical admission before native retirement. Failed reactor cancellations
+retain their resource owner for a later explicit worker close; already
+closed connections retry only remaining native handles, without redispatching
+close notifications. A persistent unresolved owner is reported as a shutdown
+failure, not successful cleanup. Active pool leases remain caller-owned.
+
+The combined worker retirement regression exercises simultaneous periodic,
+connection and pool cancellation failures: independent resource owners
+continue cleanup, application callbacks settle once, and explicit close
+retries unresolved native handles. This development test does not replace
+independent platform and real-host shutdown qualification.

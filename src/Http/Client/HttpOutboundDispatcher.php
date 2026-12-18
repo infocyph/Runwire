@@ -29,6 +29,12 @@ final readonly class HttpOutboundDispatcher
         private ?Http2MultiplexConnection $h2Session = null,
     ) {}
 
+    /** Create a separate explicitly pooled dispatcher without altering the published readonly owner. */
+    public static function pooled(LoopInterface $loop, HappyEyeballsDialer $dialer, PooledHttp2Session $h2Pool, ?PooledHttp1Session $h1Session = null): PooledHttpDispatcher
+    {
+        return new PooledHttpDispatcher(new self($loop, $dialer, $h1Session), $h2Pool);
+    }
+
     /**
      * Begin exactly one H1/H2 ALPN exchange; abort unused H1 sockets.
      * @param callable(int,\Infocyph\Runwire\Http\Headers):void $onHeaders
@@ -60,6 +66,12 @@ final readonly class HttpOutboundDispatcher
         }
 
         return $handle;
+    }
+
+    /** Verify that a coroutine pull owner uses this dispatcher's reactor. */
+    public function usesLoop(LoopInterface $loop): bool
+    {
+        return $this->loop === $loop;
     }
 
     /**

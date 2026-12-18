@@ -82,15 +82,23 @@ final class WorkerCoroutineScope
      */
     public function close(): void
     {
-        if ($this->closed) {
+        if ($this->closed && $this->graceTimer === null) {
             return;
         }
 
         $this->closed = true;
         $this->draining = true;
-        $this->cancelGraceTimer();
-        $this->source->cancel(CancellationReason::WORKER_SHUTDOWN);
-        $this->scope->close();
+        $failure = ShutdownCoordinator::cleanup(
+            null,
+            $this->cancelGraceTimer(...),
+            function (): void {
+                $this->source->cancel(CancellationReason::WORKER_SHUTDOWN);
+            },
+            $this->scope->close(...),
+        );
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -106,6 +114,7 @@ final class WorkerCoroutineScope
 
     /**
      * Begin graceful background-task draining and enforce the shutdown grace period.
+     * @throws \Throwable
      */
     public function drain(): void
     {
@@ -121,18 +130,25 @@ final class WorkerCoroutineScope
             return;
         }
 
-        $this->graceTimer = $this->loop->delay(
-            $this->shutdownGraceSeconds,
-            function (int $timer): void {
-                if ($this->graceTimer !== $timer) {
-                    return;
-                }
+        try {
+            $this->graceTimer = $this->loop->delay(
+                $this->shutdownGraceSeconds,
+                function (int $timer): void {
+                    if ($this->graceTimer !== $timer) {
+                        return;
+                    }
 
-                $this->graceTimer = null;
-                $this->drainExpired = $this->activeTasks > 0;
-                $this->loop->stop();
-            },
-        );
+                    $this->graceTimer = null;
+                    $this->drainExpired = $this->activeTasks > 0;
+                    $this->loop->stop();
+                },
+            );
+        } catch (Throwable $error) {
+            $this->drainExpired = $this->activeTasks > 0;
+            ShutdownCoordinator::cleanup($error, $this->loop->stop(...));
+
+            throw $error;
+        }
     }
 
     /**
@@ -199,6 +215,7 @@ final class WorkerCoroutineScope
         $this->graceTimer = null;
     }
 
+    /** @throws \Throwable */
     private function taskFinished(): void
     {
         if ($this->activeTasks > 0) {
@@ -208,7 +225,9 @@ final class WorkerCoroutineScope
             return;
         }
 
-        $this->cancelGraceTimer();
-        $this->loop->stop();
+        $failure = ShutdownCoordinator::cleanup(null, $this->cancelGraceTimer(...), $this->loop->stop(...));
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 }

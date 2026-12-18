@@ -17,6 +17,7 @@ use Infocyph\Runwire\Network\Connection;
  * @throws \InvalidArgumentException
  * @throws \OverflowException
  * @throws \RuntimeException
+ * @throws \Throwable
  */
 function adaptiveSamplerConnection(): array
 {

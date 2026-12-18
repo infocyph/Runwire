@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Runtime\Host;
 
 use Infocyph\Runwire\Exception\RuntimeUnavailableException;
-use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use InvalidArgumentException;
@@ -91,6 +90,7 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
     /**
      * Waits for and normalizes the next RoadRunner HTTP request.
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     #[\Override]
@@ -120,7 +120,7 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
                 continue;
             }
             if (is_string($values)) {
-                $headers[strtolower($name)] = $values;
+                $headers[$name] = $values;
 
                 continue;
             }
@@ -130,7 +130,7 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
 
             $list = self::headerValues($values);
             if ($list !== []) {
-                $headers[strtolower($name)] = $list;
+                $headers[$name] = $list;
             }
         }
 
@@ -160,6 +160,7 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
 
     /**
      * @throws \InvalidArgumentException
+     * @throws \OverflowException
      * @throws \RuntimeException
      */
     private static function normalizeRequest(object $request, int $maxRequestBodyBytes): HttpRequest
@@ -176,7 +177,7 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
             method: self::stringProperty($request, 'method'),
             target: self::target($uri),
             version: HostProtocolVersion::from(self::stringProperty($request, 'protocol')),
-            headers: Headers::fromArray(self::headers($request)),
+            headers: HostRequestFactory::headersForBody(self::headers($request), $maxRequestBodyBytes),
             body: new BufferedRequestBody($body),
             peerAddress: is_string($remoteAddress) && $remoteAddress !== '' ? $remoteAddress : null,
             encrypted: str_starts_with(strtolower($uri), 'https://'),
@@ -214,7 +215,7 @@ final readonly class RoadRunnerSession implements RoadRunnerSessionInterface
         $path = $parts['path'] ?? '/';
         $target = $path !== '' ? $path : '/';
         $query = $parts['query'] ?? null;
-        if ($query !== null && $query !== '') {
+        if ($query !== null) {
             $target .= '?' . $query;
         }
 

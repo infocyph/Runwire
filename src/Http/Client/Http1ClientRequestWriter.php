@@ -7,6 +7,7 @@ namespace Infocyph\Runwire\Http\Client;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\Internal\TrailerFieldPolicy;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -90,19 +91,21 @@ final class Http1ClientRequestWriter
 
             return $this->finalChunk($body->trailers());
         }
-        $bytes = $body->read(min($maxBodyChunkBytes, $this->maxBodyBytes - $this->bodyBytes + 1));
+        $bytes = $body->read(1 + min($maxBodyChunkBytes - 1, $this->maxBodyBytes - $this->bodyBytes));
         if ($bytes === '') {
 
             return '';
         }
-        $this->bodyBytes += strlen($bytes);
-        if ($this->bodyBytes > $this->maxBodyBytes || strlen($bytes) > $maxBodyChunkBytes) {
+        $length = strlen($bytes);
+        if ($length > min($maxBodyChunkBytes, $this->maxBodyBytes - $this->bodyBytes)) {
             $this->done = true;
 
             throw new RuntimeException('HTTP/1.1 streaming upload exceeds the configured byte budget.');
         }
 
-        return dechex(strlen($bytes)) . "\r\n" . $bytes . "\r\n";
+        $this->bodyBytes += $length;
+
+        return dechex($length) . "\r\n" . $bytes . "\r\n";
     }
 
     private function authority(string $host, ?int $port): string
@@ -148,8 +151,12 @@ final class Http1ClientRequestWriter
     private function finalChunk(?Headers $trailers): string
     {
         $frame = "0\r\n";
-        foreach ($trailers?->fields() ?? [] as $field) {
-            if (in_array($field->name, ['content-length', 'transfer-encoding', 'host', 'trailer', 'connection', 'proxy-authorization', 'proxy-connection'], true)) {
+        $fields = $trailers?->fields() ?? [];
+        if (count($fields) > 100) {
+            throw new RuntimeException('HTTP/1.1 upload trailers exceed the field count limit.');
+        }
+        foreach ($fields as $field) {
+            if (!TrailerFieldPolicy::allows($field->name)) {
 
                 throw new RuntimeException('HTTP/1.1 upload trailer contains a prohibited framing or routing field.');
             }
@@ -226,7 +233,7 @@ final class Http1ClientRequestWriter
         if ($query !== null) {
             $target .= '?' . $query;
         }
-        if (!str_starts_with($target, '/') || str_contains($target, "\r") || str_contains($target, "\n")) {
+        if (!str_starts_with($target, '/') || preg_match('/[\x00-\x20\x7F]/', $target) === 1) {
 
             throw new InvalidArgumentException('Invalid HTTP/1.1 origin-form request target.');
         }

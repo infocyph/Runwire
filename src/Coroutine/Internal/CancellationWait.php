@@ -10,6 +10,7 @@ use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
+use Throwable;
 
 /**
  * Coordinates cancellation and deadline wake-ups for a suspended coroutine.
@@ -18,12 +19,14 @@ use Infocyph\Runwire\Runtime\Enum\CancellationReason;
  */
 final class CancellationWait
 {
-    /** @var Closure(CancelledException): void */
-    private readonly Closure $onCancelled;
-
     private bool $closed = false;
 
     private ?int $deadlineTimer = null;
+
+    /** @var Closure(CancelledException): void|null */
+    private ?Closure $onCancelled;
+
+    private bool $started = false;
 
     private ?CancellationSubscription $subscription = null;
 
@@ -37,54 +40,92 @@ final class CancellationWait
     }
 
     /**
-     * Release the cancellation subscription and any pending deadline timer.
+     * Release the cancellation subscription and retry any unresolved deadline timer.
+     * @throws \Throwable
      */
     public function close(): void
     {
-        if ($this->closed) {
-            return;
-        }
-
         $this->closed = true;
+        $this->onCancelled = null;
         $this->subscription?->unsubscribe();
         $this->subscription = null;
-        if ($this->deadlineTimer !== null) {
-            $this->loop->cancel($this->deadlineTimer);
-            $this->deadlineTimer = null;
-        }
+        $this->retireDeadlineTimer();
     }
 
     /**
      * Begin observing cancellation and deadline expiry.
      * @throws \LogicException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function start(): void
     {
-        if ($this->closed) {
+        if ($this->closed || $this->started) {
             return;
         }
 
-        $this->subscription = $this->token->onCancel(function (CancellationToken $token): void {
-            if ($this->closed) {
+        $this->started = true;
+
+        try {
+            $subscription = $this->token->onCancel(function (CancellationToken $token): void {
+                if ($this->closed) {
+                    return;
+                }
+
+                $reason = $token->reason() ?? CancellationReason::HOST_CANCELLED;
+                $error = new CancelledException($reason);
+                $callback = $this->onCancelled;
+
+                try {
+                    $this->close();
+                } finally {
+                    $callback?->__invoke($error);
+                }
+            });
+            if ($this->isClosed()) {
+                $subscription->unsubscribe();
+
                 return;
             }
-
-            $reason = $token->reason() ?? CancellationReason::HOST_CANCELLED;
-            $error = new CancelledException($reason);
-            $this->close();
-            ($this->onCancelled)($error);
-        });
-        if ($this->isClosed() || $this->token->isCancelled()) {
-            return;
+            $this->subscription = $subscription;
+            if (!$this->token->isCancelled()) {
+                $this->scheduleDeadline();
+            }
+        } catch (Throwable $error) {
+            try {
+                $this->close();
+            } finally {
+                throw $error;
+            }
         }
-
-        $this->scheduleDeadline();
     }
 
     private function isClosed(): bool
     {
         return $this->closed;
+    }
+
+    /**
+     * Retry a rejected native cancellation once while retaining its handle on failure.
+     * @throws \Throwable
+     */
+    private function retireDeadlineTimer(): void
+    {
+        $timer = $this->deadlineTimer;
+        if ($timer === null) {
+            return;
+        }
+
+        try {
+            $this->loop->cancel($timer);
+        } catch (Throwable $error) {
+            try {
+                $this->loop->cancel($timer);
+            } catch (Throwable) {
+                throw $error;
+            }
+        }
+        $this->deadlineTimer = null;
     }
 
     private function scheduleDeadline(): void

@@ -30,14 +30,16 @@ final class ControlFrameBudget
     }
 
     /**
-     * Consume budget for a recognized control frame.
+     * Consume budget for control and unrecognized extension frames.
      * @throws \Infocyph\Runwire\Http\Http2\Internal\ConnectionError
      */
     public function consume(?FrameType $type): void
     {
-        if ($type === null || !in_array($type, [
+        if ($type !== null && !in_array($type, [
             FrameType::SETTINGS,
             FrameType::PING,
+            FrameType::PRIORITY,
+            FrameType::GOAWAY,
             FrameType::RST_STREAM,
             FrameType::WINDOW_UPDATE,
         ], true)) {
@@ -45,7 +47,9 @@ final class ControlFrameBudget
         }
 
         $this->resetWindowIfNeeded();
-        if (++$this->count <= $this->maxPerSecond) {
+        if ($this->count < $this->maxPerSecond) {
+            ++$this->count;
+
             return;
         }
         if ($type === FrameType::WINDOW_UPDATE && $this->earnedWindowUpdates > 0) {
@@ -72,7 +76,7 @@ final class ControlFrameBudget
         $limit = min($this->maxPerSecond, 100_000) * 8;
         $this->earnedWindowUpdates = min(
             $limit,
-            $this->earnedWindowUpdates + intdiv($bytes + 8_191, 8_192),
+            $this->earnedWindowUpdates + 1 + intdiv($bytes - 1, 8_192),
         );
     }
 

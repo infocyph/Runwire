@@ -64,3 +64,34 @@ it('fails fast when an explicit host runtime is not active', function (): void {
 
     (new RuntimeDriverResolver())->resolve($options, $environment);
 })->throws(RuntimeUnavailableException::class, 'not the active host');
+
+it('does not replace an existing host with a new native or Swoole listener', function (RuntimeDriver $host, string $sapi): void {
+    $environment = new RuntimeEnvironment(
+        sapi: $sapi,
+        hostedDrivers: [$host],
+        availableDrivers: [RuntimeDriver::NATIVE, RuntimeDriver::SWOOLE],
+        supportsFork: true,
+        supportsSignals: true,
+        supportsPosix: true,
+    );
+    $resolver = new RuntimeDriverResolver();
+    expect($resolver->resolve(new RuntimeOptions(), $environment))->toBe($host)
+        ->and($environment->nativePreforkEligible())->toBeFalse();
+    expect(fn() => $resolver->resolve(new RuntimeOptions(driver: RuntimeDriver::NATIVE), $environment))
+        ->toThrow(RuntimeUnavailableException::class);
+    if ($host !== RuntimeDriver::SWOOLE) {
+        expect(fn() => $resolver->resolve(new RuntimeOptions(driver: RuntimeDriver::SWOOLE), $environment))
+            ->toThrow(RuntimeUnavailableException::class);
+    }
+})->with([
+    [RuntimeDriver::ROADRUNNER, 'cli'],
+    [RuntimeDriver::FRANKENPHP, 'frankenphp'],
+    [RuntimeDriver::FPM, 'fpm-fcgi'],
+    [RuntimeDriver::SWOOLE, 'cli'],
+]);
+
+it('does not start Swoole from an unrecognized non-CLI embedding', function (): void {
+    $environment = new RuntimeEnvironment(sapi: 'apache2handler', availableDrivers: [RuntimeDriver::SWOOLE]);
+    expect(fn() => new RuntimeDriverResolver()->resolve(new RuntimeOptions(driver: RuntimeDriver::SWOOLE), $environment))
+        ->toThrow(RuntimeUnavailableException::class);
+});

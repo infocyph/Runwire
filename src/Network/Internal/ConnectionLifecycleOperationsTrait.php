@@ -6,16 +6,28 @@ namespace Infocyph\Runwire\Network\Internal;
 
 use Closure;
 use Infocyph\Runwire\CancellationToken;
+use Infocyph\Runwire\Loop\Internal\SelectPoll;
+use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\WriteResult;
 use Infocyph\Runwire\RequestDeadline;
 use LogicException;
+use Throwable;
 
 /** @internal State transition and resource cleanup mechanics for established streams. */
 trait ConnectionLifecycleOperationsTrait
 {
+    /**
+     * Retry native timer retirement from a failed connection admission on this loop.
+     * @throws \Throwable
+     */
+    public static function recoverFailedAdmissions(LoopInterface $loop): void
+    {
+        ConnectionTimeouts::recoverFailedAdmissions($loop);
+    }
+
     /**
      * Bind this established stream to one owner token and its earliest deadline.
      * @throws \LogicException
@@ -42,6 +54,55 @@ trait ConnectionLifecycleOperationsTrait
     }
 
     /**
+     * Enable or reset optional per-connection adaptation without changing hard limits.
+     * @throws \LogicException
+     */
+    public function configureAdaptiveIo(bool $enabled): void
+    {
+        if ($this->state === ConnectionState::CLOSED) {
+            throw new LogicException('Closed connections cannot configure adaptive I/O.');
+        }
+
+        $this->readWindow = AdaptiveIoWindow::create($enabled, $this->limits->readChunkBytes);
+        $this->writeWindow = AdaptiveIoWindow::create($enabled, $this->limits->maxWriteBytesPerTick);
+    }
+
+    /**
+     * Explicitly enable or disable native TCP keepalive on a live TCP connection.
+     * Probe timing remains OS-owned; request and connection deadlines are unchanged.
+     * @throws \LogicException
+     * @throws \RuntimeException
+     */
+    public function configureTcpKeepalive(bool $enabled): void
+    {
+        if (!$this->tcpTransport || $this->state !== ConnectionState::OPEN || $this->peerReadClosed) {
+            throw new LogicException('TCP keepalive requires a live open TCP connection.');
+        }
+
+        TcpSocketTuner::applyExplicitKeepalive($this->stream, $enabled);
+    }
+
+    /**
+     * @internal Non-consuming, zero-time native readiness check for idle pool reuse.
+     * Treat unread kernel data, EOF and unsupported descriptor probes as unsafe.
+     */
+    public function hasIdleReadiness(): bool
+    {
+        if (!is_resource($this->stream)) {
+            return true;
+        }
+        $read = [$this->stream];
+        $write = [];
+        $warning = null;
+
+        try {
+            return SelectPoll::wait($read, $write, 0, 0, $warning) !== 0;
+        } catch (\RuntimeException) {
+            return true;
+        }
+    }
+
+    /**
      * @internal Preserve the incoming EOF until a duplex relay drains the opposite direction.
      * This is permitted only for cleartext streams with no prior protocol owner.
      * @throws \LogicException
@@ -53,6 +114,20 @@ trait ConnectionLifecycleOperationsTrait
         }
 
         $this->preservePeerEof = true;
+    }
+
+    /**
+     * Bind a socket reservation separately from the replaceable connection's close observers.
+     * @internal Used by the outbound dialer and verified TLS handoff.
+     * @param Closure(): void $release
+     * @throws \LogicException
+     */
+    public function retainDescriptorReservation(Closure $release): void
+    {
+        if ($this->state === ConnectionState::CLOSED || $this->descriptorRelease !== null) {
+            throw new LogicException('Descriptor reservation requires an unreserved live connection.');
+        }
+        $this->descriptorRelease = $release;
     }
 
     /**
@@ -102,7 +177,7 @@ trait ConnectionLifecycleOperationsTrait
 
     /**
      * Explicitly rebind a live connection to a different cancellation owner.
-     * Existing ownership is preserved if the new token is already cancelled.
+     * Existing ownership is preserved if registration of a new owner fails before closing the stream.
      * @throws \LogicException
      * @throws \Infocyph\Runwire\Exception\CancelledException
      * @throws \OverflowException
@@ -115,9 +190,16 @@ trait ConnectionLifecycleOperationsTrait
         }
 
         $token->throwIfCancelled();
-        $this->scopeOwnership->dispose();
-        $this->scopeOwnership = null;
-        $this->bindOwner($token, $deadline);
+        $previous = $this->scopeOwnership;
+        $next = ConnectionScopeOwnership::attach($this, $this->loop, $token, $deadline);
+        if ($this->state() === ConnectionState::CLOSED) {
+            $next->dispose();
+
+            return;
+        }
+
+        $this->scopeOwnership = $next;
+        $previous->dispose();
     }
 
     /**
@@ -162,6 +244,23 @@ trait ConnectionLifecycleOperationsTrait
     }
 
     /**
+     * Preserve caller stream ownership and independently retire timers on admission failure.
+     * @throws \Throwable
+     */
+    private function admitReadWatcher(): void
+    {
+        try {
+            $this->syncReadWatcher();
+        } catch (Throwable $error) {
+            $this->state = ConnectionState::CLOSED;
+            $this->stream = null;
+            $this->timeouts?->retireFailedAdmission();
+
+            throw $error;
+        }
+    }
+
+    /**
      * @throws \Throwable
      */
     private function beginDrain(CloseReason $reason): void
@@ -176,6 +275,55 @@ trait ConnectionLifecycleOperationsTrait
         $this->syncReadWatcher();
         if ($this->sendBuffer->isEmpty()) {
             $this->finalize($reason);
+        }
+    }
+
+    /**
+     * @throws \Throwable
+     */
+    private function finalize(CloseReason $reason): void
+    {
+        if ($this->state === ConnectionState::CLOSED) {
+            return;
+        }
+
+        $this->state = ConnectionState::CLOSED;
+        $this->closeReason = $reason;
+        $failure = $this->retireLoopResources();
+
+        $stream = $this->stream;
+        $this->stream = null;
+
+        try {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        } catch (Throwable $error) {
+            $failure ??= $error;
+        }
+        $this->receiveBuffer->clear();
+        $this->sendBuffer->clear();
+        $this->writeShutdownCallback = null;
+        $this->writeShutdownPending = false;
+
+        // Closing the native stream makes a rejected watcher inert. Retry
+        // retirement without withholding close notification or descriptor release.
+        if ($failure !== null) {
+            $this->retireLoopResources();
+        }
+        $release = $this->descriptorRelease;
+        $this->descriptorRelease = null;
+        if ($release !== null) {
+            $failure = ConnectionCallbackDispatcher::retire($failure, $release);
+        }
+        $callbacks = $this->closeCallbacks;
+        $this->closeCallbacks = [];
+        $failure = ConnectionCallbackDispatcher::retire(
+            $failure,
+            fn() => ConnectionCallbackDispatcher::dispatch(array_values($callbacks), $this, $reason),
+        );
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -219,5 +367,82 @@ trait ConnectionLifecycleOperationsTrait
         } elseif ($this->state === ConnectionState::HALF_CLOSED) {
             $this->finalize(CloseReason::PEER_CLOSED);
         }
+    }
+
+    /**
+     * Local pressure can be resumed by consumption; an empty queue cannot
+     * release bytes owned by another connection. Reject overload rather than
+     * permanently disarm a reader with no local progress path.
+     * @throws \Throwable
+     */
+    private function pauseForPressure(): void
+    {
+        if (!$this->pressureReadPause) {
+            ++$this->backpressureEvents;
+        }
+        if ($this->receiveBuffer->isEmpty()) {
+            $this->finalize(CloseReason::READ_ERROR);
+
+            return;
+        }
+        $this->pressureReadPause = true;
+        $this->syncReadWatcher();
+    }
+
+    /**
+     * Transfer an existing reservation across the raw socket's verified TLS upgrade.
+     * @param resource $stream
+     * @param callable(?self, ?Throwable): void $completion
+     * @return callable(?self, ?Throwable): void
+     * @throws \Throwable
+     */
+    private function retireForTlsUpgrade(mixed $stream, callable $completion): callable
+    {
+        $release = $this->descriptorRelease;
+        $this->descriptorRelease = null;
+        $this->stream = null;
+
+        try {
+            $this->finalize(CloseReason::LOCAL_GRACEFUL);
+        } catch (Throwable $error) {
+            fclose($stream);
+            $release?->__invoke();
+
+            throw $error;
+        }
+        if ($release === null) {
+            return $completion;
+        }
+
+        return static function (?self $connection, ?Throwable $error) use ($release, $completion): void {
+            if ($connection === null) {
+                $release();
+            } else {
+                $connection->retainDescriptorReservation($release);
+            }
+            $completion($connection, $error);
+        };
+    }
+
+    private function retireLoopResources(): ?Throwable
+    {
+        return ConnectionCallbackDispatcher::retire(
+            null,
+            function (): void {
+                $this->scopeOwnership?->dispose();
+                $this->scopeOwnership = null;
+            },
+            function (): void {
+                $this->cancelWatcher($this->readWatcher);
+                $this->readWatcher = null;
+            },
+            function (): void {
+                $this->cancelWatcher($this->writeWatcher);
+                $this->writeWatcher = null;
+            },
+            function (): void {
+                $this->timeouts?->cancel();
+            },
+        );
     }
 }

@@ -8,6 +8,7 @@ use Closure;
 use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Network\Connection;
+use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
 use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use RuntimeException;
@@ -100,6 +101,7 @@ final class WebSocketUpgradeOwner
             . "connection: Upgrade\r\n"
             . 'sec-websocket-accept: ' . $accept . "\r\n"
             . ($subprotocol === null ? '' : 'sec-websocket-protocol: ' . $subprotocol . "\r\n")
+            . ($options->compressionEnabled() ? 'sec-websocket-extensions: ' . WebSocketDeflate::OFFER . "\r\n" : '')
             . "\r\n";
         $result = $this->connection->write($wire);
         if (!$result->accepted()) {

@@ -17,6 +17,7 @@ use Infocyph\Runwire\Runtime;
 use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\RuntimeOptions;
 use Infocyph\Runwire\Tests\Fixtures\HostDisconnectProbe;
+use Infocyph\Runwire\Tests\Fixtures\HostResourceProbe;
 use RuntimeException;
 use Throwable;
 
@@ -43,13 +44,25 @@ file_put_contents($diagnosticPath, sprintf(
 try {
     require dirname(__DIR__, 3) . '/vendor/autoload.php';
     $disconnectProbe = new HostDisconnectProbe(false);
+    $resourceProbe = new HostResourceProbe();
 
     $sequence = 0;
     $previousTempPath = null;
     $lastRequestFds = null;
     Runtime::create(new RuntimeOptions(driver: RuntimeDriver::ROADRUNNER))->serve(
-        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$sequence, &$previousTempPath, &$lastRequestFds, $disconnectProbe): void {
-            if ($disconnectProbe->handle($request, $writer)) {
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$sequence, &$previousTempPath, &$lastRequestFds, $disconnectProbe, $resourceProbe): void {
+            if ($disconnectProbe->handle($request, $writer) || $resourceProbe->handle($request, $writer)) {
+                return;
+            }
+            if (str_ends_with($request->target, '?case=header-fidelity')) {
+                $writer->start(200, Headers::fromArray([
+                    'content-length' => '2',
+                    'set-cookie' => ['first=one; Path=/', 'second=two; Path=/'],
+                    'x-runwire-repeat' => ['one', 'two'],
+                    'x-cookie-observed' => $request->headers->first('cookie') ?? '',
+                ]));
+                $writer->end('ok');
+
                 return;
             }
             ++$sequence;
@@ -63,7 +76,6 @@ try {
             $previousTempPath = $path;
             $file = null;
             $pair = null;
-            $socketClean = false;
             $pool = null;
             $poolConnection = null;
             $poolSocket = null;

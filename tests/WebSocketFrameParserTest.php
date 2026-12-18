@@ -273,3 +273,23 @@ function runwireWebSocketFrameParserCase07(): void
     expect($parser->parse(1)[0]->payload)->toBe('ready')
         ->and($budget->used())->toBe(0);
 }
+
+it('uses identical minimal length encoding for both wire directions while preserving masking', function (int $length, string $encoded): void {
+    $payload = str_repeat('x', $length);
+    $server = WebSocketWireCodec::frame(0x2, $payload);
+    $client = WebSocketWireCodec::clientFrame(0x2, $payload);
+    $headerBytes = 1 + strlen($encoded);
+
+    expect($server)->toBe("\x82" . $encoded . $payload)
+        ->and($client[0])->toBe("\x82")
+        ->and(ord($client[1]))->toBe(ord($encoded[0]) | 0x80)
+        ->and(substr($client, 2, $headerBytes - 2))->toBe(substr($encoded, 1));
+    $mask = substr($client, $headerBytes, 4);
+    expect(substr($client, $headerBytes + 4) ^ str_repeat($mask, intdiv($length + 3, 4)))->toBe($payload);
+})->with([
+    [0, "\x00"],
+    [125, "\x7D"],
+    [126, "\x7E\x00\x7E"],
+    [65_535, "\x7E\xFF\xFF"],
+    [65_536, "\x7F\x00\x00\x00\x00\x00\x01\x00\x00"],
+]);

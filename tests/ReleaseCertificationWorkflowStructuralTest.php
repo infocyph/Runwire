@@ -33,13 +33,15 @@ it('warms both revisions before every full measured trial and reports failed com
     expect($script)->toContain('for trial in 1 2 3 4 5; do')
         ->and(substr_count($script, '"$baseline_build" 30 180'))->toBe(2)
         ->and(substr_count($script, '"$candidate_build" 30 180'))->toBe(2)
-        ->and($script)->toContain('4.1.x-candidate', 'comparison_status=$?', 'exit "$comparison_status"')
+        ->and($script)->toContain('4.2.x-candidate', 'comparison_status=$?', 'exit "$comparison_status"')
         ->toContain('cat "$output_dir/comparison.json"', '.budget_enforced == true and .passed == true')
         ->toContain('candidate_server_dir="$baseline_dir"', 'candidate_build="$baseline_build"', 'reverse-comparison.json');
 
     $workflow = file_get_contents(dirname(__DIR__) . '/.github/workflows/release-certification.yml');
     \PHPUnit\Framework\Assert::assertIsString($workflow);
     expect($workflow)->toContain('RUNWIRE_COMPARISON_MODE: aa', 'release-certification/matched/aa', 'release-certification/matched/ab');
+    expect($workflow)->toContain('Verify strict matched-runner CPU affinity and topology', 'release-topology-inventory.json')
+        ->toContain('.published_baseline == $baseline', '.candidate_source == $candidate', '.isolation.client_separate_physical_core == true');
     $calibrationPosition = strpos($workflow, 'release-certification/matched/aa');
     $comparisonPosition = strpos($workflow, 'release-certification/matched/ab');
     \PHPUnit\Framework\Assert::assertIsInt($calibrationPosition);

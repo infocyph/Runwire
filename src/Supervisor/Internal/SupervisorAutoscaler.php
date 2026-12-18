@@ -24,6 +24,8 @@ final class SupervisorAutoscaler
     /** @var Closure():bool */
     private readonly Closure $isBlocked;
 
+    private readonly AutoscaleMemoryAdmission $memoryAdmission;
+
     /** @var Closure():float */
     private readonly Closure $now;
 
@@ -39,8 +41,10 @@ final class SupervisorAutoscaler
     /** @var Closure(WorkerGroup,int):void */
     private readonly Closure $spawn;
 
-    /** @var array<string, array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure}> */
+    /** @var array<string, array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure,memoryAware:bool}> */
     private array $configurations = [];
+
+    private bool $observing = false;
 
     /** @var array<string, int> */
     private array $timers = [];
@@ -71,10 +75,20 @@ final class SupervisorAutoscaler
         $this->spawn = Closure::fromCallable($spawn);
         $this->retire = Closure::fromCallable($retire);
         $this->now = Closure::fromCallable($now);
+        $this->memoryAdmission = new AutoscaleMemoryAdmission();
     }
 
     /**
-     * @param callable():array{cpuRatio:float,queued:int,successfulRps:float,p99Milliseconds:float} $sample
+     * Bind the owning supervisor's authoritative reservation settlement query.
+     * @param callable(string, int): bool $settled
+     */
+    public function bindMemoryReservations(callable $settled): void
+    {
+        $this->memoryAdmission->bind($settled);
+    }
+
+    /**
+     * @param callable():array{cpuRatio:float,queued:int,successfulRps:float,p99Milliseconds:float,memoryHeadroomBytes?:int|null,workerMemoryBytes?:int|null} $sample
      * @throws \InvalidArgumentException
      */
     public function configure(string $name, AutoscalePolicy $policy, callable $sample): void
@@ -83,39 +97,82 @@ final class SupervisorAutoscaler
             'controller' => new AutoscaleWindowController($policy),
             'policy' => $policy,
             'sample' => Closure::fromCallable($sample),
+            'memoryAware' => false,
         ];
     }
 
-    /** Register bounded recurring native worker scale observations. */
+    /**
+     * Register recurring observations atomically, rolling back partial registration.
+     * @throws \Throwable
+     */
     public function start(): void
     {
-        foreach ($this->configurations as $name => $configuration) {
-            $this->timers[$name] = $this->loop->repeat(
-                $configuration['policy']->sampleSeconds,
-                function () use ($name): void {
-                    $this->sample($name);
-                },
-            );
+        if ($this->observing) {
+            return;
         }
-    }
+        $this->stop();
 
-    /** Cancel all native autoscale observations during shutdown or restart. */
-    public function stop(): void
-    {
-        foreach ($this->timers as $timer) {
-            $this->loop->cancel($timer);
+        try {
+            foreach ($this->configurations as $name => $configuration) {
+                $this->timers[$name] = $this->loop->repeat(
+                    $configuration['policy']->sampleSeconds,
+                    function (int $timer) use ($name): void {
+                        if ($this->observing && ($this->timers[$name] ?? null) === $timer) {
+                            $this->sample($name);
+                        }
+                    },
+                );
+            }
+        } catch (Throwable $error) {
+            try {
+                $this->stop();
+            } catch (Throwable) {
+                // Retain failed cancellation handles for the next cleanup attempt.
+            }
+
+            throw $error;
         }
-        $this->timers = [];
+        $this->observing = true;
     }
 
     /**
-     * @param array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure} $configuration
+     * Revoke observation authority before independently cancelling every timer.
+     * @throws \Throwable
      */
-    private function observe(array $configuration, int $current): ?int
+    public function stop(): void
+    {
+        $this->observing = false;
+        $failure = null;
+        foreach ($this->timers as $name => $timer) {
+            $this->configurations[$name]['controller']->invalidateSample();
+
+            try {
+                $this->loop->cancel($timer);
+                unset($this->timers[$name]);
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    /**
+     * @param array{controller:AutoscaleWindowController,policy:AutoscalePolicy,sample:Closure,memoryAware:bool} $configuration
+     */
+    private function observe(string $name, array &$configuration, int $current): ?int
     {
         try {
+            $this->memoryAdmission->reconcile();
             $metrics = ($configuration['sample'])();
-            if (!is_array($metrics)
+            if (is_array($metrics)) {
+                $configuration['memoryAware'] = $configuration['memoryAware']
+                    || array_key_exists('memoryHeadroomBytes', $metrics)
+                    || array_key_exists('workerMemoryBytes', $metrics);
+            }
+            if (($this->isBlocked)() || !is_array($metrics)
                 || !is_float($metrics['cpuRatio'] ?? null)
                 || !is_int($metrics['queued'] ?? null)
                 || !is_float($metrics['successfulRps'] ?? null)
@@ -125,14 +182,25 @@ final class SupervisorAutoscaler
                 return null;
             }
 
-            return $configuration['controller']->observe(
+            $capacity = $this->memoryAdmission->capacity($metrics, $current, $configuration['memoryAware']);
+            if ($capacity === null) {
+                $configuration['controller']->invalidateSample();
+
+                return null;
+            }
+
+            $target = $configuration['controller']->observeWithinCapacity(
                 currentWorkers: $current,
                 cpuRatio: $metrics['cpuRatio'],
                 queued: $metrics['queued'],
                 successfulRps: $metrics['successfulRps'],
                 p99Milliseconds: $metrics['p99Milliseconds'],
                 observedAtSeconds: ($this->now)(),
+                maxAffordableWorkers: $capacity['limit'],
             );
+            $this->memoryAdmission->reserve($name, $current, $target, $capacity['workerBytes']);
+
+            return $target;
         } catch (Throwable) {
             // Missing or invalid measurements must never grant fork/kill authority.
             $configuration['controller']->invalidateSample();
@@ -172,12 +240,14 @@ final class SupervisorAutoscaler
      */
     private function sample(string $name): void
     {
+        $configuration = $this->configurations[$name];
         if (($this->isBlocked)()) {
+            $configuration['controller']->invalidateSample();
+
             return;
         }
-        $configuration = $this->configurations[$name];
         $group = ($this->getGroup)($name);
-        $target = $this->observe($configuration, $group->count);
+        $target = $this->observe($name, $this->configurations[$name], $group->count);
         if ($target === null || $target === $group->count) {
             return;
         }

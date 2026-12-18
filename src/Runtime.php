@@ -10,6 +10,7 @@ use Infocyph\Runwire\Exception\RuntimeUnavailableException;
 use Infocyph\Runwire\Network\DatagramListener;
 use Infocyph\Runwire\Network\Enum\StreamTransport;
 use Infocyph\Runwire\Network\ListenerOptions;
+use Infocyph\Runwire\Network\SocketActivation;
 use Infocyph\Runwire\Network\TcpListener;
 use Infocyph\Runwire\Network\UnixListener;
 use Infocyph\Runwire\Network\UnixListenerOptions;
@@ -20,10 +21,12 @@ use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\Runtime\Host\HostDriverFactory;
 use Infocyph\Runwire\Runtime\Host\HostDriverInterface;
 use Infocyph\Runwire\Runtime\Host\RuntimeApplication;
+use Infocyph\Runwire\Runtime\Internal\ApplicationShutdown;
 use Infocyph\Runwire\Runtime\Internal\BoundDatagramServer;
 use Infocyph\Runwire\Runtime\Internal\BoundServer;
 use Infocyph\Runwire\Runtime\Internal\BoundStreamServer;
 use Infocyph\Runwire\Runtime\Internal\NativeDatagramWorker;
+use Infocyph\Runwire\Runtime\Internal\NativeDescriptorBudget;
 use Infocyph\Runwire\Runtime\Internal\NativeHttpWorker;
 use Infocyph\Runwire\Runtime\Internal\NativeStreamWorker;
 use Infocyph\Runwire\Runtime\Internal\NativeTopologyValidator;
@@ -39,14 +42,21 @@ use Infocyph\Runwire\Supervisor\SupervisorEvent;
 use Infocyph\Runwire\Supervisor\SupervisorStatus;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerGroup;
+use InvalidArgumentException;
 use LogicException;
+use Throwable;
 
 /**
  * Configures and runs native or host-owned Runwire application runtimes.
  */
 final class Runtime
 {
+    /** @var array<string, array{SocketActivation, int}> */
+    private array $activatedListeners = [];
+
     private ?ControlOptions $controlOptions = null;
+
+    private ?int $descriptorReserve = null;
 
     private ?DevelopmentWatchPolicy $developmentWatchPolicy = null;
 
@@ -103,6 +113,25 @@ final class Runtime
     }
 
     /**
+     * Opt in to conservative Linux startup descriptor budgeting; zero disables it.
+     * Reserve covers additional non-inbound descriptors, including worker control and outgoing I/O.
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function descriptorReserve(int $reserve): self
+    {
+        if ($this->started) {
+            throw new LogicException('Runtime topology is frozen after run() starts.');
+        }
+        if ($reserve < 0) {
+            throw new InvalidArgumentException('Native descriptor reserve cannot be negative.');
+        }
+        $this->descriptorReserve = $reserve === 0 ? null : $reserve;
+
+        return $this;
+    }
+
+    /**
      * Registers a native HTTP, stream, or datagram server.
      * @throws \LogicException
      */
@@ -116,6 +145,27 @@ final class Runtime
         }
 
         $this->servers[$server->name] = $server;
+
+        return $this;
+    }
+
+    /**
+     * Register a native server using an explicitly adopted listener at its exact configured endpoint.
+     * @throws \LogicException
+     */
+    public function listenActivated(Server|StreamServer|DatagramServer $server, SocketActivation $activation, int $index): self
+    {
+        $endpoint = self::activatedEndpoint($server);
+        if (!$activation->matches($index, $endpoint)) {
+            throw new LogicException('Activated listener must match the configured server endpoint.');
+        }
+        foreach ($this->activatedListeners as [$owner, $claimedIndex]) {
+            if ($owner === $activation && $claimedIndex === $index) {
+                throw new LogicException('Activated listener is already registered.');
+            }
+        }
+        $this->listen($server);
+        $this->activatedListeners[$server->name] = [$activation, $index];
 
         return $this;
     }
@@ -203,7 +253,9 @@ final class Runtime
             $this->assertPortableNativeConfiguration();
         }
 
-        $bound = $this->bindServers();
+        $bound = $this->bindServers(NativeDescriptorBudget::resolve($this->descriptorReserve, $this->servers, $selection->capabilities->ownsWorkerPool));
+
+        $failure = null;
 
         try {
             if ($selection->capabilities->ownsWorkerPool) {
@@ -213,13 +265,14 @@ final class Runtime
                 $this->portableRuntime = new PortableNativeRuntime($bound, $selection, $this->options);
                 $this->portableRuntime->run();
             }
+        } catch (Throwable $error) {
+            $failure = $error;
         } finally {
-            foreach ($bound as $target) {
-                self::closeBound($target, true);
-            }
             $this->portableRuntime = null;
             $this->supervisor = null;
         }
+
+        ApplicationShutdown::resolve($failure, self::retireBound($bound, true));
     }
 
     /**
@@ -276,13 +329,27 @@ final class Runtime
 
     /**
      * Requests host or native runtime shutdown.
+     * @throws \Throwable
      */
     public function stop(bool $force = false): void
     {
-        $this->hostApplication?->drain();
-        $this->hostDriver?->stop();
-        $this->portableRuntime?->stop($force);
-        $this->supervisor?->stop($force);
+        $failures = [];
+        ApplicationShutdown::collect(
+            $failures,
+            function (): void {
+                $this->hostApplication?->drain();
+            },
+            function (): void {
+                $this->hostDriver?->stop();
+            },
+            function () use ($force): void {
+                $this->portableRuntime?->stop($force);
+            },
+            function () use ($force): void {
+                $this->supervisor?->stop($force);
+            },
+        );
+        ApplicationShutdown::resolve(null, $failures);
     }
 
     /**
@@ -300,13 +367,25 @@ final class Runtime
         return $this;
     }
 
+    private static function activatedEndpoint(Server|StreamServer|DatagramServer $server): string
+    {
+        $scheme = match (true) {
+            $server instanceof Server => $server->tls === null ? 'tcp' : 'tls',
+            $server instanceof StreamServer => $server->tls === null ? $server->transport->value : 'tls',
+            $server instanceof DatagramServer => 'udp',
+        };
+        $address = $scheme === 'tls' && str_starts_with($server->address, 'tcp://')
+            ? substr($server->address, 6)
+            : $server->address;
+
+        return str_starts_with($address, $scheme . '://') ? $address : $scheme . '://' . $address;
+    }
+
     /**
-     * @throws \LogicException
+     * @throws \Throwable
      */
-    private static function closeBound(
-        BoundServer|BoundStreamServer|BoundDatagramServer $target,
-        bool $master,
-    ): void {
+    private static function closeBound(BoundServer|BoundStreamServer|BoundDatagramServer $target, bool $master): void
+    {
         if ($target instanceof BoundStreamServer && $target->listener instanceof UnixListener) {
             $target->listener->close($master);
 
@@ -322,6 +401,22 @@ final class Runtime
             $target instanceof BoundStreamServer => $target->definition->transport->value,
             $target instanceof BoundDatagramServer => 'udp',
         };
+    }
+
+    /**
+     * @param array<string, BoundServer|BoundStreamServer|BoundDatagramServer> $bound
+     * @return list<Throwable>
+     */
+    private static function retireBound(array $bound, bool $master): array
+    {
+        $failures = [];
+        foreach (array_reverse($bound) as $target) {
+            ApplicationShutdown::collect($failures, static function () use ($target, $master): void {
+                self::closeBound($target, $master);
+            });
+        }
+
+        return $failures;
     }
 
     private static function serverGroupName(Server|StreamServer|DatagramServer $server): string
@@ -342,10 +437,11 @@ final class Runtime
         ListenerOptions $options,
         int $workerLimit,
         AdmissionPolicy $admission,
+        int $descriptorLimit = PHP_INT_MAX,
     ): ListenerOptions {
         return new ListenerOptions(
             backlog: $options->backlog,
-            maxConnections: $admission->connectionLimit(min($options->maxConnections, $workerLimit)),
+            maxConnections: $admission->connectionLimit(min($options->maxConnections, $workerLimit, $descriptorLimit)),
             acceptBatchSize: $options->acceptBatchSize,
             socketContext: $options->socketContext,
             reusePort: $options->reusePort,
@@ -355,12 +451,12 @@ final class Runtime
     /**
      * @throws \InvalidArgumentException
      */
-    private static function workerUnixOptions(StreamServer $server, AdmissionPolicy $admission): UnixListenerOptions
+    private static function workerUnixOptions(StreamServer $server, AdmissionPolicy $admission, int $descriptorLimit = PHP_INT_MAX): UnixListenerOptions
     {
         $options = $server->unix ?? new UnixListenerOptions(listener: $server->listener);
 
         return new UnixListenerOptions(
-            listener: self::workerListenerOptions($options->listener, $server->workerConnectionLimit, $admission),
+            listener: self::workerListenerOptions($options->listener, $server->workerConnectionLimit, $admission, $descriptorLimit),
             removeStaleSocket: $options->removeStaleSocket,
             permissions: $options->permissions,
             unlinkOnClose: $options->unlinkOnClose,
@@ -390,15 +486,52 @@ final class Runtime
     }
 
     /**
+     * @throws \Infocyph\Runwire\Exception\ListenerException
+     * @throws \InvalidArgumentException
+     */
+    private function bindActivatedServer(
+        Server|StreamServer|DatagramServer $server,
+        SocketActivation $activation,
+        int $index,
+        int $descriptorLimit,
+    ): BoundServer|BoundStreamServer|BoundDatagramServer {
+        if ($server instanceof DatagramServer) {
+            return new BoundDatagramServer($server, DatagramListener::fromActivation($activation, $index, $server->options));
+        }
+        $options = self::workerListenerOptions(
+            $server->listener,
+            $server->workerConnectionLimit,
+            $this->options->admission,
+            $descriptorLimit,
+        );
+        if ($server instanceof StreamServer && $server->transport === StreamTransport::UNIX) {
+            $unix = $server->unix === null
+                ? new UnixListenerOptions(listener: $options, unlinkOnClose: false)
+                : self::workerUnixOptions($server, $this->options->admission, $descriptorLimit);
+
+            return new BoundStreamServer($server, UnixListener::fromActivation($activation, $index, $unix, $server->connection));
+        }
+        $listener = TcpListener::fromActivation($activation, $index, $options, $server->connection, $server->tls);
+
+        return $server instanceof Server ? new BoundServer($server, $listener) : new BoundStreamServer($server, $listener);
+    }
+
+    /**
      * @return array<string, BoundServer|BoundStreamServer|BoundDatagramServer>
      * @throws \Throwable
      */
-    private function bindServers(): array
+    private function bindServers(int $descriptorLimit = PHP_INT_MAX): array
     {
         $bound = [];
 
         try {
             foreach ($this->servers as $name => $server) {
+                if (isset($this->activatedListeners[$name])) {
+                    [$activation, $index] = $this->activatedListeners[$name];
+                    $bound[$name] = $this->bindActivatedServer($server, $activation, $index, $descriptorLimit);
+
+                    continue;
+                }
                 $bound[$name] = match (true) {
                     $server instanceof Server => new BoundServer(
                         $server,
@@ -408,12 +541,13 @@ final class Runtime
                                 $server->listener,
                                 $server->workerConnectionLimit,
                                 $this->options->admission,
+                                $descriptorLimit,
                             ),
                             $server->connection,
                             $server->tls,
                         ),
                     ),
-                    $server instanceof StreamServer => $this->bindStreamServer($server),
+                    $server instanceof StreamServer => $this->bindStreamServer($server, $descriptorLimit),
                     $server instanceof DatagramServer => new BoundDatagramServer(
                         $server,
                         DatagramListener::bind($server->address, $server->options),
@@ -421,17 +555,17 @@ final class Runtime
                 };
             }
 
+            ApplicationShutdown::resolve(null, $this->retireActivationOwners());
+
             return $bound;
-        } catch (\Throwable $error) {
-            foreach ($bound as $target) {
-                self::closeBound($target, true);
-            }
+        } catch (Throwable $error) {
+            ApplicationShutdown::resolve($error, [...self::retireBound($bound, true), ...$this->retireActivationOwners()]);
 
             throw $error;
         }
     }
 
-    private function bindStreamServer(StreamServer $server): BoundStreamServer
+    private function bindStreamServer(StreamServer $server, int $descriptorLimit = PHP_INT_MAX): BoundStreamServer
     {
         $listener = match ($server->transport) {
             StreamTransport::TCP => TcpListener::bind(
@@ -440,13 +574,14 @@ final class Runtime
                     $server->listener,
                     $server->workerConnectionLimit,
                     $this->options->admission,
+                    $descriptorLimit,
                 ),
                 $server->connection,
                 $server->tls,
             ),
             StreamTransport::UNIX => UnixListener::bind(
                 $server->address,
-                self::workerUnixOptions($server, $this->options->admission),
+                self::workerUnixOptions($server, $this->options->admission, $descriptorLimit),
                 $server->connection,
             ),
         };
@@ -555,8 +690,9 @@ final class Runtime
             $this->controlOptions !== null
             || $this->developmentWatchPolicy?->enabled === true
             || $this->lifecycleListeners !== []
+            || $this->descriptorReserve !== null
         ) {
-            throw new LogicException('Host-owned serve() cannot use the native supervisor control/event/watch plane.');
+            throw new LogicException('Host-owned serve() cannot use native supervisor control/event/watch or descriptor budgeting.');
         }
 
         $this->started = true;
@@ -577,6 +713,18 @@ final class Runtime
         $selection = $this->selection ?? throw new LogicException('Runtime selection is unavailable before startup.');
 
         return $selection->capabilities->resources->resolveWorkerCount($configured);
+    }
+
+    /** @return list<Throwable> */
+    private function retireActivationOwners(): array
+    {
+        $failures = [];
+        foreach ($this->activatedListeners as [$activation]) {
+            ApplicationShutdown::collect($failures, $activation->close(...));
+        }
+        $this->activatedListeners = [];
+
+        return $failures;
     }
 
     /**
@@ -606,15 +754,14 @@ final class Runtime
 
     /**
      * @param array<string, BoundServer|BoundStreamServer|BoundDatagramServer> $bound
-     * @throws \LogicException
+     * @throws \Throwable
      */
     private function runNativeWorker(WorkerContext $context, array $bound, BoundServer|BoundStreamServer|BoundDatagramServer $target): void
     {
-        foreach ($bound as $candidate) {
-            if ($candidate !== $target) {
-                self::closeBound($candidate, false);
-            }
-        }
+        ApplicationShutdown::resolve(null, self::retireBound(
+            array_filter($bound, static fn(BoundServer|BoundStreamServer|BoundDatagramServer $candidate): bool => $candidate !== $target),
+            false,
+        ));
         match (true) {
             $target instanceof BoundServer => NativeHttpWorker::run(
                 $context,

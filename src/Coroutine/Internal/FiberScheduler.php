@@ -49,6 +49,9 @@ final class FiberScheduler
 
     private int $resumesTotal = 0;
 
+    /** @var array<int, SuspensionState> */
+    private array $retiringSuspensions = [];
+
     private int $spawnedTotal = 0;
 
     /** @var array<int, Task> */
@@ -68,6 +71,22 @@ final class FiberScheduler
     public function activeTaskCount(): int
     {
         return count($this->tasks);
+    }
+
+    /**
+     * Retry unresolved retirement before admitting another native suspension or task.
+     * @throws \Throwable
+     */
+    public function assertRetired(): void
+    {
+        $failure = null;
+        foreach ($this->retiringSuspensions as $state) {
+            $error = $this->retireSuspension($state);
+            $failure ??= $error;
+        }
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     /**
@@ -189,6 +208,7 @@ final class FiberScheduler
      * Drive the underlying event loop until all scheduled tasks settle.
      * @throws \Infocyph\Runwire\Coroutine\Exception\CoroutineDeadlockException
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function drive(): void
     {
@@ -203,18 +223,22 @@ final class FiberScheduler
                 $this->scheduleDrain();
             }
             $this->loop->run();
+            if (!$this->ready->isEmpty()) {
+                $this->recoverPendingWork();
+                $this->loop->run();
+            }
             if ($this->tasks === []) {
                 return;
             }
 
-            $liveTasks = count($this->tasks);
+            $deadlock = CoroutineDeadlockException::fromSnapshot($this->diagnostics());
             $this->cancelAll(CancellationReason::HOST_CANCELLED);
             if (!$this->ready->isEmpty()) {
                 $this->scheduleDrain();
                 $this->loop->run();
             }
 
-            throw new CoroutineDeadlockException($liveTasks);
+            throw $deadlock;
         } finally {
             $this->driving = false;
         }
@@ -244,6 +268,21 @@ final class FiberScheduler
     }
 
     /**
+     * Re-arm owned ready work after a backend rejected both wake registrations.
+     * Never drives or takes ownership of the host loop.
+     * @throws \Throwable
+     */
+    public function recoverPendingWork(): void
+    {
+        if (!$this->ready->isEmpty() && !$this->draining) {
+            $failure = $this->scheduleDrain();
+            if ($failure !== null) {
+                throw $failure;
+            }
+        }
+    }
+
+    /**
      * @internal
      * @throws \LogicException
      */
@@ -270,6 +309,20 @@ final class FiberScheduler
     public function resumeException(Task $task, Throwable $error, bool $ignoreCancellation = false): bool
     {
         return $this->enqueueResume($task, null, $error, $ignoreCancellation);
+    }
+
+    /** Preserve failed native ownership without retaining the terminal wake consumer. */
+    public function retireSuspension(SuspensionState $state): ?Throwable
+    {
+        $failure = $state->retire($this->loop);
+        $id = spl_object_id($state);
+        if ($failure === null) {
+            unset($this->retiringSuspensions[$id]);
+        } else {
+            $this->retiringSuspensions[$id] = $state;
+        }
+
+        return $failure;
     }
 
     /**
@@ -320,17 +373,26 @@ final class FiberScheduler
      * @internal
      * @throws \Infocyph\Runwire\Coroutine\Exception\CoroutineOverflowException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function spawn(
         callable $callback,
         CancellationSource $source,
         ?\Closure $onChange = null,
     ): Task {
+        $this->assertRetired();
         if (count($this->tasks) >= $this->policy->maxTasks) {
             throw new CoroutineOverflowException('Coroutine task limit exceeded.');
         }
         if ($this->nextTaskId === PHP_INT_MAX) {
             throw new OverflowException('Coroutine task ID space is exhausted.');
+        }
+
+        if (!$this->draining) {
+            $failure = $this->scheduleDrain();
+            if ($failure !== null) {
+                throw $failure;
+            }
         }
 
         $taskLocals = $this->currentTask?->taskLocalState()->fork() ?? new TaskLocalState();
@@ -346,7 +408,6 @@ final class FiberScheduler
         $this->ready->enqueue($task);
         ++$this->spawnedTotal;
         $this->readyQueueMaxDepth = max($this->readyQueueMaxDepth, $this->ready->count());
-        $this->scheduleDrain();
 
         return $task;
     }
@@ -370,6 +431,24 @@ final class FiberScheduler
                 },
             ),
         )) !== null) {
+            throw new LogicException('Loop-backed coroutine resumed with an unexpected payload.');
+        }
+    }
+
+    /**
+     * Suspend until any registered stream becomes ready or the fallback deadline expires.
+     * @param list<resource> $read
+     * @param list<resource> $write
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function suspendStreams(array $read, array $write, float $seconds): void
+    {
+        $this->requireCurrentTask();
+        if (count($read) + count($write) > 8 || !is_finite($seconds) || $seconds <= 0.0) {
+            throw new \InvalidArgumentException('Stream wait requires at most eight watchers and a finite positive timeout.');
+        }
+        if (Fiber::suspend(LoopWaitSuspension::forStreams($this->loop, $read, $write, $seconds)) !== null) {
             throw new LogicException('Loop-backed coroutine resumed with an unexpected payload.');
         }
     }
@@ -434,7 +513,9 @@ final class FiberScheduler
     {
         $task = $item->task;
         $this->currentTask = $task;
-        ++$this->resumesTotal;
+        if ($this->resumesTotal < PHP_INT_MAX) {
+            ++$this->resumesTotal;
+        }
 
         try {
             $signal = $task->dispatch($item);
@@ -444,7 +525,6 @@ final class FiberScheduler
 
         if ($task->isComplete()) {
             $this->recordTerminal($task);
-            unset($this->tasks[$task->id()]);
 
             return;
         }
@@ -533,6 +613,10 @@ final class FiberScheduler
             TaskState::FAILED => ++$this->failedTotal,
             default => null,
         };
+        unset($this->tasks[$task->id()]);
+        if ($this->driving && $this->tasks === [] && $this->retiringSuspensions !== []) {
+            $this->loop->stop();
+        }
     }
 
     /**
@@ -547,16 +631,35 @@ final class FiberScheduler
         return $this->currentTask;
     }
 
-    private function scheduleDrain(): void
+    /** Preserve committed queue ownership; explicit admission/recovery reports native failure. */
+    private function scheduleDrain(): ?Throwable
     {
         if ($this->drainScheduled) {
-            return;
+            return null;
         }
 
-        $this->drainScheduled = true;
-        $this->loop->defer(function (int $id): void {
+        $wake = function (int $id): void {
             unset($id);
             $this->drain();
-        });
+        };
+
+        try {
+            $this->loop->defer($wake);
+        } catch (Throwable $error) {
+            // An initial admission has no committed work and must fail atomically.
+            if ($this->ready->isEmpty()) {
+                return $error;
+            }
+
+            try {
+                $this->loop->delay(0.001, $wake);
+            } catch (Throwable) {
+                // The bounded ready queue still owns every committed resumption.
+                return $error;
+            }
+        }
+        $this->drainScheduled = true;
+
+        return null;
     }
 }

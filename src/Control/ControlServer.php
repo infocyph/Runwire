@@ -13,11 +13,13 @@ use Infocyph\Runwire\Network\UnixListener;
 use Infocyph\Runwire\Network\UnixListenerOptions;
 use Infocyph\Runwire\Protocol\FramedConnection;
 use Infocyph\Runwire\Protocol\LineCodec;
+use Infocyph\Runwire\Supervisor\Internal\ShutdownCoordinator;
 use Infocyph\Runwire\Supervisor\Supervisor;
 use Infocyph\Runwire\Supervisor\SupervisorStatus;
 use Infocyph\Runwire\Supervisor\WorkerStatus;
 use JsonException;
 use LogicException;
+use Throwable;
 
 /** Exposes supervisor control operations over a bounded local Unix socket protocol. */
 final class ControlServer
@@ -33,17 +35,36 @@ final class ControlServer
     /** Creates a control server configured by the supplied control options. */
     public function __construct(private readonly ControlOptions $options) {}
 
-    /** Closes the listener and active control connections. */
+    /**
+     * Closes the listener and active control connections.
+     * @throws \Throwable
+     */
     public function close(bool $unlinkPath = true): void
     {
-        $this->listener?->abortConnections();
-        $this->listener?->close($unlinkPath);
-        $this->listener = null;
-        $this->loop = null;
+        $listener = $this->listener;
         $this->supervisor = null;
+        $this->loop = null;
+        if ($listener === null) {
+            return;
+        }
+
+        $failure = ShutdownCoordinator::cleanup(
+            null,
+            static function () use ($listener, $unlinkPath): void {
+                $listener->close($unlinkPath);
+            },
+            $listener->abortConnections(...),
+        );
+        if ($failure !== null) {
+            throw $failure;
+        }
+        $this->listener = null;
     }
 
-    /** Closes an inherited listener in a child process without unlinking the socket path. */
+    /**
+     * Closes an inherited listener in a child process without unlinking the socket path.
+     * @throws \Throwable
+     */
     public function closeInheritedInChild(): void
     {
         $this->close(false);
@@ -51,8 +72,7 @@ final class ControlServer
 
     /**
      * Opens the control socket and attaches it to the loop and supervisor.
-     * @throws \LogicException
-     * @throws \Infocyph\Runwire\Exception\ListenerException
+     * @throws \Throwable
      */
     public function open(LoopInterface $loop, Supervisor $supervisor): void
     {
@@ -81,8 +101,6 @@ final class ControlServer
             lifetimeTimeoutSeconds: $this->options->lifetimeTimeoutSeconds,
         );
 
-        $this->loop = $loop;
-        $this->supervisor = $supervisor;
         $this->listener = UnixListener::bind(
             $this->options->path,
             new UnixListenerOptions(
@@ -93,17 +111,26 @@ final class ControlServer
             ),
             $limits,
         );
-        $this->listener->start($loop, function (Connection $connection) use ($loop): void {
-            new FramedConnection(
-                $loop,
-                $connection,
-                new LineCodec("\n", $this->options->maxRequestBytes),
-                function (string $frame, FramedConnection $session): void {
-                    $this->handle($frame, $session);
-                },
-                maxFramesPerTick: 8,
-            );
-        });
+        $this->loop = $loop;
+        $this->supervisor = $supervisor;
+
+        try {
+            $this->listener->start($loop, function (Connection $connection) use ($loop): void {
+                new FramedConnection(
+                    $loop,
+                    $connection,
+                    new LineCodec("\n", $this->options->maxRequestBytes),
+                    function (string $frame, FramedConnection $session): void {
+                        $this->handle($frame, $session);
+                    },
+                    maxFramesPerTick: 8,
+                );
+            });
+        } catch (Throwable $error) {
+            ShutdownCoordinator::cleanup($error, $this->close(...));
+
+            throw $error;
+        }
     }
 
     /** Returns the configured Unix socket path. */

@@ -16,10 +16,13 @@ use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Runtime\AdmissionPolicy;
+use Infocyph\Runwire\Runtime\Internal\KernelResourceReader;
+use Infocyph\Runwire\Runtime\Internal\ProcMemoryFields;
 use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
 use Infocyph\Runwire\Supervisor\Enum\ShutdownReason;
 use Infocyph\Runwire\Supervisor\Enum\WorkerRole;
 use Infocyph\Runwire\Supervisor\Internal\PeriodicTaskRegistry;
+use Infocyph\Runwire\Supervisor\Internal\ReadinessChannel;
 use Infocyph\Runwire\Supervisor\Internal\WorkerActivitySignals;
 use Infocyph\Runwire\Supervisor\Internal\WorkerCoroutineScope;
 use Infocyph\Runwire\Supervisor\Internal\WorkerOwnedResourceCleanup;
@@ -47,6 +50,8 @@ final class WorkerContext
     private ?LoopInterface $controlLoop = null;
 
     private ?int $controlWatcher = null;
+
+    private bool $discardingLifecycleFrame = false;
 
     private string $lifecycleBuffer = '';
 
@@ -135,7 +140,7 @@ final class WorkerContext
 
     /**
      * Attach the worker event loop and initialize background coroutine support when applicable.
-     * @throws \LogicException
+     * @throws \Throwable
      */
     public function attachLoop(LoopInterface $loop, float $backgroundShutdownGraceSeconds = 10.0): void
     {
@@ -220,21 +225,26 @@ final class WorkerContext
             }
         }
 
-        if ($this->controlWatcher !== null && $this->controlLoop !== null) {
-            try {
-                $this->controlLoop->cancel($this->controlWatcher);
-                $this->controlWatcher = null;
-                $this->controlLoop = null;
-            } catch (Throwable $error) {
-                // Keep the handle to allow a later close() to retry its cancellation.
-                $failure ??= $error;
-            }
+        try {
+            $this->retireControlWatcher();
+        } catch (Throwable $error) {
+            $failure ??= $error;
         }
+
+        $this->lifecycleBuffer = '';
+        $this->discardingLifecycleFrame = false;
 
         // The owned stream property is readonly; close a local handle without reassigning it.
         $readyStream = $this->readyStream;
         if (is_resource($readyStream)) {
             fclose($readyStream);
+        }
+        if ($this->controlWatcher !== null) {
+            try {
+                $this->retireControlWatcher();
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
         }
 
         foreach (['stopRead', 'stopWrite'] as $property) {
@@ -288,14 +298,58 @@ final class WorkerContext
     }
 
     /**
+     * Register an opt-in heartbeat on the existing worker reactor timer owner.
+     * @internal Used by native worker bootstrap.
+     * @throws \Throwable
+     */
+    public function enableHeartbeat(float $intervalSeconds): void
+    {
+        if ($intervalSeconds !== 0.0) {
+            $this->periodicTasks->register('runwire:heartbeat', $intervalSeconds, function (): void {
+                $this->signalDiagnostic('H');
+            });
+        }
+    }
+
+    /**
+     * Register native RSS recycling before the worker loop is driven.
+     * @internal Used by native worker bootstrap.
+     * @throws \Throwable
+     */
+    public function enableRssRecycle(int $maxRssBytes): void
+    {
+        if ($maxRssBytes === 0) {
+            return;
+        }
+        if ($maxRssBytes < 0 || PHP_OS_FAMILY !== 'Linux') {
+            throw new \InvalidArgumentException('Native RSS recycling requires a positive limit and Linux.');
+        }
+        $this->periodicTasks->register('runwire:rss-recycle', 1.0, function () use ($maxRssBytes): void {
+            if (!$this->ready || $this->stopping || !$this->activitySignals->idle()) {
+                return;
+            }
+            $rss = ProcMemoryFields::kilobytes(KernelResourceReader::read('/proc/self/status'), 'VmRSS');
+            if ($rss !== null && $rss >= $maxRssBytes) {
+                $this->requestRecycle(ShutdownReason::RECYCLE_MEMORY_LIMIT);
+            }
+        });
+    }
+
+    /**
      * Register periodic worker work on the attached event loop.
      *
      * @param callable(): void $callback
-     * @throws \LogicException
+     * @throws \Throwable
      */
     public function every(string $name, float $intervalSeconds, callable $callback): PeriodicTaskHandle
     {
         return $this->periodicTasks->register($name, $intervalSeconds, $callback);
+    }
+
+    /** Return whether the worker has an open supervisor diagnostics channel. */
+    public function hasMetricsReceiver(): bool
+    {
+        return is_resource($this->readyStream);
     }
 
     /**
@@ -437,7 +491,7 @@ final class WorkerContext
      */
     public function reportDeadlineExceeded(string $requestId): void
     {
-        if ($requestId === '' || strlen($requestId) > 128) {
+        if ($requestId === '' || strlen($requestId) > 128 || preg_match('/[\x00-\x1F\x7F]/', $requestId) === 1) {
             return;
         }
 
@@ -449,6 +503,9 @@ final class WorkerContext
      */
     public function reportMetrics(RuntimeMetricsSnapshot $snapshot): void
     {
+        if (!$this->hasMetricsReceiver()) {
+            return;
+        }
         $json = json_encode($snapshot->toArray(), JSON_UNESCAPED_SLASHES);
         if (!is_string($json)) {
             return;
@@ -629,25 +686,23 @@ final class WorkerContext
         }
     }
 
+    /** @throws \RuntimeException */
     private function closeOwnedExecutors(): void
     {
         $executors = $this->ownedExecutors;
         $this->ownedExecutors = [];
-        WorkerOwnedResourceCleanup::executors($executors);
+        WorkerOwnedResourceCleanup::retireExecutors($executors, $this->ownedExecutors);
     }
 
+    /** @throws \RuntimeException */
     private function closeOwnedNetworkResources(): void
     {
-        $connections = $this->ownedConnections;
-        $dialers = $this->ownedDialers;
-        $happyDialers = $this->ownedHappyDialers;
-        $pools = $this->ownedPools;
-        $this->ownedPools = [];
-        $this->ownedConnections = [];
-        $this->ownedDialers = [];
-        $this->ownedHappyDialers = [];
-
-        WorkerOwnedResourceCleanup::network($happyDialers, $dialers, $connections, $pools);
+        WorkerOwnedResourceCleanup::retireNetwork(
+            $this->ownedHappyDialers,
+            $this->ownedDialers,
+            $this->ownedConnections,
+            $this->ownedPools,
+        );
     }
 
     private function readControl(): ?ShutdownReason
@@ -656,17 +711,14 @@ final class WorkerContext
             return null;
         }
 
-        $observed = null;
-        do {
-            $chunk = fread($this->readyStream, 1_024);
-            if (is_string($chunk) && $chunk !== '') {
-                $this->lifecycleBuffer .= $chunk;
-            }
-        } while (is_string($chunk) && $chunk !== '');
+        $chunk = fread($this->readyStream, 8_192);
+        if (!is_string($chunk) || $chunk === '') {
+            return null;
+        }
 
-        while (($newline = strpos($this->lifecycleBuffer, "\n")) !== false) {
-            $message = substr($this->lifecycleBuffer, 0, $newline);
-            $this->lifecycleBuffer = substr($this->lifecycleBuffer, $newline + 1);
+        ReadinessChannel::append($this->lifecycleBuffer, $this->discardingLifecycleFrame, $chunk);
+        $observed = null;
+        while (($message = ReadinessChannel::next($this->lifecycleBuffer, $this->discardingLifecycleFrame)) !== null) {
             if (!str_starts_with($message, 'S:')) {
                 continue;
             }
@@ -678,6 +730,16 @@ final class WorkerContext
         }
 
         return $observed;
+    }
+
+    /** Retain a rejected control handle until native cancellation succeeds. */
+    private function retireControlWatcher(): void
+    {
+        if ($this->controlWatcher !== null) {
+            $this->controlLoop?->cancel($this->controlWatcher);
+            $this->controlWatcher = null;
+        }
+        $this->controlLoop = null;
     }
 
     /**

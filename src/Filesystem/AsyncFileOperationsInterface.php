@@ -12,8 +12,8 @@ use Throwable;
 /**
  * Portable asynchronous filesystem API contract.
  *
- * No open-handle implementation is implied: the current AsyncFileSystem
- * facade uses independent worker-local operations only.
+ * Implementations own worker-local descriptors and must bound admission,
+ * cancellation, and explicit handle cleanup.
  */
 interface AsyncFileOperationsInterface
 {

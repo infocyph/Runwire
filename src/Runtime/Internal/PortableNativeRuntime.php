@@ -12,6 +12,7 @@ use Infocyph\Runwire\Supervisor\Enum\WorkerRole;
 use Infocyph\Runwire\Supervisor\WorkerContext;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
 use LogicException;
+use Throwable;
 
 /**
  * Runs native listeners in one process when prefork process capabilities are unavailable.
@@ -25,10 +26,14 @@ final class PortableNativeRuntime
 
     private ?int $drainPollTimer = null;
 
+    private bool $driving = false;
+
     /** @var list<NativeWorkerHandle> */
     private array $handles = [];
 
     private ?SelectLoop $loop = null;
+
+    private bool $started = false;
 
     private bool $stopping = false;
 
@@ -51,27 +56,40 @@ final class PortableNativeRuntime
      */
     public function run(): void
     {
-        if ($this->loop !== null) {
+        if ($this->started) {
             throw new LogicException('Portable native runtime can only be run once.');
         }
 
         $loop = new SelectLoop($this->options->diagnostics->callbackOverrunSeconds);
         $this->loop = $loop;
+        $this->started = true;
+        $failure = null;
 
         try {
             foreach ($this->bound as $name => $target) {
                 $this->attachTarget($name, $target);
+                if ($this->stopping) {
+                    break;
+                }
             }
-            $loop->run();
+            if (!$this->stopping) {
+                $this->driving = true;
+                $loop->run();
+            }
+        } catch (Throwable $error) {
+            $failure = $error;
         } finally {
-            $this->close();
+            $this->driving = false;
         }
+
+        $this->close($failure);
     }
 
     /**
      * Request graceful or forced shutdown of the portable runtime.
      * @throws \OverflowException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     public function stop(bool $force = false): void
     {
@@ -80,6 +98,11 @@ final class PortableNativeRuntime
             return;
         }
 
+        if (!$this->driving) {
+            $this->stopping = true;
+
+            return;
+        }
         if ($force) {
             $this->forceStop($loop);
 
@@ -132,38 +155,45 @@ final class PortableNativeRuntime
         };
     }
 
+    /** @throws \Throwable */
     private function cancelDrainTimers(): void
     {
         $loop = $this->loop;
         if ($loop === null) {
             return;
         }
-        if ($this->drainPollTimer !== null) {
-            $loop->cancel($this->drainPollTimer);
-            $this->drainPollTimer = null;
-        }
-        if ($this->drainDeadlineTimer !== null) {
-            $loop->cancel($this->drainDeadlineTimer);
-            $this->drainDeadlineTimer = null;
-        }
+        $failures = [];
+        ApplicationShutdown::collect(
+            $failures,
+            function () use ($loop): void {
+                NativeWorkerHandle::cancelWatcher($loop, $this->drainPollTimer);
+            },
+            function () use ($loop): void {
+                NativeWorkerHandle::cancelWatcher($loop, $this->drainDeadlineTimer);
+            },
+        );
+        ApplicationShutdown::resolve(null, $failures);
     }
 
     /**
      * @throws \Throwable
      */
-    private function close(): void
+    private function close(?Throwable $primary): void
     {
-        $this->cancelDrainTimers();
+        $failures = [];
+        ApplicationShutdown::collect($failures, $this->cancelDrainTimers(...));
         foreach (array_reverse($this->handles) as $handle) {
-            $handle->close();
+            ApplicationShutdown::collect($failures, $handle->close(...));
         }
         foreach (array_reverse($this->contexts) as $context) {
-            $context->close();
+            ApplicationShutdown::collect($failures, $context->close(...));
         }
 
         $this->handles = [];
         $this->contexts = [];
         $this->loop = null;
+
+        ApplicationShutdown::resolve($primary, $failures);
     }
 
     private function drainTimeoutSeconds(): float
@@ -176,13 +206,19 @@ final class PortableNativeRuntime
         return $timeout;
     }
 
+    /** @throws \Throwable */
     private function forceStop(SelectLoop $loop): void
     {
         $this->stopping = true;
+        $failures = [];
+        ApplicationShutdown::collect($failures, $this->cancelDrainTimers(...));
         foreach ($this->handles as $handle) {
-            $handle->stop(true);
+            ApplicationShutdown::collect($failures, static function () use ($handle): void {
+                $handle->stop(true);
+            });
         }
         $loop->stop();
+        ApplicationShutdown::resolve(null, $failures);
     }
 
     /**
@@ -233,31 +269,41 @@ final class PortableNativeRuntime
     /**
      * @throws \OverflowException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     private function scheduleDrainCompletion(SelectLoop $loop): void
     {
-        $this->drainPollTimer = $loop->repeat(0.01, function () use ($loop): void {
-            if (!$this->allDrained()) {
-                return;
-            }
-
-            $this->cancelDrainTimers();
-            $loop->stop();
-        });
-        $this->drainDeadlineTimer = $loop->delay($this->drainTimeoutSeconds(), function () use ($loop): void {
-            foreach ($this->handles as $handle) {
-                if (!$handle->drained()) {
-                    $handle->stop(true);
+        try {
+            $this->drainPollTimer = $loop->repeat(0.01, function (int $timer) use ($loop): void {
+                if ($this->drainPollTimer !== $timer || !$this->driving || !$this->allDrained()) {
+                    return;
                 }
-            }
-            $this->cancelDrainTimers();
+
+                try {
+                    $this->cancelDrainTimers();
+                } finally {
+                    $loop->stop();
+                }
+            });
+            $this->drainDeadlineTimer = $loop->delay($this->drainTimeoutSeconds(), function (int $timer) use ($loop): void {
+                if ($this->drainDeadlineTimer !== $timer || !$this->driving) {
+                    return;
+                }
+                $this->drainDeadlineTimer = null;
+                $this->forceStop($loop);
+            });
+        } catch (Throwable $error) {
+            $failures = [];
+            ApplicationShutdown::collect($failures, $this->cancelDrainTimers(...));
             $loop->stop();
-        });
+            ApplicationShutdown::resolve($error, $failures);
+        }
     }
 
     /**
      * @throws \OverflowException
      * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     private function stopGracefully(SelectLoop $loop): void
     {
@@ -266,8 +312,13 @@ final class PortableNativeRuntime
         }
 
         $this->stopping = true;
+        $failures = [];
         foreach ($this->handles as $handle) {
-            $handle->stop();
+            ApplicationShutdown::collect($failures, $handle->stop(...));
+        }
+        if ($failures !== []) {
+            $loop->stop();
+            ApplicationShutdown::resolve(null, $failures);
         }
         if ($this->allDrained()) {
             $loop->stop();

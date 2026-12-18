@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Infocyph\Runwire\Runtime\Internal\WorkerRecycleState;
+use Infocyph\Runwire\Supervisor\Supervisor;
+use Infocyph\Runwire\Supervisor\WorkerGroup;
 use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
 
 it('defaults worker recycle thresholds to disabled while keeping graceful drain bounded', function (): void {
@@ -110,4 +112,32 @@ it('rejects meaningless or unsafe recycle policy values', function (): void {
         ->and(static fn() => new WorkerRecyclePolicy(maxLifetimeSeconds: 0, jitterSeconds: 1))->toThrow(InvalidArgumentException::class)
         ->and(static fn() => new WorkerRecyclePolicy(maxMemoryBytes: -1))->toThrow(InvalidArgumentException::class)
         ->and(static fn() => new WorkerRecyclePolicy(gracefulTimeoutSeconds: 0))->toThrow(InvalidArgumentException::class);
+});
+
+it('maintains consistent allocator peaks and saturates the completed request count', function (): void {
+    $state = new WorkerRecycleState(new WorkerRecyclePolicy());
+    new ReflectionProperty($state, 'requestsTotal')->setValue($state, PHP_INT_MAX - 1);
+    $state->recordRequestCompleted(currentMemoryBytes: 100, peakMemoryBytes: 10);
+    expect($state->peakMemoryBytes())->toBe(100)
+        ->and($state->requestsTotal())->toBe(PHP_INT_MAX);
+    $state->recordRequestCompleted(currentMemoryBytes: -1, peakMemoryBytes: -1);
+    expect($state->requestsTotal())->toBe(PHP_INT_MAX)
+        ->and($state->currentMemoryBytes())->toBe(0)
+        ->and($state->peakMemoryBytes())->toBe(100);
+});
+
+it('validates native RSS topology configuration and allows disabling it before startup', function (): void {
+    $supervisor = new Supervisor();
+    $supervisor->group(WorkerGroup::callbacks('rss', 1, static function (): void {}));
+    expect(fn() => $supervisor->rssRecycle('missing', 1))->toThrow(InvalidArgumentException::class)
+        ->and(fn() => $supervisor->rssRecycle('rss', -1))->toThrow(InvalidArgumentException::class)
+        ->and($supervisor->rssRecycle('rss', 0))->toBe($supervisor);
+
+    if (PHP_OS_FAMILY !== 'Linux') {
+        expect(fn() => $supervisor->rssRecycle('rss', 1))->toThrow(InvalidArgumentException::class);
+
+        return;
+    }
+    expect($supervisor->rssRecycle('rss', 1_048_576))->toBe($supervisor)
+        ->and($supervisor->rssRecycle('rss', 0))->toBe($supervisor);
 });

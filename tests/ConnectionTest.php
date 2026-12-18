@@ -8,6 +8,7 @@ use Infocyph\Runwire\Network\ConnectionLimits;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Enum\WriteState;
+use Infocyph\Runwire\Network\Internal\ByteBudget;
 
 /**
  * @return array{resource, resource}
@@ -263,4 +264,40 @@ it('contains buffered peer-close write warnings', function (): void {
     expect($connection->state())->toBe(ConnectionState::CLOSED)
         ->and($connection->closeReason())->toBe(CloseReason::WRITE_ERROR)
         ->and($warnings)->toBe([]);
+});
+
+it('fails closed on shared receive exhaustion without stranding an empty paused connection', function (): void {
+    [$firstStream, $firstPeer] = runwireConnectionPair();
+    [$secondStream, $secondPeer] = runwireConnectionPair();
+    $loop = new SelectLoop();
+    $budget = new ByteBudget(128);
+    $first = new Connection($loop, $firstStream, bufferBudget: $budget);
+    $second = new Connection($loop, $secondStream, bufferBudget: $budget);
+
+    try {
+        $first->onData(static function () use ($loop): void {
+            $loop->stop();
+        });
+        expect(fwrite($firstPeer, str_repeat('a', 128)))->toBe(128);
+        $loop->run();
+        expect($first->receivedBytes())->toBe(128)
+            ->and($budget->used())->toBe(128);
+        $second->onClose(static function () use ($loop): void {
+            $loop->stop();
+        });
+        expect(fwrite($secondPeer, 'b'))->toBe(1);
+        $loop->run();
+        expect($second->state())->toBe(ConnectionState::CLOSED)
+            ->and($second->closeReason())->toBe(CloseReason::READ_ERROR)
+            ->and($first->receivedBytes())->toBe(128)
+            ->and($budget->used())->toBe(128);
+        expect($first->read())->toBe(str_repeat('a', 128))
+            ->and($budget->used())->toBe(0);
+    } finally {
+        $first->abort();
+        $second->abort();
+        fclose($firstPeer);
+        fclose($secondPeer);
+    }
+    expect($loop->diagnostics()->readWatchers)->toBe(0);
 });

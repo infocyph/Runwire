@@ -57,4 +57,21 @@ final class ConnectionCallbackDispatcher
             throw $throwable;
         }
     }
+
+    /**
+     * Attempt independent retirement actions, preserving the first failure.
+     * @param callable(): void ...$actions
+     */
+    public static function retire(?Throwable $failure, callable ...$actions): ?Throwable
+    {
+        foreach ($actions as $action) {
+            try {
+                $action();
+            } catch (Throwable $error) {
+                $failure ??= $error;
+            }
+        }
+
+        return $failure;
+    }
 }

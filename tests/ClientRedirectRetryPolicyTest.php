@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace Infocyph\Runwire\Tests;
+
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\ClientDestinationPolicy;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
@@ -11,8 +13,11 @@ use Infocyph\Runwire\Http\Enum\OutboundUriSource;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Interop\Psr\PsrMessageBridge;
+use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use Nyholm\Psr7\Request;
+use RuntimeException;
+use InvalidArgumentException;
 
 it('strips all confidential and origin-specific headers on an explicitly allowed cross-origin redirect', function (): void {
     $policy = new ClientRedirectRetryPolicy(maxRedirects: 2, allowCrossOrigin: true);
@@ -109,11 +114,12 @@ it('retries only safe bodyless requests prior to visible response under an expli
         'http://localhost/state',
         protocol: new ClientProtocolPolicy(ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true),
     );
-    expect($policy->shouldRetry($safe, 0, new RuntimeException('disconnected'), false))->toBeTrue()
-        ->and($policy->shouldRetry($safe, 1, new RuntimeException('disconnected'), false))->toBeFalse()
-        ->and($policy->shouldRetry($safe, 0, new RuntimeException('disconnected'), true))->toBeFalse()
+    expect($policy->shouldRetry($safe, 0, new TransientTransportException('disconnected'), false))->toBeTrue()
+        ->and($policy->shouldRetry($safe, 1, new TransientTransportException('disconnected'), false))->toBeFalse()
+        ->and($policy->shouldRetry($safe, 0, new TransientTransportException('disconnected'), true))->toBeFalse()
+        ->and($policy->shouldRetry($safe, 0, new RuntimeException('unclassified failure'), false))->toBeFalse()
         ->and($policy->shouldRetry($safe, 0, new InvalidArgumentException('bad config'), false))->toBeFalse()
-        ->and($policy->shouldRetry($post, 0, new RuntimeException('disconnected'), false))->toBeFalse()
+        ->and($policy->shouldRetry($post, 0, new TransientTransportException('disconnected'), false))->toBeFalse()
         ->and($policy->shouldRetry($safe, 0, new CancelledException(CancellationReason::HOST_CANCELLED), false))->toBeFalse();
 });
 
@@ -158,3 +164,42 @@ it('authorizes the resolved query-only redirect against the complete configured 
         ->and(fn() => $redirect->redirect($request, '?page=3', 0)->uriForSend())
         ->toThrow(InvalidArgumentException::class, 'not approved');
 });
+
+it('never treats case-variant extension methods as safe replay methods', function (): void {
+    $policy = new ClientRedirectRetryPolicy();
+    foreach (['get', 'Head', 'head'] as $method) {
+        $request = new ClientRequest($method, 'https://example.test/start');
+        expect($policy->shouldRetry($request, 0, new TransientTransportException('disconnected'), false))->toBeFalse()
+            ->and(fn() => $policy->redirect($request, '/next', 0))->toThrow(RuntimeException::class, 'Unsafe');
+    }
+});
+
+it('removes all hop-specific fields and connection-nominated headers on every redirect', function (string $location, bool $sameOrigin): void {
+    $policy = new ClientRedirectRetryPolicy(allowCrossOrigin: true);
+    $request = new ClientRequest(
+        'GET',
+        'https://one.example/start',
+        Headers::fromArray([
+            'connection' => ['keep-alive, X-Hop', 'ACCEPT'],
+            'x-hop' => 'private-hop',
+            'accept' => 'application/json',
+            'keep-alive' => 'timeout=5',
+            'proxy-connection' => 'keep-alive',
+            'proxy-authenticate' => 'Basic realm=proxy',
+            'te' => 'trailers',
+            'trailer' => 'x-trailer',
+            'upgrade' => 'websocket',
+            'authorization' => 'Bearer same-origin',
+            'user-agent' => 'runwire-test',
+        ]),
+    );
+    $next = $policy->redirect($request, $location, 0);
+    foreach (['connection', 'x-hop', 'accept', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'te', 'trailer', 'upgrade'] as $field) {
+        expect($next->headers->has($field))->toBeFalse();
+    }
+    expect($next->headers->has('authorization'))->toBe($sameOrigin)
+        ->and($next->headers->first('user-agent'))->toBe('runwire-test');
+})->with([
+    ['/next', true],
+    ['https://two.example/next', false],
+]);

@@ -2,12 +2,13 @@ name: "HTTP/2 Independent Reference"
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     branches: [ "main", "master", "develop", "development" ]
   workflow_dispatch:
 
 # An independent hyper-h2 interoperability test, not a duplicate PHPForge lane.
 concurrency:
-  group: h2-reference-${{ github.event.pull_request.number || github.ref }}
+  group: h2-reference-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'release-qualification' && github.event.label.name || 'qualification' }}
   cancel-in-progress: true
 
 permissions:
@@ -15,6 +16,7 @@ permissions:
 
 jobs:
   hyper-h2:
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'release-qualification') && (contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft))
     name: "hyper-h2 TLS reference - PHP ${{ matrix.php }}"
     runs-on: ubuntu-latest
     strategy:
@@ -24,6 +26,9 @@ jobs:
     steps:
       - name: Checkout exact PR source
         uses: actions/checkout@v7 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup PHP and Composer
         uses: shivammathur/setup-php@v2
@@ -37,7 +42,7 @@ jobs:
         shell: bash
         run: |
           python3 -m venv .ci/h2-reference-venv
-          .ci/h2-reference-venv/bin/python -m pip install --disable-pip-version-check 'h2==4.2.0'
+          .ci/h2-reference-venv/bin/python -m pip install --disable-pip-version-check 'h2==4.2.0' 'h11==0.16.0'
           echo "$PWD/.ci/h2-reference-venv/bin" >> "$GITHUB_PATH"
 
       - name: Install Runwire dev test dependencies (no native event backend)
@@ -66,6 +71,28 @@ jobs:
           path: benchmark-results/u07-outbound-match.json
           retention-days: 90
 
+      - name: Verify seeded independent HTTP framing and bounded control abuse
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          mkdir -p benchmark-results
+          python3 tests/interop/independent_http_framing.py | tee benchmark-results/independent-http-framing.json
+          jq -e '.correctness_passed == true and .seed == 42016
+            and (.http1.negative_cases | length) == 16
+            and ([.http1.negative_cases[] | select(.runwire_rejects and .fragmented_trials == 3)] | length) == 16
+            and (.http2.negative_cases | length) == 8
+            and ([.http2.negative_cases[] | select(.case != "control-flood" and .trials == 3)] | length) == 7
+            and ([.http2.negative_cases[] | select(.case == "control-flood" and .trials == 1)] | length) == 1
+            and .http2.positive_controls == 23' benchmark-results/independent-http-framing.json >/dev/null
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: independent-http-framing-php-${{ matrix.php }}
+          path: benchmark-results/independent-http-framing.json
+          retention-days: 90
+
       - name: Verify strict GOAWAY filtering and post-GOAWAY accepted DATA
         run: python3 benchmarks/test_mixed_native_goaway.py
 
@@ -75,7 +102,7 @@ jobs:
           mkdir -p benchmark-results
           python3 benchmarks/mixed_native_lifecycle.py | tee benchmark-results/mixed-native-lifecycle.json
           jq -e '.correctness_passed == true and .events.reload_completed > 0
-            and .events.manual_recycle_requested > 0 and .simultaneous_h2_streams_per_wave == 8
+            and .events.manual_recycle_requested == 1 and .events.worker_recycle_started > 0 and .simultaneous_h2_streams_per_wave == 8
             and .cancelled_h2_streams_per_wave == 1 and .slow_receiver_delay_ms == 20
             and ([.waves[] | select(.http1 != 1 or .http2 != 8 or .tcp != 1 or .udp != 1
                 or .cancelled_h2_streams != 1)] | length) == 0' benchmark-results/mixed-native-lifecycle.json >/dev/null

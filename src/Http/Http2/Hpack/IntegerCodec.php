@@ -17,7 +17,7 @@ final class IntegerCodec
     public static function decode(string $data, int &$offset, int $prefixBits): int
     {
         self::validatePrefix($prefixBits);
-        if (!isset($data[$offset])) {
+        if ($offset < 0 || !isset($data[$offset])) {
             throw new HpackException('Truncated HPACK integer.');
         }
 

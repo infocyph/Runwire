@@ -45,3 +45,20 @@ function http1BenchRequest(): string
     return "GET /benchmark HTTP/1.1\r\nHost: localhost\r\nConnection: "
         . http1BenchConnectionMode() . "\r\n\r\n";
 }
+
+/**
+ * Keep the worker-density experiment opt-in; frozen release workloads remain 1 worker.
+ * @throws InvalidArgumentException
+ */
+function http1BenchWorkerCount(): int
+{
+    $value = getenv('RUNWIRE_BENCH_WORKERS');
+    if ($value === false || $value === '') {
+        return 1;
+    }
+    if (!ctype_digit($value) || (int) $value < 1 || (int) $value > 8) {
+        throw new InvalidArgumentException('Benchmark worker count must be between 1 and 8.');
+    }
+
+    return (int) $value;
+}

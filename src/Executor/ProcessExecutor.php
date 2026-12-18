@@ -34,6 +34,8 @@ final class ProcessExecutor
 
     private const int MAX_PACKET_BYTES = 1_600_000;
 
+    private const int MAX_RETAINED_PACKET_BYTES = 16_777_216;
+
     /** Per-executor authorization key for its private subprocess pipes. */
     private readonly string $ipcKey;
 
@@ -44,9 +46,13 @@ final class ProcessExecutor
 
     private readonly string $phpBinary;
 
+    private bool $asynchronousClose = false;
+
     private int $cancelled = 0;
 
     private bool $closed = false;
+
+    private bool $closing = false;
 
     private int $completed = 0;
 
@@ -55,7 +61,10 @@ final class ProcessExecutor
 
     private int $failed = 0;
 
-    /** @var array<int, array{packet:string, operation:string, callback:Closure, worker:?int, timer:?int, subscription:?CancellationSubscription}> */
+    /** @var array<int, int> Worker generation to unique open-job session identifier; zero means closing. */
+    private array $fileSessions = [];
+
+    /** @var array<int, array{packet:string, packetBytes:int, operation:string, callback:Closure, worker:?int, timer:?int, subscription:?CancellationSubscription, deadline:?RequestDeadline, affinity:?int}> */
     private array $jobs = [];
 
     private int $nextJobId = 1;
@@ -66,9 +75,11 @@ final class ProcessExecutor
 
     private bool $pumpScheduled = false;
 
+    private int $retainedPacketBytes = 0;
+
     private int $submitted = 0;
 
-    /** @var array<int, array{process:resource, input:resource, output:resource, readWatcher:int, writeWatcher:?int, outputBuffer:string, inputBuffer:string, job:?int}> */
+    /** @var array<int, array{process:resource, input:resource, output:resource, key:string, sequence:int, readWatcher:int, writeWatcher:?int, outputBuffer:string, inputBuffer:string, inputOffset:int, job:?int}> */
     private array $workers = [];
 
     /**
@@ -107,8 +118,19 @@ final class ProcessExecutor
     }
 
     /**
+     * Validate an idle live session without submitting work.
+     * @internal
+     * @throws \LogicException
+     */
+    public function assertFileSessionAvailable(int $workerId): void
+    {
+        $this->requireIdleFileSession($workerId);
+    }
+
+    /**
      * Cancel queued or active work and complete the callback exactly once.
      * @throws \LogicException
+     * @throws \Throwable
      */
     public function cancel(
         int $id,
@@ -137,44 +159,32 @@ final class ProcessExecutor
     public function close(): void
     {
         $this->assertProcessOwner();
+        if ($this->closing || ($this->closed && !$this->asynchronousClose && !$this->hasPendingRetirement())) {
+            return;
+        }
+        $this->asynchronousClose = false;
+        $this->finishClose($this->beginClose());
+    }
+
+    /**
+     * Stop admissions and cancel work immediately; reap on the owning loop.
+     * Use onDrained() for confirmation or close() if the loop must be abandoned.
+     * @throws \Throwable
+     */
+    public function closeAsync(): void
+    {
+        $this->assertProcessOwner();
         if ($this->closed) {
             return;
         }
-        $this->closed = true;
-        $failure = null;
-        foreach (array_keys($this->workers) as $workerId) {
-            try {
-                $this->retire($workerId, new CancelledException(CancellationReason::WORKER_SHUTDOWN));
-            } catch (Throwable $error) {
-                $failure ??= $error;
-            }
-        }
-        foreach (array_keys($this->jobs) as $id) {
-            try {
-                $this->settle($id, null, new CancelledException(CancellationReason::WORKER_SHUTDOWN));
-            } catch (Throwable $error) {
-                $failure ??= $error;
-            }
-        }
-
-        try {
-            $this->notifyDrained();
-        } catch (Throwable $error) {
-            $failure ??= $error;
-        }
-
-        if ($failure !== null) {
-            throw $failure;
-        }
+        $this->asynchronousClose = true;
+        $this->finishClose($this->beginClose());
     }
 
     /** @return array{submitted:int, completed:int, failed:int, cancelled:int, active:int, queued:int, workers:int, peakQueued:int} */
     public function diagnostics(): array
     {
-        $active = 0;
-        foreach ($this->workers as $worker) {
-            $active += (int) ($worker['job'] !== null);
-        }
+        $active = $this->activeCount();
 
         return [
             'submitted' => $this->submitted,
@@ -200,11 +210,82 @@ final class ProcessExecutor
     }
 
     /**
+     * Reserve one worker for a single persistent file session.
+     * @internal
+     * @param array<string,mixed> $arguments
+     * @param callable(mixed, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    public function openFileSession(array $arguments, callable $completion, ?CancellationToken $token = null, ?RequestDeadline $deadline = null): int
+    {
+        $this->assertProcessOwner();
+        $opening = count(array_filter($this->jobs, static fn(array $job): bool => $job['operation'] === 'file_open'));
+        if (count(array_filter($this->fileSessions)) + $opening >= $this->maxWorkers) {
+            throw new OverflowException('Executor file session capacity exhausted.');
+        }
+
+        return $this->admit('file_open', $arguments, $completion, $token, $deadline, null);
+    }
+
+    /**
+     * Release the reserved worker and any outstanding session operation.
+     * @internal
+     * @throws \Throwable
+     */
+    public function releaseFileSession(int $workerId): void
+    {
+        $this->assertProcessOwner();
+        if ($workerId < 1) {
+            return;
+        }
+        $worker = array_search($workerId, $this->fileSessions, true);
+        if ($worker !== false) {
+            $this->closeFileSession($worker);
+        }
+    }
+
+    /**
+     * Observe executor resource occupancy, including workers awaiting confirmed retirement.
+     * @return array{workers:int,retiring:int,workerLimit:int,jobs:int,jobLimit:int,retainedPacketBytes:int,packetLimitBytes:int,responseBufferBytes:int,responseBufferLimitBytes:int}
+     * @throws \LogicException
+     */
+    public function resourceSnapshot(): array
+    {
+        $this->assertProcessOwner();
+        $responseBytes = 0;
+        foreach ($this->workers as $worker) {
+            $responseBytes += strlen($worker['outputBuffer']);
+        }
+
+        return [
+            'workers' => count($this->workers),
+            'retiring' => count($this->retiringProcesses),
+            'workerLimit' => $this->maxWorkers,
+            'jobs' => count($this->jobs),
+            'jobLimit' => $this->maxWorkers + $this->maxQueue,
+            'retainedPacketBytes' => $this->retainedPacketBytes,
+            'packetLimitBytes' => self::MAX_RETAINED_PACKET_BYTES,
+            'responseBufferBytes' => $responseBytes,
+            'responseBufferLimitBytes' => $this->maxWorkers * self::MAX_PACKET_BYTES,
+        ];
+    }
+
+    /**
+     * Whether explicit shutdown still owns workers, jobs or rejected cleanup handles.
+     * @internal
+     */
+    public function retirementPending(): bool
+    {
+        return $this->workers !== [] || $this->jobs !== [] || $this->hasPendingRetirement();
+    }
+
+    /**
      * @param array<string,mixed> $arguments
      * @param callable(mixed, ?Throwable):void $completion
      * @throws \LogicException
      * @throws \InvalidArgumentException
      * @throws \OverflowException
+     * @throws \Throwable
      */
     public function submit(
         string $operation,
@@ -213,12 +294,57 @@ final class ProcessExecutor
         ?CancellationToken $token = null,
         ?RequestDeadline $deadline = null,
     ): int {
-        $this->assertProcessOwner();
-        if ($this->closed) {
-            throw new LogicException('Executor is closed.');
-        }
-        if (!in_array($operation, ['dns', 'read', 'write', 'stat', 'rename', 'unlink', 'sleep'], true)) {
+        if (!in_array($operation, ['dns', 'read', 'write', 'stat', 'rename', 'unlink', 'copy', 'replace', 'recover_replace', 'sleep'], true)) {
             throw new InvalidArgumentException('Unsupported executor operation.');
+        }
+
+        return $this->admit($operation, $arguments, $completion, $token, $deadline, null);
+    }
+
+    /**
+     * Submit one operation to the session's exclusive worker generation.
+     * @internal
+     * @param array<string,mixed> $arguments
+     * @param callable(mixed, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    public function submitFileSession(int $workerId, string $operation, array $arguments, callable $completion, ?CancellationToken $token = null, ?RequestDeadline $deadline = null): int
+    {
+        $worker = $this->requireIdleFileSession($workerId);
+        if (!in_array($operation, ['file_read', 'file_write', 'file_stat', 'file_flush', 'file_sync'], true)) {
+            throw new InvalidArgumentException('Unsupported file session operation.');
+        }
+
+        return $this->admit($operation, $arguments, $completion, $token, $deadline, $worker);
+    }
+
+    /** Count occupied workers from the single authoritative worker registry. */
+    private function activeCount(): int
+    {
+        $active = 0;
+        foreach ($this->workers as $worker) {
+            $active += (int) ($worker['job'] !== null);
+        }
+
+        return $active;
+    }
+
+    /**
+     * @param array<string,mixed> $arguments
+     * @param callable(mixed, ?Throwable):void $completion
+     * @throws \Throwable
+     */
+    private function admit(
+        string $operation,
+        array $arguments,
+        callable $completion,
+        ?CancellationToken $token,
+        ?RequestDeadline $deadline,
+        ?int $affinity,
+    ): int {
+        $this->assertProcessOwner();
+        if ($this->closed || $this->retirementFailure() !== null) {
+            throw new LogicException('Executor is closed or has unresolved retirement failure.');
         }
         if (count($this->jobs) >= $this->maxWorkers + $this->maxQueue) {
             throw new OverflowException('Executor capacity exhausted.');
@@ -227,32 +353,51 @@ final class ProcessExecutor
             throw new OverflowException('Executor job identifiers exhausted.');
         }
 
-        $id = $this->nextJobId++;
-        $payload = json_encode(
-            ['id' => $id, 'op' => $operation, 'args' => $arguments],
-            JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES,
-        );
-        $packet = hash_hmac('sha256', $payload, $this->ipcKey) . ':' . $payload . "\n";
-        if (strlen($packet) > self::MAX_PACKET_BYTES) {
+        $id = $this->nextJobId;
+
+        try {
+            $payload = json_encode(
+                ['id' => $id, 'op' => $operation, 'args' => $arguments],
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES,
+            );
+        } catch (\JsonException $error) {
+            throw new InvalidArgumentException('Executor arguments cannot be encoded without data loss.', 0, $error);
+        }
+        $packetBytes = strlen($payload) + 66;
+        if ($packetBytes > self::MAX_PACKET_BYTES) {
             throw new InvalidArgumentException('Executor payload exceeds its bounded IPC limit.');
         }
+        if ($packetBytes > self::MAX_RETAINED_PACKET_BYTES - $this->retainedPacketBytes) {
+            throw new OverflowException('Executor retained packet capacity exhausted.');
+        }
 
+        ++$this->nextJobId;
         $this->jobs[$id] = [
-            'packet' => $packet,
+            'packet' => $payload,
+            'packetBytes' => $packetBytes,
             'operation' => $operation,
             'callback' => $this->traceScope?->wrap($completion) ?? Closure::fromCallable($completion),
             'worker' => null,
             'timer' => null,
             'subscription' => null,
+            'deadline' => null,
+            'affinity' => $affinity,
         ];
+        $this->retainedPacketBytes += $packetBytes;
         $this->pending->enqueue($id);
         ++$this->submitted;
-        $this->peakPending = max($this->peakPending, $this->queuedCount());
+        $queued = $this->queuedCount();
 
-        $this->attachCancellation($id, $token);
-        $this->attachDeadline($id, $deadline, $token);
+        try {
+            $this->attachCancellation($id, $token);
+            $this->attachDeadline($id, $deadline, $token);
+            $this->schedulePump();
+        } catch (Throwable $error) {
+            $this->rollbackAdmission($id);
 
-        $this->schedulePump();
+            throw $error;
+        }
+        $this->peakPending = max($this->peakPending, $queued);
 
         return $id;
     }
@@ -297,6 +442,7 @@ final class ProcessExecutor
         if ($inheritedNs !== null && ($deadlineNs === null || $inheritedNs < $deadlineNs)) {
             $deadline = $inherited;
         }
+        $this->jobs[$id]['deadline'] = $deadline;
         $remaining = $deadline?->remainingSeconds();
         if ($remaining !== null) {
             $this->jobs[$id]['timer'] = $this->loop->delay($remaining, function () use ($id): void {
@@ -305,21 +451,36 @@ final class ProcessExecutor
         }
     }
 
-    /**
-     * @throws \RuntimeException
-     * @throws \Throwable
-     */
-    private function availableWorker(): ?int
+    /** Stop topology admission once and settle every job despite callback failures. */
+    private function beginClose(): ?Throwable
     {
-        $available = array_find_key($this->workers, static fn(array $worker): bool => $worker['job'] === null);
-        if ($available !== null) {
-            return $available;
-        }
-        if (count($this->workers) >= $this->maxWorkers) {
+        if ($this->closed) {
             return null;
         }
+        $this->closed = true;
+        $this->closing = true;
+        $failure = null;
 
-        return $this->startWorker();
+        try {
+            foreach (array_keys($this->workers) as $workerId) {
+                try {
+                    $this->retire($workerId, new CancelledException(CancellationReason::WORKER_SHUTDOWN));
+                } catch (Throwable $error) {
+                    $failure ??= $error;
+                }
+            }
+            foreach (array_keys($this->jobs) as $id) {
+                try {
+                    $this->settle($id, null, new CancelledException(CancellationReason::WORKER_SHUTDOWN));
+                } catch (Throwable $error) {
+                    $failure ??= $error;
+                }
+            }
+        } finally {
+            $this->closing = false;
+        }
+
+        return $failure;
     }
 
     /**
@@ -330,7 +491,7 @@ final class ProcessExecutor
     private function compactPendingQueue(): void
     {
         $capacity = $this->maxWorkers + $this->maxQueue;
-        if ($this->pending->count() <= $capacity * 2 + 32) {
+        if ($this->jobs !== [] && $this->pending->count() <= $capacity * 2 + 32) {
             return;
         }
 
@@ -346,18 +507,12 @@ final class ProcessExecutor
         }
     }
 
+    /**
+     * @throws \Throwable
+     */
     private function expire(int $id): void
     {
-        if (!array_key_exists($id, $this->jobs)) {
-            return;
-        }
-        $error = new CancelledException(CancellationReason::DEADLINE_EXCEEDED);
-        $worker = $this->jobs[$id]['worker'];
-        if ($worker !== null) {
-            $this->retire($worker, $error);
-        } else {
-            $this->settle($id, null, $error);
-        }
+        $this->cancel($id, CancellationReason::DEADLINE_EXCEEDED);
     }
 
     private function nextQueuedJob(): ?int
@@ -374,88 +529,79 @@ final class ProcessExecutor
 
     private function notifyDrained(): void
     {
-        if ($this->jobs !== [] || $this->drainCallbacks === []) {
+        if ($this->jobs !== [] || $this->hasPendingRetirement() || $this->drainCallbacks === []) {
             return;
         }
         $callbacks = $this->drainCallbacks;
         $this->drainCallbacks = [];
         foreach ($callbacks as $callback) {
-            $this->loop->defer(static function () use ($callback): void {
+            $this->loop->defer(function () use ($callback): void {
+                if ($this->jobs !== [] || $this->hasPendingRetirement()) {
+                    $this->drainCallbacks[] = $callback;
+
+                    return;
+                }
                 $callback();
             });
         }
     }
 
-    /** @throws \LogicException */
-    private function pump(): void
-    {
-        if ($this->closed) {
-            return;
-        }
-        while (($jobId = $this->nextQueuedJob()) !== null) {
-            try {
-                $available = $this->availableWorker();
-            } catch (Throwable $error) {
-                $this->settle($jobId, null, $error);
-
-                return;
-            }
-            if ($available === null) {
-                // Preserve FIFO order when all workers are occupied.
-                $this->pending->unshift($jobId);
-
-                return;
-            }
-
-            $job = $this->jobs[$jobId] ?? null;
-            $worker = $this->workers[$available] ?? null;
-            if ($job === null || $worker === null) {
-                throw new LogicException('Executor admission lost its job or worker ownership.');
-            }
-            $job['worker'] = $available;
-            $this->jobs[$jobId] = $job;
-            $worker['job'] = $jobId;
-            $worker['inputBuffer'] = $job['packet'];
-            $worker['outputBuffer'] = '';
-            $this->workers[$available] = $worker;
-
-            try {
-                $worker['writeWatcher'] = $this->loop->onWritable(
-                    $worker['input'],
-                    function () use ($available): void {
-                        $this->writeWorker($available);
-                    },
-                );
-                $this->workers[$available] = $worker;
-            } catch (Throwable $error) {
-                // The worker owns the job before registration; retirement settles both.
-                $this->retire($available, $error);
-
-                return;
-            }
-        }
-    }
-
     private function queuedCount(): int
     {
-        $queued = 0;
-        foreach ($this->jobs as $job) {
-            $queued += (int) ($job['worker'] === null);
-        }
-
-        return $queued;
+        return count($this->jobs) - $this->activeCount();
     }
 
+    /** @throws \LogicException */
+    private function requireIdleFileSession(int $workerId): int
+    {
+        $this->assertProcessOwner();
+        $worker = $workerId > 0 ? array_search($workerId, $this->fileSessions, true) : false;
+        if ($worker === false || $this->closed || $this->retirementFailure() !== null) {
+            throw new LogicException('Executor file session is closed or unavailable.');
+        }
+        if ($this->sessionBusy($worker)) {
+            throw new LogicException('Only one pending operation is permitted per file session.');
+        }
+
+        return $worker;
+    }
+
+    private function rollbackAdmission(int $id): void
+    {
+        $job = $this->jobs[$id] ?? null;
+        if ($job === null) {
+            return;
+        }
+        unset($this->jobs[$id]);
+        $this->retainedPacketBytes -= $job['packetBytes'];
+        --$this->submitted;
+        $job['subscription']?->unsubscribe();
+        $this->compactPendingQueue();
+        if ($job['timer'] !== null) {
+            $this->cancelRetiringHandle($job['timer']);
+        }
+    }
+
+    /**
+     * @throws \Throwable
+     */
     private function schedulePump(): void
     {
-        if ($this->closed || $this->pumpScheduled) {
+        if ($this->closed || $this->pumpScheduled || $this->jobs === []) {
             return;
         }
         $this->pumpScheduled = true;
-        $this->loop->defer(function (): void {
+
+        try {
+            $this->loop->defer(function (): void {
+                $this->pumpScheduled = false;
+                $this->pump();
+            });
+        } catch (Throwable $error) {
             $this->pumpScheduled = false;
-            $this->pump();
-        });
+
+            throw $error;
+        }
     }
 
     private function settle(int $id, mixed $value, ?Throwable $error): void
@@ -465,13 +611,14 @@ final class ProcessExecutor
             return;
         }
         unset($this->jobs[$id]);
+        $this->retainedPacketBytes -= $job['packetBytes'];
         if ($job['worker'] === null) {
             $this->compactPendingQueue();
         }
         $job['subscription']?->unsubscribe();
-        if ($job['timer'] !== null) {
-            $this->loop->cancel($job['timer']);
-        }
+        $timerFailure = $job['timer'] === null ? null : $this->cancelRetiringHandle($job['timer']);
+        $error ??= $timerFailure;
+
         if ($error instanceof CancelledException) {
             ++$this->cancelled;
         } elseif ($error !== null) {
@@ -481,7 +628,7 @@ final class ProcessExecutor
         }
 
         try {
-            ($job['callback'])($value, $error);
+            ($job['callback'])($error === null ? $value : null, $error);
         } finally {
             $this->notifyDrained();
             $this->schedulePump();

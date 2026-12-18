@@ -1,0 +1,90 @@
+name: "Published Baseline Calibration"
+
+on:
+  pull_request:
+    types: [labeled]
+    branches: ["main", "master", "develop", "development"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: baseline-calibration-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  calibrate:
+    if: github.event.label.name == 'baseline-calibration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      RUNWIRE_BASELINE_BUILD: "0576e233b99b67489e41258837f5ea01b1c6944d"
+      RUNWIRE_CANDIDATE_BUILD: ${{ github.event.pull_request.head.sha }}
+      RUNWIRE_COMPARISON_MODE: aa
+    steps:
+      - name: Checkout immutable published 4.1.1
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/4.1.1
+          path: baseline
+          persist-credentials: false
+
+      - name: Checkout exact calibration tooling
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Setup matched PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.6"
+          tools: composer:v2
+          extensions: pcntl, posix, event, opcache
+          coverage: none
+
+      - name: Verify identities and capture baseline environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = "$RUNWIRE_BASELINE_BUILD"
+          test "$(git -C candidate rev-parse HEAD)" = "$RUNWIRE_CANDIDATE_BUILD"
+          mkdir -p baseline-evidence
+          composer install --working-dir=baseline --no-interaction --prefer-dist --no-progress
+          php -v > baseline-evidence/php-version.txt
+          php -m > baseline-evidence/php-extensions.txt
+          composer --version > baseline-evidence/composer-version.txt
+          sha256sum baseline/composer.lock > baseline-evidence/lock-sha256.txt
+          jq -S '{packages, "packages-dev": .["packages-dev"]}' baseline/composer.lock > baseline-evidence/resolved-packages.json
+          GITHUB_SHA="$RUNWIRE_CANDIDATE_BUILD" python3 candidate/benchmarks/release_topology_inventory.py > baseline-evidence/topology.json
+          jq -e --arg baseline "$RUNWIRE_BASELINE_BUILD" --arg tooling "$RUNWIRE_CANDIDATE_BUILD" '
+            .published_baseline == $baseline and .candidate_source == $tooling
+            and .isolation.client_separate_physical_core == true
+            and .experiment.paired_trials == 5 and .experiment.trial_seconds == 180
+          ' baseline-evidence/topology.json
+          jq -n --arg baseline "$RUNWIRE_BASELINE_BUILD" --arg tooling "$RUNWIRE_CANDIDATE_BUILD" '
+            {baseline_sha: $baseline, tooling_sha: $tooling, mode: "aa", release_certified: false}
+          ' > baseline-evidence/identity.json
+
+      - name: Capture published structural footprint
+        shell: bash
+        run: |
+          set -euo pipefail
+          for mode in bootstrap lifecycle coroutine; do
+            (cd baseline; php -d opcache.enable_cli=1 benchmarks/opcache_footprint.php "$mode") > "baseline-evidence/footprint-$mode.json"
+            jq -e '.correctness_passed == true and .opcache_enabled == true' "baseline-evidence/footprint-$mode.json"
+          done
+
+      - name: Run full bidirectional published A/A calibration
+        shell: bash
+        run: bash candidate/benchmarks/matched_release_certification.sh baseline candidate baseline-evidence/aa
+
+      - name: Preserve all baseline calibration evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runwire-4.1.1-baseline-calibration
+          path: baseline-evidence/
+          if-no-files-found: error
+          retention-days: 90

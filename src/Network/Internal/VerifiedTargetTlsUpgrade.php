@@ -39,6 +39,32 @@ final class VerifiedTargetTlsUpgrade
     }
 
     /**
+     * Bind the successful proxy negotiation target port to the authenticated origin, not the outer proxy socket.
+     * @param callable(?Connection,?Throwable):void $completion
+     * @return callable(?Connection,?Throwable):void
+     */
+    public static function bindTunnelPort(Connection $tunnel, TlsClientOptions $policy, callable $completion): callable
+    {
+        $port = VerifiedOutboundTlsPeers::tunnelPort($tunnel);
+
+        return static function (?Connection $connection, ?Throwable $error) use ($port, $policy, $completion): void {
+            if ($connection !== null && $error === null) {
+                try {
+                    VerifiedOutboundTlsPeers::registerPolicy($connection, $policy, $port);
+                    // The original-target TLS proof does not prove a reusable proxy route.
+                    PoolTransportIdentity::bind($connection, 'unpooled:tunnel');
+                } catch (Throwable $failure) {
+                    ConnectionCallbackDispatcher::retire($failure, $connection->abort(...));
+                    $completion(null, $failure);
+
+                    return;
+                }
+            }
+            $completion($connection, $error);
+        };
+    }
+
+    /**
      * The old cleartext Connection has already retired all watchers and given
      * this worker unique ownership of its socket.
      *
@@ -53,6 +79,24 @@ final class VerifiedTargetTlsUpgrade
         bool $tcpTransport,
         ?bool $tcpNoDelayOverride,
         callable $completion,
+    ): void {
+        self::startWithBudget($loop, $stream, $policy, $limits, $tcpTransport, $tcpNoDelayOverride, $completion, null);
+    }
+
+    /**
+     * Preserve the existing queued-byte owner across the verified TLS handoff.
+     * @param resource|closed-resource $stream
+     * @param callable(?Connection, ?Throwable):void $completion
+     */
+    public static function startWithBudget(
+        LoopInterface $loop,
+        mixed $stream,
+        TlsClientOptions $policy,
+        ConnectionLimits $limits,
+        bool $tcpTransport,
+        ?bool $tcpNoDelayOverride,
+        callable $completion,
+        ?ByteBudget $budget,
     ): void {
         $notify = Closure::fromCallable($completion);
         if (!is_resource($stream)) {
@@ -74,13 +118,14 @@ final class VerifiedTargetTlsUpgrade
                     $tcpTransport,
                     $tcpNoDelayOverride,
                     $notify,
+                    $budget,
                 ): void {
                     if (!self::isLiveStream($stream)) {
                         self::failed($stream, $notify, new LogicException('Original target TLS stream closed during handshake.'));
 
                         return;
                     }
-                    self::verified($loop, $stream, $policy, $limits, $tcpTransport, $tcpNoDelayOverride, $notify, $alpn);
+                    self::verified($loop, $stream, $policy, $limits, $tcpTransport, $tcpNoDelayOverride, $notify, $alpn, $budget);
                 },
                 function (Throwable $error) use ($stream, $notify): void {
                     self::failed($stream, $notify, $error);
@@ -121,6 +166,7 @@ final class VerifiedTargetTlsUpgrade
         ?bool $tcpNoDelayOverride,
         Closure $notify,
         ?string $alpn,
+        ?ByteBudget $budget,
     ): void {
         try {
             $encrypted = ConnectionFactory::accepted(
@@ -129,11 +175,12 @@ final class VerifiedTargetTlsUpgrade
                 $limits,
                 negotiatedProtocol: $alpn,
                 encrypted: true,
+                bufferBudget: $budget,
                 tcpTransport: $tcpTransport,
                 tcpNoDelayOverride: $tcpNoDelayOverride,
                 strictTlsPeerEof: true,
             );
-            VerifiedOutboundTlsPeers::register($encrypted, $policy->peerName);
+            VerifiedOutboundTlsPeers::registerPolicy($encrypted, $policy);
         } catch (Throwable $error) {
             self::failed($stream, $notify, $error);
 

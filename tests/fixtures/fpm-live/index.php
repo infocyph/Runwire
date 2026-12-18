@@ -15,13 +15,25 @@ $sequence = 0;
 Runtime::create(new RuntimeOptions(driver: RuntimeDriver::FPM))->serve(
     static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$sequence): void {
         ++$sequence;
+        if ($request->target === '/index.php?case=fidelity') {
+            $body = $request->method === 'HEAD' ? 'fidelity-body' : $request->body->read();
+            $writer->start(201, Headers::fromArray([
+                'content-type' => 'application/octet-stream',
+                'content-length' => (string) strlen($body),
+                'x-request-method' => $request->method,
+                'x-cookie-observed' => $request->headers->first('cookie') ?? '',
+                'set-cookie' => ['first=one; Path=/', 'second=two; Path=/'],
+            ]));
+            $writer->end($body);
+
+            return;
+        }
         $temp = tempnam(sys_get_temp_dir(), 'runwire-fpm-');
         if (!is_string($temp)) {
             throw new RuntimeException('FPM request could not create a temporary file.');
         }
         $file = null;
         $socketPair = null;
-        $socketClosed = false;
 
         try {
             $file = fopen($temp, 'c+b');
@@ -59,6 +71,7 @@ Runtime::create(new RuntimeOptions(driver: RuntimeDriver::FPM))->serve(
             'target' => $request->target,
             'pid' => getmypid(),
             'sequence' => $sequence,
+            'abort_observation_enabled' => ignore_user_abort() !== 0,
             'sapi' => PHP_SAPI,
             'file_roundtrip' => $readAndWrite,
             'file_closed' => $fileClosed,

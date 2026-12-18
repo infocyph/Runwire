@@ -26,6 +26,7 @@ final class ConnectionFactory
      * @param resource $stream
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     public static function accepted(
         LoopInterface $loop,

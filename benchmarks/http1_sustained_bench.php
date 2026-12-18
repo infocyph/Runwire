@@ -915,7 +915,7 @@ function http1SustainedMain(array $argv): array
         'connection_reuse' => http1BenchConnectionMode(),
         'response_body_bytes' => strlen(http1BenchResponseBody()),
         'extension_versions' => http1SustainedExtensionVersions(),
-        'workers' => 1,
+        'workers' => http1BenchWorkerCount(),
         'concurrency' => $concurrency,
         'duration_seconds' => $duration,
         'actual_duration_seconds' => round($measured['elapsed'], 3),

@@ -73,26 +73,37 @@ final class CoroutineRuntime
         $completion = $completed === null ? null : Closure::fromCallable($completed);
         $closed = false;
         ++$this->attachedRequestScopes;
+        $settle = function (Task $task) use ($scope, $completion, &$closed): void {
+            $closed = true;
+
+            try {
+                $scope->close();
+            } finally {
+                --$this->attachedRequestScopes;
+                $completion?->__invoke($task);
+            }
+        };
 
         try {
             return $this->scheduler->spawn(
                 static fn() => $scope->execute($closure),
                 $source,
-                function (Task $task) use ($scope, $completion, &$closed): void {
-                    if ($closed || !$task->isComplete()) {
+                static function (Task $task) use (&$settle): void {
+                    if (!$task->isComplete() || $settle === null) {
                         return;
                     }
-
-                    $closed = true;
-                    $scope->close();
-                    --$this->attachedRequestScopes;
-                    $completion?->__invoke($task);
+                    $notify = $settle;
+                    $settle = null;
+                    $notify($task);
                 },
             );
         } catch (\Throwable $error) {
             if (!$closed) {
-                $scope->close();
-                --$this->attachedRequestScopes;
+                try {
+                    $scope->close();
+                } finally {
+                    --$this->attachedRequestScopes;
+                }
             }
 
             throw $error;
@@ -108,6 +119,15 @@ final class CoroutineRuntime
             rootScopesActive: $this->running ? 1 : 0,
             requestScopesActive: ($this->requestRunning ? 1 : 0) + $this->attachedRequestScopes,
         );
+    }
+
+    /**
+     * Retry an explicitly failed native wake without driving the owning reactor.
+     * @throws \Throwable
+     */
+    public function recoverPendingWork(): void
+    {
+        $this->scheduler->recoverPendingWork();
     }
 
     /**
@@ -199,7 +219,10 @@ final class CoroutineRuntime
             );
             $this->scheduler->drive();
 
-            return $root->result();
+            $result = $root->result();
+            $this->scheduler->assertRetired();
+
+            return $result;
         } finally {
             $scope->close();
             $this->running = false;

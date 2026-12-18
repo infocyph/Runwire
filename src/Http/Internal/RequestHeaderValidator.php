@@ -23,10 +23,24 @@ final readonly class RequestHeaderValidator
         'upgrade' => true,
     ];
 
+    private ExtendedConnectMetadata $allowWebSocketConnect;
+
     /**
      * Create a validator labeled for the supplied HTTP protocol.
      */
-    public function __construct(private string $protocol) {}
+    public function __construct(private string $protocol)
+    {
+        $this->allowWebSocketConnect = new ExtendedConnectMetadata();
+    }
+
+    /** Create the explicitly enabled HTTP/2 RFC 8441 validator. */
+    public static function webSocketConnect(): self
+    {
+        $validator = new self('HTTP/2');
+        $validator->allowWebSocketConnect->value = 'websocket';
+
+        return $validator;
+    }
 
     /**
      * @param list<array{0: string, 1: string}> $fields
@@ -45,7 +59,15 @@ final readonly class RequestHeaderValidator
         [$target, $authority, $scheme] = $this->requestTarget($method, $pseudo);
         $regular = $this->normalizeAuthority($authority, $scheme, $regular);
 
-        return new ValidatedRequestHead($method, $target, $regular, $this->contentLength($regular));
+        $extendedProtocol = $pseudo[':protocol'] ?? null;
+        $length = $this->contentLength($regular);
+        if ($extendedProtocol !== null && $length !== null) {
+            throw new HeaderValidationException('Extended CONNECT must not declare Content-Length.');
+        }
+
+        $head = new ValidatedRequestHead($method, $target, $regular, $length);
+
+        return $extendedProtocol !== null && $scheme !== null ? $head->withWebSocketConnect($scheme) : $head;
     }
 
     /**
@@ -56,12 +78,12 @@ final readonly class RequestHeaderValidator
     {
         [, $regular] = $this->split($fields, false);
 
-        foreach (['content-length', 'host'] as $forbidden) {
-            if ($regular->has($forbidden)) {
+        foreach ($regular->fields() as $field) {
+            if (!TrailerFieldPolicy::allows($field->name)) {
                 throw new HeaderValidationException(sprintf(
                     '%s trailer field "%s" is not permitted.',
                     $this->protocol,
-                    $forbidden,
+                    $field->name,
                 ));
             }
         }
@@ -86,11 +108,11 @@ final readonly class RequestHeaderValidator
                 $this->protocol,
             ));
         }
-        if (!in_array($name, [':method', ':scheme', ':authority', ':path'], true)) {
+        if (!in_array($name, [':method', ':scheme', ':authority', ':path'], true)
+            && !($name === ':protocol' && $this->allowWebSocketConnect->value !== null)) {
             throw new HeaderValidationException(sprintf(
-                'Unsupported %s pseudo-header "%s".',
+                'Unsupported %s pseudo-header.',
                 $this->protocol,
-                $name,
             ));
         }
         if (isset($pseudo[$name])) {
@@ -100,13 +122,6 @@ final readonly class RequestHeaderValidator
                 $name,
             ));
         }
-        if ($this->invalidValue($value)) {
-            throw new HeaderValidationException(sprintf(
-                'Invalid control character in %s pseudo-header value.',
-                $this->protocol,
-            ));
-        }
-
         $pseudo[$name] = $value;
     }
 
@@ -132,20 +147,21 @@ final readonly class RequestHeaderValidator
      */
     private function contentLength(Headers $headers): ?int
     {
-        $values = $headers->all('content-length');
-        if ($values === []) {
-            return null;
+        $length = null;
+        $conflict = false;
+        foreach ($headers->all('content-length') as $value) {
+            $parsed = $this->parseLength($value);
+            $length ??= $parsed;
+            $conflict = $conflict || $length !== $parsed;
         }
-
-        $parsed = array_map($this->parseLength(...), $values);
-        if (count(array_unique($parsed, SORT_REGULAR)) > 1) {
+        if ($conflict) {
             throw new HeaderValidationException(sprintf(
                 'Conflicting %s Content-Length fields are forbidden.',
                 $this->protocol,
             ));
         }
 
-        return $parsed[0];
+        return $length;
     }
 
     /**
@@ -171,7 +187,7 @@ final readonly class RequestHeaderValidator
 
     private function invalidValue(string $value): bool
     {
-        return preg_match('/[\x00-\x08\x0A-\x1F\x7F]/', $value) === 1;
+        return preg_match('/^[ \t]|[ \t]$|[\x00-\x08\x0A-\x1F\x7F]/D', $value) === 1;
     }
 
     /**
@@ -218,7 +234,7 @@ final readonly class RequestHeaderValidator
                 $name,
             ));
         }
-        if ($name === 'te' && strtolower(trim($value)) !== 'trailers') {
+        if ($name === 'te' && strtolower($value) !== 'trailers') {
             throw new HeaderValidationException(sprintf(
                 '%s TE field may contain only "trailers".',
                 $this->protocol,
@@ -240,7 +256,11 @@ final readonly class RequestHeaderValidator
     private function requestTarget(string $method, array $pseudo): array
     {
         $authority = $pseudo[':authority'] ?? null;
-        if (strcasecmp($method, 'CONNECT') === 0) {
+        $extended = $pseudo[':protocol'] ?? null;
+        if ($extended !== null) {
+            $this->validateExtendedConnect($method, $extended, $authority, $pseudo[':scheme'] ?? null);
+        }
+        if ($method === 'CONNECT' && $extended === null) {
             return $this->connectTarget($pseudo, $authority);
         }
 
@@ -268,15 +288,15 @@ final readonly class RequestHeaderValidator
                 strtolower($scheme),
             ));
         }
-        if ($path === '*' && strcasecmp($method, 'OPTIONS') !== 0) {
+        if ($path === '*' && $method !== 'OPTIONS') {
             throw new HeaderValidationException(sprintf(
                 '%s :path "*" is permitted only for OPTIONS.',
                 $this->protocol,
             ));
         }
-        if (str_contains($path, '#')) {
+        if (preg_match('/[\x00-\x20\x7F#]/', $path) === 1) {
             throw new HeaderValidationException(sprintf(
-                '%s :path must not contain a fragment.',
+                '%s :path must not contain whitespace, control characters or a fragment.',
                 $this->protocol,
             ));
         }
@@ -302,6 +322,9 @@ final readonly class RequestHeaderValidator
 
         foreach ($fields as [$name, $value]) {
             $this->validateName($name);
+            if ($this->invalidValue($value)) {
+                throw new HeaderValidationException(sprintf('Invalid whitespace or control character in %s field value.', $this->protocol));
+            }
             if (str_starts_with($name, ':')) {
                 $this->addPseudo($pseudo, $name, $value, $allowPseudo, $sawRegular);
 
@@ -341,6 +364,16 @@ final readonly class RequestHeaderValidator
                 '%s :authority conflicts with Host.',
                 $this->protocol,
             ));
+        }
+    }
+
+    /**
+     * @throws \Infocyph\Runwire\Http\Internal\HeaderValidationException
+     */
+    private function validateExtendedConnect(string $method, string $protocol, ?string $authority, ?string $scheme): void
+    {
+        if ($method !== 'CONNECT' || $protocol !== 'websocket' || $authority === null || !in_array($scheme, ['http', 'https'], true)) {
+            throw new HeaderValidationException('Invalid or unsupported extended CONNECT pseudo-headers.');
         }
     }
 

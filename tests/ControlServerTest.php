@@ -315,3 +315,44 @@ function runwireOwnedControlServerTestCase01(): void
         ->and(fn() => new ControlOptions('/tmp/runwire.sock', permissions: 0666))->toThrow(InvalidArgumentException::class)
         ->and(fn() => new ControlOptions('/tmp/runwire.sock', maxRequestBytes: 128))->toThrow(InvalidArgumentException::class);
 }
+
+it('rolls back a control socket when the reactor rejects its accept watcher', function (): void {
+    $path = sys_get_temp_dir() . '/runwire-control-rollback-' . bin2hex(random_bytes(6)) . '.sock';
+    $reactor = new Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $control = new \Infocyph\Runwire\Control\ControlServer(new ControlOptions($path));
+    $supervisor = new Supervisor($loop);
+
+    try {
+        $reactor->rejectNextAdd = true;
+        expect(fn() => $control->open($loop, $supervisor))->toThrow(RuntimeException::class, 'failed to register')
+            ->and(file_exists($path))->toBeFalse()
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+        $control->open($loop, $supervisor);
+        expect(file_exists($path))->toBeTrue()
+            ->and($loop->diagnostics()->readWatchers)->toBe(1);
+    } finally {
+        $control->close();
+    }
+    expect(file_exists($path))->toBeFalse()
+        ->and($loop->diagnostics()->readWatchers)->toBe(0);
+});
+
+it('revokes control authority and removes the owned Unix path even on reactor cancellation rejection', function (): void {
+    $path = sys_get_temp_dir() . '/runwire-control-retire-' . bin2hex(random_bytes(6)) . '.sock';
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $server = new \Infocyph\Runwire\Control\ControlServer(new ControlOptions($path));
+    $server->open($loop, new Supervisor($loop));
+
+    try {
+        $reactor->rejectDeleteIn = 1;
+        expect($server->close(...))->toThrow(RuntimeException::class);
+        clearstatcache(true, $path);
+        expect(file_exists($path))->toBeFalse()
+            ->and($loop->diagnostics()->readWatchers)->toBe(0);
+        $server->close();
+    } finally {
+        $server->close();
+    }
+});

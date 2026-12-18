@@ -48,12 +48,11 @@ final class RoadRunnerDriver implements HostDriverInterface
     #[\Override]
     public function run(RuntimeApplicationInterface $application): void
     {
-        $session = ($this->sessionFactory)();
-        $this->session = $session;
-
         $failure = null;
 
         try {
+            $session = ($this->sessionFactory)();
+            $this->session = $session;
             $application->start();
             $this->runRequests($session, $application);
         } catch (Throwable $error) {
@@ -85,19 +84,17 @@ final class RoadRunnerDriver implements HostDriverInterface
                 $writer = new RoadRunnerResponseWriter(
                     $session,
                     $this->options->maxResponseBytes,
-                    strtoupper($request->method) === 'HEAD',
+                    $request->method === 'HEAD',
                     $request->context,
                 );
                 $application->handle($request, $writer, completeResponse: true);
-                if (!$application->healthy()) {
-                    $session->stop();
-
-                    return;
-                }
             } finally {
-                if ($recycle->recordRequestCompleted()) {
-                    $session->stop();
-                }
+                $recycleRequested = $recycle->recordRequestCompleted();
+            }
+            if ($recycleRequested || !$application->healthy()) {
+                $session->stop();
+
+                return;
             }
         }
     }

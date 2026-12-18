@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http\Client;
 
-use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Network\Internal\TransientTransportException;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -69,7 +69,7 @@ final readonly class ClientRedirectRetryPolicy
         if ($redirectsUsed >= $this->maxRedirects || $redirectsUsed < 0) {
             throw new RuntimeException('HTTP redirect budget exhausted.');
         }
-        if (!in_array(strtoupper($request->method), ['GET', 'HEAD'], true) || $request->body !== null) {
+        if (!in_array($request->method, ['GET', 'HEAD'], true) || $request->body !== null) {
             throw new RuntimeException('Unsafe HTTP redirect would replay a non-idempotent or streaming request.');
         }
         $originalUri = $request->uriForSend();
@@ -97,11 +97,10 @@ final readonly class ClientRedirectRetryPolicy
         bool $responseStarted,
     ): bool {
         return !$responseStarted
-            && $error instanceof RuntimeException
-            && !$error instanceof CancelledException
+            && $error instanceof TransientTransportException
             && $retriesUsed >= 0
             && $retriesUsed < $this->maxRetries
-            && in_array(strtoupper($request->method), ['GET', 'HEAD'], true)
+            && in_array($request->method, ['GET', 'HEAD'], true)
             && $request->body === null
             && !($request->cancellation?->isCancelled() ?? false)
             && !($request->deadline?->expired() ?? false);
@@ -110,10 +109,18 @@ final readonly class ClientRedirectRetryPolicy
     private static function headersForRedirect(Headers $headers, bool $sameOrigin): Headers
     {
         $allowedCrossOrigin = ['accept', 'accept-encoding', 'accept-language', 'user-agent'];
-        $drop = ['host', 'content-length', 'transfer-encoding', 'connection', 'proxy-authorization'];
+        $drop = array_fill_keys([
+            'host', 'content-length', 'transfer-encoding', 'connection', 'proxy-authorization',
+            'proxy-authenticate', 'proxy-connection', 'keep-alive', 'te', 'trailer', 'upgrade',
+        ], true);
+        foreach ($headers->all('connection') as $value) {
+            foreach (explode(',', $value) as $name) {
+                $drop[strtolower(trim($name, " \t"))] = true;
+            }
+        }
         $fields = [];
         foreach ($headers->fields() as $field) {
-            if (in_array($field->name, $drop, true)
+            if (isset($drop[$field->name])
                 || (!$sameOrigin && !in_array($field->name, $allowedCrossOrigin, true))) {
                 continue;
             }

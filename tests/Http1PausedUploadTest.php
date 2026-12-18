@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Tests;
 
-use Infocyph\Runwire\Http\Client\ClientBodySourceInterface;
+use Closure;
+use Infocyph\Runwire\Http\Client\ClientBodyReadyInterface;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Http1ConnectedExchange;
@@ -15,14 +16,16 @@ use Infocyph\Runwire\Network\Connection;
 use Throwable;
 
 
-it('resumes a temporarily starved upload without reactor spinning or retaining socket ownership', function (): void {
+it('resumes a temporarily starved upload without reactor spinning or retaining socket ownership', function (bool $automatic): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     \PHPUnit\Framework\Assert::assertIsArray($pair);
     \PHPUnit\Framework\Assert::assertCount(2, $pair);
     [$clientSocket, $serverSocket] = $pair;
     stream_set_blocking($serverSocket, false);
 
-    $source = new class implements ClientBodySourceInterface {
+    $source = new class implements ClientBodyReadyInterface {
+        /** @var Closure():void|null */
+        private ?Closure $observer = null;
         private bool $ready = false;
 
         private bool $sent = false;
@@ -44,9 +47,28 @@ it('resumes a temporarily starved upload without reactor spinning or retaining s
             return substr('fragment', 0, $maxBytes);
         }
 
-        public function release(): void
+        public function release(bool $notify): void
         {
             $this->ready = true;
+            if ($notify) {
+                $this->observer?->__invoke();
+            }
+        }
+
+        /** @return Closure():void */
+        #[\Override]
+        public function subscribeReadable(callable $ready): Closure
+        {
+            $this->observer = $ready(...);
+
+            return function (): void {
+                $this->observer = null;
+            };
+        }
+
+        public function observing(): bool
+        {
+            return $this->observer !== null;
         }
 
         #[\Override]
@@ -107,10 +129,12 @@ it('resumes a temporarily starved upload without reactor spinning or retaining s
             $loop->stop();
         },
     );
-    $releaseTimer = $loop->delay(0.01, static function () use ($source, $exchange, &$resumed): void {
+    $releaseTimer = $loop->delay(0.01, static function () use ($source, $exchange, $automatic, &$resumed): void {
         $resumed = true;
-        $source->release();
-        $exchange->resumeUpload();
+        $source->release($automatic);
+        if (!$automatic) {
+            $exchange->resumeUpload();
+        }
     });
 
     try {
@@ -122,7 +146,8 @@ it('resumes a temporarily starved upload without reactor spinning or retaining s
             ->and($body)->toBe('ok')
             ->and($failure)->toBeNull()
             ->and($completed)->toBe($connection)
-            ->and($connection->isPoolIdleSafe())->toBeTrue();
+            ->and($connection->isPoolIdleSafe())->toBeTrue()
+            ->and($source->observing())->toBeFalse();
     } finally {
         $loop->cancel($releaseTimer);
         $loop->cancel($watcher);
@@ -135,4 +160,4 @@ it('resumes a temporarily starved upload without reactor spinning or retaining s
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
-});
+})->with([true, false]);

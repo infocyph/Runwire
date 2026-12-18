@@ -11,6 +11,8 @@ use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Interop\Psr\PsrMessageBridge;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Request;
+use Nyholm\Psr7\Response;
+use Nyholm\Psr7\Stream;
 
 it('adapts bodyless PSR-7 requests to Runwire without blocking the reactor', function (): void {
     $psr = new Request('GET', 'https://example.com/path', ['accept' => ['a', 'b']]);
@@ -101,4 +103,55 @@ it('produces PSR-17 response metadata without consuming or altering message bodi
 it('rejects oversized header collections before creating Runwire headers', function (): void {
     $header = new Request('GET', 'https://example.com/', ['x-large' => str_repeat('a', 65536)]);
     expect(fn() => PsrMessageBridge::headers($header))->toThrow(InvalidArgumentException::class);
+});
+
+it('rejects overridden targets instead of silently rewriting outbound requests', function (): void {
+    $uri = 'https://example.com/path?x=1';
+    $request = new Request('GET', $uri);
+    expect(PsrMessageBridge::outboundRequest($request, approvedUri: $uri)->uri)->toBe($uri);
+    foreach (['/other', '*', 'https://example.com/path?x=1'] as $target) {
+        expect(fn() => PsrMessageBridge::outboundRequest($request->withRequestTarget($target), approvedUri: $uri))
+            ->toThrow(InvalidArgumentException::class, 'origin-form target');
+    }
+});
+
+it('rejects nonseekable PSR bodies without reading them', function (): void {
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    \PHPUnit\Framework\Assert::assertIsArray($pair);
+    [$reader, $writer] = $pair;
+    $body = Stream::create($reader);
+    try {
+        expect($body->isSeekable())->toBeFalse();
+        expect(fwrite($writer, 'data'))->toBe(4);
+        $request = new Request('GET', 'https://example.com/', [], $body);
+        expect(fn() => PsrMessageBridge::outboundRequest($request))->toThrow(RuntimeUnavailableException::class);
+        expect(fread($reader, 4))->toBe('data');
+    } finally {
+        $body->close();
+        fclose($writer);
+    }
+});
+
+it('preserves repeated metadata without duplicating factory generated host fields', function (): void {
+    $request = PsrMessageBridge::outboundRequest(new Request('GET', 'https://example.com/', [
+        'host' => 'example.com',
+        'accept' => ['a', 'b'],
+    ]));
+    $restored = PsrMessageBridge::requestMetadata($request, new Psr17Factory());
+    expect($restored->getHeader('host'))->toBe(['example.com'])
+        ->and($restored->getHeader('accept'))->toBe(['a', 'b']);
+    $response = PsrMessageBridge::responseMetadata(200, Headers::fromArray([
+        'set-cookie' => ['a=1', 'b=2'],
+    ]), new Psr17Factory());
+    expect(PsrMessageBridge::headers($response)->all('set-cookie'))->toBe(['a=1', 'b=2']);
+});
+
+it('enforces exact field-count and byte boundaries', function (): void {
+    expect(PsrMessageBridge::headers(new Response(200, ['x' => array_fill(0, 100, 'a')]))->all('x'))->toHaveCount(100);
+    expect(fn() => PsrMessageBridge::headers(new Response(200, ['x' => array_fill(0, 101, 'a')])))
+        ->toThrow(InvalidArgumentException::class);
+    expect(PsrMessageBridge::headers(new Response(200, ['x' => str_repeat('a', 65_531)]))->all('x'))
+        ->toBe([str_repeat('a', 65_531)]);
+    expect(fn() => PsrMessageBridge::headers(new Response(200, ['x' => str_repeat('a', 65_532)])))
+        ->toThrow(InvalidArgumentException::class);
 });

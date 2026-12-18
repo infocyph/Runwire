@@ -7,9 +7,9 @@ namespace Infocyph\Runwire\Http\Http1;
 use Closure;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\InformationalResponseWriterInterface;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Http\Internal\ResponseTerminalState;
-use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\WriteResult;
@@ -21,7 +21,7 @@ use LogicException;
 /**
  * Serializes bounded HTTP/1.1 responses onto a network connection.
  */
-final class Http1ResponseWriter implements ResponseWriterInterface
+final class Http1ResponseWriter implements InformationalResponseWriterInterface
 {
     /** @var Closure(bool): void */
     private readonly Closure $onEnd;
@@ -42,6 +42,8 @@ final class Http1ResponseWriter implements ResponseWriterInterface
     private ?int $contentLength = null;
 
     private bool $ended = false;
+
+    private int $informationalCount = 0;
 
     private bool $started = false;
 
@@ -111,6 +113,32 @@ final class Http1ResponseWriter implements ResponseWriterInterface
     public function forceCloseAfterResponse(): void
     {
         $this->closeAfter = true;
+    }
+
+    /**
+     * Send provisional response metadata without starting the final response.
+     * @throws \LogicException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
+    #[\Override]
+    public function informational(int $status, ?Headers $headers = null): WriteResult
+    {
+        if ($this->ended) {
+            return $this->closedResult();
+        }
+        if ($this->started) {
+            throw new LogicException('Informational HTTP response requires an unstarted final response.');
+        }
+        $headers ??= new Headers();
+        ResponseSemantics::assertInformational($status, $headers, false, $this->informationalCount + 1);
+        [$fields] = $this->normalizeHeaders($headers);
+        $result = $this->connection->write($this->serializeHead($status, $fields));
+        if ($result->accepted()) {
+            ++$this->informationalCount;
+        }
+
+        return $result;
     }
 
     /**
@@ -402,14 +430,14 @@ final class Http1ResponseWriter implements ResponseWriterInterface
     private function normalizeHeaders(Headers $headers): array
     {
         $fields = [];
-        $contentLengths = [];
+        $contentLength = null;
         $close = false;
         foreach ($headers->fields() as $field) {
             if ($field->name === 'transfer-encoding') {
                 throw new InvalidArgumentException('Response Transfer-Encoding is owned by Runwire.');
             }
             if ($field->name === 'content-length') {
-                $contentLengths[] = $this->parseContentLength(trim($field->value));
+                $contentLength = ResponseSemantics::mergeContentLength($contentLength, $field->value);
             }
             if ($field->name === 'connection' && $this->hasToken($field->value, 'close')) {
                 $close = true;
@@ -420,31 +448,8 @@ final class Http1ResponseWriter implements ResponseWriterInterface
         if (count($fields) > $this->limits->maxResponseHeaderCount) {
             throw new InvalidArgumentException('Response header count exceeds configured limit.');
         }
-        if ($contentLengths !== [] && count(array_unique($contentLengths)) !== 1) {
-            throw new InvalidArgumentException('Conflicting response Content-Length fields.');
-        }
 
-        return [$fields, $contentLengths[0] ?? null, $close];
-    }
-
-    /**
-     * @throws \InvalidArgumentException
-     */
-    private function parseContentLength(string $value): int
-    {
-        if ($value === '' || preg_match('/^[0-9]+$/D', $value) !== 1) {
-            throw new InvalidArgumentException('Invalid response Content-Length.');
-        }
-
-        $normalized = ltrim($value, '0');
-        $normalized = $normalized === '' ? '0' : $normalized;
-        $max = (string) PHP_INT_MAX;
-        if (strlen($normalized) > strlen($max)
-            || (strlen($normalized) === strlen($max) && strcmp($normalized, $max) > 0)) {
-            throw new InvalidArgumentException('Response Content-Length exceeds platform range.');
-        }
-
-        return (int) $normalized;
+        return [$fields, $contentLength, $close];
     }
 
     /**

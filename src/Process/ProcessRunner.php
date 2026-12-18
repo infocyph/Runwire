@@ -4,18 +4,16 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Process;
 
-use Closure;
+use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Exception\ProcessStartException;
+use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Process\Enum\IoMode;
 use Infocyph\Runwire\Process\Enum\TerminationReason;
 use Infocyph\Runwire\Process\Internal\CommandValidator;
-use Infocyph\Runwire\Process\Internal\InputSource;
-use Infocyph\Runwire\Process\Internal\OutputSink;
-use Infocyph\Runwire\Process\Internal\PreparedCommand;
-use Infocyph\Runwire\Process\Internal\ProcessExecution;
+use Infocyph\Runwire\Process\Internal\DetachedProcessReaper;
 use Infocyph\Runwire\Process\Internal\ProcessHandle;
-use Infocyph\Runwire\Process\Internal\ProcessIo;
-use Infocyph\Runwire\Process\Internal\ProcessSignals;
+use Infocyph\Runwire\Process\Internal\ProcessInvocation;
+use Infocyph\Runwire\Process\Internal\ProcessLauncher;
 use Throwable;
 
 /**
@@ -37,194 +35,142 @@ final readonly class ProcessRunner
     }
 
     /**
+     * Observe process-local native runner ownership, including pending launches and detached children.
+     * All ProcessRunner instances in the current process share this budget.
+     * @return array{active:int,reserved:int,detached:int,limit:int}
+     * @throws \Infocyph\Runwire\Exception\ProcessException
+     */
+    public function ownershipSnapshot(): array
+    {
+        return ProcessHandle::ownershipSnapshot();
+    }
+
+    /**
      * Executes a command and returns its captured execution result.
      * @throws \Throwable
      */
     public function run(Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null, ?ProcessControl $control = null): ProcessResult
     {
-        $this->ensureProcessFunctions();
+        return $this->runCommand($command, $stdoutConsumer, $stderrConsumer, $control, null);
+    }
+
+    /**
+     * Execute within an active coroutine scope using bounded nonblocking pipe turns.
+     * POSIX only; process-wide signal ownership and interactive input are synchronous-only.
+     * @throws \Throwable
+     */
+    public function runInScope(CoroutineScope $scope, Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null, ?ProcessControl $control = null): ProcessResult
+    {
+        $this->validateAsync($command, $control);
+        // Validate the current scheduler task before acquiring subprocess resources.
+        $scope->yieldNow();
+
+        return $this->runCommand($command, $stdoutConsumer, $stderrConsumer, $control, $scope);
+    }
+
+    /**
+     * Start an independently loop-owned native subprocess.
+     * Drive the loop and cancel/drain or close handles before abandoning it.
+     * @throws \Throwable
+     */
+    public function startAsync(LoopInterface $loop, Command $command, ?callable $stdoutConsumer = null, ?callable $stderrConsumer = null, ?ProcessControl $control = null): AsyncProcess
+    {
+        $this->validateAsync($command, $control);
+        $invocation = $this->prepare($command, $stdoutConsumer, $stderrConsumer, $control, $loop);
+        $handle = $invocation instanceof ProcessResult
+            ? new AsyncProcess($loop, null, $invocation)
+            : new AsyncProcess($loop, $invocation);
+        $handle->start();
+
+        return $handle;
+    }
+
+    /**
+     * Launch an opt-in native controlling terminal with merged stdout/stderr and bounded input.
+     * Configure the command with a captured or streamed stdout and NULL stderr (merged, not discarded).
+     * @throws \Throwable
+     */
+    public function startTerminal(LoopInterface $loop, Command $command, TerminalOptions $options, ?callable $stdoutConsumer = null, ?ProcessControl $control = null): AsyncProcess
+    {
+        $this->validateAsync($command, $control);
+        if (!TerminalOptions::supported() || $command->stderrMode !== IoMode::NULL
+            || !in_array($command->stdoutMode, [IoMode::CAPTURE, IoMode::STREAM, IoMode::CAPTURE_AND_STREAM], true)) {
+            throw new ProcessStartException('Native terminal requires the optional capability and explicit merged output.');
+        }
+        ProcessLauncher::ensureProcessFunctions();
+        $prepared = $this->validator->validate($command);
+        $this->validateControl($command, $stdoutConsumer, null, $control);
+        $handle = $control?->isCancelled() === true
+            ? new AsyncProcess($loop, null, self::cancelledResult())
+            : new AsyncProcess($loop, ProcessInvocation::openTerminal($prepared, $this->policy, $options, $stdoutConsumer, $control, $loop));
+        $handle->start();
+
+        return $handle;
+    }
+
+    private static function cancelledResult(): ProcessResult
+    {
+        return new ProcessResult(
+            exitCode: null,
+            stdout: '',
+            stderr: '',
+            stdoutBytes: 0,
+            stderrBytes: 0,
+            stdoutTruncated: false,
+            stderrTruncated: false,
+            terminationReason: TerminationReason::CANCELLED,
+            terminationSignal: null,
+            durationSeconds: 0.0,
+        );
+    }
+
+    /** @throws \Throwable */
+    private function prepare(Command $command, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control, ?LoopInterface $loop): ProcessInvocation|ProcessResult
+    {
+        ProcessLauncher::ensureProcessFunctions();
         $prepared = $this->validator->validate($command);
         $this->validateControl($command, $stdoutConsumer, $stderrConsumer, $control);
 
-        if ($control?->isCancelled() === true) {
-            return new ProcessResult(
-                exitCode: null,
-                stdout: '',
-                stderr: '',
-                stdoutBytes: 0,
-                stderrBytes: 0,
-                stdoutTruncated: false,
-                stderrTruncated: false,
-                terminationReason: TerminationReason::CANCELLED,
-                terminationSignal: null,
-                durationSeconds: 0.0,
-            );
-        }
+        return $control?->isCancelled() === true
+            ? self::cancelledResult()
+            : ProcessInvocation::open($prepared, $this->policy, $stdoutConsumer, $stderrConsumer, $control, $loop);
+    }
 
-        $input = new InputSource($command->stdin, $this->policy->maxStdinBytes);
-        $handle = null;
-        $pipes = [];
-        $signals = null;
+    /** @throws \Throwable */
+    private function runCommand(Command $command, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control, ?CoroutineScope $scope): ProcessResult
+    {
+        $invocation = $this->prepare($command, $stdoutConsumer, $stderrConsumer, $control, $scope?->loop());
+        if ($invocation instanceof ProcessResult) {
+            return $invocation;
+        }
         $failure = null;
 
         try {
-            if ($control?->handleSignals === true) {
-                $signals = new ProcessSignals();
-                $signals->open();
-            }
-            $stdout = new OutputSink($command->stdoutMode, self::closure($stdoutConsumer));
-            $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
-            $this->start($prepared, $handle, $pipes);
-
-            return new ProcessExecution($this->policy, $command, $handle, $control, $signals)->execute($pipes, $input, $stdout, $stderr);
+            return $invocation->execute($scope);
         } catch (Throwable $exception) {
             $failure = $exception;
+            if ($scope !== null) {
+                try {
+                    $invocation->retireInScope($scope);
+                } catch (Throwable) {
+                    // Preserve the primary failure; the invocation still owns cleanup.
+                }
+            }
 
             throw $exception;
         } finally {
-            $this->finishRun($input, $pipes, $handle, $signals, $failure);
-        }
-    }
-
-    private static function closure(?callable $consumer): ?Closure
-    {
-        return $consumer === null ? null : Closure::fromCallable($consumer);
-    }
-
-    /** Return the platform-specific operating system null device. */
-    private static function nullDevice(): string
-    {
-        return ['/' => '/dev/null', '\\' => 'NUL'][DIRECTORY_SEPARATOR];
-    }
-
-    /**
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     */
-    private function ensureProcessFunctions(): void
-    {
-        foreach (['proc_open', 'proc_get_status', 'proc_terminate', 'proc_close'] as $function) {
-            if (!function_exists($function)) {
-                throw new ProcessStartException(sprintf('Required process function "%s" is unavailable or disabled.', $function));
+            $invocation->close($failure, $scope === null);
+            if ($failure !== null && $scope !== null) {
+                DetachedProcessReaper::schedule($scope->loop());
             }
         }
     }
 
-    /**
-     * @param array<int, resource> $pipes
-     * @throws \Throwable
-     */
-    private function finishRun(InputSource $input, array &$pipes, ?ProcessHandle $handle, ?ProcessSignals $signals, ?Throwable $primary): void
+    /** @throws \Infocyph\Runwire\Exception\ProcessStartException */
+    private function validateAsync(Command $command, ?ProcessControl $control): void
     {
-        $failure = $primary;
-        if ($primary !== null && $handle !== null) {
-            try {
-                $handle->abort();
-                $handle->awaitStopped($this->policy->postKillWaitSeconds);
-            } catch (Throwable) {
-                // The original process failure remains primary; remaining cleanup must still run.
-            }
-        }
-
-        try {
-            $input->close();
-        } catch (Throwable $cleanupFailure) {
-            $failure ??= $cleanupFailure;
-        }
-
-        try {
-            ProcessIo::closePipes($pipes);
-        } catch (Throwable $cleanupFailure) {
-            $failure ??= $cleanupFailure;
-        }
-
-        try {
-            $handle?->close(wait: false);
-        } catch (Throwable $cleanupFailure) {
-            $failure ??= $cleanupFailure;
-        }
-
-        try {
-            $signals?->close();
-        } catch (Throwable $cleanupFailure) {
-            $failure ??= $cleanupFailure;
-        }
-        if ($primary === null && $failure !== null) {
-            throw $failure;
-        }
-    }
-
-    /**
-     * @return resource
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     */
-    private function inheritedStream(string $name): mixed
-    {
-        $stream = defined($name) ? constant($name) : null;
-        if (!is_resource($stream) || get_resource_type($stream) !== 'stream') {
-            throw new ProcessStartException(sprintf('Inherited process stream %s is unavailable.', $name));
-        }
-
-        return $stream;
-    }
-
-    /**
-     * @return resource|array{0: string, 1: string, 2?: string}
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     */
-    private function outputDescriptor(IoMode $mode, string $inherit): mixed
-    {
-        return match ($mode) {
-            IoMode::CAPTURE, IoMode::STREAM, IoMode::CAPTURE_AND_STREAM => ['pipe', 'w'],
-            IoMode::INHERIT => $this->inheritedStream($inherit),
-            IoMode::NULL => ['file', self::nullDevice(), 'w'],
-        };
-    }
-
-    /**
-     * @param array<int, resource> $pipes
-     * @param-out array<int, resource> $pipes
-     * @param-out ProcessHandle $handle
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     * @throws \Throwable
-     */
-    private function start(PreparedCommand $prepared, ?ProcessHandle &$handle, array &$pipes): void
-    {
-        ProcessHandle::prepareSpawn();
-        $command = $prepared->command;
-        $descriptors = [
-            0 => $command->inheritInput ? $this->inheritedStream('STDIN') : ($command->stdin === null ? ['file', self::nullDevice(), 'r'] : ['pipe', 'r']),
-            1 => $this->outputDescriptor($command->stdoutMode, 'STDOUT'),
-            2 => $this->outputDescriptor($command->stderrMode, 'STDERR'),
-        ];
-        $pipes = [];
-        $openedPipes = [];
-        $process = proc_open(
-            $prepared->argv,
-            $descriptors,
-            $openedPipes,
-            $prepared->cwd,
-            $prepared->environment,
-            ['bypass_shell' => true],
-        );
-
-        if (!is_resource($process)) {
-            throw new ProcessStartException('Unable to start child process.');
-        }
-
-        $handle = new ProcessHandle($process, isolateGroup: !$command->inheritInput);
-        foreach ([0, 1, 2] as $index) {
-            if (isset($openedPipes[$index])) {
-                $pipes[$index] = $openedPipes[$index];
-            }
-        }
-
-        foreach ($pipes as $pipe) {
-            if (PHP_OS_FAMILY === 'Windows') {
-                // PHP 8.5+ can select read-only pipes; perform one native read per readiness event.
-                stream_set_chunk_size($pipe, 1);
-            } elseif (!stream_set_blocking($pipe, false)) {
-                throw new ProcessStartException('Unable to configure a child-process pipe as non-blocking.');
-            }
+        if (PHP_OS_FAMILY === 'Windows' || $control?->handleSignals === true || $command->inheritInput) {
+            throw new ProcessStartException('Cooperative process execution requires POSIX, noninteractive input and no process-wide signal handlers.');
         }
     }
 

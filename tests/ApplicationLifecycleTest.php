@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
-use Infocyph\Runwire\Exception\RequestLifecycleException;
+namespace Infocyph\Runwire\Tests;
+
+use ArrayObject;
 use Infocyph\Runwire\Exception\ApplicationShutdownException;
+use Infocyph\Runwire\Exception\RequestLifecycleException;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\HttpRequest;
@@ -11,11 +14,17 @@ use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\RequestContext;
+use Infocyph\Runwire\Runtime\AdmissionPolicy;
 use Infocyph\Runwire\Runtime\ApplicationLifecycle;
 use Infocyph\Runwire\Runtime\ApplicationLifecycleHooks;
 use Infocyph\Runwire\Runtime\RequestResetterInterface;
 use Infocyph\Runwire\RuntimeContext;
 use Infocyph\Runwire\Supervisor\Enum\ShutdownReason;
+use InvalidArgumentException;
+use LogicException;
+use OverflowException;
+use RuntimeException;
+use Throwable;
 
 /**
  * @throws \OverflowException
@@ -544,4 +553,251 @@ it('latches asynchronous reset failure when a delayed response later terminates'
         ->and($request->context->completed())->toBeTrue()
         ->and($lifecycle->healthy())->toBeFalse()
         ->and($lifecycle->healthFailure())->toBe($failure);
+});
+
+it('releases admitted request state when lifecycle observer registration fails', function (): void {
+    $runtime = RuntimeContext::standalone();
+    $handled = 0;
+    $lifecycle = new ApplicationLifecycle(
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use (&$handled): void {
+            unset($request);
+            ++$handled;
+            $writer->end();
+        },
+        $runtime,
+        admission: new AdmissionPolicy(maxActiveRequests: 1),
+    );
+    $request = lifecycleRequest();
+    for ($i = 0; $i < 64; ++$i) {
+        $request->context->cancellation->onCancel(static function (): void {});
+    }
+
+    expect(fn() => $lifecycle->handle($request, lifecycleWriter()))->toThrow(OverflowException::class);
+    expect($request->context->completed())->toBeTrue()
+        ->and($runtime->metrics->snapshot()->requestsActive)->toBe(0)
+        ->and($handled)->toBe(0);
+    $next = lifecycleRequest();
+    $lifecycle->handle($next, lifecycleWriter());
+    expect($next->context->completed())->toBeTrue()
+        ->and($handled)->toBe(1)
+        ->and($runtime->metrics->snapshot()->requestsActive)->toBe(0);
+    $lifecycle->shutdown();
+});
+
+it('preserves the handler failure when the completion observer also fails', function (): void {
+    $runtime = RuntimeContext::standalone();
+    $request = lifecycleRequest('/completion-fault');
+    $primary = new RuntimeException('handler failed');
+    $secondary = new RuntimeException('completion observer failed');
+    $request->context->observeCompletion(static function () use ($secondary): never {
+        throw $secondary;
+    });
+    $lifecycle = new ApplicationLifecycle(
+        static function (HttpRequest $request) use ($primary): never {
+            $request->context->setAttribute('private', true);
+
+            throw $primary;
+        },
+        $runtime,
+        admission: new AdmissionPolicy(maxActiveRequests: 1),
+    );
+    $caught = null;
+    try {
+        $lifecycle->handle($request, lifecycleWriter());
+    } catch (RequestLifecycleException $error) {
+        $caught = $error;
+    }
+    \PHPUnit\Framework\Assert::assertInstanceOf(RequestLifecycleException::class, $caught);
+    expect($caught->requestFailure)->toBe($primary)
+        ->and($caught->resetFailures)->toBe([$secondary])
+        ->and($request->context->completed())->toBeTrue()
+        ->and($request->context->attributes())->toBe([])
+        ->and($lifecycle->healthFailure())->toBe($secondary)
+        ->and($runtime->metrics->snapshot()->requestsActive)->toBe(0)
+        ->and($runtime->metrics->snapshot()->requestsFailedTotal)->toBe(1)
+        ->and(fn() => $lifecycle->handle(lifecycleRequest(), lifecycleWriter()))
+        ->toThrow(LogicException::class, 'unhealthy');
+    $lifecycle->shutdown();
+});
+
+it('counts a late request cleanup failure exactly once and refuses worker reuse', function (): void {
+    $runtime = RuntimeContext::standalone();
+    $request = lifecycleRequest('/late-cleanup');
+    $failure = new RuntimeException('completion observer failed');
+    $request->context->observeCompletion(static function () use ($failure): never {
+        throw $failure;
+    });
+    $lifecycle = new ApplicationLifecycle(
+        static function (HttpRequest $request, ResponseWriterInterface $writer): void {
+            $request->context->setAttribute('private', true);
+            $writer->end();
+        },
+        $runtime,
+    );
+    expect(fn() => $lifecycle->handle($request, lifecycleWriter()))
+        ->toThrow(RequestLifecycleException::class)
+        ->and($request->context->completed())->toBeTrue()
+        ->and($request->context->attributes())->toBe([])
+        ->and($lifecycle->healthFailure())->toBe($failure)
+        ->and($runtime->metrics->snapshot()->requestsActive)->toBe(0)
+        ->and($runtime->metrics->snapshot()->requestsFailedTotal)->toBe(1);
+    $request->context->complete();
+    expect($runtime->metrics->snapshot()->requestsFailedTotal)->toBe(1);
+    $lifecycle->shutdown();
+});
+
+it('reuses immutable overload feedback independently for HTTP/1 and HTTP/2 under sustained rejection', function (): void {
+    $runtime = RuntimeContext::standalone();
+    $controller = new \Infocyph\Runwire\Runtime\Internal\AdmissionController(
+        new AdmissionPolicy(maxActiveRequests: 1, retryAfterSeconds: 7),
+        $runtime->metrics,
+    );
+    expect($controller->admit(ProtocolVersion::HTTP_1_1))->toBeTrue();
+    $headersByProtocol = [];
+
+    foreach ([ProtocolVersion::HTTP_1_1, ProtocolVersion::HTTP_2] as $version) {
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            expect($controller->admit($version))->toBeFalse();
+            $request = new HttpRequest('GET', '/', $version, new Headers(), new BufferedRequestBody(''));
+            $writer = new CallbackResponseWriter(
+                static function (int $status, Headers $headers) use (&$headersByProtocol, $version): void {
+                    expect($status)->toBe(503)
+                        ->and($headers->first('retry-after'))->toBe('7')
+                        ->and($headers->first('content-length'))->toBe('0')
+                        ->and($headers->first('connection'))->toBe($version === ProtocolVersion::HTTP_1_1 ? 'close' : null);
+                    $headersByProtocol[$version->value][] = $headers;
+                },
+                static function (): void {},
+                static function (): void {},
+                1_024,
+            );
+            $controller->writeOverloadResponse($request, $writer);
+            expect($writer->isEnded())->toBeTrue();
+            $controller->writeOverloadResponse($request, $writer);
+        }
+    }
+
+    foreach ($headersByProtocol as $headers) {
+        expect($headers)->toHaveCount(3)
+            ->and($headers[0])->toBe($headers[1])
+            ->and($headers[1])->toBe($headers[2]);
+    }
+    expect($runtime->metrics->snapshot()->requestsFailedTotal)->toBe(6);
+    $controller->release(ProtocolVersion::HTTP_1_1);
+    expect($controller->admit(ProtocolVersion::HTTP_2))->toBeTrue();
+    $controller->release(ProtocolVersion::HTTP_2);
+});
+
+it('rejects recursive startup without executing boot or warmup twice', function (): void {
+    $events = [];
+    $owner = new class {
+        public ?ApplicationLifecycle $lifecycle = null;
+
+        public function lifecycle(): ApplicationLifecycle
+        {
+            return $this->lifecycle ?? throw new LogicException('Fixture lifecycle not published.');
+        }
+    };
+    $lifecycle = new ApplicationLifecycle(
+        static function (): void {},
+        RuntimeContext::standalone(),
+        hooks: new ApplicationLifecycleHooks(
+            boot: static function () use ($owner, &$events): void {
+                $events[] = 'boot';
+                $owner->lifecycle()->start();
+            },
+            warmup: static function () use (&$events): void {
+                $events[] = 'warmup';
+            },
+            shutdown: static function () use (&$events): void {
+                $events[] = 'shutdown';
+            },
+        ),
+    );
+    $owner->lifecycle = $lifecycle;
+    expect(fn() => $lifecycle->start())->toThrow(\Infocyph\Runwire\Exception\ApplicationStartupException::class)
+        ->and(fn() => $lifecycle->start())->toThrow(LogicException::class);
+    $lifecycle->shutdown();
+    expect($events)->toBe(['boot', 'shutdown']);
+});
+
+it('does not warm up after boot initiates shutdown and prevents recursive shutdown hooks', function (): void {
+    $events = [];
+    $owner = new class {
+        public ?ApplicationLifecycle $lifecycle = null;
+
+        public function lifecycle(): ApplicationLifecycle
+        {
+            return $this->lifecycle ?? throw new LogicException('Fixture lifecycle not published.');
+        }
+    };
+    $lifecycle = new ApplicationLifecycle(
+        static function (): void {},
+        RuntimeContext::standalone(),
+        hooks: new ApplicationLifecycleHooks(
+            boot: static function () use ($owner, &$events): void {
+                $events[] = 'boot';
+                $owner->lifecycle()->shutdown();
+            },
+            warmup: static function () use (&$events): void {
+                $events[] = 'warmup';
+            },
+            drain: static function () use ($owner, &$events): void {
+                $events[] = 'drain';
+                $owner->lifecycle()->shutdown();
+            },
+            shutdown: static function () use (&$events): void {
+                $events[] = 'shutdown';
+            },
+        ),
+    );
+    $owner->lifecycle = $lifecycle;
+    try {
+        $lifecycle->start();
+        \PHPUnit\Framework\Assert::fail('Expected startup interruption.');
+    } catch (\Infocyph\Runwire\Exception\ApplicationStartupException $error) {
+        expect($error->getPrevious()?->getMessage())->toContain('startup interrupted');
+    }
+    expect(fn() => $lifecycle->handle(lifecycleRequest(), lifecycleWriter()))->toThrow(LogicException::class);
+    $lifecycle->shutdown();
+    expect($events)->toBe(['boot', 'drain', 'shutdown']);
+});
+
+it('retires an unbooted application without running hooks or allowing later startup', function (): void {
+    $events = [];
+    $lifecycle = new ApplicationLifecycle(
+        static function (): void {},
+        RuntimeContext::standalone(),
+        hooks: new ApplicationLifecycleHooks(
+            boot: static function () use (&$events): void {
+                $events[] = 'boot';
+            },
+            drain: static function () use (&$events): void {
+                $events[] = 'drain';
+            },
+            shutdown: static function () use (&$events): void {
+                $events[] = 'shutdown';
+            },
+        ),
+    );
+    $lifecycle->shutdown();
+    $lifecycle->shutdown();
+    expect($lifecycle->start(...))->toThrow(LogicException::class)
+        ->and(fn() => $lifecycle->handle(lifecycleRequest(), lifecycleWriter()))->toThrow(LogicException::class)
+        ->and($events)->toBe([]);
+});
+
+it('redacts lifecycle summary messages while retaining original failures for trusted callers', function (): void {
+    $cause = new RuntimeException('private-upstream-credential');
+    $cleanup = new RuntimeException('private-reset-secret');
+    $startup = new \Infocyph\Runwire\Exception\ApplicationStartupException(\Infocyph\Runwire\Runtime\Enum\ApplicationStartupPhase::BOOT, $cause);
+    $shutdown = new ApplicationShutdownException($cause, [$cleanup]);
+    $request = new RequestLifecycleException($cause, [$cleanup]);
+
+    foreach ([$startup, $shutdown, $request] as $error) {
+        expect($error->getMessage())->not->toContain('private-')
+            ->and($error->getPrevious())->toBe($cause);
+    }
+    expect($shutdown->shutdownFailures)->toBe([$cleanup])
+        ->and($request->resetFailures)->toBe([$cleanup]);
 });

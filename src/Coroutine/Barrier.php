@@ -8,8 +8,8 @@ use Infocyph\Runwire\Coroutine\Exception\BarrierBrokenException;
 use Infocyph\Runwire\Coroutine\Exception\SynchronizationException;
 use Infocyph\Runwire\Coroutine\Internal\FiberScheduler;
 use Infocyph\Runwire\Coroutine\Internal\PrimitiveWaiter;
-use Infocyph\Runwire\Exception\CancelledException;
 use InvalidArgumentException;
+use Throwable;
 
 /** Coordinates a fixed number of coroutine parties at reusable synchronization generations. */
 final class Barrier
@@ -68,10 +68,17 @@ final class Barrier
         $cancellation = $this->scheduler->currentCancellation();
         $cancellation->throwIfCancelled();
         $generation = $this->generation;
+        if ($generation === PHP_INT_MAX) {
+            throw new SynchronizationException('Coroutine barrier generation space is exhausted.');
+        }
         if ($this->parties === 1) {
             ++$this->generation;
 
             return $generation;
+        }
+
+        if ($this->arrived < $this->parties - 1 && $this->nextWaiterId === PHP_INT_MAX) {
+            throw new SynchronizationException('Coroutine barrier waiter handle space is exhausted.');
         }
 
         ++$this->arrived;
@@ -98,7 +105,7 @@ final class Barrier
             }
 
             return $completedGeneration;
-        } catch (CancelledException $error) {
+        } catch (Throwable $error) {
             if ($this->generation === $generation && array_key_exists($id, $this->waiters)) {
                 unset($this->waiters[$id]);
                 $this->breakGeneration($generation);

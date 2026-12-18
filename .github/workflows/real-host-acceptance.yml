@@ -2,6 +2,7 @@ name: "Real Hosted Runtime Acceptance"
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     branches: [ "main", "master", "develop", "development" ]
   workflow_dispatch:
 
@@ -9,11 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: hosted-${{ github.event.pull_request.number || github.ref }}
+  group: hosted-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'release-qualification' && github.event.label.name || 'qualification' }}
   cancel-in-progress: true
 
 jobs:
   frankenphp-worker:
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'release-qualification') && (contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft))
     name: "Real FrankenPHP worker - PHP ${{ matrix.php-version }}"
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -24,6 +26,9 @@ jobs:
     steps:
       - name: Checkout Runwire
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup Composer
         uses: shivammathur/setup-php@v2
@@ -48,10 +53,35 @@ jobs:
           container="runwire-frankenphp-${{ matrix.php-version }}-$GITHUB_RUN_ID"
           out="$(mktemp -d)"
           cleanup() {
+            status=$?
+            if [ "$status" != 0 ]; then
+              docker inspect "$container" --format 'state={{.State.Status}} exit={{.State.ExitCode}} failure={{.State.Error}}' >&2 || true
+              docker logs --tail 100 "$container" >&2 || true
+              for response in "$out"/*.json; do
+                [ -f "$response" ] || continue
+                printf '\n%s (first 4096 bytes):\n' "$(basename "$response")" >&2
+                head -c 4096 "$response" >&2
+                printf '\n' >&2
+              done
+            fi
             docker rm -f "$container" >/dev/null 2>&1 || true
             rm -rf "$out"
           }
           trap cleanup EXIT
+
+          # Exercise an explicit persistent-worker configuration rather than
+          # inheriting the image's evolving default Caddyfile and routes.
+          cat > "$out/Caddyfile" <<'CADDYFILE'
+          {
+            frankenphp {
+              worker /app/public/index.php 1
+            }
+          }
+          http://:80 {
+            root * /app/public
+            php_server
+          }
+          CADDYFILE
 
           port="$(php -r '
           $server = stream_socket_server("tcp://127.0.0.1:0", $code, $error);
@@ -67,8 +97,7 @@ jobs:
           docker image inspect "$image" --format 'entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}}'
           if ! docker run -d --name "$container" --entrypoint /usr/local/bin/frankenphp \
             -p "127.0.0.1:$port:80" \
-            -e "SERVER_NAME=:80" \
-            -e "FRANKENPHP_CONFIG=worker /app/public/index.php 1" \
+            -v "$out/Caddyfile:/etc/frankenphp/Caddyfile:ro" \
             -v "$PWD/tests/fixtures/frankenphp-live:/app/public:ro" \
             -v "$PWD:/runwire:ro" \
             "$image" run --config /etc/frankenphp/Caddyfile --adapter caddyfile \
@@ -84,6 +113,7 @@ jobs:
           ready=0
           for attempt in $(seq 1 120); do
             if curl -fsS --max-time 2 "http://127.0.0.1:$port/index.php?case=ready" >"$out/ready.json" 2>/dev/null; then
+              jq -e '.method == "GET" and .target == "/index.php?case=ready" and .fresh_context == true and (.pid | type) == "number" and .sequence >= 1 and .prior_cleanup == (.sequence - 1)' "$out/ready.json" >/dev/null
               ready=1
               break
             fi
@@ -116,12 +146,18 @@ jobs:
             and .[0].sequence >= 2
             and .[1].sequence == .[0].sequence + 1
             and .[2].sequence == .[1].sequence + 1
+            and all(.[]; .fresh_context == true and (.request_id | type) == "string" and .prior_cleanup == (.sequence - 1))
+            and ([.[].request_id] | unique | length) == 3
           ' "$out/request-1.json" "$out/request-2.json" "$out/request-3.json"
 
           echo "Real FrankenPHP worker: persistent PID, sequential generation, fresh HTTP request context PASS"
+          python3 qa/reference/host-header-fidelity.py "$port" /index.php
+          python3 qa/reference/host-framing-probe.py "$port" "/index.php?case=header-fidelity"
           python3 qa/reference/host-disconnect-probe.py "$port" /index.php
+          python3 qa/reference/host-resource-churn.py "$port" /index.php
 
   roadrunner-worker:
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'release-qualification') && (contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft))
     name: "Real RoadRunner worker - PHP ${{ matrix.php-version }}"
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -132,6 +168,9 @@ jobs:
     steps:
       - name: Checkout Runwire
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup PHP and Composer
         uses: shivammathur/setup-php@v2
@@ -270,13 +309,17 @@ jobs:
             exit 1
           fi
           echo "Real RoadRunner persistent PHP ${{ matrix.php-version }} worker PASS"
+          python3 qa/reference/host-header-fidelity.py "$port" /rr
+          python3 qa/reference/host-framing-probe.py "$port" "/rr?case=header-fidelity"
           python3 qa/reference/host-disconnect-probe.py "$port" /rr
+          python3 qa/reference/host-resource-churn.py "$port" /rr
           kill -TERM "$rr_pid"
           wait "$rr_pid" || true
           rr_pid=""
           bash qa/reference/roadrunner-native-stream.sh "$rr" "$port"
 
   fpm-request:
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'release-qualification') && (contains(github.event.pull_request.labels.*.name, 'release-qualification') || !github.event.pull_request.draft))
     name: "Real PHP-FPM request scope - PHP ${{ matrix.php-version }}"
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -287,6 +330,9 @@ jobs:
     steps:
       - name: Checkout Runwire
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup PHP and Composer
         uses: shivammathur/setup-php@v2
@@ -385,7 +431,7 @@ jobs:
           jq -s . "$tmp/request-1.json" "$tmp/request-2.json" "$tmp/request-3.json"
           jq -se '
             length == 3
-            and all(.[]; .method == "GET" and .sapi == "fpm-fcgi" and .pid >= 1 and .sequence == 1
+            and all(.[]; .method == "GET" and .sapi == "fpm-fcgi" and .pid >= 1 and .sequence == 1 and .abort_observation_enabled == true
               and .file_roundtrip == true and .file_closed == true
               and .socket_roundtrip == true and .socket_closed == true)
             and .[0].target == "/index.php?case=1"
@@ -393,4 +439,46 @@ jobs:
             and .[2].target == "/index.php?case=3"
           ' "$tmp/request-1.json" "$tmp/request-2.json" "$tmp/request-3.json"
           echo "Real PHP-FPM request-scope isolation PASS"
+
+          # FastCGI exposes host metadata, not raw inbound HTTP framing.
+          for method in POST HEAD; do
+            payload=""
+            if [ "$method" = POST ]; then payload="fidelity-body"; fi
+            printf '%s' "$payload" | env -i \
+              PATH="$PATH" \
+              REQUEST_METHOD="$method" \
+              REQUEST_URI="/index.php?case=fidelity" \
+              QUERY_STRING="case=fidelity" \
+              SCRIPT_FILENAME="/runwire/tests/fixtures/fpm-live/index.php" \
+              SCRIPT_NAME="/index.php" \
+              DOCUMENT_ROOT="/runwire/tests/fixtures/fpm-live" \
+              SERVER_PROTOCOL="HTTP/1.1" \
+              SERVER_NAME=localhost \
+              SERVER_PORT=80 \
+              REMOTE_ADDR=127.0.0.1 \
+              CONTENT_TYPE=application/octet-stream \
+              CONTENT_LENGTH="${#payload}" \
+              HTTP_COOKIE="session=a+b; literal=%2F" \
+              cgi-fcgi -bind -connect "127.0.0.1:$port" >"$tmp/fidelity-$method.raw"
+          done
+          python3 - "$tmp" <<'PY'
+          import pathlib
+          import sys
+
+          for method in ("POST", "HEAD"):
+              raw = (pathlib.Path(sys.argv[1]) / f"fidelity-{method}.raw").read_bytes()
+              separator = b"\r\n\r\n" if b"\r\n\r\n" in raw else b"\n\n"
+              head, body = raw.split(separator, 1)
+              fields = {}
+              for line in head.splitlines():
+                  name, value = line.split(b":", 1)
+                  fields.setdefault(name.lower(), []).append(value.strip())
+              assert fields[b"status"][0].startswith(b"201 "), fields
+              assert fields[b"content-length"] == [b"13"], fields
+              assert fields[b"x-request-method"] == [method.encode()], fields
+              assert fields[b"x-cookie-observed"] == [b"session=a+b; literal=%2F"], fields
+              assert fields[b"set-cookie"] == [b"first=one; Path=/", b"second=two; Path=/"], fields
+              assert body == (b"fidelity-body" if method == "POST" else b""), body
+          PY
+          echo "Real PHP-FPM POST body, HEAD suppression, status, raw host cookie and repeated Set-Cookie PASS"
 

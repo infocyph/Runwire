@@ -10,6 +10,9 @@ use Infocyph\Runwire\Supervisor\Internal\WorkerChildRuntime;
 use Infocyph\Runwire\Supervisor\WorkerGroup;
 use LogicException;
 use RuntimeException;
+use function Infocyph\Runwire\Tests\Support\waitStatus;
+
+require_once __DIR__ . '/Support/ProcessFixture.php';
 
 it('reports safe worker-fatal cause metadata without changing exit semantics', function (bool $warmup, int $expectedExitCode, bool $anonymous): void {
     $log = tempnam(sys_get_temp_dir(), 'runwire-fatal-log-');
@@ -50,15 +53,7 @@ it('reports safe worker-fatal cause metadata without changing exit semantics', f
 
         $status = 0;
         $waitedPid = pcntl_waitpid($pid, $status);
-        // PCNTL returns an int status; normalize the by-reference value through
-        // a real runtime guard rather than relying on analyzer-specific inference.
-        $exitStatus = (static function (mixed $value): int {
-            if (!is_int($value)) {
-                throw new RuntimeException('Worker wait status must be an integer.');
-            }
-
-            return $value;
-        })($status);
+        $exitStatus = waitStatus($status);
         expect($waitedPid)->toBe($pid)
             ->and(pcntl_wifexited($exitStatus))->toBeTrue()
             ->and(pcntl_wexitstatus($exitStatus))->toBe($expectedExitCode);
@@ -93,3 +88,22 @@ it('reports safe worker-fatal cause metadata without changing exit semantics', f
     'anonymous application fatal preserves metadata and exit 70' => [false, 70, true],
     'anonymous warmup cause preserves metadata and exit 78' => [true, 78, true],
 ]);
+
+it('contains pre-bootstrap failure in the child instead of entering inherited supervisor cleanup', function (): void {
+    [$pid, $stream] = WorkerChildRuntime::fork('normalization-failure', 0, static function ($readyStream): never {
+        fclose($readyStream);
+
+        throw new RuntimeException('private normalization detail');
+    });
+
+    try {
+        expect($pid)->toBeGreaterThan(0);
+        $status = 0;
+        expect(pcntl_waitpid($pid, $status))->toBe($pid);
+        $exitStatus = waitStatus($status);
+        expect(pcntl_wifexited($exitStatus))->toBeTrue()
+            ->and(pcntl_wexitstatus($exitStatus))->toBe(70);
+    } finally {
+        fclose($stream);
+    }
+});

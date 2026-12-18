@@ -36,9 +36,13 @@ Optional runtime capabilities:
 | `ext-openssl`                     | native TLS and HTTP/2 ALPN                                                                                           |
 | `ext-swoole` / `ext-openswoole` | Swoole/OpenSwoole host runtime integration; select `RuntimeDriver::SWOOLE` explicitly when using this host adapter |
 | `ext-sockets`                     | optional low-level socket features                                                                                   |
+| `ext-zlib`                        | explicit streaming HTTP gzip and bounded WebSocket per-message deflate                                                |
+| Optional `runwire_native` build   | Linux non-thread-safe CLI socket activation and native PTY; PTY also needs the trusted session executable             |
 | OPcache                             | persistent bytecode caching                                                                                          |
 
 Without PCNTL/POSIX, native CLI uses Runwire's portable single-process runtime. Prefork-only capabilities are not advertised there.
+
+Runwire 4.2 adds bounded pull HTTP streaming, explicit streaming gzip, opt-in WebSocket deflate and native inbound HTTP/2 extended CONNECT. The optional Linux native extension supports validated inherited TCP/Unix/UDP listeners and native PTY sessions; both are capability-gated and fail closed rather than silently falling back. See the [protocol guide](docs/protocols-3.0.rst), [outbound handbook](docs/outbound-handbook-3.0.rst) and [socket activation guide](docs/transport-guide-3.0.rst#explicit-linux-socket-activation).
 
 ## Native HTTP quick start
 
@@ -160,7 +164,7 @@ Runwire 4.0 provides:
 
 - HTTP/1.1 over TCP/TLS;
 - HTTP/2 over TLS ALPN with HTTP/1.1 fallback;
-- RFC 6455 WebSocket upgrade over native HTTP/1.1;
+- RFC 6455 WebSocket upgrade over native HTTP/1.1 and opt-in inbound RFC 8441 over HTTP/2;
 - framed TCP and Unix-domain stream servers;
 - UDP datagram servers.
 
@@ -250,7 +254,7 @@ $server = Server::http(
 );
 ```
 
-Native WebSocket serving is intentionally HTTP/1.1-only in 4.0. Compression and HTTP/2 extended CONNECT are not advertised. Browser requests carrying `Origin` require an explicit application origin policy; that policy complements authentication rather than replacing it.
+Native WebSocket serving and outbound `WebSocketClient::connect()` support HTTP/1.1 ws/wss on qualified transports. Outbound wss requires a verified TLS policy. Per-message deflate is opt-in. Native H2 serving supports extended CONNECT when the server uses `new Http2Limits()->withWebSocketConnect()`; outbound `WebSocketClient::connect()` remains HTTP/1.1. Browser requests carrying `Origin` require an explicit application origin policy; that policy complements authentication rather than replacing it.
 
 ## Framed TCP example
 
@@ -403,6 +407,8 @@ Treat limit increases as capacity-planning decisions and verify them with soak/l
 
 Runwire 4.1 adds per-run cancellation, heartbeat and idle deadlines, inherited terminal I/O, opt-in parent signal handling, independent capture/stream budgets, and explicitly allowlisted executable lookup and environment inheritance. Known Linux descendants are tracked during termination. Windows PHP 8.5+ supports output capture and streaming; writable subprocess pipes and Windows descendant-tree ownership are not supported. Windows PHP 8.4 supports inherited or null descriptors only.
 
+Runwire 4.2 extends process execution with cooperative and asynchronous handles, plus optional Linux native PTY allocation and resize through `ProcessRunner::startTerminal()` and `TerminalOptions`. Native PTY support requires the installed native extension and session helper; inherited I/O and pipes remain separate modes.
+
 See the security guide before exposing process execution to application-controlled input, and the [process supervision handbook](docs/process-supervision-4.1.rst) for controls, migration and platform limits.
 
 Native prefork `Supervisor` workers also support opt-in per-slot consecutive restart budgets and bounded linear backoff. A confirmed clean self-recycle resets only that slot's streak, without resetting cumulative telemetry. Existing group-wide rolling budgets and exponential backoff remain the defaults. Fatal restart exhaustion exposes typed `SupervisorException` reason, group and slot metadata. See the [native supervision handbook](docs/supervision-handbook-3.0.rst#restart-recycle-and-shutdown).
@@ -423,6 +429,10 @@ Repository benchmark artifacts are regression/workload evidence, not a universal
 Report throughput together with p50/p95/p99 latency, errors, CPU, and RSS.
 
 See [performance qualification](docs/performance-qa-handbook-3.0.rst) for methodology, measurements and acceptance conditions.
+
+## Future direction
+
+Runwire 4.x prioritizes compatibility, bounded resource use, performance and production stability. A future major release may make selected opt-in capabilities the defaults or modernize incompatible APIs and runtime behavior. See the [public roadmap](docs/roadmap.rst) for proposed directions and migration expectations.
 
 ## Security
 

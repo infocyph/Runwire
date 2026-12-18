@@ -19,6 +19,10 @@ final class ByteQueue
     /** @var array<int, string> */
     private array $chunks = [];
 
+    private int $crlfScanIndex = 0;
+
+    private int $crlfScannedBytes = 0;
+
     private int $head = 0;
 
     private int $headOffset = 0;
@@ -77,6 +81,7 @@ final class ByteQueue
     {
         $this->budget?->release($this->bytes);
         $this->chunks = [];
+        $this->crlfScanIndex = 0;
         $this->head = 0;
         $this->headOffset = 0;
         $this->bytes = 0;
@@ -91,24 +96,66 @@ final class ByteQueue
         if ($bytes < 0 || $bytes > $this->bytes) {
             throw new InvalidArgumentException('Discard length exceeds queued bytes.');
         }
+        if ($bytes === 0) {
+            return;
+        }
+        if ($bytes === $this->bytes) {
+            $this->clear();
+
+            return;
+        }
+
+        $this->crlfScanIndex = 0;
         $remaining = $bytes;
         while ($remaining > 0 && isset($this->chunks[$this->head])) {
             $available = strlen($this->chunks[$this->head]) - $this->headOffset;
             if ($remaining < $available) {
                 $this->headOffset += $remaining;
-                $this->bytes -= $remaining;
-                $this->budget?->release($remaining);
+                $remaining = 0;
 
-                return;
+                break;
             }
             $remaining -= $available;
-            $this->bytes -= $available;
-            $this->budget?->release($available);
             unset($this->chunks[$this->head]);
             ++$this->head;
             $this->headOffset = 0;
         }
+        $discarded = $bytes - $remaining;
+        $this->bytes -= $discarded;
+        $this->budget?->release($discarded);
         $this->compact();
+    }
+
+    /**
+     * Find the first CRLF without joining chunks or consuming their budget.
+     * Offsets are relative to the logical queue head, including a split CRLF.
+     * An unsuccessful search resumes at newly appended chunks until consumption.
+     */
+    public function firstCrlfOffset(): ?int
+    {
+        $index = max($this->head, $this->crlfScanIndex);
+        $resuming = $index > $this->head;
+        $total = $resuming ? $this->crlfScannedBytes : 0;
+        $offset = $resuming ? 0 : $this->headOffset;
+        $previousCr = $resuming && str_ends_with($this->chunks[$index - 1], "\r");
+        while (isset($this->chunks[$index])) {
+            $chunk = $this->chunks[$index];
+            if ($previousCr && $chunk[$offset] === "\n") {
+                return $total - 1;
+            }
+            $position = strpos($chunk, "\r\n", $offset);
+            if ($position !== false) {
+                return $total + $position - $offset;
+            }
+            $total += strlen($chunk) - $offset;
+            $previousCr = str_ends_with($chunk, "\r");
+            $offset = 0;
+            ++$index;
+        }
+        $this->crlfScanIndex = $index;
+        $this->crlfScannedBytes = $total;
+
+        return null;
     }
 
     /**
@@ -126,6 +173,31 @@ final class ByteQueue
         return $this->headOffset === 0 && $length === $available
             ? $chunk
             : substr($chunk, $this->headOffset, $length);
+    }
+
+    /**
+     * Coalesce only a short head with bounded adjacent chunks for a single queued write.
+     * Never consumes or reserves queue bytes; retain the no-copy path for large heads.
+     */
+    public function frontBatch(int $maxBytes): string
+    {
+        $front = $this->front($maxBytes);
+        $length = strlen($front);
+        $limit = min($maxBytes, $this->bytes, 16_384);
+        if ($length === 0 || $length >= 1_024 || $length >= $limit) {
+            return $front;
+        }
+
+        $end = $this->head + 16;
+        for ($index = $this->head + 1; $length < $limit && $index < $end && isset($this->chunks[$index]); ++$index) {
+            $chunk = $this->chunks[$index];
+            $remaining = $limit - $length;
+            $take = min($remaining, strlen($chunk));
+            $front .= $take === strlen($chunk) ? $chunk : substr($chunk, 0, $take);
+            $length += $take;
+        }
+
+        return $front;
     }
 
     /**
@@ -155,6 +227,10 @@ final class ByteQueue
             return $this->front($remaining);
         }
 
+        if ($remaining === $this->bytes && $this->headOffset === 0) {
+            return implode('', $this->chunks);
+        }
+
         $parts = [];
         $index = $this->head;
         $offset = $this->headOffset;
@@ -170,7 +246,7 @@ final class ByteQueue
             $offset = 0;
         }
 
-        return count($parts) === 1 ? $parts[0] : implode('', $parts);
+        return implode('', $parts);
     }
 
     /**
@@ -196,6 +272,34 @@ final class ByteQueue
             return $result;
         }
 
+        if ($remaining === $this->bytes && $this->headOffset === 0) {
+            $result = implode('', $this->chunks);
+            $this->clear();
+
+            return $result;
+        }
+
+        return $this->readChunks($remaining);
+    }
+
+    private function compact(): void
+    {
+        if ($this->bytes === 0) {
+            $this->clear();
+
+            return;
+        }
+        if ($this->head < self::COMPACT_HEAD || $this->head * 2 < $this->head + count($this->chunks)) {
+            return;
+        }
+        $this->chunks = array_values($this->chunks);
+        $this->head = 0;
+    }
+
+    /** Consume a partial or offset chunk sequence with aggregate accounting. */
+    private function readChunks(int $remaining): string
+    {
+        $this->crlfScanIndex = 0;
         $requested = $remaining;
         $parts = [];
         while ($remaining > 0 && isset($this->chunks[$this->head])) {
@@ -221,15 +325,6 @@ final class ByteQueue
         $this->budget?->release($requested - $remaining);
         $this->compact();
 
-        return count($parts) === 1 ? $parts[0] : implode('', $parts);
-    }
-
-    private function compact(): void
-    {
-        if ($this->head < self::COMPACT_HEAD || $this->head * 2 < $this->head + count($this->chunks)) {
-            return;
-        }
-        $this->chunks = array_values($this->chunks);
-        $this->head = 0;
+        return implode('', $parts);
     }
 }

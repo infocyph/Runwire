@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Tests;
 
+use Infocyph\Runwire\CancellationSource;
 use Infocyph\Runwire\Executor\ProcessExecutor;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
@@ -11,9 +12,12 @@ use Infocyph\Runwire\Http\Client\PooledHttp1Session;
 use Infocyph\Runwire\Interop\Psr\PsrMessageBridge;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Dialer;
 use Infocyph\Runwire\Network\HappyEyeballsDialer;
+use Infocyph\Runwire\RequestDeadline;
+use Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor;
 use InvalidArgumentException;
 use Nyholm\Psr7\Request;
 use RuntimeException;
@@ -45,7 +49,7 @@ it('rejects origin isolation and opportunistic H2/H3 pooling before dialing', fu
     }
 });
 
-it('reuses the same real keep-alive H1 socket for two requests and frees all leases', function (): void {
+it('reuses the same real keep-alive H1 socket for two requests and frees all leases', function (bool $enableMetrics): void {
     $listener = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
     \PHPUnit\Framework\Assert::assertIsResource($listener);
     stream_set_blocking($listener, false);
@@ -58,7 +62,9 @@ it('reuses the same real keep-alive H1 socket for two requests and frees all lea
     $executor = new ProcessExecutor($loop, 1, 1);
     $numeric = new Dialer($loop);
     $dialer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
-    $session = new PooledHttp1Session($loop, $dialer, $origin, 'test-scope');
+    $session = $enableMetrics
+        ? new PooledHttp1Session($loop, $dialer, $origin, 'test-scope')
+        : PooledHttp1Session::withoutMetrics($loop, $dialer, $origin, 'test-scope');
     $policy = new ClientProtocolPolicy(ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true);
     $accepted = 0;
     $served = 0;
@@ -112,7 +118,9 @@ it('reuses the same real keep-alive H1 socket for two requests and frees all lea
             ->and($done[1])->toBeNull()
             ->and($accepted)->toBe(1)
             ->and($served)->toBe(2)
-            ->and($session->metrics()['reuse_hits'])->toBe(1)
+            ->and($session->metrics()['enabled'])->toBe($enableMetrics)
+            ->and($session->metrics()['reuse_hits'])->toBe($enableMetrics ? 1 : 0)
+            ->and($session->metrics()['acquisitions'])->toBe($enableMetrics ? 2 : 0)
             ->and($session->metrics()['active'])->toBe(0);
     } finally {
         $session->close();
@@ -129,7 +137,7 @@ it('reuses the same real keep-alive H1 socket for two requests and frees all lea
         $executor->close();
         fclose($listener);
     }
-});
+})->with([true, false]);
 
 
 it('immediately cancels a queued same-origin lease without waiting for pool timeout', function (): void {
@@ -462,5 +470,57 @@ it('refuses an unapproved PSR request before acquiring a pooled HTTP/1 lease', f
         $resolver->close();
         $numeric->close();
         $executor->close();
+    }
+});
+
+it('removes a queued H1 lease when its caller deadline registration is rejected', function (): void {
+    $listener = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+    \PHPUnit\Framework\Assert::assertIsResource($listener);
+    $address = stream_socket_get_name($listener, false);
+    \PHPUnit\Framework\Assert::assertIsString($address);
+    $origin = 'http://' . $address;
+    $reactor = new BatchOSwooleReactor();
+    $loop = new SwooleLoop($reactor);
+    $executor = new ProcessExecutor($loop, 1, 1);
+    $numeric = new Dialer($loop);
+    $dialer = new HappyEyeballsDialer($loop, $numeric, new AsyncDnsResolver($executor));
+    $session = new PooledHttp1Session($loop, $dialer, $origin, 'tenant', maxConnections: 1);
+    $policy = new ClientProtocolPolicy(ProtocolVersion::HTTP_1_1, [ProtocolVersion::HTTP_1_1], allowPlaintext: true);
+    $source = new CancellationSource();
+    $called = false;
+
+    try {
+        $first = $session->send(
+            new ClientRequest('GET', $origin . '/held', protocol: $policy),
+            static function (): void {},
+            static function (): void {},
+            static function (): void {},
+        );
+        expect($session->metrics()['active'])->toBe(1);
+        $before = $loop->diagnostics()->timersActive;
+        $reactor->rejectAfterIn = 2;
+        $completion = static function () use (&$called): void {
+            $called = true;
+        };
+        expect(fn() => $session->send(
+            new ClientRequest('GET', $origin . '/rejected', protocol: $policy,
+                cancellation: $source->token(), deadline: RequestDeadline::afterSeconds(5.0, hrtime(true))),
+            static function (): void {},
+            static function (): void {},
+            $completion,
+        ))->toThrow(RuntimeException::class, 'Injected host timer rejection.');
+        expect($session->metrics()['waiting'])->toBe(0)
+            ->and($session->metrics()['active'])->toBe(1)
+            ->and($loop->diagnostics()->timersActive)->toBe($before)
+            ->and($source->token()->subscriptionCount())->toBe(0)
+            ->and($called)->toBeFalse();
+        $first->cancel();
+    } finally {
+        $session->close();
+        $source->dispose();
+        $dialer->close();
+        $numeric->close();
+        $executor->close();
+        fclose($listener);
     }
 });

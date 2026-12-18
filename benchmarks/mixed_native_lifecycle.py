@@ -53,14 +53,29 @@ async def wait_until(predicate, process, log_file, label, seconds=15):
     raise RuntimeError(f"Timed out waiting for {label}: {event_log(log_file)[-15:]!r}")
 
 
+async def control_request(path, request):
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_unix_connection(str(path), limit=1_048_577), timeout=3
+    )
+    try:
+        writer.write((json.dumps({"version": 1, **request}) + "\n").encode())
+        await writer.drain()
+        response = json.loads(await asyncio.wait_for(reader.readline(), timeout=3))
+        if response.get("version") != 1 or response.get("ok") is not True:
+            raise RuntimeError(f"Native control request failed: {response!r}")
+        return response
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
 async def request_http1(port):
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     context.set_alpn_protocols(["http/1.1"])
-    # A reload-completed callback immediately requests manual worker recycle.
-    # A TCP/TLS handshake may therefore be reset before any HTTP bytes are
-    # sent. Retry only that pre-request boundary, never an admitted request.
+    # Worker replacement may reset a TCP/TLS handshake before any HTTP bytes
+    # are sent. Retry only that pre-request boundary, never an admitted request.
     for attempt in range(3):
         try:
             reader, writer = await asyncio.wait_for(
@@ -347,12 +362,25 @@ async def exercise():
                 lambda ev: any(e.get("type") == "reload_completed" for e in ev),
                 process, events_file, "native supervisor rolling reload", 25,
             )
-            observed["after_reload"] = await complete_wave(tls_port, tcp_port, udp_port, process.pid)
-            events = await wait_until(
-                lambda ev: any(e.get("type") == "manual_recycle_requested" for e in ev),
-                process, events_file, "manual H1/H2 recycle", 10,
+            records = await wait_until(
+                lambda ev: any(e.get("type") == "reentrant_recycle" for e in ev),
+                process, events_file, "reentrant recycle rejection", 10,
             )
-            if not any(e.get("type") == "manual_recycle_requested" and e.get("accepted") for e in events):
+            if not any(e.get("type") == "reentrant_recycle" and e.get("accepted") is False for e in records):
+                raise RuntimeError("Runtime admitted reentrant recycle during reload completion.")
+            observed["after_reload"] = await complete_wave(tls_port, tcp_port, udp_port, process.pid)
+            # Synchronous lifecycle listeners cannot reenter topology mutation.
+            # Use the real runtime control boundary after completion notification.
+            control_path = Path(str(events_file) + ".sock")
+            status = await control_request(control_path, {"action": "status"})
+            runtime_id = status.get("runtime_id")
+            if not isinstance(runtime_id, str) or not runtime_id:
+                raise RuntimeError("Native control response had no runtime identity")
+            recycle = await control_request(control_path, {
+                "action": "recycle", "runtime_id": runtime_id,
+                "group": "http:mixed-http", "slot": 0,
+            })
+            if recycle["data"].get("accepted") is not True:
                 raise RuntimeError("Native HTTP manual recycle was not accepted.")
             await wait_until(
                 lambda ev: len([e for e in ev if e.get("type") == "worker_ready"
@@ -382,7 +410,8 @@ async def exercise():
                 "events": {event: sum(e.get("type") == event for e in event_log(events_file))
                            for event in ("worker_ready", "worker_restart_scheduled",
                                          "reload_started", "reload_completed",
-                                         "worker_recycle_started", "manual_recycle_requested")},
+                                         "worker_recycle_started")}
+                          | {"manual_recycle_requested": 1},
                 "waves": observed,
                 "simultaneous_h2_streams_per_wave": 8,
                 "cancelled_h2_streams_per_wave": 1,

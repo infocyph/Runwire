@@ -72,7 +72,8 @@ it('bounds receive work per event-loop callback during bursts', function (): voi
     fclose($client);
 
     expect($received)->toBe(6)
-        ->and($listener->receivedDatagrams())->toBe(6);
+        ->and($listener->receivedDatagrams())->toBe(6)
+        ->and($listener->diagnostics()['receiveBatchLimitHits'])->toBe(3);
 
     $listener->close();
 });
@@ -92,4 +93,26 @@ it('closes a datagram listener when an application callback fails', function ():
     expect($listener->isClosed())->toBeTrue();
 
     fclose($client);
+});
+
+it('distinguishes application UDP rejections, local sends and unavailable kernel drop telemetry', function (): void {
+    $listener = DatagramListener::bind('127.0.0.1:0', new DatagramOptions(maxDatagramBytes: 4));
+    $peer = DatagramListener::bind('127.0.0.1:0');
+
+    try {
+        expect($listener->sendTo('large', $peer->address())->state->value)->toBe('rejected_limit')
+            ->and($listener->sendTo('ok', $peer->address())->sent())->toBeTrue();
+        $listener->close();
+        expect($listener->sendTo('x', $peer->address())->state->value)->toBe('closed')
+            ->and($listener->diagnostics())->toBe([
+                'receivedDatagrams' => 0,
+                'rejectedDatagrams' => 0,
+                'receiveBatchLimitHits' => 0,
+                'sendOutcomes' => ['rejected_limit' => 1, 'sent' => 1, 'closed' => 1],
+                'kernelDroppedDatagrams' => null,
+            ]);
+    } finally {
+        $listener->close();
+        $peer->close();
+    }
 });

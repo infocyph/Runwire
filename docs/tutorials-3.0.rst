@@ -42,7 +42,7 @@ saturation, timeout or cancellation must be surfaced to the owner.
 WebSocket client and bounded TCP/Unix relay
 -------------------------------------------
 
-The experimental WebSocket client requires one Select-compatible loop,
+The outbound HTTP/1.1 WebSocket client requires one Select-compatible loop,
 a shared off-loop DNS/Happy Eyeballs dialer and a complete trust policy
 for wss. It rejects unexpected ALPN, untrusted certificates, invalid 101
 responses and subprotocol mismatches. A successful callback transfers

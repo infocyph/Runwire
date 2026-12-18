@@ -36,51 +36,6 @@ jobs:
       - name: Validate package metadata
         run: composer validate --strict --no-check-publish
 
-      - name: Verify strict release benchmark CPU affinity preflight
-        if: false # Deferred during process supervision implementation.
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v taskset >/dev/null
-          mkdir -p build
-          python3 benchmarks/release_cpu_affinity.py > build/release-cpu-affinity.json
-          jq -e 'type == "object"
-            and .mode == "pinned_distinct_physical_cores"
-            and (.server_cpu | type == "number")
-            and (.client_cpu | type == "number")
-            and .server_cpu != .client_cpu
-            and .same_server_cpu_for_baseline_and_candidate == true
-            and .client_separate_physical_core == true' build/release-cpu-affinity.json >/dev/null
-          taskset -c "$(jq -r '.server_cpu' build/release-cpu-affinity.json)" true
-          taskset -c "$(jq -r '.client_cpu' build/release-cpu-affinity.json)" true
-
-      - name: Capture reproducible published 4.0.1 benchmark runner topology
-        if: false # Deferred during process supervision implementation.
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 benchmarks/release_topology_inventory.py > build/release-topology-inventory.json
-          jq -e '.schema == "runwire-comparator-topology-v1"
-            and .published_baseline == "97b3be57f5d1c3f502cee685bc5ee8a9cc9a49cf"
-            and .candidate_source == env.GITHUB_SHA
-            and .experiment.paired_trials == 5
-            and .experiment.comparison_modes == ["aa", "ab"]
-            and .experiment.same_runner_calibration == true
-            and .experiment.regression_budget_percent == 2
-            and .experiment.trial_seconds == 180
-            and .experiment.warmup_seconds == 30
-            and .experiment.soak_seconds == 1800
-            and .isolation.client_separate_physical_core == true
-            and (.runner.allowed_logical_cores | length >= 2)' build/release-topology-inventory.json >/dev/null
-
-      - name: Upload benchmark topology inventory
-        if: false # Deferred with the topology preflight.
-        uses: actions/upload-artifact@v7
-        with:
-          name: runwire-benchmark-topology-php-${{ matrix.php-version }}
-          path: build/release-topology-inventory.json
-          retention-days: 90
-
       - name: Build Composer archive
         shell: bash
         run: |
@@ -114,6 +69,54 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Enforce production PHP source budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import subprocess
+          import zipfile
+
+          tracked = subprocess.check_output(
+              ["git", "ls-files", "-z", "--", "src", "runtime"]
+          ).decode().split("\0")
+          tracked_php = {name for name in tracked if name.endswith(".php")}
+          with zipfile.ZipFile("build/package/runwire-candidate.zip") as package:
+              entries = [item for item in package.infolist() if item.filename.endswith(".php")]
+              sizes = {item.filename: item.file_size for item in entries}
+              if len(sizes) != len(entries):
+                  raise SystemExit("Duplicate PHP archive entries")
+              missing = tracked_php - sizes.keys()
+              if missing:
+                  raise SystemExit(f"Tracked production PHP missing from archive: {sorted(missing)}")
+              if any(pathlib.Path(name).stat().st_size != sizes[name] for name in tracked_php):
+                  raise SystemExit("Tracked production PHP size differs from archive")
+              total = sum(sizes.values())
+          evidence = {
+              "source_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "tracked_src_runtime_files": len(tracked_php),
+              "packaged_php_files": len(sizes),
+              "production_php_bytes": total,
+              "preferred_ceiling_bytes": 2500000,
+              "maximum_bytes": 3500000,
+          }
+          pathlib.Path("build/production-source-budget.json").write_text(json.dumps(evidence, indent=2) + "\n")
+          print(json.dumps(evidence))
+          if total > evidence["maximum_bytes"]:
+              raise SystemExit("Production PHP exceeds the approved planning maximum")
+          PY
+
+      - name: Preserve production source budget evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runwire-source-budget-php-${{ matrix.php-version }}
+          path: build/production-source-budget.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Verify archive clean install and safe defaults
         shell: bash
@@ -149,18 +152,18 @@ jobs:
                 "url": "../package",
                 "options": {
                   "symlink": false,
-                  "versions": {"infocyph/runwire": "4.1.x-dev"}
+                  "versions": {"infocyph/runwire": "4.2.x-dev"}
                 }
               }
             ],
-            "require": {"infocyph/runwire": "4.1.x-dev"},
+            "require": {"infocyph/runwire": "4.2.x-dev"},
             "minimum-stability": "dev",
             "prefer-stable": true
           }
           JSON
           pushd "$workspace/consumer"
           composer install --no-interaction --no-progress --prefer-dist --no-scripts --no-plugins
-          composer show --format=json infocyph/runwire | jq -e '.versions | index("4.1.x-dev") != null' >/dev/null
+          composer show --format=json infocyph/runwire | jq -e '.versions | index("4.2.x-dev") != null' >/dev/null
           composer check-platform-reqs --no-dev
           cmp "$workspace/package/src/RuntimeOptions.php" vendor/infocyph/runwire/src/RuntimeOptions.php
           php -r '
