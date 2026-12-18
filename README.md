@@ -424,6 +424,10 @@ Report throughput together with p50/p95/p99 latency, errors, CPU, and RSS.
 
 See [performance qualification](docs/performance-qa-handbook-3.0.rst) for methodology, measurements and acceptance conditions.
 
+## Future direction
+
+Runwire 4.x prioritizes compatibility, bounded resource use, performance and production stability. A future major release may make selected opt-in capabilities the defaults or modernize incompatible APIs and runtime behavior. See the [public roadmap](docs/roadmap.rst) for proposed directions and migration expectations.
+
 ## Security
 
 Do not disclose suspected vulnerabilities in a public issue, discussion or pull request. Follow [SECURITY.md](SECURITY.md) and use [GitHub private vulnerability reporting](https://github.com/infocyph/Runwire/security/advisories/new).

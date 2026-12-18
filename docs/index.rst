@@ -26,6 +26,7 @@ If this is your first visit, read :doc:`start` and
 
    start
    features
+   roadmap
    handbook-3.0
    upgrade-4.0
    quickstart-lab-3.0
