@@ -21,7 +21,7 @@ For current capabilities and operational constraints, consult :doc:`features`,
 :doc:`transport-guide-3.0` and :doc:`process-supervision-4.1`.
 
 Potential direction for the next major release
----------------------------------------------
+----------------------------------------------
 
 A future 5.0 release may consolidate overlapping interfaces and promote
 qualified optional facilities to first-class or default behavior where doing
