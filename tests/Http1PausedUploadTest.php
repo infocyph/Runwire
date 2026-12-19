@@ -8,15 +8,17 @@ use Closure;
 use Infocyph\Runwire\Http\Client\ClientBodyReadyInterface;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
+use Infocyph\Runwire\Http\Client\ClientStreamingBody;
 use Infocyph\Runwire\Http\Client\Http1ConnectedExchange;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Connection;
 use Throwable;
 
 
-it('resumes a temporarily starved upload without reactor spinning or retaining socket ownership', function (bool $automatic): void {
+it('resumes a temporarily starved upload without reactor spinning or retaining socket ownership', function (bool $automatic, bool $shared): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     \PHPUnit\Framework\Assert::assertIsArray($pair);
     \PHPUnit\Framework\Assert::assertCount(2, $pair);
@@ -80,10 +82,11 @@ it('resumes a temporarily starved upload without reactor spinning or retaining s
 
     $loop = new SelectLoop();
     $connection = new Connection($loop, $clientSocket);
+    $bodySource = $shared ? new StreamingRequestBody(2, 4, 64, static function (): void {}) : null;
     $request = new ClientRequest(
         'POST',
         'http://example.test/slow',
-        body: $source,
+        body: $bodySource === null ? $source : new ClientStreamingBody($bodySource),
         protocol: new ClientProtocolPolicy(
             ProtocolVersion::HTTP_1_1,
             [ProtocolVersion::HTTP_1_1],
@@ -129,8 +132,14 @@ it('resumes a temporarily starved upload without reactor spinning or retaining s
             $loop->stop();
         },
     );
-    $releaseTimer = $loop->delay(0.01, static function () use ($source, $exchange, $automatic, &$resumed): void {
+    $releaseTimer = $loop->delay(0.01, static function () use ($source, $bodySource, $exchange, $automatic, &$resumed): void {
         $resumed = true;
+        if ($bodySource !== null) {
+            $bodySource->push('fragment');
+            $bodySource->finish();
+
+            return;
+        }
         $source->release($automatic);
         if (!$automatic) {
             $exchange->resumeUpload();
@@ -147,6 +156,7 @@ it('resumes a temporarily starved upload without reactor spinning or retaining s
             ->and($failure)->toBeNull()
             ->and($completed)->toBe($connection)
             ->and($connection->isPoolIdleSafe())->toBeTrue()
+            ->and($bodySource?->eof() ?? true)->toBeTrue()
             ->and($source->observing())->toBeFalse();
     } finally {
         $loop->cancel($releaseTimer);
@@ -160,4 +170,4 @@ it('resumes a temporarily starved upload without reactor spinning or retaining s
     expect($loop->diagnostics()->readWatchers)->toBe(0)
         ->and($loop->diagnostics()->writeWatchers)->toBe(0)
         ->and($loop->diagnostics()->timersActive)->toBe(0);
-})->with([true, false]);
+})->with([[true, false], [false, false], [true, true]]);

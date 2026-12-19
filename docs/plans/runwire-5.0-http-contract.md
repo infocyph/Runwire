@@ -96,3 +96,7 @@ The 4.2 declaration gate continues to reject unapproved deltas. Recheck the exac
 ## P02-02 Native H1 ingress
 
 The native H1 parser already drives the shared `RequestBodyInterface`. Framing admission precedes `100 Continue`, queue limits pause and resume parsing, and early completion drains or closes the original request before pipeline reuse. Keep this path and its scheduling and worker-byte limits. The focused native H1 suites cover fragmented headers, fixed-length and chunked bodies, premature close, and pipelined messages.
+
+## P02-03 Native H1 outbound streaming
+
+The H1 connected client accepts `ClientStreamingBody` via the existing producer readiness and framing state machine. The new socket case holds the producer empty, publishes data and EOF through the shared body, then checks response completion, pooled idle safety and retirement of watchers and timers. Manual resume and native readiness regression cases remain in the same fixture.
