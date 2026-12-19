@@ -11,6 +11,7 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\TcpListener;
 use Infocyph\Runwire\Network\TlsOptions;
 use Infocyph\Runwire\WebSocket\WebSocketMessage;
+use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Infocyph\Runwire\WebSocket\WebSocketUpgrade;
 
@@ -43,9 +44,15 @@ try {
 
                     return;
                 }
-                $session = WebSocketUpgrade::accept($request, $writer, static fn(string $origin): bool => $origin === 'https://localhost', 'reference');
+                $session = WebSocketUpgrade::accept(
+                    $request,
+                    $writer,
+                    static fn(string $origin): bool => $origin === 'https://localhost',
+                    'reference',
+                    new WebSocketOptions()->withCompression(true),
+                );
                 $session?->onMessage(static function (WebSocketSession $owner, WebSocketMessage $message) use (&$messages): void {
-                    $result = $message->binary ? $owner->sendBinary($message->data) : $owner->sendText($message->data);
+                    $result = $owner->sendMessage($message, compressionEligible: true);
                     if (!$result->accepted()) {
                         throw new RuntimeException('Extended CONNECT echo rejected.');
                     }
@@ -69,7 +76,7 @@ try {
 }
 sort($closes);
 $diagnostics = $loop->diagnostics();
-if ($messages !== 2 || $closes !== [1000, 1006] || $diagnostics->readWatchers !== 0
+if ($messages !== 3 || $closes !== [1000, 1006] || $diagnostics->readWatchers !== 0
     || $diagnostics->writeWatchers !== 0 || $diagnostics->timersActive !== 0 || $diagnostics->deferredBacklog !== 0) {
     throw new RuntimeException('Extended CONNECT independent peer did not retire all stream owners.');
 }

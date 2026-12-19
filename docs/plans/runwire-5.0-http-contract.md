@@ -180,3 +180,7 @@ The opportunistic send uses a bounded input range capped by both its 64 KiB ceil
 ## P04-06 WebSocket compression eligibility
 
 Leave the session option disabled when the application cannot classify the traffic. With negotiation enabled, leave message eligibility false for any message whose secret-bearing content could interact with peer-controlled content. Force-compression APIs also require that application decision. The current profile requires fresh native state for every new message. Decoder size and native budgets remain enforced during churn and rejection.
+
+## P04-07 Independent WebSocket peer coverage
+
+The pinned independent Python peer exercises opportunistic output on both ws and wss client/server modes. The TLS extended CONNECT peer keeps its plain stream pressure and sibling isolation tests and also negotiates deflate on a second stream, verifies compressed delivery through its own codec and resets the tunnel. Hosted HTTP writers that lack native upgrade keep their explicit rejection path. A local subprocess with a required zlib function disabled confirmed plain options and explicit opt-in failure.
