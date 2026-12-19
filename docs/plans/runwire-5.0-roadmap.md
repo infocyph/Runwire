@@ -78,8 +78,8 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | Phase | Scope | Implemented | Verified | Total | Status |
 | --- | --- | ---: | ---: | ---: | --- |
 | P00 | Rebaseline, inventory and release governance | 7 | 1 | 9 | Active |
-| P01 | Architecture and public contract consolidation | 8 | 0 | 8 | Active |
-| P02 | Shared HTTP streaming and backpressure | 7 | 0 | 10 | Active |
+| P01 | Architecture and public contract consolidation | 8 | 0 | 8 | Implemented (QA pending) |
+| P02 | Shared HTTP streaming and backpressure | 8 | 0 | 10 | Active |
 | P03 | Policy-driven streaming HTTP compression | 0 | 0 | 9 | Pending |
 | P04 | First-class negotiated WebSocket compression | 0 | 0 | 8 | Pending |
 | P05 | HTTP/2 extended CONNECT and WebSocket transport | 0 | 0 | 9 | Pending |
@@ -91,7 +91,7 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | P11 | Protocol, platform and integration certification | 0 | 0 | 8 | Pending |
 | P12 | Comparative performance and release resource qualification | 0 | 0 | 10 | Pending |
 | P13 | Migration, documentation and release readiness | 0 | 0 | 10 | Pending |
-| **Total** | | **22** | **1** | **125** | **Active** |
+| **Total** | | **23** | **1** | **125** | **Active** |
 
 Dependency path: P00 → P01 → P02–P08 (P03/P04 use shared stream flow; P05 uses P02/P04; P06–P08 may advance independently once P01 is ready) → P09 → P10/P11 → P12 → P13. Apply security, documentation, source/analysis and applicable targeted evidence continuously, not only at the final phases. Within a phase work in dependency order unless proven independent. A phase gate checks already implemented results and completes any concrete missing qualification; does not reopen unrelated tasks.
 
@@ -134,7 +134,7 @@ Roadmap capability 1; depends on P01. Existing anchors: `src/Http/Client/ClientP
 - [x] **P02-05 — Integrate H2 outbound streaming.** Apply shared body contract to multiplexed uploads/responses and pooled/direct exchanges; isolate session/stream ownership, credit return and terminal state. Verify independent peer interop and simultaneous stream cancellation.
 - [x] **P02-06 — Integrate hosted writers and adapters.** Honor FPM, FrankenPHP, RoadRunner, Swoole/OpenSwoole ownership and actual observed disconnect semantics; expose unsupported facilities explicitly; no fake asynchronous guarantee. Test raw headers, writer state and persistent request reset.
 - [x] **P02-07 — Unify deadlines and terminal settlement.** Reconcile total logical deadline, upload/read idle timeout, caller cancel, producer exceptions and cleanup failure; timer/observer detachment once, no unrelated-resource closure, no unbounded late callbacks.
-- [ ] **P02-08 — Preserve content and retry semantics.** Ensure body single-use/replayable policy, headers/trailers, status/body prohibitions, transfer coding, representation metadata and redirect/security boundaries are correct; test body consumption at admission and across attempts.
+- [x] **P02-08 — Preserve content and retry semantics.** Ensure body single-use/replayable policy, headers/trailers, status/body prohibitions, transfer coding, representation metadata and redirect/security boundaries are correct; test body consumption at admission and across attempts.
 - [ ] **P02-09 — Enforce bounded work and observable pressure.** Test high/low watermarks, queue and byte ceilings, slow producer/consumer, paused peers, no-progress cycles, cancellation and backpressure metrics; ensure disabled diagnostics cost negligible.
 - [ ] **P02-10 — Streaming qualification.** Run deterministic unit/integration and independent H1/H2 fixtures; compare minimal, streamed, mixed, slow-peer and multiplexed paths to baseline including throughput/tails/memory. Remove redundant paths only after caller coverage and migration approval.
 
@@ -291,24 +291,24 @@ Depends on all implementation/qualification phases. Final certification follows 
 - [ ] **P13-09 — Final exact-release-head certification (PR evidence after plan removal).** Run full required QA/analysis plus final pinned A/A–A/B, soak, reference/native/host and package/docs certification on the cleanup commit. Verify no skipped mandatory job, stale SHA, incomplete artifact or unapproved regression; record results in PR. Any subsequent change invalidates affected evidence and requires re-run.
 - [ ] **P13-10 — Maintainer release decision (PR evidence).** Declare release-ready only when exact-head gates pass, scope decisions approved, docs/migration complete, reviews resolved and no blocking defect. Mark PR ready only on maintainer authorization; no automatic merge/tag/publish. Release owner decides version, merges and publishes.
 
-## Decision and limitation register (initial, open)
+## Decision and limitation register
 
-| ID | Decision requiring evidence before adoption | Owning phase |
+| ID | Decision, current status and required evidence | Owning phase |
 | --- | --- | --- |
-| D01 | Primary streaming type/API, callback convenience, public replacement/removal list and ownership. | P01/P02 |
+| D01 | Implemented, hosted verification pending. [Primary body contract](runwire-5.0-http-contract.md#p01-01-primary-streaming-contract) uses the existing read interface and protocol-owned writers. Existing callbacks stay supported. [Shared transfer settlement](runwire-5.0-http-contract.md#p02-07-scoped-body-transfer-settlement) covers cancellation and terminal ownership. | P01/P02 |
 | D02 | HTTP compression eligibility, raw representations, which directions may be automatic; safe default/opt-out. | P03 |
 | D03 | WebSocket negotiated message policy, no-context-takeover, per-message compression eligibility. | P04 |
 | D04 | Inbound H2 default eligibility; outbound RFC 8441 feasibility, capabilities/fallback and support boundary. | P05 |
 | D05 | Native DNS preferred host and worker fallback; preserved admission under noninterruptible native work. | P06 |
 | D06 | Explicit service-manager adoption/manifest, unsupported inherited TLS and portable listener fallback. | P07 |
 | D07 | Explicit native PTY selection, trusted helper path/capability and process retirement guarantees. | P08 |
-| D08 | Approved API/default delta, actual major-version compatibility impact, benchmark budgets and release qualifications. | P00/P01/P11/P12/P13 |
+| D08 | Local [compatibility checkpoint](runwire-5.0-http-contract.md#p01-08-compatibility-checkpoint) retains 4.2 declarations and defaults. Hosted gates and the release decision remain open. | P00/P01/P11/P12/P13 |
 
 State for each: proposed → approved/implemented → verified (or blocked/approved scope disposition). Proposed choices are not proof of implementation or permission to weaken safeguards. Additional concrete decisions may be added as evidence emerges; never convert an unresolved decision into a shipped-feature claim. All decisions affecting public defaults need explicit maintainer approval before final promotion.
 
 ## Task evidence and blockers
 
-Initial evidence: published tag/main alignment, roadmap and engineering-principles source, repository tree and relevant docs/workflows inspected during planning. No implementation or CI claim yet. At execution, append compact entries or link an existing audit artifact/PR record using the task evidence format above. Capture exact failed checks and root-cause remediation, not a list of repeated attempted commits. Sensitive security evidence belongs in appropriate private reporting channels, with only sanitized status in this public tracker.
+The starting baseline is the published 4.2 tag and its matching main source. Each implemented task records its affected boundary, current evidence and remaining qualification. Capture exact failed checks and root-cause remediation, not a list of repeated attempted commits. Sensitive security evidence belongs in appropriate private reporting channels, with only sanitized status in this public tracker.
 
 | Task | Status | Decision and affected boundary | Rules and required evidence | Hosted run and tested SHA | Remaining evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -334,6 +334,7 @@ Initial evidence: published tag/main alignment, roadmap and engineering-principl
 | P02-05 | Implemented, hosted verification pending | Verified connected H2 framing and shared body readiness alongside the existing multiplexed upload cases. | EXEC-01/02/03, COMPAT-02, REQUEST-03, DATA-02, MEM-09, OPS-06. Preserve stream and connection credits and sibling ownership. | Extended Http2ClientUploadTest with the shared source. The joint H1/H2 upload suite passed in the isolated checkout (11 cases, 120 assertions). | Independent peer and pooled workload qualification follows the batch push. |
 | P02-06 | Implemented, hosted verification pending | Verified hosted request and writer contracts at the existing common boundary. | EXEC-01/02/03, COMPAT-01, REQUEST-01/03, OPS-01/02/06. Preserve real host ownership and rejection semantics. | HostRuntimeTest, RoadRunnerRuntimeTest, SwooleDriverTest and HostOwnedWorkTest passed in the 119-case focused compatibility set. | These tests use stand-ins for host transports. Hosted runtime qualification follows the batch push. |
 | P02-07 | Implemented, hosted verification pending | Added a scoped shared-body transfer using the existing response writer and terminal ownership. | EXEC-01/02/03, REQUEST-01/03, MEM-01/09, OPS-02/06. Keep bounded chunks, cooperative yield and writer pressure; preserve source and context ownership. | Native body transfer cases cover source starvation, write pressure, safe trailer retention and terminal wakeup without a subsequent data notification. | Hosted throughput and cross-driver qualification follow the batch push. |
+| P02-08 | Implemented, hosted verification pending | Checked shared-body semantics against retained retry, destination and response rules. | EXEC-01/02/03, COMPAT-02, REQUEST-03/04/05, DATA-02/03 and SEC-02. Keep raw payload, trailers and destination approval through clone and redirected request. | ClientPullExchangeTest and ClientRedirectRetryPolicyTest passed in the focused 119-case suite. Shared upload and transfer fixtures check trailer ownership. | Run independent H1/H2 peer and final API gates after the batch push. |
 
 P00 autoscale remediation. The [first PHP 8.4 prefer-lowest job](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155641092002) failed on `cf46d7d313c3eee5f74b0fe6620cbdfff8b437a2` when `SupervisorLiveAutoscaleTest` did not observe scale-in to one worker. The [unchanged-SHA rerun](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155643223673) passed, but the local P00-06 hook reproduced the failure. A fixed-rate tick may follow a delayed sample before a full observation window has elapsed. [The autoscaler](../../src/Supervisor/Internal/SupervisorAutoscaler.php) now arms a one-shot timer after each sample while preserving the existing window, cooldown, and stop/restart ownership. The focused scheduling regression failed before the fix, then 19 autoscale tests passed locally (824 assertions). EXEC-01/02/03, FLOW-02 and OPS-05/06 apply. Hosted verification remains pending at the batch SHA.
 

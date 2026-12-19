@@ -116,3 +116,7 @@ Host adapters expose the same buffered body or writer boundary permitted by the 
 ## P02-07 Scoped body transfer settlement
 
 `ResponseTransfer::body()` moves bounded slices from a borrowed HTTP body into the existing writer. One scoped reader waits for data or EOF and wakes when the writer or native source retires. Writer terminal and drainage waiters are attached only as needed, and weak callbacks retain no retired coroutine. The existing request cancellation stays authoritative. The caller retains the source and reads validated trailers after the transfer.
+
+## P02-08 Metadata and retry ownership
+
+Shared outbound bodies are single-use producers and do not acquire replayability. The connected and pooled transports still decide framing and normalize response metadata. Outbound URI approval survives request enrichment and each redirect is authorized independently. Pull consumption preserves raw bytes and exposes trailers at successful completion. The existing retry, early-final and status-driven suppression rules remain at the transport boundaries.
