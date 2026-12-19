@@ -128,3 +128,7 @@ The adapters use the existing byte queues, low and high watermarks, per-peer cre
 ## P03-01 Explicit HTTP codec policy
 
 `HttpGzipPolicy` establishes per-route or per-client wire, decoded, expansion and per-turn limits. Choose a policy explicitly for each direction where the application can authorize the transform. The default HTTP and raw body APIs keep representation bytes. Optional capability can be checked at startup, and an explicitly required gzip operation raises a scoped capability error when its functions are unavailable.
+
+## P03-02 Bounded HTTP coding negotiation
+
+The policy resolves gzip or identity with bounded field and member counts, strict weights, wildcard precedence and application eligibility. Conflicting duplicates and unsupported receive codings fail at the explicit coding boundary. When the peer refuses both permitted representations, selection returns no representation for the writer to settle.

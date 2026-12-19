@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\Http;
 
+use Infocyph\Runwire\Http\Enum\ContentCoding;
+use Infocyph\Runwire\Http\Internal\AcceptEncoding;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -41,6 +43,24 @@ final readonly class HttpGzipPolicy
         if (!$this->gzipAvailable) {
             throw new RuntimeException('HTTP gzip requires the optional native zlib capability.');
         }
+    }
+
+    /**
+     * Negotiate only when the application has classified the response as safe to compress.
+     * A null result means the peer rejected all safe representations.
+     * @throws \InvalidArgumentException
+     */
+    public function selectResponse(Headers $requestHeaders, bool $eligible, ?int $decodedLength = null): ?ContentCoding
+    {
+        if ($decodedLength !== null && $decodedLength < 0) {
+            throw new InvalidArgumentException('HTTP response representation length cannot be negative.');
+        }
+
+        $gzipEligible = $eligible && $this->gzipAvailable
+            && ($decodedLength ?? 0) >= $this->minimumDecodedBytes
+            && ($decodedLength ?? 0) <= $this->maxDecodedBytes;
+
+        return AcceptEncoding::select($requestHeaders, $gzipEligible);
     }
 
     /** Report whether a verified codec is installed for an opted-in representation. */
