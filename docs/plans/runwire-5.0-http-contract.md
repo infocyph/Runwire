@@ -160,3 +160,7 @@ A subprocess disables the required inflate function and verifies identity, no co
 ## P04-01 WebSocket message policy
 
 Retain the explicitly offered RFC 7692 profile requiring both endpoints to reset their dictionaries after each message. An accepted session can decode messages from its peer, and compression of each complete outgoing message needs an application eligibility decision. Small, non-beneficial and caller-selected raw messages use ordinary frames. Existing raw, forced and incremental sends remain valid entry points.
+
+## P04-02 Shared WebSocket offer and acceptance
+
+Native H1 and H2 server upgrades share `WebSocketUpgrade` and `WebSocketDeflate::offered()`. The outbound H1 handshake applies the same exact profile parser when verifying the selected extension. The existing path refuses unsolicited or incompatible selections and keeps subprotocol, origin, TLS and destination checks at upgrade. An extension-free peer keeps the plain session.
