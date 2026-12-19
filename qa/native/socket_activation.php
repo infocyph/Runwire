@@ -22,6 +22,7 @@ use Infocyph\Runwire\Runtime\Enum\RuntimeDriver;
 use Infocyph\Runwire\RuntimeOptions;
 use Infocyph\Runwire\Server;
 use Infocyph\Runwire\StreamServer;
+use Infocyph\Runwire\Supervisor\WorkerRecyclePolicy;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -96,7 +97,7 @@ $tcpPort = (int) ($arguments[3] ?? 0);
 $udpPort = (int) ($arguments[4] ?? 0);
 $fixturePid = (int) ($arguments[5] ?? 0);
 checkActivation($tcpPort > 0 && $tcpPort <= 65_535 && $udpPort > 0 && $udpPort <= 65_535 && $fixturePid > 1, 'Invalid fixture manifest.');
-$tlsMode = in_array($mode, ['tls', 'runtime-tls', 'prefork-tls'], true);
+$tlsMode = in_array($mode, ['tls', 'runtime-tls', 'prefork-tls', 'prefork-recycle-tls'], true);
 $expected = [
     ($tlsMode ? 'tls://' : 'tcp://') . $host . ':' . $tcpPort,
     'udp://' . $host . ':' . $udpPort,
@@ -121,13 +122,20 @@ $tls = $tlsMode ? new TlsOptions(
     '/tmp/runwire-activation-' . $fixturePid . '-' . $family . '/key.pem',
     handshakeTimeoutSeconds: 1.0,
 ) : null;
-if (in_array($mode, ['runtime', 'runtime-tls', 'prefork-tls'], true)) {
-    $prefork = $mode === 'prefork-tls';
+if (in_array($mode, ['runtime', 'runtime-tls', 'prefork-tls', 'prefork-recycle-tls'], true)) {
+    $prefork = in_array($mode, ['prefork-tls', 'prefork-recycle-tls'], true);
     checkActivation(function_exists('pcntl_fork') === $prefork, 'Managed fixture must use its declared topology.');
-    $runtime = Runtime::create(new RuntimeOptions(driver: RuntimeDriver::NATIVE));
+    $runtime = Runtime::create(new RuntimeOptions(
+        driver: RuntimeDriver::NATIVE,
+        workerRecycle: new WorkerRecyclePolicy(maxRequests: $mode === 'prefork-recycle-tls' ? 2 : 0),
+    ));
     $runtime->listenActivated(Server::http(substr($expected[0], 6), static function (HttpRequest $request, ResponseWriterInterface $writer): void {
         unset($request);
-        $writer->end('runtime-http');
+        $pid = getmypid();
+        if ($pid === false) {
+            throw new RuntimeException('Managed worker PID is unavailable.');
+        }
+        $writer->end('runtime-http:' . $pid);
     })->withTls($tls)->withWorkers($prefork ? 2 : 1), $activation, 0);
     $runtime->listenActivated(DatagramServer::udp(substr($expected[1], 6), static function (Datagram $packet, DatagramListener $listener) use ($runtime, $prefork): void {
         checkActivation($listener->sendTo('runtime-udp', $packet->peerAddress)->sent(), 'Managed UDP reply failed.');

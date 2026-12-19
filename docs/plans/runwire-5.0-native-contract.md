@@ -26,7 +26,7 @@ Native lookup treats the caller deadline and operation retirement separately. A 
 
 Call the optional Linux NTS CLI activation API with an exact ordered manifest before workers or unrelated exec owners exist. The native entry point checks PID, count, descriptors, endpoint identity, transport and listening state before adoption. PHP transfers each stream once to a direct or runtime-managed listener. Native duplicates are close-on-exec, and only the owning listener retires a transferred stream. The service manager retains the bind and any filesystem Unix path.
 
-Explicit inherited TLS uses a `tls://` TCP manifest and the same accepted-connection TLS configuration used by a direct listener. The independent kernel fixture exercises explicit cleartext, TLS, ALPN and prefork paths. Aggregate diagnostics report only owner affinity and unclaimed, transferred and retired counts. Extended worker recycle and restart qualification stays with the relevant promotion gate.
+Explicit inherited TLS uses a `tls://` TCP manifest and the same accepted-connection TLS configuration used by a direct listener. The independent kernel fixture exercises explicit cleartext, TLS, ALPN and prefork paths. Aggregate diagnostics report only owner affinity and unclaimed, transferred and retired counts. The real prefork fixture rotates workers after their request budget, reloads the supervisor with SIGHUP, replaces a confirmed child after unexpected exit and exercises all inherited protocols through retirement. An independent sustained workload remains part of the promotion gate.
 
 ## P08 Native terminal ownership
 

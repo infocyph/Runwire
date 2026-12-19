@@ -86,14 +86,14 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | P04 | First-class negotiated WebSocket compression | 7 | 1 | 8 | Active |
 | P05 | HTTP/2 extended CONNECT and WebSocket transport | 8 | 1 | 9 | Active |
 | P06 | Native asynchronous DNS preference | 6 | 0 | 8 | Active |
-| P07 | Inherited socket activation integration | 6 | 0 | 8 | Active |
+| P07 | Inherited socket activation integration | 7 | 0 | 8 | Active |
 | P08 | Native PTY and terminal session management | 7 | 0 | 8 | Active |
 | P09 | Hot-path simplification and engineering sweep | 0 | 0 | 10 | Pending |
 | P10 | Security, reliability and resource isolation | 0 | 0 | 10 | Pending |
 | P11 | Protocol, platform and integration certification | 0 | 0 | 8 | Pending |
 | P12 | Comparative performance and release resource qualification | 0 | 0 | 10 | Pending |
 | P13 | Migration, documentation and release readiness | 0 | 0 | 10 | Pending |
-| **Total** | | **68** | **9** | **125** | **Active** |
+| **Total** | | **69** | **9** | **125** | **Active** |
 
 Dependency path: P00 → P01 → P02–P08 (P03/P04 use shared stream flow; P05 uses P02/P04; P06–P08 may advance independently once P01 is ready) → P09 → P10/P11 → P12 → P13. Apply security, documentation, source/analysis and applicable targeted evidence continuously, not only at the final phases. Within a phase work in dependency order unless proven independent. A phase gate checks already implemented results and completes any concrete missing qualification; does not reopen unrelated tasks.
 
@@ -202,7 +202,7 @@ Roadmap capability 6; depends on P01. Existing anchors: `SocketActivation`, `Run
 - [x] **P07-02 — Validate provenance and descriptors.** Require correct PID, count, ordered canonical endpoint, socket type/protocol/listening state and no duplicates; enforce bounds, reject unexpected or mismatched claims. Validate IPv4/IPv6/Unix/UDP support as documented.
 - [x] **P07-03 — Consolidate adoption and transfer ownership.** Adopt only approved descriptors before fork or other owners; transfer each once, close-on-exec, close original/unclaimed handles independently, preserve error reporting and no descriptor leak on partial failure.
 - [x] **P07-04 — Integrate runtime listeners.** Unify direct/managed TCP/Unix/UDP attachment while preserving service-manager bind/unlink ownership; no silent rebind, unlink, plaintext downgrade or accidental network exposure. Test portable listener route when explicitly configured.
-- [ ] **P07-05 — Integrate prefork lifecycle and shutdown.** Verify inherited handles across workers/reload/recycle/failure, retirement and exec boundaries; no duplicate accepts or ownership of service-manager lifecycle. Respect explicit platform limitations.
+- [x] **P07-05 — Integrate prefork lifecycle and shutdown.** Verify inherited handles across workers/reload/recycle/failure, retirement and exec boundaries; no duplicate accepts or ownership of service-manager lifecycle. Respect explicit platform limitations.
 - [x] **P07-06 — Verify native ABI/build and unsupported hosts.** Build optional extension with supported Linux NTS CLI PHP; verify ABI, capability probes and real external service-manager descriptors. Reject missing extension, unsupported SAPI/OS, invalid env and inherited TLS limitations without weakening TLS.
 - [x] **P07-07 — Bound operational diagnostics.** Expose selected descriptor mode, sanitized endpoint and owner/retirement outcomes without leaking sensitive topology or environment. Test startup failures, retry and close idempotency.
 - [ ] **P07-08 — Socket activation promotion gate.** Run actual native descriptor/exec and external peer fixtures, pool/churn/worker and restart profiles; validate no descriptor leaks, no unauthorized adoption, documented supported manifest and portable creation preserved.
@@ -302,7 +302,7 @@ Depends on all implementation/qualification phases. Final certification follows 
 | D03 | Implemented, hosted verification pending. [WebSocket compression](runwire-5.0-http-contract.md#p04-01-websocket-message-policy) requires negotiated no-context-takeover and explicit outgoing eligibility per message. Default enablement remains open. | P04 |
 | D04 | Inbound H2 default eligibility; outbound RFC 8441 feasibility, capabilities/fallback and support boundary. | P05 |
 | D05 | Native DNS preferred host and worker fallback; preserved admission under noninterruptible native work. | P06 |
-| D06 | Explicit service-manager adoption/manifest, unsupported inherited TLS and portable listener fallback. | P07 |
+| D06 | Explicit service-manager adoption/manifest, explicit inherited TLS and portable listener selection. | P07 |
 | D07 | Explicit native PTY selection, trusted helper path/capability and process retirement guarantees. | P08 |
 | D08 | Local [compatibility checkpoint](runwire-5.0-http-contract.md#p01-08-compatibility-checkpoint) retains 4.2 declarations and defaults. Hosted gates and the release decision remain open. | P00/P01/P11/P12/P13 |
 
@@ -385,7 +385,8 @@ P03 native codec expansion. The maintainer added Brotli and Zstandard to the bat
 | P06-03 | Implemented, hosted verification pending | Qualified existing native lookup admission and delayed operation retirement under scoped selection. | CORE-01, FLOW-01, DATA-01, MEM-09. Separate logical cancellation from A and AAAA retirement. | SwooleDnsResolverTest and DNS admission churn passed within the 40-case, 434-assertion local set. | Hosted real selection pending. |
 | P06-04 | Implemented, hosted verification pending | Retained the bounded off-loop process resolver for portable owners and explicit opt-out. | CORE-01, MEM-09, OPS-01/05. Reuse caller-owned executor and its admission/cleanup. | AsyncDnsResolverTest and DNS admission churn verify deferred work, timer heartbeat, cancellation and queue boundaries. | Hosted portable/platform coverage pending on candidate. |
 | P06-05 | Implemented, hosted verification pending | Preserved explicit upstream ownership and bounded cache/waiter semantics across DNS backends. | CORE-01, DATA-01, SEC-02, MEM-09. Cache retains TTL, negative-answer distinctions and per-waiter retirement. | CachedDnsResolverTest and DNS admission churn exercised hits, negative answers and waiter isolation. | The cache remains caller-scoped. |
-| P06-06 | Implemented, hosted verification pending | Preserved numeric candidate and verified origin trust through resolver selection. | SEC-02/06, DATA-01/03, MEM-09. Keep address policy and TLS provenance in the existing Dialer and Happy Eyeballs owners. | Reviewed numeric/family validation, address policy before TLS, peer verification and origin checks. Portable/native dial paths share the implementation. | Actual hosted native and dial tests follow the push. |
+| P06-06 | Implemented, hosted verification pending | Preserved numeric candidate and verified origin trust through resolver selection. | SEC-02/06, DATA-01/03, MEM-09. Keep address policy and TLS provenance in the existing Dialer and Happy Eyeballs owners. | The dial, TLS, address policy, partition and cleanup suite passed locally (64 cases, 965 assertions). Portable and native DNS share the dial path. | Actual hosted native and dial tests follow the push. |
+| P07-05 | Implemented, hosted verification pending | Qualified inherited sockets through prefork recycle, rolling reload, child replacement and shutdown. | OPS-04/05/06, MEM-09, SEC-09. Keep the service-manager listener and parent ownership across worker transitions. | The real IPv4 and IPv6 TLS fixture verifies worker PID turnover, SIGHUP reload, replacement after confirmed child loss and graceful teardown. A shutdown-message write race reuses the existing bounded StreamWriter. | Exact candidate native and sustained resource lanes pending. |
 
 P00 autoscale remediation. The [first PHP 8.4 prefer-lowest job](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155641092002) failed on `cf46d7d313c3eee5f74b0fe6620cbdfff8b437a2` when `SupervisorLiveAutoscaleTest` did not observe scale-in to one worker. The [unchanged-SHA rerun](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155643223673) passed, but the local P00-06 hook reproduced the failure. A fixed-rate tick may follow a delayed sample before a full observation window has elapsed. [The autoscaler](../../src/Supervisor/Internal/SupervisorAutoscaler.php) now arms a one-shot timer after each sample while preserving the existing window, cooldown, and stop/restart ownership. The focused scheduling regression failed before the fix, then 19 autoscale tests passed locally (824 assertions). EXEC-01/02/03, FLOW-02 and OPS-05/06 apply. The [pushed PHPForge suite](https://github.com/infocyph/Runwire/actions/runs/50478799831) passed at `8b922b501b1edac8190c48c90dab30342ccca427`.
 

@@ -2,6 +2,7 @@
 
 import fcntl
 import os
+import re
 import socket
 import shutil
 import signal
@@ -33,7 +34,7 @@ def launch(extension, descriptors, parameters, mode="exchange", wrong_pid=False,
         os.close(fd)
     if exercise_parent is not None:
         try:
-            exercise_parent()
+            exercise_parent(pid)
             if stop_after:
                 os.kill(pid, signal.SIGTERM)
         except BaseException:
@@ -115,7 +116,7 @@ def exercise(extension, family, host, prefork=False):
                     if reply != b"echo:hello":
                         raise RuntimeError("inherited TLS echo failed")
 
-            def managed_exchange(encrypted=False):
+            def managed_http(encrypted):
                 with (secure_socket("http/1.1") if encrypted else socket.create_connection((host, tcp.getsockname()[1]), timeout=3)) as client:
                     client.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
                     response = b""
@@ -123,8 +124,13 @@ def exercise(extension, family, host, prefork=False):
                         response += chunk
                         if len(response) > 65536:
                             raise RuntimeError("unexpected managed HTTP response size")
-                    if b"runtime-http" not in response:
+                    worker = re.search(rb"runtime-http:(\d+)", response)
+                    if not worker:
                         raise RuntimeError("managed inherited HTTP response failed")
+                    return int(worker[1])
+
+            def managed_exchange(encrypted=False):
+                worker = managed_http(encrypted)
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                     client.settimeout(3)
                     client.connect(path)
@@ -137,14 +143,49 @@ def exercise(extension, family, host, prefork=False):
                     if client.recv(128) != b"runtime-udp":
                         raise RuntimeError("managed inherited UDP response failed")
 
+                return worker
+
+            def prefork_recycle(_pid):
+                observed = {managed_exchange(True)}
+                deadline = time.monotonic() + 8
+                while len(observed) < 3 and time.monotonic() < deadline:
+                    observed.add(managed_http(True))
+                    time.sleep(0.02)
+                assert len(observed) >= 3, "inherited HTTP workers did not recycle"
+
+            def children(pid):
+                return {int(value) for value in Path(f"/proc/{pid}/task/{pid}/children").read_text().split()}
+
+            def await_replacement(pid, old):
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    if len(children(pid)) >= 4 and not (children(pid) & old):
+                        return
+                    time.sleep(0.02)
+                raise RuntimeError("inherited listeners did not replace their workers")
+
+            def prefork_reload(pid):
+                worker = managed_exchange(True)
+                active = children(pid)
+                assert len(active) >= 4 and worker in active, "fixture lacks its managed worker topology"
+                os.kill(pid, signal.SIGHUP)
+                await_replacement(pid, active)
+                worker = managed_exchange(True)
+                assert worker in children(pid), "reload exchange was not served by a managed worker"
+                os.kill(worker, signal.SIGKILL)
+                await_replacement(pid, {worker})
+                managed_exchange(True)
+
             if prefork:
+                launch(extension, descriptors, parameters, "prefork-recycle-tls",
+                       exercise_parent=prefork_recycle, stop_after=True)
                 launch(extension, descriptors, parameters, "prefork-tls",
-                       exercise_parent=lambda: managed_exchange(True), stop_after=True)
+                       exercise_parent=prefork_reload, stop_after=True)
             else:
-                launch(extension, descriptors, parameters, "runtime", exercise_parent=managed_exchange)
-                launch(extension, descriptors, parameters, "tls", exercise_parent=tls_exchange)
+                launch(extension, descriptors, parameters, "runtime", exercise_parent=lambda _pid: managed_exchange())
+                launch(extension, descriptors, parameters, "tls", exercise_parent=lambda _pid: tls_exchange())
                 launch(extension, descriptors, parameters, "runtime-tls",
-                       exercise_parent=lambda: managed_exchange(True))
+                       exercise_parent=lambda _pid: managed_exchange(True))
             if not Path(path).is_socket():
                 raise RuntimeError("inherited Unix path was removed by Runwire")
     finally:

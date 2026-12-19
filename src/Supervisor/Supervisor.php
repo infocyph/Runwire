@@ -9,6 +9,7 @@ use Infocyph\Runwire\Control\ControlServer;
 use Infocyph\Runwire\Exception\SupervisorException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Network\Internal\StreamWriter;
 use Infocyph\Runwire\Runtime\CgroupMemoryPressureProbe;
 use Infocyph\Runwire\Runtime\DevelopmentWatchPolicy;
 use Infocyph\Runwire\Runtime\Internal\DevelopmentWatcher;
@@ -1025,7 +1026,7 @@ final class Supervisor
         $record->shutdownReason ??= $reason;
         if ($firstRequest) {
             if (is_resource($record->readyStream)) {
-                fwrite($record->readyStream, 'S:' . $record->shutdownReason->value . "\n");
+                StreamWriter::write($record->readyStream, 'S:' . $record->shutdownReason->value . "\n");
             }
             $this->emitWorker(SupervisorEventType::WORKER_STOP_REQUESTED, $record);
         }
