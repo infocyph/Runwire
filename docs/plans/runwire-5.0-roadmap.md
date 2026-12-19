@@ -79,7 +79,7 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | --- | --- | ---: | ---: | ---: | --- |
 | P00 | Rebaseline, inventory and release governance | 7 | 1 | 9 | Active |
 | P01 | Architecture and public contract consolidation | 8 | 0 | 8 | Active |
-| P02 | Shared HTTP streaming and backpressure | 4 | 0 | 10 | Active |
+| P02 | Shared HTTP streaming and backpressure | 5 | 0 | 10 | Active |
 | P03 | Policy-driven streaming HTTP compression | 0 | 0 | 9 | Pending |
 | P04 | First-class negotiated WebSocket compression | 0 | 0 | 8 | Pending |
 | P05 | HTTP/2 extended CONNECT and WebSocket transport | 0 | 0 | 9 | Pending |
@@ -91,7 +91,7 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | P11 | Protocol, platform and integration certification | 0 | 0 | 8 | Pending |
 | P12 | Comparative performance and release resource qualification | 0 | 0 | 10 | Pending |
 | P13 | Migration, documentation and release readiness | 0 | 0 | 10 | Pending |
-| **Total** | | **19** | **1** | **125** | **Active** |
+| **Total** | | **20** | **1** | **125** | **Active** |
 
 Dependency path: P00 → P01 → P02–P08 (P03/P04 use shared stream flow; P05 uses P02/P04; P06–P08 may advance independently once P01 is ready) → P09 → P10/P11 → P12 → P13. Apply security, documentation, source/analysis and applicable targeted evidence continuously, not only at the final phases. Within a phase work in dependency order unless proven independent. A phase gate checks already implemented results and completes any concrete missing qualification; does not reopen unrelated tasks.
 
@@ -131,7 +131,7 @@ Roadmap capability 1; depends on P01. Existing anchors: `src/Http/Client/ClientP
 - [x] **P02-02 — Integrate native H1 inbound request streaming.** Incremental framing, bounded body buffering, admission/Expect-Continue, pause/resume, early response/drain and pipelined request isolation. Test fragmented headers/body/chunking and premature close.
 - [x] **P02-03 — Integrate native H1 outbound request/response.** Unify pull and producer paths including uploads, informational responses, chunked/content-length/EOF framing and trailers. Test redirects/retries, replayability, stale pooled sockets, early response and transfer cancellation.
 - [x] **P02-04 — Integrate H2 inbound streaming.** Tie demand to stream and connection flow credit, preserve frame and stream fairness, enforce request/worker memory limits and retire isolated stream on failures. Test WINDOW_UPDATE, reset, GOAWAY, padding and stalled consumers.
-- [ ] **P02-05 — Integrate H2 outbound streaming.** Apply shared body contract to multiplexed uploads/responses and pooled/direct exchanges; isolate session/stream ownership, credit return and terminal state. Verify independent peer interop and simultaneous stream cancellation.
+- [x] **P02-05 — Integrate H2 outbound streaming.** Apply shared body contract to multiplexed uploads/responses and pooled/direct exchanges; isolate session/stream ownership, credit return and terminal state. Verify independent peer interop and simultaneous stream cancellation.
 - [ ] **P02-06 — Integrate hosted writers and adapters.** Honor FPM, FrankenPHP, RoadRunner, Swoole/OpenSwoole ownership and actual observed disconnect semantics; expose unsupported facilities explicitly; no fake asynchronous guarantee. Test raw headers, writer state and persistent request reset.
 - [ ] **P02-07 — Unify deadlines and terminal settlement.** Reconcile total logical deadline, upload/read idle timeout, caller cancel, producer exceptions and cleanup failure; timer/observer detachment once, no unrelated-resource closure, no unbounded late callbacks.
 - [ ] **P02-08 — Preserve content and retry semantics.** Ensure body single-use/replayable policy, headers/trailers, status/body prohibitions, transfer coding, representation metadata and redirect/security boundaries are correct; test body consumption at admission and across attempts.
@@ -331,6 +331,7 @@ Initial evidence: published tag/main alignment, roadmap and engineering-principl
 | P02-02 | Implemented, hosted verification pending | Verified the existing native H1 ingress integration with the primary body and parser contract. | EXEC-01/02/03, REQUEST-01/02, MEM-01/09, OPS-06. Preserve worker byte admission, upload expectations and pipelining boundaries. | 45 focused native H1 cases passed locally (348 assertions). | Hosted HTTP qualification follows the batch push. |
 | P02-03 | Implemented, hosted verification pending | Run the shared body adapter through the connected H1 wire path and verify release to the pool. | EXEC-01/02/03, COMPAT-02, REQUEST-03/04, MEM-09, OPS-06. Keep existing replayability and stale-socket behavior. | Extended Http1PausedUploadTest with shared input and retained both legacy wake modes. | Host-run peer and load comparisons follow the batch push. |
 | P02-04 | Implemented, hosted verification pending | Verified the existing H2 ingress contract and stream/connection credit ownership. | EXEC-01/02/03, REQUEST-01/02, DATA-02, MEM-01/09, OPS-06. Preserve frame accounting and isolated retirement. | Http2ConnectionTest and Http2ControlFrameBudgetTest passed in the 119-case focused compatibility set. | Independent peer and hosted topology checks follow the batch push. |
+| P02-05 | Implemented, hosted verification pending | Verified connected H2 framing and shared body readiness alongside the existing multiplexed upload cases. | EXEC-01/02/03, COMPAT-02, REQUEST-03, DATA-02, MEM-09, OPS-06. Preserve stream and connection credits and sibling ownership. | Extended Http2ClientUploadTest with the shared source. The joint H1/H2 upload suite passed in the isolated checkout (11 cases, 120 assertions). | Independent peer and pooled workload qualification follows the batch push. |
 
 P00 autoscale remediation. The [first PHP 8.4 prefer-lowest job](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155641092002) failed on `cf46d7d313c3eee5f74b0fe6620cbdfff8b437a2` when `SupervisorLiveAutoscaleTest` did not observe scale-in to one worker. The [unchanged-SHA rerun](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155643223673) passed, but the local P00-06 hook reproduced the failure. A fixed-rate tick may follow a delayed sample before a full observation window has elapsed. [The autoscaler](../../src/Supervisor/Internal/SupervisorAutoscaler.php) now arms a one-shot timer after each sample while preserving the existing window, cooldown, and stop/restart ownership. The focused scheduling regression failed before the fix, then 19 autoscale tests passed locally (824 assertions). EXEC-01/02/03, FLOW-02 and OPS-05/06 apply. Hosted verification remains pending at the batch SHA.
 

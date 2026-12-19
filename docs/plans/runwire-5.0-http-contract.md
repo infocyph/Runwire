@@ -104,3 +104,7 @@ The H1 connected client accepts `ClientStreamingBody` via the existing producer 
 ## P02-04 Native H2 ingress
 
 Native H2 request bodies already use the shared read contract. The stream owns application demand and the frame parser accounts for wire credit, including padding. Existing tests cover independent siblings, response budget scheduling, early expectations, peer GOAWAY and larger configured receive windows. The shared adapter needs no H2 ingress allocation or framing path.
+
+## P02-05 Native H2 outbound streaming
+
+Connected H2 uploads exercise the same shared producer across starvation, readiness, DATA delivery and EOF. Existing multiplexed tests cover credit ownership, simultaneous uploads, cancellation, trailer commitment and isolation of reentrant producer errors. The pooled and direct clients continue to use the transport-owned `ClientUploadWakeup` boundary.
