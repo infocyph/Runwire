@@ -1,0 +1,11 @@
+# Runwire 5.0 native capability contracts
+
+## P05-01 Explicit HTTP/2 WebSocket transport
+
+Use the existing native H2 stream owners for extended CONNECT. The server advertises `SETTINGS_ENABLE_CONNECT_PROTOCOL=1` only when its H2 listener is explicitly configured for WebSocket upgrades. The application checks the endpoint and its authorization before calling `WebSocketUpgrade::accept()`. Ordinary CONNECT and the existing H1 upgrade retain their own entry points.
+
+An outbound WebSocket opens one extended CONNECT stream on a caller-owned, verified TLS connection that negotiated `h2`. The client may send the stream only after the peer advertises support. The setting accepts 0 or 1, and a peer that enables the capability cannot revoke it on that connection. The stream uses the verified HTTPS authority and exact request path, with `:method=CONNECT`, `:protocol=websocket`, `:scheme=https` and WebSocket negotiation headers. The request omits H1 connection headers and handshake proof fields. The Runwire endpoint expects HTTP 200 and validates the selected subprotocol and extension before publishing a session. [RFC 8441](https://www.rfc-editor.org/rfc/rfc8441.html#section-3)
+
+Reuse `Http2MultiplexConnection` for same-origin checks, trusted dial identity, HPACK, stream admission, deadlines and cancellation. The session attaches one protocol owner to the admitted stream. WebSocket framing keeps client masking and the existing negotiated compression profile. HTTP/2 owns DATA windows, send pressure, END_STREAM, reset and GOAWAY. A terminal tunnel releases its stream permit and leaves sibling traffic under the connection owner. The existing H1 client remains the explicit choice for an H1 peer. Selecting H2 does not issue a second connection or replay credentials across transports.
+
+The advertised inbound implementation is a native listener capability. Hosted writers continue to reject native stream upgrade. The outbound API uses the supplied H2 owner, so it inherits that owner's origin partition and lifetime. Managed or pooled use requires the same verified partition and a stream lease that lives until the tunnel retires. Keep automatic selection and default promotion behind the peer, load and resource evidence.

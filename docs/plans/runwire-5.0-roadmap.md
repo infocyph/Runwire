@@ -82,7 +82,7 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | P02 | Shared HTTP streaming and backpressure | 9 | 0 | 10 | Active |
 | P03 | Policy-driven streaming HTTP compression | 8 | 0 | 9 | Active |
 | P04 | First-class negotiated WebSocket compression | 7 | 0 | 8 | Active |
-| P05 | HTTP/2 extended CONNECT and WebSocket transport | 0 | 0 | 9 | Pending |
+| P05 | HTTP/2 extended CONNECT and WebSocket transport | 1 | 0 | 9 | Active |
 | P06 | Native asynchronous DNS preference | 0 | 0 | 8 | Pending |
 | P07 | Inherited socket activation integration | 0 | 0 | 8 | Pending |
 | P08 | Native PTY and terminal session management | 0 | 0 | 8 | Pending |
@@ -91,7 +91,7 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | P11 | Protocol, platform and integration certification | 0 | 0 | 8 | Pending |
 | P12 | Comparative performance and release resource qualification | 0 | 0 | 10 | Pending |
 | P13 | Migration, documentation and release readiness | 0 | 0 | 10 | Pending |
-| **Total** | | **39** | **1** | **125** | **Active** |
+| **Total** | | **40** | **1** | **125** | **Active** |
 
 Dependency path: P00 → P01 → P02–P08 (P03/P04 use shared stream flow; P05 uses P02/P04; P06–P08 may advance independently once P01 is ready) → P09 → P10/P11 → P12 → P13. Apply security, documentation, source/analysis and applicable targeted evidence continuously, not only at the final phases. Within a phase work in dependency order unless proven independent. A phase gate checks already implemented results and completes any concrete missing qualification; does not reopen unrelated tasks.
 
@@ -169,7 +169,7 @@ Roadmap capability 3; depends on P01/P02. Existing anchors: `WebSocketOptions`, 
 
 Roadmap capability 4; depends on P02/P04. Existing anchors: `Http2WebSocketTransport`, `ExtendedConnectMetadata`, `WebSocketUpgrade`, H2 client session/multiplex/pool internals.
 
-- [ ] **P05-01 — Complete protocol/design contract.** Specify RFC 8441 SETTINGS_ENABLE_CONNECT_PROTOCOL, pseudo-header and response semantics, TLS/ALPN and stream ownership. Separate ordinary CONNECT and WebSocket, no H3; approve outbound feasibility and safe fallback behavior before implementation.
+- [x] **P05-01 — Complete protocol/design contract.** Specify RFC 8441 SETTINGS_ENABLE_CONNECT_PROTOCOL, pseudo-header and response semantics, TLS/ALPN and stream ownership. Separate ordinary CONNECT and WebSocket, no H3; approve outbound feasibility and safe fallback behavior before implementation.
 - [ ] **P05-02 — Promote native inbound H2 upgrade.** Make eligible server support a first-class configured capability, preserving explicit allowed endpoints and authorization; advertise only when supported and policy permits. Validate pseudo-fields, origin/subprotocol, status 200 and forbidden H1-only headers.
 - [ ] **P05-03 — Implement transport-level outbound H2 WebSocket capability.** If qualified by design, create RFC 8441 stream over verified H2 session with correct SETTINGS handshake and request/response negotiation, deadline and cancellation. Keep H1 path independent and explicitly selectable; no blind downgrade or duplicate network/auth work.
 - [ ] **P05-04 — Integrate connection/session reuse safely.** Apply origin/tenant/trust/proxy/TLS pool partitions, peer capability and max streams/connection ceilings; prevent unauthorized coalescing and separate WebSocket stream lifetime from ordinary HTTP leases.
@@ -355,6 +355,7 @@ The starting baseline is the published 4.2 tag and its matching main source. Eac
 | P04-07 | Implemented, hosted verification pending | Extended real independent peer qualification to the message API and native H2 compression. | EXEC-01/02/03, COMPAT-01/02, DATA-02/03, SEC-02/06, OPS-02/06/11. Preserve checked TLS identity, extension-free peers and native stream isolation. | Pinned websockets 15.0.1 and hyper-h2 4.3.0 reference suites passed locally over ws, wss and native H2 TLS. | Hosted PHP matrix and promotion metrics follow the batch push. |
 
 P03 native codec expansion. The maintainer added Brotli and Zstandard to the batch and set the default server preference to Zstandard, Brotli, then gzip for equally weighted choices. The optional native build can link each codec independently. Codec calls bound native buffers and memory while exposing terminal frame state. [RFC 9659](https://www.rfc-editor.org/rfc/rfc9659.html) governs the Zstandard window. EXEC-01/02/03, COMPAT-01, DATA-02/03, CONFIG-01/02, MEM-01/07/09 and OPS-06 apply. Local builds passed with no codecs, Brotli only, Zstandard only and both libraries. The separate PHP encoder extensions and both native codecs passed independent Python representation tests. The [hosted codec matrix](../../.github/workflows/http-content-coding-reference.yml), A/A calibration and promotion measurements remain pending.
+| P05-01 | Implemented, hosted verification pending | Defined the explicit outbound and inbound RFC 8441 contract and qualified the existing multiplex owner as the implementation boundary. | EXEC-01/02/03, COMPAT-02, REQUEST-03/05, DATA-02/03, SEC-02/06, MEM-01/09, OPS-05/06. Check peer SETTINGS before CONNECT and preserve verified origin, stream ownership, masking and explicit H1 selection. | Reviewed RFC 8441, PeerSettings, Http2MultiplexConnection and native WebSocket upgrades. Source and peer behavior are verified during P05-02 through P05-08. | Native H2 stays explicit while hosted protocol and performance qualification run. |
 
 P00 autoscale remediation. The [first PHP 8.4 prefer-lowest job](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155641092002) failed on `cf46d7d313c3eee5f74b0fe6620cbdfff8b437a2` when `SupervisorLiveAutoscaleTest` did not observe scale-in to one worker. The [unchanged-SHA rerun](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155643223673) passed, but the local P00-06 hook reproduced the failure. A fixed-rate tick may follow a delayed sample before a full observation window has elapsed. [The autoscaler](../../src/Supervisor/Internal/SupervisorAutoscaler.php) now arms a one-shot timer after each sample while preserving the existing window, cooldown, and stop/restart ownership. The focused scheduling regression failed before the fix, then 19 autoscale tests passed locally (824 assertions). EXEC-01/02/03, FLOW-02 and OPS-05/06 apply. Hosted verification remains pending at the batch SHA.
 
