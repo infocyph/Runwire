@@ -49,7 +49,8 @@ portable TCP/UDP and host-owned features should be evaluated
 independently. Build optional native socket activation and PTY artifacts
 with the deployed non-thread-safe Linux CLI toolchain, keep them in trusted
 operator-controlled paths, and check the relevant capability before enabling
-those features. Do not pass inherited TLS listeners to socket activation.
+those features. Require a matching TLS manifest entry and explicit TLS
+options when an inherited TCP socket serves HTTPS.
 For deployment details see :doc:`transport-guide-3.0` and
 :doc:`process-supervision-4.1`.
 

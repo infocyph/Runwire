@@ -11,6 +11,8 @@ use Throwable;
 /** Explicit single-owner service-manager socket activation, without environment auto-discovery. */
 final class SocketActivation
 {
+    private int $transferred = 0;
+
     /**
      * @param list<string> $expected
      * @param array<int, resource> $sockets
@@ -75,6 +77,22 @@ final class SocketActivation
         }
     }
 
+    /**
+     * Report descriptor ownership without exposing endpoints or process IDs.
+     * @return array{owner:bool,unclaimed:int,transferred:int,retired:int}
+     */
+    public function diagnostics(): array
+    {
+        $unclaimed = count($this->sockets);
+
+        return [
+            'owner' => getmypid() === $this->ownerPid,
+            'unclaimed' => $unclaimed,
+            'transferred' => $this->transferred,
+            'retired' => count($this->expected) - $unclaimed - $this->transferred,
+        ];
+    }
+
     /** @internal Verify a still-unclaimed socket against its exact configured endpoint. */
     public function matches(int $index, string $endpoint): bool
     {
@@ -99,6 +117,7 @@ final class SocketActivation
             throw new ListenerException('Inherited socket address changed after native adoption.');
         }
         unset($this->sockets[$index]);
+        ++$this->transferred;
 
         return [$socket, $bound];
     }

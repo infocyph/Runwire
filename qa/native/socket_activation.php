@@ -113,6 +113,9 @@ $bad = [$expected[1], $expected[0], $expected[2]];
 rejectActivation(static fn() => SocketActivation::fromEnvironment($bad));
 rejectActivation(static fn() => SocketActivation::fromEnvironment(array_slice($expected, 0, 2)));
 $activation = SocketActivation::fromEnvironment($expected);
+checkActivation($activation->diagnostics() === [
+    'owner' => true, 'unclaimed' => 3, 'transferred' => 0, 'retired' => 0,
+], 'Activation must own the exact accepted manifest.');
 $tls = $tlsMode ? new TlsOptions(
     '/tmp/runwire-activation-' . $fixturePid . '-' . $family . '/cert.pem',
     '/tmp/runwire-activation-' . $fixturePid . '-' . $family . '/key.pem',
@@ -156,6 +159,10 @@ $udp = DatagramListener::fromActivation($activation, 1);
 $unix = UnixListener::fromActivation($activation, 2);
 rejectActivation(static fn() => TcpListener::fromActivation($activation, 0, tls: $tls));
 $activation->close();
+$activation->close();
+checkActivation($activation->diagnostics() === [
+    'owner' => true, 'unclaimed' => 0, 'transferred' => 3, 'retired' => 0,
+], 'Activation must retain only aggregate transfer diagnostics.');
 verifyExecIsolation(array_slice($arguments, 6));
 
 $loop = new SelectLoop();

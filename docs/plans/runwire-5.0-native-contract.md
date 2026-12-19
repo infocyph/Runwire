@@ -21,3 +21,9 @@ The native tests exercise advertisement, malformed or ordinary CONNECT handling,
 Select the DNS resolver at worker or host-instance setup. A caller-supplied resolver takes precedence. An extension-backed Swoole loop in a live host coroutine may prefer native DNS once it resolves the installed host API. Outside that context use the caller's bounded ProcessExecutor. An explicitly required native backend uses the direct Swoole resolver constructor and reports missing support. The preferred backend does not change after setup or retry on a different backend.
 
 Native lookup treats the caller deadline and operation retirement separately. A canceled caller settles immediately, while the pending slot remains owned until both native A and AAAA operations finish. Each resolver owns its admission and each cache owns its TTL, waiter and eviction limits. The dialer still validates numeric candidates and verifies the connected peer against destination policy before publishing it. TLS continues to use the original name and port.
+
+## P07 Inherited listener manifests
+
+Call the optional Linux NTS CLI activation API with an exact ordered manifest before workers or unrelated exec owners exist. The native entry point checks PID, count, descriptors, endpoint identity, transport and listening state before adoption. PHP transfers each stream once to a direct or runtime-managed listener. Native duplicates are close-on-exec, and only the owning listener retires a transferred stream. The service manager retains the bind and any filesystem Unix path.
+
+Explicit inherited TLS uses a `tls://` TCP manifest and the same accepted-connection TLS configuration used by a direct listener. The independent kernel fixture exercises explicit cleartext, TLS, ALPN and prefork paths. Aggregate diagnostics report only owner affinity and unclaimed, transferred and retired counts. Extended worker recycle and restart qualification stays with the relevant promotion gate.

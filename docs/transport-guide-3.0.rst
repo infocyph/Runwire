@@ -232,11 +232,19 @@ before starting workers; close the owner if configuration or startup
 fails before listener binding.
 Service-manager ownership of bind options and Unix path permissions is
 preserved; set ``UnixListenerOptions(unlinkOnClose: false)`` for a managed
-Unix server. Existing bind paths are unchanged. Inherited TCP TLS is
-explicitly rejected: PHP's exported inherited-socket stream operations
-do not provide the OpenSSL transport. Do not silently downgrade a TLS
-listener; use separately terminated TLS or the existing TLS bind route.
+Unix server. An inherited TCP socket can carry TLS with a ``tls://`` manifest
+entry, OpenSSL support and the listener's explicit ``TlsOptions``. The
+service manager binds the socket and the Runwire listener negotiates TLS
+on accepted connections. Use an explicit ``tcp://`` manifest entry for
+cleartext. Ordinary runtime and listener configuration also support binding
+a socket directly.
+
+Use ``SocketActivation::diagnostics()`` to report whether the process owns
+the activation manifest and how many descriptors are unclaimed, transferred
+or retired by the manifest. The diagnostic contains neither bound addresses
+nor environment data. A listener remains responsible for a transferred
+descriptor through its own shutdown lifecycle.
 
 The native build and real descriptor/exec, direct listener and managed
-portable runtime fixtures run in the dedicated GitHub Actions matrix.
+portable and prefork runtime fixtures run in the dedicated GitHub Actions matrix.
 
