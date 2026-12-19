@@ -100,3 +100,7 @@ The native H1 parser already drives the shared `RequestBodyInterface`. Framing a
 ## P02-03 Native H1 outbound streaming
 
 The H1 connected client accepts `ClientStreamingBody` via the existing producer readiness and framing state machine. The new socket case holds the producer empty, publishes data and EOF through the shared body, then checks response completion, pooled idle safety and retirement of watchers and timers. Manual resume and native readiness regression cases remain in the same fixture.
+
+## P02-04 Native H2 ingress
+
+Native H2 request bodies already use the shared read contract. The stream owns application demand and the frame parser accounts for wire credit, including padding. Existing tests cover independent siblings, response budget scheduling, early expectations, peer GOAWAY and larger configured receive windows. The shared adapter needs no H2 ingress allocation or framing path.
