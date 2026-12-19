@@ -112,3 +112,7 @@ Connected H2 uploads exercise the same shared producer across starvation, readin
 ## P02-06 Hosted body ownership
 
 Host adapters expose the same buffered body or writer boundary permitted by the host. FPM, FrankenPHP, RoadRunner and Swoole-family paths preserve host worker ownership, request finalization, raw header handling and scoped rejection. Runwire does not infer asynchronous streaming or disconnect observation from host readiness. Host callbacks and persistent request resets stay with each adapter.
+
+## P02-07 Scoped body transfer settlement
+
+`ResponseTransfer::body()` moves bounded slices from a borrowed HTTP body into the existing writer. One scoped reader waits for data or EOF and wakes when the writer or native source retires. Writer terminal and drainage waiters are attached only as needed, and weak callbacks retain no retired coroutine. The existing request cancellation stays authoritative. The caller retains the source and reads validated trailers after the transfer.
