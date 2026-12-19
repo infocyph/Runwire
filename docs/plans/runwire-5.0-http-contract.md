@@ -68,3 +68,13 @@ Preserve the 4.2 defaults and hard limits until workload evidence supports an ex
 | Timers, file descriptors and processes | Use the existing deadlines, descriptor and session quotas and supervisor admission. Every new async waiter has at most one live reservation, with release or retryable retention shown under cancellation and startup failure. |
 
 Keep configurations finite, positive where required and internally ordered. Exercise zero, invalid and saturation inputs through the body/profile and resource admission tests rather than weakening bounds to admit a test case.
+
+## P01-06 Policy, negotiation and trust boundaries
+
+Immutable operator configuration defines allowed modes, exact limits and host ownership. The caller deliberately selects a per-exchange policy within those bounds. Authorization and destination validation happen before send, including each redirected location. New policies only act on a validated response or upgrade after the peer’s supported mode is known.
+
+For HTTP, preserve representation bytes by default. Compressed delivery requires a route or client policy that opts in, plus compatible request/response metadata. Treat representation-dependent headers as part of the transform. Default to identity for content where eligibility is unknown, and fail if the peer rejects all safe representations. For WebSocket compression, preserve the negotiated no-context-takeover profile and require an explicit eligible-message decision before automatic encoding. A session-wide negotiation grant allows decoding but does not authorize sending secret material.
+
+Enabled, required and raw/disabled choices remain distinct. Unsupported explicitly required behavior produces a scoped error. A fallback must preserve authorization, policy, transport and resource contracts. Per-request or per-peer checks remain active even if runtime capabilities were verified at startup.
+
+Protocol references [HTTP content coding negotiation](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.3) and [WebSocket no-context-takeover](https://www.rfc-editor.org/rfc/rfc7692.html#section-7.1.1).
