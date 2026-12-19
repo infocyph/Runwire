@@ -124,3 +124,7 @@ Shared outbound bodies are single-use producers and do not acquire replayability
 ## P02-09 Shared flow pressure limits
 
 The adapters use the existing byte queues, low and high watermarks, per-peer credit, worker budgets and scheduler limits. They add no payload queue. Receive readiness sleeps until notification, transfer waits for observed write relief, and interruption wakes only the associated transfer. The existing optional diagnostics provide queue and retirement evidence without enabling a new default metrics path.
+
+## P03-01 Explicit HTTP codec policy
+
+`HttpGzipPolicy` establishes per-route or per-client wire, decoded, expansion and per-turn limits. Choose a policy explicitly for each direction where the application can authorize the transform. The default HTTP and raw body APIs keep representation bytes. Optional capability can be checked at startup, and an explicitly required gzip operation raises a scoped capability error when its functions are unavailable.
