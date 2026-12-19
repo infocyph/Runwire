@@ -152,3 +152,7 @@ Call `HttpGzipRequest::consume()` after authenticating and authorizing the endpo
 ## P03-07 Compression eligibility boundary
 
 Keep the default identity response unless the route explicitly classifies the complete representation as eligible. A route must decline compression whenever a message may combine sensitive data with request-controlled content, even if its headers appear eligible. The response path also declines transformation for authentication, cookies, private or no-transform cache controls, ranges, representation validators and opaque formats. Long-lived processes should reuse the policy per applicable owner so codec reservations bound concurrent work. The selectable coding is gzip, with identity as the uncompressed mode. The raw HTTP path can pass through caller-managed Brotli (`br`) and Zstandard (`zstd`) representations.
+
+## P03-08 Optional codec capability and cleanup
+
+A subprocess disables the required inflate function and verifies identity, no common representation and explicit required-capability failure. A scoped cancellation during a partial member releases codec capacity and permits a subsequent request. Existing tests cover invalid native input, rejected writer framing and wire limits. No process-global codec or default negotiation is needed.
