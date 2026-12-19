@@ -81,7 +81,7 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | P01 | Architecture and public contract consolidation | 8 | 0 | 8 | Implemented (QA pending) |
 | P02 | Shared HTTP streaming and backpressure | 9 | 0 | 10 | Active |
 | P03 | Policy-driven streaming HTTP compression | 8 | 0 | 9 | Active |
-| P04 | First-class negotiated WebSocket compression | 3 | 0 | 8 | Active |
+| P04 | First-class negotiated WebSocket compression | 4 | 0 | 8 | Active |
 | P05 | HTTP/2 extended CONNECT and WebSocket transport | 0 | 0 | 9 | Pending |
 | P06 | Native asynchronous DNS preference | 0 | 0 | 8 | Pending |
 | P07 | Inherited socket activation integration | 0 | 0 | 8 | Pending |
@@ -91,7 +91,7 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | P11 | Protocol, platform and integration certification | 0 | 0 | 8 | Pending |
 | P12 | Comparative performance and release resource qualification | 0 | 0 | 10 | Pending |
 | P13 | Migration, documentation and release readiness | 0 | 0 | 10 | Pending |
-| **Total** | | **35** | **1** | **125** | **Active** |
+| **Total** | | **36** | **1** | **125** | **Active** |
 
 Dependency path: P00 → P01 → P02–P08 (P03/P04 use shared stream flow; P05 uses P02/P04; P06–P08 may advance independently once P01 is ready) → P09 → P10/P11 → P12 → P13. Apply security, documentation, source/analysis and applicable targeted evidence continuously, not only at the final phases. Within a phase work in dependency order unless proven independent. A phase gate checks already implemented results and completes any concrete missing qualification; does not reopen unrelated tasks.
 
@@ -159,7 +159,7 @@ Roadmap capability 3; depends on P01/P02. Existing anchors: `WebSocketOptions`, 
 - [x] **P04-01 — Define negotiation and message policy.** Retain safe RFC 7692 no-context-takeover baseline. Design per-session/per-message eligibility and explicit uncompressed/disabled path; do not invent support for other parameters without qualification.
 - [x] **P04-02 — Consolidate client/server offer and acceptance.** Validate extensions/parameters and reject unsolicited or incompatible response; preserve plain ws/wss peers, subprotocol, origin, auth and TLS checks. Resolve negotiated policy once at upgrade.
 - [x] **P04-03 — Integrate primary send path.** Allow appropriate policy-driven compressed sends for eligible messages, explicit raw sends and existing streaming needs without double compression; preserve fragmentation, RSV bits, masking and control frame rules.
-- [ ] **P04-04 — Integrate bounded receive and decode.** Reuse per-message context, bounded native slices, wire/decoded bytes, decoded UTF-8 validation and cancellation; handle fragmented messages with interleaved control frames and invalid/truncated data.
+- [x] **P04-04 — Integrate bounded receive and decode.** Reuse per-message context, bounded native slices, wire/decoded bytes, decoded UTF-8 validation and cancellation; handle fragmented messages with interleaved control frames and invalid/truncated data.
 - [ ] **P04-05 — Enforce session/worker budget and fairness.** Reserve/release compression resources and bounded work per turn; no unbounded compression queue, memory or context retention under many sessions/stalled peers; preserve backpressure and heartbeat/close scheduling.
 - [ ] **P04-06 — Preserve compression security boundaries.** Deny unsafe secret + attacker-controlled message compression, retain no-context-takeover, test bombs, malicious fragmentation, invalid RSV/control and cancellation/cleanup under churn. Document when to disable.
 - [ ] **P04-07 — Verify interoperability and optional fallback.** Run independent ws/wss clients and servers for negotiation, refusal, extension absent, fragmentation and errors; uncompressed remains supported. Cover native H1 and H2, and clearly report hosted unsupported paths.
@@ -347,6 +347,7 @@ The starting baseline is the published 4.2 tag and its matching main source. Eac
 | P04-01 | Implemented, hosted verification pending | Defined negotiation, message eligibility and raw flow with the retained no-context profile. | EXEC-01/02/03, COMPAT-02, CONFIG-01/02, REQUEST-03, SEC-06 and MEM-09. Session grant only selects a supported wire profile. | Contract traced to WebSocketOptions, WebSocketUpgrade and WebSocketClientHandshake. | P04-03 adds the message policy path and P04-07 checks independent peers. |
 | P04-02 | Implemented, hosted verification pending | Verified the existing shared offer and response parser contract for the supported profile. | EXEC-01/02/03, COMPAT-01/02, DATA-02/03, SEC-02/06, OPS-02. Resolve profile once and preserve existing upgrade checks. | WebSocketClientHandshakeTest, WebSocketIntegrationTest and Http2WebSocketConnectTest passed in the local focused suite. | Independently negotiated TLS cases are recorded under P04-07. Outbound H2 is a later phase. |
 | P04-03 | Implemented, hosted verification pending | Added a complete-message send that compresses only with negotiation and per-message authorization. | EXEC-01/02/03, COMPAT-02, REQUEST-03, DATA-02/03, SEC-06 and MEM-01. Preserve raw and fragment behavior and control frame rules. | WebSocketIntegrationTest inspects native output with extension accepted or absent, explicit raw binary and small-message fallback. | Hosted verification remains pending. |
+| P04-04 | Implemented, hosted verification pending | Verified the bounded fragmented-message receive and decode contract already shared by native H1 and H2. | EXEC-01/02/03, DATA-02/03, SEC-06, MEM-01/07/09 and OPS-06. Keep one decoder and isolated terminal state per message. | The WebSocket integration and H2 CONNECT cases passed with interleaved controls, native frame limits and teardown assertions. | Independent H2 deflate verification is recorded under P04-07. |
 
 P00 autoscale remediation. The [first PHP 8.4 prefer-lowest job](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155641092002) failed on `cf46d7d313c3eee5f74b0fe6620cbdfff8b437a2` when `SupervisorLiveAutoscaleTest` did not observe scale-in to one worker. The [unchanged-SHA rerun](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155643223673) passed, but the local P00-06 hook reproduced the failure. A fixed-rate tick may follow a delayed sample before a full observation window has elapsed. [The autoscaler](../../src/Supervisor/Internal/SupervisorAutoscaler.php) now arms a one-shot timer after each sample while preserving the existing window, cooldown, and stop/restart ownership. The focused scheduling regression failed before the fix, then 19 autoscale tests passed locally (824 assertions). EXEC-01/02/03, FLOW-02 and OPS-05/06 apply. Hosted verification remains pending at the batch SHA.
 

@@ -168,3 +168,7 @@ Native H1 and H2 server upgrades share `WebSocketUpgrade` and `WebSocketDeflate:
 ## P04-03 Explicitly eligible complete message sends
 
 Use `WebSocketSession::sendMessage($message, compressionEligible: true)` only for an eligible complete message. The raw path applies to small or non-beneficial messages and peers that declined the extension. Payload type and UTF-8 checking, client masking, RSV1 signaling, and unfinished-fragment protection stay with the existing session. Forced compression and incremental frame methods remain available.
+
+## P04-04 Bounded per-message decode
+
+The existing receiver decodes small native input slices and limits encoded and decoded message sizes separately. Continuations reuse only the current message decoder. The parser forbids RSV1 on continuations or control frames, preserves control delivery interleaved with data and validates decoded UTF-8 before application delivery. Closing or resetting a stream clears its fragmented-message state and codec reservation.
