@@ -108,3 +108,7 @@ Native H2 request bodies already use the shared read contract. The stream owns a
 ## P02-05 Native H2 outbound streaming
 
 Connected H2 uploads exercise the same shared producer across starvation, readiness, DATA delivery and EOF. Existing multiplexed tests cover credit ownership, simultaneous uploads, cancellation, trailer commitment and isolation of reentrant producer errors. The pooled and direct clients continue to use the transport-owned `ClientUploadWakeup` boundary.
+
+## P02-06 Hosted body ownership
+
+Host adapters expose the same buffered body or writer boundary permitted by the host. FPM, FrankenPHP, RoadRunner and Swoole-family paths preserve host worker ownership, request finalization, raw header handling and scoped rejection. Runwire does not infer asynchronous streaming or disconnect observation from host readiness. Host callbacks and persistent request resets stay with each adapter.
