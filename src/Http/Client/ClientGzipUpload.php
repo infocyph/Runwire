@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Client;
 
 use Closure;
-use DeflateContext;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\HttpGzipPolicy;
+use Infocyph\Runwire\Http\Internal\GzipEncoder;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -16,7 +17,7 @@ final class ClientGzipUpload implements ClientBodyReadyInterface
 {
     private bool $closed = false;
 
-    private ?DeflateContext $context;
+    private ?GzipEncoder $encoder;
 
     private bool $finished = false;
 
@@ -24,9 +25,15 @@ final class ClientGzipUpload implements ClientBodyReadyInterface
 
     private int $received = 0;
 
+    /** @var Closure(): void|null */
+    private ?Closure $release = null;
+
+    private ?int $remainingWire = null;
+
     /**
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     public function __construct(
         private readonly ClientBodySourceInterface $source,
@@ -38,11 +45,34 @@ final class ClientGzipUpload implements ClientBodyReadyInterface
         if (!extension_loaded('zlib')) {
             throw new RuntimeException('Gzip upload requires the optional native zlib extension.');
         }
-        $context = deflate_init(ZLIB_ENCODING_GZIP);
-        if ($context === false) {
-            throw new RuntimeException('Unable to initialize gzip upload.');
+        $this->encoder = new GzipEncoder($maxInputBytes);
+    }
+
+    /** Release an abandoned native upload codec without consuming or replaying input. */
+    public function __destruct()
+    {
+        $this->retireEncoder();
+    }
+
+    /**
+     * Create a single-use codec with the explicitly selected wire and native-context limits.
+     * @throws \Throwable
+     */
+    public static function forPolicy(ClientBodySourceInterface $source, HttpGzipPolicy $policy): self
+    {
+        $release = $policy->reserveContext();
+
+        try {
+            $upload = new self($source, $policy->maxDecodedBytes);
+        } catch (Throwable $error) {
+            $release();
+
+            throw $error;
         }
-        $this->context = $context;
+        $upload->remainingWire = $policy->maxWireBytes;
+        $upload->release = $release;
+
+        return $upload;
     }
 
     /** Discard encoder state on terminal transport retirement, without replaying the source. */
@@ -50,7 +80,7 @@ final class ClientGzipUpload implements ClientBodyReadyInterface
     {
         $this->finished = $this->eof();
         $this->closed = true;
-        $this->context = null;
+        $this->retireEncoder();
         $this->pending = '';
     }
 
@@ -132,12 +162,12 @@ final class ClientGzipUpload implements ClientBodyReadyInterface
     /** @throws \RuntimeException */
     private function encode(): void
     {
-        $context = $this->context;
-        if ($context === null) {
+        $encoder = $this->encoder;
+        if ($encoder === null) {
             throw new RuntimeException('Gzip upload is no longer writable.');
         }
         $remaining = $this->maxInputBytes - $this->received;
-        $allowance = min(4_096, max(1, $remaining));
+        $allowance = min(GzipEncoder::MAX_INPUT_SLICE, max(1, $remaining));
         $input = $this->source->eof() ? '' : $this->source->read($allowance);
         if ($this->closed) {
             throw new RuntimeException('Gzip upload was retired during producer read.');
@@ -151,14 +181,26 @@ final class ClientGzipUpload implements ClientBodyReadyInterface
         if ($input === '' && !$final) {
             return;
         }
-        $output = deflate_add($context, $input, $final ? ZLIB_FINISH : ZLIB_SYNC_FLUSH);
-        if ($output === false) {
-            throw new RuntimeException('Native gzip encoding failed.');
+        $output = $encoder->push($input, $final);
+        if ($this->remainingWire !== null) {
+            $this->remainingWire -= strlen($output);
+            if ($this->remainingWire < 0) {
+                throw new RuntimeException('Gzip upload exceeds its wire byte budget.');
+            }
         }
         $this->pending = $output;
         if ($final) {
-            $this->context = null;
+            $this->retireEncoder();
             $this->finished = true;
         }
+    }
+
+    private function retireEncoder(): void
+    {
+        $this->encoder?->close();
+        $this->encoder = null;
+        $release = $this->release;
+        $this->release = null;
+        $release?->__invoke();
     }
 }

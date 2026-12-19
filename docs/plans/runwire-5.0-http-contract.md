@@ -140,3 +140,7 @@ Call `HttpGzipRequest::consume()` after authenticating and authorizing the endpo
 ## P03-04 Policy-selected response encoding
 
 `HttpGzipResponse::send()` negotiates before starting a writer, then uses bounded slices, writer pressure and scoped cancellation. Identity preserves representation headers. Gzip uses transport framing for the encoded bytes and supplies the relevant `Vary` field. No safe representation yields 406. Bodyless, pre-coded, opaque, ranged and validator-bound representations retain their original representation. The helper requires a writer without response trailer emission because that is the current common writer contract.
+
+## P03-05 Single-use client gzip upload
+
+`ClientRequest::withGzipUpload()` opts an eligible single-use source into the shared encoder. A length hint is needed when the policy has a positive minimum. Explicit coding, length, ranges or representation integrity fields leave ownership with the caller. The transport controls readiness and retirement. An upload enforces both input and wire limits, releases native capacity on completion or failure, and delivers source trailers after encoded EOF.

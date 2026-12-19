@@ -9,6 +9,7 @@ use Infocyph\Runwire\Http\Client\Internal\PendingOutboundUri;
 use Infocyph\Runwire\Http\Enum\OutboundUriSource;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\HttpGzipPolicy;
 use Infocyph\Runwire\RequestDeadline;
 use InvalidArgumentException;
 
@@ -118,6 +119,7 @@ final readonly class ClientRequest
      * Opt in to bounded gzip upload; existing coding or encoded length is not rewritten.
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     public function withGzipBody(int $maxInputBytes = 16_777_216): self
     {
@@ -125,6 +127,40 @@ final readonly class ClientRequest
             || $this->headers->has('content-encoding') || $this->headers->has('content-length')) {
             throw new InvalidArgumentException('Gzip upload requires an uncoded streaming body without an encoded Content-Length.');
         }
+
+        return $this->withEncodedUpload(new ClientGzipUpload($this->body, $maxInputBytes));
+    }
+
+    /**
+     * Use the selected codec policy for an explicitly eligible upload without existing coding or length metadata.
+     * @throws \Throwable
+     */
+    public function withGzipUpload(HttpGzipPolicy $policy, bool $eligible, ?int $decodedLength = null): self
+    {
+        if ($decodedLength !== null && $decodedLength < 0) {
+            throw new InvalidArgumentException('HTTP upload representation length cannot be negative.');
+        }
+        if (!$eligible || ($decodedLength ?? 0) < $policy->minimumDecodedBytes
+            || ($decodedLength ?? 0) > $policy->maxDecodedBytes
+            || $this->body === null || $this->body instanceof ClientGzipUpload
+            || $this->hasUploadRepresentationMetadata()) {
+            return $this;
+        }
+
+        return $this->withEncodedUpload(ClientGzipUpload::forPolicy($this->body, $policy));
+    }
+
+    private function hasUploadRepresentationMetadata(): bool
+    {
+        return array_any(
+            ['content-encoding', 'content-length', 'content-range', 'content-digest', 'repr-digest', 'digest', 'content-md5'],
+            fn(string $field): bool => $this->headers->has($field),
+        );
+    }
+
+    /** @throws \InvalidArgumentException */
+    private function withEncodedUpload(ClientGzipUpload $body): self
+    {
         $fields = $this->headers->fields();
         $fields[] = new HeaderField('content-encoding', 'gzip');
 
@@ -132,7 +168,7 @@ final readonly class ClientRequest
             $this->method,
             $this->suppliedUri ?? new PendingOutboundUri($this->uri),
             new Headers($fields),
-            new ClientGzipUpload($this->body, $maxInputBytes),
+            $body,
             $this->protocol,
             $this->cancellation,
             $this->deadline,
