@@ -132,3 +132,7 @@ The adapters use the existing byte queues, low and high watermarks, per-peer cre
 ## P03-02 Bounded HTTP coding negotiation
 
 The policy resolves gzip or identity with bounded field and member counts, strict weights, wildcard precedence and application eligibility. Conflicting duplicates and unsupported receive codings fail at the explicit coding boundary. When the peer refuses both permitted representations, selection returns no representation for the writer to settle.
+
+## P03-03 Authorized request decoding
+
+Call `HttpGzipRequest::consume()` after authenticating and authorizing the endpoint and selecting its limits. It uses the scoped body reader and releases a reservation per native decoder. Wire bytes, decoded bytes, expansion ratio, native work per slice, per-turn output and member count are bounded. Commit any application effects only after complete member integrity and trailer validation. The existing client callback decoder shares the native decoder while retaining its 4.2 entry point and limits.
