@@ -41,6 +41,7 @@
         "psr/http-server-middleware": "^1.0"
     },
     "suggest": {
+        "ext-brotli": "Enables optional Brotli encoding for streaming HTTP requests and responses.",
         "ext-event": "Enables the scalable native event-loop backend.",
         "ext-openssl": "Enables native TLS listeners and HTTP/2 ALPN negotiation.",
         "ext-openswoole": "Enables the OpenSwoole host runtime and coroutine/event-loop integration.",
@@ -50,6 +51,7 @@
         "ext-swoole": "Enables the Swoole host runtime and coroutine/event-loop integration.",
         "ext-zend-opcache": "Enables persistent bytecode caching for lower startup and runtime overhead.",
         "ext-zlib": "Enables explicit streaming gzip request and response compression.",
+        "ext-zstd": "Enables optional Zstandard encoding for streaming HTTP requests and responses.",
         "psr/http-factory": "Optional PSR-17 factories for constructing PHP-FIG response metadata and outbound requests.",
         "psr/http-message": "Optional PSR-7 message interfaces for header and bodyless client request interoperability."
     },

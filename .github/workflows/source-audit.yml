@@ -148,7 +148,19 @@ jobs:
           set -euo pipefail
           jq -S '{require, "require-dev": .["require-dev"], suggest}' published-4.2/composer.json > api-baseline/frozen-dependencies.json
           jq -S '{require, "require-dev": .["require-dev"], suggest}' composer.json > api-baseline/current-dependencies.json
-          diff -u api-baseline/frozen-dependencies.json api-baseline/current-dependencies.json
+          jq -eS --arg baseline "$(git -C published-4.2 rev-parse HEAD)" \
+            --slurpfile policy qa/release-baseline/runwire-5-suggestions.json '
+            $policy[0].addedSuggestions as $additions
+            | if ($policy | length) != 1 or $policy[0].schemaVersion != 1
+                or $policy[0].baselineRevision != $baseline
+                or ($policy[0].decision | type) != "string" or $policy[0].decision == ""
+                or ($additions | keys) != ["ext-brotli", "ext-zstd"]
+                or any($additions[]; type != "string" or length == 0)
+                or (((.suggest | keys) + ($additions | keys)) | length) != (((.suggest + $additions) | keys) | length)
+              then error("Invalid or overlapping approved 4.2 suggestion additions")
+              else .suggest += $additions end
+          ' api-baseline/frozen-dependencies.json > api-baseline/approved-dependencies.json
+          diff -u api-baseline/approved-dependencies.json api-baseline/current-dependencies.json
           php tools/public-api-manifest.php src "$(git rev-parse HEAD)" --with-properties > api-baseline/current.json
           jq -cn --slurpfile baseline api-baseline/published-4.2.json --slurpfile candidate api-baseline/current.json '{baseline: $baseline[0], candidate: $candidate[0]}' | php tools/public-api-diff.php > api-baseline/4.2-source-diff.json
 

@@ -308,6 +308,8 @@ State for each: proposed → approved/implemented → verified (or blocked/appro
 
 ## Task evidence and blockers
 
+P00/P03 dependency ruling. The maintainer approved the exact `ext-brotli` and `ext-zstd` entries in [Composer suggestions](../../qa/release-baseline/runwire-5-suggestions.json). The source audit compares the published requirement, development requirement and suggestion maps with these two additions applied. Local validation rejected an altered requirement, an altered approved description and an unapproved extra suggestion.
+
 The starting baseline is the published 4.2 tag and its matching main source. Each implemented task records its affected boundary, current evidence and remaining qualification. Capture exact failed checks and root-cause remediation, not a list of repeated attempted commits. Sensitive security evidence belongs in appropriate private reporting channels, with only sanitized status in this public tracker.
 
 | Task | Status | Decision and affected boundary | Rules and required evidence | Hosted run and tested SHA | Remaining evidence |
