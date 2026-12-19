@@ -77,6 +77,35 @@ jobs:
           php-version: '8.6'
           coverage: none
 
+      - name: Checkout published 4.2 comparator
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/4.2
+          path: published-4.2
+          persist-credentials: false
+
+      - name: Verify the immutable 4.2 baseline and capture its API manifest
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          pin=qa/release-baseline/runwire-4.2.json
+          ref="refs/tags/$(jq -er '.tag' "$pin")"
+          baseline="$(jq -er '.revision' "$pin")"
+          published="$(git ls-remote --exit-code origin "$ref" "${ref}^{}")"
+          test "$(awk -v ref="$ref" '$2 == ref { print $1 }' <<< "$published")" = "$(jq -er '.tagObject' "$pin")"
+          test "$(awk -v ref="${ref}^{}" '$2 == ref { print $1 }' <<< "$published")" = "$baseline"
+          test "$(git -C published-4.2 rev-parse HEAD)" = "$baseline"
+          test "$(git -C published-4.2 rev-parse 'HEAD^{tree}')" = "$(jq -er '.tree' "$pin")"
+          test "$(git -C published-4.2 hash-object composer.json)" = "$(jq -er '.composerBlob' "$pin")"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          mkdir -p api-baseline
+          php tools/public-api-manifest.php published-4.2/src "$baseline" --with-properties > api-baseline/published-4.2.json
+          printf '%s  %s\n' "$(jq -er '.apiManifestSha256' "$pin")" api-baseline/published-4.2.json | sha256sum --check
+          cp "$pin" api-baseline/baseline-identity.json
+          printf 'Frozen 4.2 baseline `%s` and candidate `%s`.\n' "$baseline" "$CANDIDATE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout published 3.1 comparator
         uses: actions/checkout@v7
         with:

@@ -1,6 +1,6 @@
 # Runwire 5.0 — roadmap implementation and release qualification
 
-Status: planning; implementation not started.
+Status: implementation in progress (P00).
 Target: the next **major** release (5.0.0 proposed; confirm version from actual approved compatibility impact).
 Branch: `feature/runwire-5.0` from `main`.
 Frozen published comparator: [Runwire 4.2](https://github.com/infocyph/Runwire/releases/tag/4.2), commit `6c010c70601d0c9294f832cbee5905f19a393eea` (annotated tag resolves to the branch starting commit).
@@ -12,7 +12,7 @@ Authority: [public roadmap](../roadmap.rst), blob `30832a4ad1ce7d0bd0b03eda62729
 2. Read relevant source, callers, tests and governing rules before modifying. Record applicable rule ID + ruling, affected boundary, required evidence and status (EXEC-01/02/03). Resume from the first incomplete task; do not restart already completed audits without new evidence. For deterministic sweeps use bounded groups and review actual findings; do not count a touched file as a finished requirement.
 3. Each task must have executable behavior or an auditable decision/evidence artifact; no placeholders, TODOs, mocked success in lieu of real verification, or false completion by documenting a missing feature. Record a concrete blocker, attempted remedy, owner/dependency, next action and evidence when blocked; work on independent tasks while waiting. No unapproved scope drops.
 4. Update the corresponding checkbox and task evidence in the same implementation commit once source, tests and relevant docs are complete; identify hosted QA as pending at that revision until it actually finishes. A checked task denotes implemented scope, not automatically certified scope. Record workflow run URL, head SHA, results and reviewed limitations when available (next substantive commit or PR evidence); a failed task is not verified and must be corrected or explicitly reopened. Do not mark whole phases/gates green from a stale or pending run. Do not create tracker-only churn to compensate for an incomplete implementation. Final post-cleanup gates are evidenced in the PR, not artificial commits.
-5. **GitHub Actions only** for QA, analysis, benchmark, smoke and qualification execution. Use the existing PHPForge workflows and repo fixtures. Linux lanes use `ubuntu-latest`; retain real-platform lanes only where needed. Cancel superseded work using workflow concurrency; avoid duplicate PR/push runs. Keep mandatory QA/analysis active. Defer broad expensive performance, independent platform/smoke and certification workers until relevant milestone/release candidate; use targeted opt-in evidence for material changes/promotions before declaring them verified. Never turn a fail into pass by weakening detectors, skipping essential test coverage or widening exclusions.
+5. **GitHub Actions** for exact-head QA, analysis, benchmark, smoke and qualification evidence. Use `composer ic:ci` for local checks per the maintainer’s implementation guidance. Use the existing PHPForge workflows and repo fixtures. Linux lanes use `ubuntu-latest`; retain real-platform lanes only where needed. Cancel superseded work using workflow concurrency; avoid duplicate PR/push runs. Keep mandatory QA/analysis active. Defer broad expensive performance, independent platform/smoke and certification workers until relevant milestone/release candidate; use targeted opt-in evidence for material changes/promotions before declaring them verified. Never turn a fail into pass by weakening detectors, skipping essential test coverage or widening exclusions.
 6. On each meaningful commit, inspect actual PR check state and review findings; resolve at root before advancing dependent work. Use `main` as the release base, maintain the feature branch, do not rewrite history or modify unrelated repositories. Keep the PR draft until release-ready and maintainer approval; no auto-merge, automatic release/tag/publish or change to main.
 7. Follow PHPForge CORE-01 priority: correctness, security, authorization, data integrity and operational stability; explicit public/protocol contracts; specific domain rules; maximum sustainable successful RPM; then lower total complexity/cost. No weakened validation, ownership, cancellation, security or wire semantics for speed.
 8. Keep scope **feature rich, safe, small, fast and scalable**. Do not add Composer packages or change the 4.2 dependency/extension floor without explicit approval. Existing native extension stays optional. Prefer direct, strict-typed, framework-agnostic PHP, bounded resources, minimal allocations and no unnecessary layers. Treat 3.5 MB as a review ceiling for production source, not a size goal; stay as far below as practical while meeting the roadmap. Measure production source and packaged artifact separately. Follow mandated protocol algorithms; use xxh128/xxh3 for suitable non-cryptographic hashes and SHA3-256 for suitable project-owned cryptographic digests, not where a standard or stronger security-specific algorithm dictates otherwise.
@@ -21,7 +21,7 @@ Authority: [public roadmap](../roadmap.rst), blob `30832a4ad1ce7d0bd0b03eda62729
 
 ### Progress accounting
 
-- Total: **125 unique tasks**, 14 phases; initially 0 implemented / 0 verified / 125 pending.
+- Total: **125 unique tasks**, 14 phases. Current totals are in the master tracker.
 - Count only unique task IDs; update per-phase and aggregate counts alongside substantial progress. Phase status is pending, active, implemented (QA pending), verified, blocked or approved scope disposition. An approved non-shipping disposition does not count as an implemented capability.
 - Task entry evidence format: `ID | status | changed paths/decision | rule IDs | GitHub Actions run + tested SHA | limitations/blocker`. Attach links to PR checks/artifacts and specific tests, not vague "CI passed." For new failures add a scoped remediation entry linked to its owning ID, not a duplicate roadmap item. Keep unresolved issues visible; complete all release-blocking tasks before removing this temporary plan.
 - Final two P13 gates are recorded in the PR/qualification artifact after removing this development-only plan (release certification intentionally rejects `docs/plans`). Archive tracker and explicit decisions in PR at the preceding cleanup commit; verify final exact SHA without reintroducing temporary files.
@@ -75,7 +75,7 @@ Current `source-audit.yml` uses the 4.1.1 comparator and rejects declaration cha
 
 | Phase | Scope | Implemented | Verified | Total | Status |
 | --- | --- | ---: | ---: | ---: | --- |
-| P00 | Rebaseline, inventory and release governance | 0 | 0 | 9 | Pending |
+| P00 | Rebaseline, inventory and release governance | 1 | 0 | 9 | Active |
 | P01 | Architecture and public contract consolidation | 0 | 0 | 8 | Pending |
 | P02 | Shared HTTP streaming and backpressure | 0 | 0 | 10 | Pending |
 | P03 | Policy-driven streaming HTTP compression | 0 | 0 | 9 | Pending |
@@ -89,7 +89,7 @@ Current `source-audit.yml` uses the 4.1.1 comparator and rejects declaration cha
 | P11 | Protocol, platform and integration certification | 0 | 0 | 8 | Pending |
 | P12 | Comparative performance and release resource qualification | 0 | 0 | 10 | Pending |
 | P13 | Migration, documentation and release readiness | 0 | 0 | 10 | Pending |
-| **Total** | | **0** | **0** | **125** | **Pending** |
+| **Total** | | **1** | **0** | **125** | **Active** |
 
 Dependency path: P00 → P01 → P02–P08 (P03/P04 use shared stream flow; P05 uses P02/P04; P06–P08 may advance independently once P01 is ready) → P09 → P10/P11 → P12 → P13. Apply security, documentation, source/analysis and applicable targeted evidence continuously, not only at the final phases. Within a phase work in dependency order unless proven independent. A phase gate checks already implemented results and completes any concrete missing qualification; does not reopen unrelated tasks.
 
@@ -98,7 +98,7 @@ Dependency path: P00 → P01 → P02–P08 (P03/P04 use shared stream flow; P05 
 
 Before any behavior changes; foundation for every later phase.
 
-- [ ] **P00-01 — Freeze 4.2 and the candidate identity.** Record annotated tag target, dependency manifest, source tree and API manifest; prove the release baseline is immutable. Update versioned comparators and reject a mismatched SHA.
+- [x] **P00-01 — Freeze 4.2 and the candidate identity.** Record annotated tag target, dependency manifest, source tree and API manifest; prove the release baseline is immutable. Update versioned comparators and reject a mismatched SHA.
 - [ ] **P00-02 — Inventory seven roadmap capabilities.** Map 4.2 public APIs, configuration, all production entry points, native/host backends, tests and docs; classify true gaps versus already completed behavior. Record one disposition per current contract.
 - [ ] **P00-03 — Inventory cross-cutting runtime and dependencies.** Enumerate server, client, pool, event-loop, executor, filesystem, process, supervisor and telemetry boundaries; capture source bytes, shipped artifact bytes, PHP/C LOC, file counts, autoload/OPcache and runtime/test dependencies without changing them.
 - [ ] **P00-04 — Rebase source audit onto 4.2.** Update `.github/workflows/source-audit.yml` and API/dependency fixtures/tools from the 4.1.1 comparator to the pinned 4.2 release. Retain historical evidence; add fail-closed explicit approved-delta checks rather than blanket bypasses.
@@ -307,6 +307,10 @@ State for each: proposed → approved/implemented → verified (or blocked/appro
 ## Task evidence and blockers
 
 Initial evidence: published tag/main alignment, roadmap and engineering-principles source, repository tree and relevant docs/workflows inspected during planning. No implementation or CI claim yet. At execution, append compact entries or link an existing audit artifact/PR record using the task evidence format above. Capture exact failed checks and root-cause remediation, not a list of repeated attempted commits. Sensitive security evidence belongs in appropriate private reporting channels, with only sanitized status in this public tracker.
+
+| Task | Status | Decision and affected boundary | Rules and required evidence | Hosted run and tested SHA | Remaining evidence |
+| --- | --- | --- | --- | --- | --- |
+| P00-01 | Implemented, hosted verification pending | [Frozen identity](../../qa/release-baseline/runwire-4.2.json) records the published annotated tag object, peeled commit, full tree, Composer blob and property-inclusive API fingerprint. [Source Audit](../../.github/workflows/source-audit.yml) rejects moved tags, mismatched baseline trees or candidate checkouts, and manifest drift. | EXEC-01/02/03, CORE-01, FLOW-01/02, COMPAT-02, CONFIG-01, OPS-08. Scope is CI-only. Preserve dependency/API contracts and the existing audit checks. Require the identity and API artifacts from the candidate SHA. | [Published Source Audit](https://github.com/infocyph/Runwire/actions/runs/50218935602), `6c010c70601d0c9294f832cbee5905f19a393eea`, supplied the 474-declaration manifest. [Planning-branch Source Audit](https://github.com/infocyph/Runwire/actions/runs/50337273288), `accba011e21a14c1ba64d1759442fa4f162b26ac`, supplied a cross-check against the identical source tree. | Exact new head checks pending on [draft PR #27](https://github.com/infocyph/Runwire/pull/27). P00-04 owns the declaration/dependency comparison against 4.2. P00-06 owns calibration and qualification comparators. |
 
 ## Release definition of done
 
