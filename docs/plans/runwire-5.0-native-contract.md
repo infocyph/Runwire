@@ -27,3 +27,9 @@ Native lookup treats the caller deadline and operation retirement separately. A 
 Call the optional Linux NTS CLI activation API with an exact ordered manifest before workers or unrelated exec owners exist. The native entry point checks PID, count, descriptors, endpoint identity, transport and listening state before adoption. PHP transfers each stream once to a direct or runtime-managed listener. Native duplicates are close-on-exec, and only the owning listener retires a transferred stream. The service manager retains the bind and any filesystem Unix path.
 
 Explicit inherited TLS uses a `tls://` TCP manifest and the same accepted-connection TLS configuration used by a direct listener. The independent kernel fixture exercises explicit cleartext, TLS, ALPN and prefork paths. Aggregate diagnostics report only owner affinity and unclaimed, transferred and retired counts. Extended worker recycle and restart qualification stays with the relevant promotion gate.
+
+## P08 Native terminal ownership
+
+Use `ProcessRunner::startTerminal()` with explicit `TerminalOptions` for a controlling terminal, a trusted absolute helper and a command subject to ProcessPolicy. The native launcher exposes merged stdout and stderr and retains terminal line discipline. Closing the input source ends that producer. Terminal EOF is a terminal control operation. Resize acts on the owned PTY while the direct child is live. Terminal allocation, close-on-exec isolation and process-group establishment precede publishing readiness.
+
+The startup pipe reports terminal establishment and closes on exec. The helper retries interrupted marker writes and fails closed if readiness cannot be sent. The real terminal peer checks initial size, resize, interactive input, interrupt handling, output bounds, startup failure, timeout, token cancellation and repeated retirement. Ordinary process modes continue through their existing launch paths.

@@ -8,11 +8,19 @@
 #include <termios.h>
 #include <unistd.h>
 
+static ssize_t write_marker(char marker)
+{
+    ssize_t status;
+    do {
+        status = write(3, &marker, 1);
+    } while (status < 0 && errno == EINTR);
+    return status;
+}
+
 /* The parent verifies the one-byte readiness marker and FD 3 close on exec. */
 static void fail(void)
 {
-    const char marker = 'E';
-    (void)write(3, &marker, 1);
+    (void)write_marker('E');
     _exit(126);
 }
 
@@ -35,7 +43,6 @@ static void reset_signals(void)
 
 int main(int argc, char **argv)
 {
-    const char ready = 'R';
     reset_signals();
     if (argc < 2 || argv[1][0] != '/' || !isatty(0) || !isatty(1) || !isatty(2)
         || fcntl(3, F_SETFD, FD_CLOEXEC) != 0
@@ -51,7 +58,7 @@ int main(int argc, char **argv)
 #else
     fail();
 #endif
-    if (write(3, &ready, 1) != 1) {
+    if (write_marker('R') != 1) {
         fail();
     }
     execv(argv[1], argv + 1);

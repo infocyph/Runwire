@@ -197,7 +197,7 @@ its small trusted session executable from the same revision::
     phpize
     ./configure --enable-runwire-native
     make
-    cc -O2 -Wall -Wextra runwire_pty.c -o runwire-pty
+    cc -O2 -Wall -Wextra -Werror runwire_pty.c -o runwire-pty
 
 Load the resulting extension explicitly in non-thread-safe Linux CLI PHP
 and supply the absolute path to the built executable. The platform must
@@ -226,7 +226,8 @@ launch; an unavailable runtime fails closed, without a pipe fallback.
 The command still passes the normal command policy. Standard output and
 standard error share one terminal stream, with the configured capture and
 streaming limits; the result's stderr is empty. Input is line-disciplined
-by the terminal, including control characters such as interrupt. Closing
+by the terminal, including control characters such as interrupt. Terminal
+startup and shutdown retain the same process owner. Closing
 the input source does not simulate terminal EOF: send the configured EOF
 character or cancel explicitly. The async handle supports resize, timeout,
 cancellation and the existing bounded process retirement. Terminal job

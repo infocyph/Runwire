@@ -146,6 +146,24 @@ function testTerminalBounds(TerminalOptions $options): void
 }
 
 /** @throws \Throwable */
+function testTerminalChurn(TerminalOptions $options): void
+{
+    $loop = new SelectLoop();
+    $runner = new ProcessRunner();
+    $initial = scandir('/proc/self/fd');
+    if ($initial === false) {
+        throw new RuntimeException('Cannot inspect native process descriptors.');
+    }
+    for ($session = 0; $session < 16; ++$session) {
+        $handle = $runner->startTerminal($loop, terminalCommand('short')->output(IoMode::CAPTURE, IoMode::NULL), $options);
+        $result = completeTerminal($loop, $runner, $handle);
+        verifyTerminal($result->exitCode === 0 && trim($result->stdout) === 'READY', 'Repeated native PTY exchange failed.');
+    }
+    $final = scandir('/proc/self/fd');
+    verifyTerminal(is_array($final) && count($initial) === count($final), 'Terminal churn retained native descriptors.');
+}
+
+/** @throws \Throwable */
 function testTerminalStartupFailure(): void
 {
     $loop = new SelectLoop();
@@ -179,6 +197,7 @@ if (TerminalOptions::supported()) {
     $options = new TerminalOptions(dirname(__DIR__, 2) . '/native/runwire_native/runwire-pty');
     testTerminalSession($options);
     testTerminalBounds($options);
+    testTerminalChurn($options);
     testTerminalStartupFailure();
 } else {
     testUnavailableTerminal();

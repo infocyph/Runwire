@@ -15,6 +15,10 @@ def dimensions():
 def main():
     assert all(os.isatty(fd) for fd in (0, 1, 2))
     assert os.getsid(0) == os.getpid() == os.getpgrp() == os.tcgetpgrp(0)
+    if sys.argv[1] == "short":
+        assert dimensions() == "24:80"
+        print("READY", flush=True)
+        return
     if sys.argv[1] == "overflow":
         while True:
             os.write(1, b"x" * 4096)
