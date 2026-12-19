@@ -8,6 +8,7 @@ use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\Http2\Http2ResponseWriter;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
 use Infocyph\Runwire\Http\ResponseTransfer;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
@@ -69,6 +70,46 @@ it('transfers bounded chunks with backpressure and cooperative fairness', functi
         ->and($writer->body)->toBe($payload)
         ->and($writer->isEnded())->toBeTrue()
         ->and($ticks)->toBeGreaterThan(0)
+        ->and(get_resource_type($source))->toBe('Unknown');
+});
+
+it('wakes a blocked transfer when the H2 writer becomes terminal without a drain', function (): void {
+    $loop = new SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $context = RequestContext::standalone();
+    $source = responseTransferSource('first then second');
+    $writer = new Http2ResponseWriter(
+        'GET',
+        static fn(): WriteResult => new WriteResult(WriteState::ACCEPTED, 0),
+        static fn(string $data, bool $terminal): WriteResult => $terminal
+            ? new WriteResult(WriteState::ACCEPTED, 0)
+            : new WriteResult(WriteState::PRESSURED, strlen($data)),
+        static function (): void {},
+        static function (): void {},
+    );
+    $watchdog = $loop->delay(1.0, static function () use ($context): void {
+        $context->cancel(CancellationReason::HOST_CANCELLED);
+    });
+
+    try {
+        expect(static function () use ($runtime, $context, $source, $writer, $loop, $watchdog): void {
+            $runtime->runRequest($context, static function (CoroutineScope $scope) use ($source, $writer, $loop, $watchdog): int {
+                $loop->defer(static function () use ($writer): void {
+                    $writer->end();
+                });
+
+                try {
+                    return ResponseTransfer::stream($scope, $source, $writer, chunkBytes: 5);
+                } finally {
+                    $loop->cancel($watchdog);
+                }
+            });
+        })->toThrow(\RuntimeException::class, 'Response transfer became terminal while waiting for backpressure relief.');
+    } finally {
+        $loop->cancel($watchdog);
+    }
+    expect($writer->isEnded())->toBeTrue()
+        ->and($context->cancellation->isCancelled())->toBeFalse()
         ->and(get_resource_type($source))->toBe('Unknown');
 });
 

@@ -78,3 +78,7 @@ For HTTP, preserve representation bytes by default. Compressed delivery requires
 Enabled, required and raw/disabled choices remain distinct. Unsupported explicitly required behavior produces a scoped error. A fallback must preserve authorization, policy, transport and resource contracts. Per-request or per-peer checks remain active even if runtime capabilities were verified at startup.
 
 Protocol references [HTTP content coding negotiation](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.3) and [WebSocket no-context-takeover](https://www.rfc-editor.org/rfc/rfc7692.html#section-7.1.1).
+
+## P01-07 Shared transfer retirement
+
+`ResponseTransfer::stream()` lazily attaches one drain waiter on the first pressured write. It uses the existing terminal observer contract shared by native H1 and H2 writers. A terminal writer wakes the pending transfer even when the transport can no longer drain. The coroutine surfaces cancellation or terminal failure and releases its source. Each drain registration retains its own completion signal, so a late drain cannot resolve a subsequent wait. The unpressured transfer path does not allocate a waiter.

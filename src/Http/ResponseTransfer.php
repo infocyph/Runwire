@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http;
 
 use Infocyph\Runwire\Coroutine\CoroutineScope;
+use Infocyph\Runwire\Http\Internal\ResponseDrainWaiter;
 use Infocyph\Runwire\Network\WriteResult;
 use InvalidArgumentException;
 use RuntimeException;
@@ -85,28 +86,6 @@ final readonly class ResponseTransfer
     }
 
     /**
-     * @throws \LogicException
-     * @throws \Throwable
-     * @throws \RuntimeException
-     */
-    private static function awaitDrain(CoroutineScope $scope, ResponseWriterInterface $writer): void
-    {
-        $deferred = $scope->deferred();
-        $writer->onDrain(static function () use ($deferred): void {
-            if (!$deferred->future()->isComplete()) {
-                $deferred->resolve(null);
-            }
-        });
-
-        $scope->cancellation()->throwIfCancelled();
-        if ($writer->isEnded()) {
-            throw new RuntimeException('Response transfer became terminal while waiting for backpressure relief.');
-        }
-
-        $deferred->future()->await();
-    }
-
-    /**
      * @param resource $source
      * @throws \Throwable
      */
@@ -119,6 +98,7 @@ final readonly class ResponseTransfer
     ): int {
         $transferred = 0;
         $chunksThisTurn = 0;
+        $drainWaiter = null;
 
         while (true) {
             $scope->cancellation()->throwIfCancelled();
@@ -139,7 +119,7 @@ final readonly class ResponseTransfer
             }
 
             $transferred += strlen($chunk);
-            self::writeChunk($scope, $writer, $chunk, $chunksPerTurn, $chunksThisTurn);
+            self::writeChunk($scope, $writer, $chunk, $chunksPerTurn, $chunksThisTurn, $drainWaiter);
         }
     }
 
@@ -176,12 +156,13 @@ final readonly class ResponseTransfer
         string $chunk,
         int $chunksPerTurn,
         int &$chunksThisTurn,
+        ?ResponseDrainWaiter &$drainWaiter,
     ): void {
         $result = $writer->write($chunk);
         self::assertAccepted($scope, $result);
 
         if ($result->pressured()) {
-            self::awaitDrain($scope, $writer);
+            ($drainWaiter ??= new ResponseDrainWaiter($writer))->await($scope);
             $chunksThisTurn = 0;
 
             return;
