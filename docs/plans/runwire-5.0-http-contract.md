@@ -176,3 +176,7 @@ The existing receiver decodes small native input slices and limits encoded and d
 ## P04-05 Outbound codec workspace and fairness
 
 The opportunistic send uses a bounded input range capped by both its 64 KiB ceiling and the session read-turn budget. On a worker-owned transport, both explicit and opportunistic compression reserve conservative native and frame workspace before encoding and release it after the synchronous write. The opportunistic path can use the normal raw write under workspace pressure. A forced write reports limit rejection. The underlying transport retains queue accounting and on-drain scheduling.
+
+## P04-06 WebSocket compression eligibility
+
+Leave the session option disabled when the application cannot classify the traffic. With negotiation enabled, leave message eligibility false for any message whose secret-bearing content could interact with peer-controlled content. Force-compression APIs also require that application decision. The current profile requires fresh native state for every new message. Decoder size and native budgets remain enforced during churn and rejection.
