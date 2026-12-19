@@ -29,3 +29,15 @@ Use `RuntimeSelector` and `RuntimeCapabilities` to select the driver and report 
 | Request, exchange or message | Active owner, cancellation and deadline, role, metadata, current admission and caller authorization determine operation eligibility. A codec grant belongs to the current representation or message. Keep portable or raw fallback only when compatible with the caller’s intent. |
 
 Existing selector tests cover resolved driver snapshots and required OPcache failure. `HostOwnedWorkTest` covers caller-provided runtime ownership. Zlib-dependent paths are separately covered under P03 and P04 with present and absent qualification.
+
+## P01-03 Public API dispositions
+
+| Published 4.2 surface | Batch disposition |
+| --- | --- |
+| `RequestBodyInterface`, `HttpRequest::body`, `ClientExchangeInterface`, `ClientResponseInterface` and `ClientPullExchange` | Retain all names, constructor arguments, defaults and independently owned close behavior. Use the reader and exchange as the primary streamed input and pull-response interfaces. |
+| `ResponseWriterInterface`, `InformationalResponseWriterInterface`, `ResponseTransfer` and concrete native and host writers | Retain existing signatures and writer-specific capability reporting. New transfers or policies are explicit and reuse the existing writer boundary. |
+| `HttpOutboundDispatcher`, pooled and managed dispatchers, direct exchange clients, and `ClientResponseBodyObserver` | Retain callback paths for existing consumers, including direct application delivery where bounded by the transport. A callback is never silently converted into a buffered representation. |
+| `ClientRequest`, existing gzip upload/observer entry points and body source/readiness interfaces | Retain caller-owned negotiation, single-use producers, validated trailers and raw representation by default. New policy entry points use explicit parameters or additive methods. |
+| `WebSocketOptions`, `WebSocketClient`, `WebSocketUpgrade` and `WebSocketSession` | Retain constructor and extension negotiation signatures and ordinary, fragment and explicit compressed sends. Additional eligibility APIs require the caller to authorize compression of that message. |
+
+The local batch does not need a breaking declaration or default delta. Reproduce the comparisons with the 4.2 manifest and test both old and new paths. Removal of any 4.2 surface requires a separate explicit decision, migration example and reviewed declaration delta.
