@@ -8,6 +8,13 @@ from pathlib import Path
 
 dirpath = Path(sys.argv[1])
 sha = sys.argv[2]
+published = sys.argv[3] if len(sys.argv) > 3 else "7e9bf20ad0737a187dfed77b723791b141b36378"
+mode = sys.argv[4] if len(sys.argv) > 4 else "ab"
+if published not in ("7e9bf20ad0737a187dfed77b723791b141b36378", "6c010c70601d0c9294f832cbee5905f19a393eea"):
+    raise SystemExit("Invalid published comparator SHA")
+if mode not in ("aa", "ab") or (mode == "aa") != (sha == published):
+    raise SystemExit("Comparison identities do not match the comparison mode")
+throughput_floor = 0.98 if published == "6c010c70601d0c9294f832cbee5905f19a393eea" else 0.95
 if len(sha) != 40 or not all(c in "0123456789abcdef" for c in sha):
     raise SystemExit("Invalid immutable Runwire candidate SHA")
 
@@ -55,16 +62,22 @@ rps_ratio = new["median_rps"] / old["median_rps"]
 p99 = new["median_p99_ms"]
 base_p99 = old["median_p99_ms"]
 rss_budget = old["peak_rss_bytes"] * 1.1 + 4194304
-checks = {
-    "variance": old["rps_cv_percent"] < 2.5 and new["rps_cv_percent"] < 2.5,
-    "throughput": rps_ratio >= 0.95,
-    "p99": p99 <= base_p99 * 1.15 or p99 <= base_p99 + 0.5,
-    "rss": new["peak_rss_bytes"] <= rss_budget,
-}
+def compare(reference, trial):
+    return {
+        "variance": max(reference["rps_cv_percent"], trial["rps_cv_percent"]) < 2.5,
+        "throughput": trial["median_rps"] / reference["median_rps"] >= throughput_floor,
+        "p99": trial["median_p99_ms"] <= reference["median_p99_ms"] * 1.15
+               or trial["median_p99_ms"] <= reference["median_p99_ms"] + 0.5,
+        "rss": trial["peak_rss_bytes"] <= reference["peak_rss_bytes"] * 1.1 + 4194304,
+    }
+
+checks = compare(old, new)
+reverse_checks = compare(new, old) if mode == "aa" else {}
 report = {
     "schema": 1,
     "workload": "real-independent-RFC6455-full-paired-180s",
-    "published_baseline_sha": "7e9bf20ad0737a187dfed77b723791b141b36378",
+    "published_baseline_sha": published,
+    "comparison_mode": mode,
     "candidate_sha": sha,
     "protocol": "websocket-rfc6455-over-h1",
     "source_isolated": True,
@@ -77,7 +90,9 @@ report = {
     "p99_relative_delta_percent": round(100 * (p99 / base_p99 - 1), 3),
     "rss_budget_bytes": int(rss_budget),
     "checks": checks,
-    "passed": all(checks.values()),
+    "reverse_checks": reverse_checks,
+    "throughput_budget_percent": round((1 - throughput_floor) * 100, 3),
+    "passed": all(checks.values()) and all(reverse_checks.values()),
 }
 (dirpath / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
 print(json.dumps(report, indent=2))

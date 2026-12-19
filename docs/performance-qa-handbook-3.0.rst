@@ -52,7 +52,7 @@ Test pyramid
 Frozen baseline protocol
 ------------------------
 
-The current release-certification workflow compares published Runwire **4.1.1**
+The current release-certification workflow compares published Runwire **4.2**
 (tag ``4.1.1`` at commit ``0576e233b99b67489e41258837f5ea01b1c6944d``)
 against one **frozen** candidate SHA. It first runs a full A/A control on the
 same runner, then A/B only if both directions of the A/A comparison pass.
@@ -60,6 +60,16 @@ The maximum sustained successful-throughput regression is 2%. Run the same PHP m
 extensions, CPU/RAM quotas, network topology, TLS policy, request
 payload distribution and independent peers. Use controlled warmup and
 record environmental metadata with every run.
+
+The ``candidate-performance`` pull-request label schedules the exact
+candidate's matched HTTP/1.1, HTTP/2 and WebSocket runs and the 30-minute
+HTTP soak. Each protocol runs five alternating 180-second pairs after
+the appropriate warmup. The 4.2 A/A comparison must pass in both
+directions before the workload proceeds to A/B. The HTTP/2 peer verifies
+the fixture certificate and negotiated ALPN. The common throughput
+regression budget is 2%. The final certification trigger also requires
+the cleaned release tree, production-only package smoke tests, and
+the PHPForge release guard.
 
 For each matched protocol/workload cell, capture at least:
 

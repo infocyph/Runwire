@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Five genuinely paired 180s WebSocket RFC6455 real 2.1.2-vs-3.0 trials.
+# Five alternating 180-second RFC 6455 trials with verified messages.
 set -euo pipefail
 if [ "$#" -ne 3 ]; then
-  echo "Usage: $0 <published-2.1.2-checkout> <candidate-checkout> <artifact-dir>" >&2
+  echo "Usage: $0 <published-baseline-checkout> <candidate-checkout> <artifact-dir>" >&2
   exit 2
 fi
 baseline="$(cd "$1" && pwd)"
@@ -10,8 +10,23 @@ candidate="$(cd "$2" && pwd)"
 mkdir -p "$3"
 out="$(cd "$3" && pwd)"
 sha="$(git -C "$candidate" rev-parse HEAD)"
-test "$(git -C "$baseline" rev-parse HEAD)" = "7e9bf20ad0737a187dfed77b723791b141b36378"
-test "$sha" != "$(git -C "$baseline" rev-parse HEAD)"
+published="${RUNWIRE_BASELINE_BUILD:-7e9bf20ad0737a187dfed77b723791b141b36378}"
+case "$published" in
+  7e9bf20ad0737a187dfed77b723791b141b36378|6c010c70601d0c9294f832cbee5905f19a393eea) ;;
+  *) echo "Unsupported published comparator" >&2; exit 2 ;;
+esac
+test "$(git -C "$baseline" rev-parse HEAD)" = "$published"
+test "$sha" != "$published"
+test -z "${RUNWIRE_CANDIDATE_BUILD:-}" || test "$sha" = "$RUNWIRE_CANDIDATE_BUILD"
+mode="${RUNWIRE_COMPARISON_MODE:-ab}"
+candidate_server="$candidate"
+tested="$sha"
+case "$mode" in
+  aa) candidate_server="$baseline"; tested="$published" ;;
+  ab) ;;
+  *) echo "Invalid comparison mode" >&2; exit 2 ;;
+esac
+printf '%s\n' "$sha" > "$out/tooling-revision.txt"
 test -r "$baseline/vendor/autoload.php"
 test -r "$candidate/vendor/autoload.php"
 python3 "$candidate/benchmarks/release_cpu_affinity.py" > "$out/affinity.json"
@@ -31,7 +46,7 @@ cleanup() {
 trap cleanup EXIT
 for group in baseline candidate; do
   root="$baseline"
-  if [ "$group" = candidate ]; then root="$candidate"; fi
+  if [ "$group" = candidate ]; then root="$candidate_server"; fi
   port="$(php -r '$s=stream_socket_server("tcp://127.0.0.1:0",$e,$m);if(!is_resource($s))throw new RuntimeException($m);$n=stream_socket_get_name($s,false);fclose($s);echo substr(strrchr($n,":"),1);')"
   printf '%s\n' "$port" > "$out/$group-port.txt"
   (
@@ -69,6 +84,16 @@ for pair in 1 2 3 4 5; do
     pid="$baseline_pid"
     if [ "$group" = candidate ]; then root="$candidate"; pid="$candidate_pid"; fi
     port="$(cat "$out/$group-port.txt")"
+    if [ "$published" = 6c010c70601d0c9294f832cbee5905f19a393eea ]; then
+      (
+        cd "$root"
+        taskset -c "$client_cpu" php -d opcache.enable_cli=1 benchmarks/websocket_evidence.php \
+          --port="$port" --concurrency=8 --trials=1 --duration=30 --soak-seconds=0 \
+          > "$out/$group-$pair-warmup.json"
+      )
+      jq -e '.correctness_passed == true and .duration_seconds_per_trial == 30 and .successful_messages > 0' \
+        "$out/$group-$pair-warmup.json" >/dev/null
+    fi
     flag="$out/sampling-$group-$pair"
     touch "$flag"
     python3 "$candidate/benchmarks/c4_process_resource_sampler.py" \
@@ -93,4 +118,4 @@ for pair in 1 2 3 4 5; do
       "$out/$group-$pair.json" >/dev/null
   done
 done
-python3 "$candidate/benchmarks/c4_matched_ws_compare.py" "$out" "$sha"
+python3 "$candidate/benchmarks/c4_matched_ws_compare.py" "$out" "$tested" "$published" "$mode"

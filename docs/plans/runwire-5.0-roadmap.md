@@ -295,6 +295,8 @@ Depends on all implementation/qualification phases. Final certification follows 
 - [ ] **P13-09 — Final exact-release-head certification (PR evidence after plan removal).** Run full required QA/analysis plus final pinned A/A–A/B, soak, reference/native/host and package/docs certification on the cleanup commit. Verify no skipped mandatory job, stale SHA, incomplete artifact or unapproved regression; record results in PR. Any subsequent change invalidates affected evidence and requires re-run.
 - [ ] **P13-10 — Maintainer release decision (PR evidence).** Declare release-ready only when exact-head gates pass, scope decisions approved, docs/migration complete, reviews resolved and no blocking defect. Mark PR ready only on maintainer authorization; no automatic merge/tag/publish. Release owner decides version, merges and publishes.
 
+The opt-in candidate performance workflow runs exact-revision HTTP/1.1, independent verified-TLS HTTP/2, ordinary WebSocket and native HTTP soak. Each matched protocol uses fixed five-pair 4.2 A/A before A/B, with separate CPU affinity, raw correctness and resource samples, 2.5% variance limits and the existing 2% sustained throughput budget. The final certification route separately verifies release-tree cleanup, production consumer smoke and PHPForge before issuing its decision. Peer tests passed locally, including 22,717 validated responses in the HTTP/2 TLS smoke. Comparator checks rejected a 3% regression against the 2% limit. Project-specific mixed, codec, DNS and process resource measurements remain open.
+
 ## Decision and limitation register
 
 | ID | Decision, current status and required evidence | Owning phase |

@@ -19,7 +19,7 @@ it('requires a clean source tree and a pinned candidate checkout', function (): 
     if (!isset($matchedSections[1])) {
         throw new RuntimeException('Release certification must contain matched performance.');
     }
-    $matched = explode('  candidate-soak:', $matchedSections[1], 2)[0];
+    $matched = explode('  matched-protocols:', $matchedSections[1], 2)[0];
     expect(substr_count($matched, '          path: candidate'))->toBe(1)
         ->and(substr_count($matched, 'name: runwire-release-matched-performance'))->toBe(1)
         ->and($matched)->toContain('actual="$(git -C candidate rev-parse HEAD)"')

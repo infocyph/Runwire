@@ -6,9 +6,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from h2_adaptive_matrix import H2Bench
 
-if len(sys.argv) != 3:
-    raise SystemExit("Usage: c4_matched_h2_peer.py PORT SUPERVISOR_PID")
-bench = H2Bench(int(sys.argv[1]), int(sys.argv[2]), 768)
+if len(sys.argv) != 4:
+    raise SystemExit("Usage: c4_matched_h2_peer.py PORT SUPERVISOR_PID CA_FILE")
+bench = H2Bench(int(sys.argv[1]), int(sys.argv[2]), 768, sys.argv[3])
 try:
     warm = bench.run_phase(8, 30.0)
     if warm["correctness_passed"] is not True:

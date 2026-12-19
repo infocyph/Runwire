@@ -1,7 +1,7 @@
 name: "Release Certification"
 
-# Intentionally opt-in: a 30-minute soak and full A/A then A/B paired comparisons
-# are run for a selected final candidate, never on routine PR synchronize.
+# The optional performance label tests a development candidate without issuing a
+# release decision. Full certification still requires the cleaned release tree.
 # Distinct immutable candidates retain independent evidence; duplicate runs cancel.
 
 on:
@@ -30,7 +30,7 @@ env:
 jobs:
   release-preflight:
     name: "Immutable candidate and public documentation preflight"
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'release-certification'
+    if: github.event_name == 'workflow_dispatch' || contains(fromJSON('["release-certification","candidate-performance"]'), github.event.label.name)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -50,7 +50,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
-      - name: Verify exact candidate and clean release tree
+      - name: Verify exact candidate and public documentation
         shell: bash
         run: |
           set -euo pipefail
@@ -65,6 +65,13 @@ jobs:
           test -d src
           test -s docs/index.rst
           test -s docs/features.rst
+          echo "Immutable source and public documentation verified."
+
+      - name: Require a clean release tree for final certification
+        if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'release-certification'
+        shell: bash
+        run: |
+          set -euo pipefail
           test ! -d docs/plans
           test ! -d qa/plans
           if find .github/workflows -maxdepth 1 -name 'c[0-9]*.yml' -print -quit | grep -q .; then
@@ -75,11 +82,11 @@ jobs:
             echo "::error::Historical 2.0 documentation remains in the 3.0 manual."
             exit 1
           fi
-          echo "Immutable source and release documentation verified."
+          echo "Clean release tree verified."
 
   matched-performance:
     name: "Matched baseline/candidate - PHP 8.6"
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'release-certification'
+    if: github.event_name == 'workflow_dispatch' || contains(fromJSON('["release-certification","candidate-performance"]'), github.event.label.name)
     needs: release-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 100
@@ -293,9 +300,77 @@ jobs:
           path: release-certification/matched/
           retention-days: 90
 
+  matched-protocols:
+    name: "Matched ${{ matrix.protocol }} baseline/candidate - PHP 8.6"
+    if: github.event_name == 'workflow_dispatch' || contains(fromJSON('["release-certification","candidate-performance"]'), github.event.label.name)
+    needs: release-preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        protocol: [h2, ws]
+    env:
+      RUNWIRE_BASELINE_BUILD: ${{ needs.release-preflight.outputs.baseline_sha }}
+      RUNWIRE_CANDIDATE_BUILD: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
+      PROTOCOL: ${{ matrix.protocol }}
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Checkout immutable 4.2
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.BASELINE_TAG }}
+          path: baseline
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          extensions: pcntl, posix, sockets, openssl, opcache, zlib
+          tools: composer:v2
+          coverage: none
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Verify immutable checkouts and prepare matched runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNWIRE_BASELINE_BUILD" =~ ^[0-9a-f]{40}$ && "$RUNWIRE_CANDIDATE_BUILD" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git -C baseline rev-parse HEAD)" = "$RUNWIRE_BASELINE_BUILD"
+          test "$(git -C candidate rev-parse HEAD)" = "$RUNWIRE_CANDIDATE_BUILD"
+          test "$RUNWIRE_BASELINE_BUILD" = "$PUBLISHED_BASELINE_SHA"
+          mkdir -p "release-certification/$PROTOCOL"
+          php -v > "release-certification/$PROTOCOL/php.txt"
+          php -m > "release-certification/$PROTOCOL/extensions.txt"
+          python -m pip install --disable-pip-version-check 'h2==4.3.0'
+          for tree in baseline candidate; do
+            composer dump-autoload --working-dir="$tree" --no-dev --classmap-authoritative --no-interaction
+          done
+      - name: Calibrate the published workload in both directions
+        env:
+          RUNWIRE_COMPARISON_MODE: aa
+        run: bash "candidate/benchmarks/c4_matched_${PROTOCOL}_180.sh" baseline candidate "release-certification/${PROTOCOL}/aa"
+      - name: Measure matched sustained traffic
+        env:
+          RUNWIRE_COMPARISON_MODE: ab
+        run: bash "candidate/benchmarks/c4_matched_${PROTOCOL}_180.sh" baseline candidate "release-certification/${PROTOCOL}/ab"
+      - name: Preserve samples and comparisons
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runwire-release-matched-${{ matrix.protocol }}
+          path: release-certification/${{ matrix.protocol }}/
+          retention-days: 90
+          if-no-files-found: error
+
   candidate-soak:
     name: "Candidate 30-minute HTTP soak - PHP 8.6"
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'release-certification'
+    if: github.event_name == 'workflow_dispatch' || contains(fromJSON('["release-certification","candidate-performance"]'), github.event.label.name)
     needs: release-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -686,6 +761,7 @@ jobs:
     needs:
       - release-preflight
       - matched-performance
+      - matched-protocols
       - candidate-soak
       - consumer-app
       - release-guard
@@ -697,6 +773,7 @@ jobs:
       EXPECTED_CANDIDATE: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
       PRECHECK: ${{ needs['release-preflight'].result }}
       MATCHED: ${{ needs['matched-performance'].result }}
+      MATCHED_PROTOCOLS: ${{ needs['matched-protocols'].result }}
       SOAK: ${{ needs['candidate-soak'].result }}
       CONSUMER: ${{ needs['consumer-app'].result }}
       PHPFORGE: ${{ needs['release-guard'].result }}
@@ -713,6 +790,7 @@ jobs:
           jq -n --arg sha "$EXPECTED_CANDIDATE" \
             --arg precheck "$PRECHECK" \
             --arg matched "$MATCHED" \
+            --arg matched_protocols "$MATCHED_PROTOCOLS" \
             --arg soak "$SOAK" \
             --arg consumer "$CONSUMER" \
             --arg phpforge "$PHPFORGE" \
@@ -722,12 +800,13 @@ jobs:
               release_tag_created: false,
               package_published: false,
               comparison: $matched,
+              matched_h2_and_websocket: $matched_protocols,
               soak_1800s: $soak,
               standalone_composer_php84_php85_php86: $consumer,
               phpforge_release_guard: $phpforge,
               certification_ready: (
                 $precheck == "success" and
-                $matched == "success" and $soak == "success" and
+                $matched == "success" and $matched_protocols == "success" and $soak == "success" and
                 $consumer == "success" and $phpforge == "success"
               )
             }' > release-certification/decision.json
