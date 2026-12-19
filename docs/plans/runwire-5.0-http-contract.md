@@ -92,3 +92,7 @@ The 4.2 declaration gate continues to reject unapproved deltas. Recheck the exac
 ## P02-01 Shared body upload
 
 `ClientStreamingBody` exposes an already owned `RequestBodyInterface` as one outbound `ClientBodyReadyInterface`. The adapter uses the existing read and terminal notifications and allocates no second payload queue. Its one subscription releases its transport callback on unsubscription or failed notification setup. The source publishes trailers after successful EOF. The caller supplies the existing request cancellation and deadline when bridging an inbound request. A received body is single-use and follows the existing streaming upload replay rules.
+
+## P02-02 Native H1 ingress
+
+The native H1 parser already drives the shared `RequestBodyInterface`. Framing admission precedes `100 Continue`, queue limits pause and resume parsing, and early completion drains or closes the original request before pipeline reuse. Keep this path and its scheduling and worker-byte limits. The focused native H1 suites cover fragmented headers, fixed-length and chunked bodies, premature close, and pipelined messages.
