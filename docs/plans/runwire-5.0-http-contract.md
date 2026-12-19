@@ -88,3 +88,7 @@ Protocol references [HTTP content coding negotiation](https://www.rfc-editor.org
 The first batch retains 4.2 public declarations and defaults. The new surfaces are additive and explicitly invoked. The read contract and client body adapter bridge incoming bodies to H1 and H2 uploads. HTTP gzip remains an explicit policy at the authorized representation boundary. WebSocket compression uses the accepted no-context-takeover profile with an explicit eligibility choice for each message. Existing raw, explicit and callback operations remain supported.
 
 The 4.2 declaration gate continues to reject unapproved deltas. Recheck the exact batch with the public API, package, analyzer and hosted protocol gates. A default change, removal or incompatible protocol behavior remains gated on maintainer approval and migration evidence. The deferred A/A and promotion checks still apply.
+
+## P02-01 Shared body upload
+
+`ClientStreamingBody` exposes an already owned `RequestBodyInterface` as one outbound `ClientBodyReadyInterface`. The adapter uses the existing read and terminal notifications and allocates no second payload queue. Its one subscription releases its transport callback on unsubscription or failed notification setup. The source publishes trailers after successful EOF. The caller supplies the existing request cancellation and deadline when bridging an inbound request. A received body is single-use and follows the existing streaming upload replay rules.
