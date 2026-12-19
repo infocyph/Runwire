@@ -6,10 +6,10 @@ namespace Infocyph\Runwire\Http;
 
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Http\Enum\ContentCoding;
-use Infocyph\Runwire\Http\Internal\GzipBodyTransfer;
+use Infocyph\Runwire\Http\Internal\ContentBodyTransfer;
 
 /** Explicitly consumes the current inbound HTTP representation inside its owning scope. */
-final class HttpGzipRequest
+final class HttpCompressedRequest
 {
     /**
      * Deliver bounded decoded chunks and return trailers after successful end of representation.
@@ -17,9 +17,9 @@ final class HttpGzipRequest
      * @param callable(string): void $consume
      * @throws \Throwable
      */
-    public static function consume(CoroutineScope $scope, HttpRequest $request, HttpGzipPolicy $policy, callable $consume): ?Headers
+    public static function consume(CoroutineScope $scope, HttpRequest $request, HttpCompressionPolicy $policy, callable $consume): ?Headers
     {
-        return GzipBodyTransfer::consume(
+        return ContentBodyTransfer::consume(
             $scope,
             $request->body,
             ContentCoding::fromHeaders($request->headers),

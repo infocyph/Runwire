@@ -10,10 +10,8 @@ use RuntimeException;
 use Throwable;
 
 /** @internal Owns one gzip compressor and its cumulative input and output limits. */
-final class GzipEncoder
+final class GzipEncoder implements ContentEncoder
 {
-    public const int MAX_INPUT_SLICE = 4096;
-
     private ?DeflateContext $context;
 
     private int $inputBytes = 0;
@@ -53,6 +51,7 @@ final class GzipEncoder
     }
 
     /** Free the native compressor on either completion or abandonment. */
+    #[\Override]
     public function close(): void
     {
         $this->context = null;
@@ -65,6 +64,7 @@ final class GzipEncoder
      * Encode a bounded slice and optionally commit the representation trailer.
      * @throws \RuntimeException
      */
+    #[\Override]
     public function push(string $input, bool $final = false): string
     {
         $context = $this->context;

@@ -85,7 +85,7 @@ Protocol references [HTTP content coding negotiation](https://www.rfc-editor.org
 
 ## P01-08 Compatibility checkpoint
 
-The first batch retains 4.2 public declarations and defaults. The new surfaces are additive and explicitly invoked. The read contract and client body adapter bridge incoming bodies to H1 and H2 uploads. HTTP gzip remains an explicit policy at the authorized representation boundary. WebSocket compression uses the accepted no-context-takeover profile with an explicit eligibility choice for each message. Existing raw, explicit and callback operations remain supported.
+The first batch retains 4.2 public declarations and defaults. The new surfaces are additive and explicitly invoked. The read contract and client body adapter bridge incoming bodies to H1 and H2 uploads. HTTP compression remains an explicit policy at the authorized representation boundary. WebSocket compression uses the accepted no-context-takeover profile with an explicit eligibility choice for each message. Existing raw, explicit and callback operations remain supported.
 
 The 4.2 declaration gate continues to reject unapproved deltas. Recheck the exact batch with the public API, package, analyzer and hosted protocol gates. A default change, removal or incompatible protocol behavior remains gated on maintainer approval and migration evidence. The deferred A/A and promotion checks still apply.
 
@@ -127,31 +127,31 @@ The adapters use the existing byte queues, low and high watermarks, per-peer cre
 
 ## P03-01 Explicit HTTP codec policy
 
-`HttpGzipPolicy` establishes per-route or per-client wire, decoded, expansion and per-turn limits. Choose a policy explicitly for each direction where the application can authorize the transform. The default HTTP and raw body APIs keep representation bytes. Optional capability can be checked at startup, and an explicitly required gzip operation raises a scoped capability error when its functions are unavailable.
+`HttpCompressionPolicy` establishes per-route or per-client wire, decoded, expansion and per-turn limits. Choose a policy explicitly for each direction where the application can authorize the transform. The default HTTP and raw body APIs keep representation bytes. Optional capability can be checked at startup, and an explicitly required gzip operation raises a scoped capability error when its functions are unavailable.
 
 ## P03-02 Bounded HTTP coding negotiation
 
-The policy resolves gzip or identity with bounded field and member counts, strict weights, wildcard precedence and application eligibility. Conflicting duplicates and unsupported receive codings fail at the explicit coding boundary. When the peer refuses both permitted representations, selection returns no representation for the writer to settle.
+The policy resolves Zstandard, Brotli, gzip or identity with bounded field and member counts, strict weights, wildcard precedence and per-representation eligibility. Client quality takes precedence. The default server preference for equal weights is Zstandard, Brotli, then gzip among installed encoder capabilities. Conflicting duplicates and unsupported receive codings fail at the explicit coding boundary. When the peer refuses both permitted representations, selection returns no representation for the writer to settle.
 
 ## P03-03 Authorized request decoding
 
-Call `HttpGzipRequest::consume()` after authenticating and authorizing the endpoint and selecting its limits. It uses the scoped body reader and releases a reservation per native decoder. Wire bytes, decoded bytes, expansion ratio, native work per slice, per-turn output and member count are bounded. Commit any application effects only after complete member integrity and trailer validation. The existing client callback decoder shares the native decoder while retaining its 4.2 entry point and limits.
+Call `HttpCompressedRequest::consume()` after authenticating and authorizing the endpoint and selecting its limits. It uses the scoped body reader and releases a reservation per native decoder. Wire bytes, decoded bytes, expansion ratio, native work per slice, per-turn output and member count are bounded. Commit any application effects only after complete member integrity and trailer validation. The existing client callback decoder shares the native decoder while retaining its 4.2 entry point and limits.
 
 ## P03-04 Policy-selected response encoding
 
-`HttpGzipResponse::send()` negotiates before starting a writer, then uses bounded slices, writer pressure and scoped cancellation. Identity preserves representation headers. Gzip uses transport framing for the encoded bytes and supplies the relevant `Vary` field. No safe representation yields 406. Bodyless, pre-coded, opaque, ranged and validator-bound representations retain their original representation. The helper requires a writer without response trailer emission because that is the current common writer contract.
+`HttpCompressedResponse::send()` negotiates before starting a writer, then uses bounded slices, writer pressure and scoped cancellation. Identity preserves representation headers. A selected content coding uses transport framing for the encoded bytes and supplies the relevant `Vary` field. No safe representation yields 406. Bodyless, pre-coded, opaque, ranged and validator-bound representations retain their original representation. The helper requires a writer without response trailer emission because that is the current common writer contract.
 
 ## P03-05 Single-use client gzip upload
 
-`ClientRequest::withGzipUpload()` opts an eligible single-use source into the shared encoder. A length hint is needed when the policy has a positive minimum. Explicit coding, length, ranges or representation integrity fields leave ownership with the caller. The transport controls readiness and retirement. An upload enforces both input and wire limits, releases native capacity on completion or failure, and delivers source trailers after encoded EOF.
+`ClientRequest::withCompressedUpload()` opts an eligible single-use source into the selected encoder. Choose the upload coding using the destination’s known capabilities. A length hint is needed when the policy has a positive minimum. Explicit coding, length, ranges or representation integrity fields leave ownership with the caller. The transport controls readiness and retirement. An upload enforces both input and wire limits, releases native capacity on completion or failure, and delivers source trailers after encoded EOF.
 
 ## P03-06 Bounded gzip download and wire metadata
 
-`ClientRequest::withAcceptedGzip()` preserves a caller-supplied preference. `ClientGzipDownload` selects the authorized coding once, consumes the existing pull body inside its scope and exposes validated wire headers on demand. Its decoded metadata omits representation coding, length, ranges and integrity fields when gzip is transformed. Bodyless responses keep the wire metadata. A partial or unrequested gzip response fails selection, with the caller still owning the original response until selection succeeds.
+`ClientRequest::withAcceptedCompression()` preserves a caller-supplied preference. `ClientDecodedResponse` selects the authorized coding once, consumes the existing pull body inside its scope and exposes validated wire headers on demand. Its decoded metadata omits representation coding, length, ranges and integrity fields when a coded body is transformed. Bodyless responses keep the wire metadata. A partial or unrequested compressed response fails selection, with the caller still owning the original response until selection succeeds.
 
 ## P03-07 Compression eligibility boundary
 
-Keep the default identity response unless the route explicitly classifies the complete representation as eligible. A route must decline compression whenever a message may combine sensitive data with request-controlled content, even if its headers appear eligible. The response path also declines transformation for authentication, cookies, private or no-transform cache controls, ranges, representation validators and opaque formats. Long-lived processes should reuse the policy per applicable owner so codec reservations bound concurrent work. The selectable coding is gzip, with identity as the uncompressed mode. The raw HTTP path can pass through caller-managed Brotli (`br`) and Zstandard (`zstd`) representations.
+Keep the default identity response unless the route explicitly classifies the complete representation as eligible. A route must decline compression whenever a message may combine sensitive data with request-controlled content, even if its headers appear eligible. The response path also declines transformation for authentication, cookies, private or no-transform cache controls, ranges, representation validators and opaque formats. Long-lived processes should reuse the policy per applicable owner so codec reservations bound concurrent work. The selectable codings are `zstd`, `br` and `gzip`, with identity as the uncompressed mode. The raw HTTP path can also pass through caller-managed representations.
 
 ## P03-08 Optional codec capability and cleanup
 
@@ -184,3 +184,7 @@ Leave the session option disabled when the application cannot classify the traff
 ## P04-07 Independent WebSocket peer coverage
 
 The pinned independent Python peer exercises opportunistic output on both ws and wss client/server modes. The TLS extended CONNECT peer keeps its plain stream pressure and sibling isolation tests and also negotiates deflate on a second stream, verifies compressed delivery through its own codec and resets the tunnel. Hosted HTTP writers that lack native upgrade keep their explicit rejection path. A local subprocess with a required zlib function disabled confirmed plain options and explicit opt-in failure.
+
+## P03 Optional codec deployment
+
+Install the separate Zstandard or Brotli PHP extension to enable its incremental encoder. Gzip uses zlib. For bounded Brotli and Zstandard decoding, enable either codec on the optional Runwire native extension with `--with-runwire-brotli` or `--with-runwire-zstd` alongside `--enable-runwire-native`. The linked native builds also provide encoders. The client advertises its configured bounded decoders, and the server selects only its configured encoders accepted by the client. The upload coding is an explicit per-request decision. The native Zstandard decoder enforces the HTTP 8 MiB window. Brotli uses a capped native allocator and both native codecs have bounded input and output buffers. The policy accounts for each native allocation reservation and enforces cumulative wire, decoded and expansion limits. [Brotli format](https://www.rfc-editor.org/rfc/rfc7932.html), [Zstandard HTTP window](https://www.rfc-editor.org/rfc/rfc9659.html), [PHP Brotli extension](https://pecl.php.net/package/brotli), [PHP Zstandard extension](https://pecl.php.net/package/zstd).

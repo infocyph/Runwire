@@ -77,9 +77,8 @@ final class ClientGzipResponse
             throw new LogicException('Gzip response consumer is single-use.');
         }
         $this->headersSeen = true;
-        if (!$this->headRequest && !in_array($status, [204, 304], true)
-            && ContentCoding::fromHeaders($headers) === ContentCoding::GZIP) {
-            $this->decoder = new GzipDecoder($this->onBody, $this->maxDecodedBytes, $this->maxDecodedTurnBytes);
+        if (!$this->headRequest && !in_array($status, [204, 304], true)) {
+            $this->selectCoding($headers);
         }
         ($this->onHeaders)($status, $headers);
     }
@@ -132,5 +131,16 @@ final class ClientGzipResponse
             throw new RuntimeException('Gzip response completed before its headers.');
         }
         $decoder?->finish($error);
+    }
+
+    /** @throws \RuntimeException */
+    private function selectCoding(Headers $headers): void
+    {
+        $coding = ContentCoding::fromHeaders($headers);
+        if ($coding === ContentCoding::GZIP) {
+            $this->decoder = new GzipDecoder($this->onBody, $this->maxDecodedBytes, $this->maxDecodedTurnBytes);
+        } elseif ($coding !== ContentCoding::IDENTITY) {
+            throw new RuntimeException('Unsupported response content encoding for gzip consumer.');
+        }
     }
 }

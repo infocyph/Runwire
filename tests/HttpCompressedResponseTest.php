@@ -7,14 +7,15 @@ namespace Infocyph\Runwire\Tests;
 use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Http\Client\Http1ClientResponseParser;
+use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Http1\Http1Limits;
 use Infocyph\Runwire\Http\Http1\Http1ResponseWriter;
 use Infocyph\Runwire\Http\Http2\Http2ResponseWriter;
-use Infocyph\Runwire\Http\HttpGzipPolicy;
-use Infocyph\Runwire\Http\HttpGzipResponse;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
+use Infocyph\Runwire\Http\HttpCompressedResponse;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
@@ -40,7 +41,7 @@ it('streams a negotiated gzip representation into the native H1 writer', functio
     $watchdog = $loop->delay(1.0, $loop->stop(...));
     try {
         $runtime->runRequest($request->context, static function (CoroutineScope $scope) use ($request, $writer, $payload, $headers): void {
-            HttpGzipResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpGzipPolicy(), true, headers: $headers);
+            HttpCompressedResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpCompressionPolicy(codings: [ContentCoding::GZIP]), true, headers: $headers);
         });
         $wire = stream_get_contents($peer);
         \PHPUnit\Framework\Assert::assertIsString($wire);
@@ -93,7 +94,7 @@ it('streams bounded gzip bytes and ends one native H2 response', function (): vo
     $headers = Headers::fromArray(['content-type' => 'application/json']);
     $payload = str_repeat('public', 1300);
     $runtime->runRequest($request->context, static function (CoroutineScope $scope) use ($request, $writer, $headers, $payload): void {
-        HttpGzipResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpGzipPolicy(minimumDecodedBytes: 0), true, headers: $headers);
+        HttpCompressedResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpCompressionPolicy(minimumDecodedBytes: 0), true, headers: $headers);
     });
 
     expect($fields)->toContain(['content-encoding', 'gzip'])
@@ -127,9 +128,9 @@ it('keeps ineligible HTTP responses uncoded and preserves their framing', functi
     $headers = new Headers($fields);
     $runtime->runRequest($request->context, static function (CoroutineScope $scope) use ($request, $writer, $payload, $headers, $eligible): void {
         if ($eligible) {
-            HttpGzipResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpGzipPolicy(), true, headers: $headers);
+            HttpCompressedResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpCompressionPolicy(codings: [ContentCoding::GZIP]), true, headers: $headers);
         } else {
-            HttpGzipResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpGzipPolicy(), headers: $headers);
+            HttpCompressedResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpCompressionPolicy(codings: [ContentCoding::GZIP]), headers: $headers);
         }
     });
 

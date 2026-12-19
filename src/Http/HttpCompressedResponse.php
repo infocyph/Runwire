@@ -7,7 +7,8 @@ namespace Infocyph\Runwire\Http;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\Internal\BodyReader;
-use Infocyph\Runwire\Http\Internal\GzipEncoder;
+use Infocyph\Runwire\Http\Internal\ContentEncoder;
+use Infocyph\Runwire\Http\Internal\ContentEncoderFactory;
 use Infocyph\Runwire\Http\Internal\ResponseDrainWaiter;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Network\WriteResult;
@@ -15,7 +16,7 @@ use LogicException;
 use RuntimeException;
 
 /** Streams an explicitly eligible response through an existing native or hosted writer. */
-final class HttpGzipResponse
+final class HttpCompressedResponse
 {
     /**
      * Negotiate and stream a response before any headers have been sent.
@@ -27,7 +28,7 @@ final class HttpGzipResponse
         HttpRequest $request,
         ResponseWriterInterface $writer,
         RequestBodyInterface $body,
-        HttpGzipPolicy $policy,
+        HttpCompressionPolicy $policy,
         bool $eligible = false,
         int $status = 200,
         Headers $headers = new Headers(),
@@ -60,12 +61,10 @@ final class HttpGzipResponse
         if ($mayEncode || !$headers->has('content-encoding')) {
             $headers = self::vary($headers);
         }
-        $encoder = $coding === ContentCoding::GZIP
-            ? new GzipEncoder($policy->maxDecodedBytes, $policy->maxWireBytes, $policy->reserveContext())
-            : null;
+        $encoder = $coding === ContentCoding::IDENTITY ? null : ContentEncoderFactory::open($coding, $policy);
         if ($encoder !== null) {
             $fields = array_values(array_filter($headers->fields(), static fn(HeaderField $field): bool => $field->name !== 'content-length'));
-            $fields[] = new HeaderField('content-encoding', ContentCoding::GZIP->value);
+            $fields[] = new HeaderField('content-encoding', $coding->value);
             $headers = new Headers($fields);
         }
 
@@ -121,7 +120,7 @@ final class HttpGzipResponse
         CoroutineScope $scope,
         ResponseWriterInterface $writer,
         RequestBodyInterface $body,
-        ?GzipEncoder $encoder,
+        ?ContentEncoder $encoder,
         ?int $length,
         int $remainingWire,
         ?ResponseDrainWaiter $drain,
@@ -130,7 +129,7 @@ final class HttpGzipResponse
         $reader->closeWhen($writer);
         $turn = 0;
 
-        while (($bytes = $reader->read(GzipEncoder::MAX_INPUT_SLICE)) !== null) {
+        while (($bytes = $reader->read(ContentEncoder::MAX_INPUT_SLICE)) !== null) {
             if ($length !== null && ($length -= strlen($bytes)) < 0) {
                 throw new RuntimeException('HTTP representation exceeded its declared Content-Length.');
             }

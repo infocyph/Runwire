@@ -1,0 +1,189 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Infocyph\Runwire\Http\Client;
+
+use Closure;
+use Infocyph\Runwire\Http\Enum\ContentCoding;
+use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
+use Infocyph\Runwire\Http\Internal\ContentEncoder;
+use Infocyph\Runwire\Http\Internal\ContentEncoderFactory;
+use Infocyph\Runwire\Http\Internal\GzipEncoder;
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
+
+/** Single-use compressed upload with bounded native input and explicit producer readiness. */
+final class ClientCompressedUpload implements ClientBodyReadyInterface
+{
+    private bool $closed = false;
+
+    private ?ContentEncoder $encoder;
+
+    private bool $finished = false;
+
+    private string $pending = '';
+
+    private int $received = 0;
+
+    private function __construct(
+        private readonly ClientBodySourceInterface $source,
+        private readonly int $maxInputBytes,
+        ContentEncoder $encoder,
+    ) {
+        $this->encoder = $encoder;
+    }
+
+    /** Release an abandoned native encoder without consuming or replaying input. */
+    public function __destruct()
+    {
+        $this->retireEncoder();
+    }
+
+    /**
+     * Create a single-use stream with the explicitly selected encoder and policy.
+     * @throws \Throwable
+     */
+    public static function forPolicy(ClientBodySourceInterface $source, HttpCompressionPolicy $policy, ContentCoding $coding): self
+    {
+        return new self($source, $policy->maxDecodedBytes, ContentEncoderFactory::open($coding, $policy));
+    }
+
+    /**
+     * Build the published gzip-only upload path with its original limits.
+     * @internal
+     * @throws \Throwable
+     */
+    public static function legacyGzip(ClientBodySourceInterface $source, int $maxInputBytes): self
+    {
+        if ($maxInputBytes < 0) {
+            throw new InvalidArgumentException('Gzip upload input limit cannot be negative.');
+        }
+        if (!extension_loaded('zlib')) {
+            throw new RuntimeException('Gzip upload requires the optional native zlib extension.');
+        }
+
+        return new self($source, $maxInputBytes, new GzipEncoder($maxInputBytes));
+    }
+
+    /** Discard encoder state on terminal transport retirement, without replaying the source. */
+    public function close(): void
+    {
+        $this->finished = $this->eof();
+        $this->closed = true;
+        $this->retireEncoder();
+        $this->pending = '';
+    }
+
+    /** Report whether all encoded bytes have been consumed. */
+    #[\Override]
+    public function eof(): bool
+    {
+        return $this->finished && $this->pending === '';
+    }
+
+    /**
+     * Produce at most the requested bytes; a starved source remains nonblocking.
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
+    #[\Override]
+    public function read(int $maxBytes = PHP_INT_MAX): string
+    {
+        if ($maxBytes < 0) {
+            throw new InvalidArgumentException('Maximum compressed read length cannot be negative.');
+        }
+        if ($this->closed && !$this->finished) {
+            throw new RuntimeException('Compressed upload has been retired.');
+        }
+        if ($maxBytes === 0 || $this->eof()) {
+            return '';
+        }
+
+        try {
+            if ($this->pending === '') {
+                $this->encode();
+            }
+            $bytes = substr($this->pending, 0, $maxBytes);
+            $this->pending = substr($this->pending, strlen($bytes));
+
+            return $bytes;
+        } catch (Throwable $error) {
+            $this->close();
+
+            throw $error;
+        }
+    }
+
+    /**
+     * Forward readiness from an opted-in producer and release the compressor on unsubscribe.
+     * @param callable():void $ready
+     * @return Closure():void
+     * @throws \Throwable
+     */
+    #[\Override]
+    public function subscribeReadable(callable $ready): Closure
+    {
+        try {
+            $unsubscribe = $this->source instanceof ClientBodyReadyInterface
+                ? $this->source->subscribeReadable($ready)
+                : null;
+        } catch (Throwable $error) {
+            $this->close();
+
+            throw $error;
+        }
+
+        return function () use (&$unsubscribe): void {
+            $release = $unsubscribe;
+            $unsubscribe = null;
+            $this->close();
+            $release?->__invoke();
+        };
+    }
+
+    /** Return source trailers only after the encoded representation ends. */
+    #[\Override]
+    public function trailers(): ?Headers
+    {
+        return $this->eof() ? $this->source->trailers() : null;
+    }
+
+    /** @throws \RuntimeException */
+    private function encode(): void
+    {
+        $encoder = $this->encoder;
+        if ($encoder === null) {
+            throw new RuntimeException('Compressed upload is no longer writable.');
+        }
+        $remaining = $this->maxInputBytes - $this->received;
+        $allowance = min(ContentEncoder::MAX_INPUT_SLICE, max(1, $remaining));
+        $input = $this->source->eof() ? '' : $this->source->read($allowance);
+        if ($this->closed) {
+            throw new RuntimeException('Compressed upload was retired during producer read.');
+        }
+        $length = strlen($input);
+        if ($length > min($remaining, $allowance)) {
+            throw new RuntimeException('Compressed upload exceeds its input or producer-read bound.');
+        }
+        $this->received += $length;
+        $final = $this->source->eof();
+        if ($input === '' && !$final) {
+            return;
+        }
+        $this->pending = $encoder->push($input, $final);
+        if ($final) {
+            $this->retireEncoder();
+            $this->finished = true;
+        }
+    }
+
+    private function retireEncoder(): void
+    {
+        $this->encoder?->close();
+        $this->encoder = null;
+    }
+}

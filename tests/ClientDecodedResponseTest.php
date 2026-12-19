@@ -6,11 +6,12 @@ namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
-use Infocyph\Runwire\Http\Client\ClientGzipDownload;
+use Infocyph\Runwire\Http\Client\ClientDecodedResponse;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Internal\ClientPullResponse;
+use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\Headers;
-use Infocyph\Runwire\Http\HttpGzipPolicy;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
 use Infocyph\Runwire\Loop\SelectLoop;
 use LogicException;
 use PHPUnit\Framework\Assert;
@@ -19,8 +20,8 @@ use RuntimeException;
 it('decodes the scoped pull body without publishing wire length or digests as decoded metadata', function (bool $truncated): void {
     $loop = new SelectLoop();
     $runtime = new CoroutineRuntime($loop);
-    $policy = new HttpGzipPolicy(maxConcurrentContexts: 1);
-    $request = new ClientRequest('GET', 'https://example.test/')->withAcceptedGzip($policy);
+    $policy = new HttpCompressionPolicy(maxConcurrentContexts: 1);
+    $request = new ClientRequest('GET', 'https://example.test/')->withAcceptedCompression($policy);
     $wire = gzencode('decoded response');
     Assert::assertIsString($wire);
     if ($truncated) {
@@ -37,7 +38,7 @@ it('decodes the scoped pull body without publishing wire length or digests as de
     $runtime->run(static function (CoroutineScope $scope) use ($loop, $request, $policy, $headers, $trailers, $wire, $truncated): void {
         $response = new ClientPullResponse($scope);
         $response->publishHeaders(200, $headers);
-        $download = new ClientGzipDownload($request, $response, $policy);
+        $download = new ClientDecodedResponse($request, $response, $policy);
         expect($download->wireHeaders())->toBe($headers)
             ->and($download->headers()->first('content-type'))->toBe('text/plain')
             ->and($download->headers()->first('content-encoding'))->toBeNull()
@@ -68,29 +69,29 @@ it('decodes the scoped pull body without publishing wire length or digests as de
             ->and($consume)->toThrow(LogicException::class)
             ->and($response->bufferedBytes())->toBe(0);
     });
-    $release = $policy->reserveContext();
+    $release = $policy->reserveContext(ContentCoding::GZIP, false);
     $release();
 })->with([false, true]);
 
 it('preserves identity preference and metadata-only responses and rejects partial or unrequested gzip', function (): void {
     $runtime = new CoroutineRuntime(new SelectLoop());
-    $policy = new HttpGzipPolicy();
+    $policy = new HttpCompressionPolicy();
     $header = Headers::fromArray(['content-encoding' => 'gzip', 'content-length' => '23']);
     $identity = new ClientRequest('GET', 'https://example.test/', Headers::fromArray(['accept-encoding' => 'identity']));
-    expect($identity->withAcceptedGzip($policy))->toBe($identity);
+    expect($identity->withAcceptedCompression($policy))->toBe($identity);
 
     $runtime->run(static function (CoroutineScope $scope) use ($header, $policy, $identity): void {
         $response = new ClientPullResponse($scope);
         $response->publishHeaders(200, $header);
-        expect(fn() => new ClientGzipDownload($identity, $response, $policy))->toThrow(RuntimeException::class);
+        expect(fn() => new ClientDecodedResponse($identity, $response, $policy))->toThrow(RuntimeException::class);
         $response->complete(null);
 
         $head = new ClientRequest('HEAD', 'https://example.test/');
-        expect(new ClientGzipDownload($head, $response, $policy)->headers())->toBe($header);
+        expect(new ClientDecodedResponse($head, $response, $policy)->headers())->toBe($header);
 
         $partial = new ClientPullResponse($scope);
         $partial->publishHeaders(206, $header);
-        expect(fn() => new ClientGzipDownload($identity->withAcceptedGzip($policy), $partial, $policy))->toThrow(RuntimeException::class);
+        expect(fn() => new ClientDecodedResponse($identity->withAcceptedCompression($policy), $partial, $policy))->toThrow(RuntimeException::class);
         $partial->complete(null);
     });
 });

@@ -7,10 +7,11 @@ namespace Infocyph\Runwire\Tests;
 use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Exception\CancelledException;
+use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
-use Infocyph\Runwire\Http\HttpGzipPolicy;
-use Infocyph\Runwire\Http\HttpGzipRequest;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
+use Infocyph\Runwire\Http\HttpCompressedRequest;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Loop\SelectLoop;
@@ -24,24 +25,24 @@ require $argv[1];
 
 use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\Headers;
-use Infocyph\Runwire\Http\HttpGzipPolicy;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
 
-$policy = new HttpGzipPolicy(minimumDecodedBytes: 0);
-if ($policy->supportsGzip() || $policy->selectResponse(Headers::fromArray(['accept-encoding' => 'gzip']), true) !== ContentCoding::IDENTITY) {
+$policy = new HttpCompressionPolicy(minimumDecodedBytes: 0);
+if ($policy->canEncode(ContentCoding::GZIP) || $policy->canDecode(ContentCoding::GZIP) || $policy->selectResponse(Headers::fromArray(['accept-encoding' => 'gzip']), true) !== ContentCoding::IDENTITY) {
     exit(2);
 }
 if ($policy->selectResponse(Headers::fromArray(['accept-encoding' => 'gzip, identity;q=0']), true) !== null) {
     exit(3);
 }
 try {
-    $policy->requireGzip();
+    $policy->reserveContext(ContentCoding::GZIP, false);
     exit(4);
 } catch (RuntimeException) {
     echo 'optional-gzip-unavailable';
 }
 PHP_CASE;
     $process = proc_open(
-        [PHP_BINARY, '-d', 'disable_functions=inflate_init', '-r', $script, dirname(__DIR__) . '/vendor/autoload.php'],
+        [PHP_BINARY, '-d', 'disable_functions=deflate_init,inflate_init', '-r', $script, dirname(__DIR__) . '/vendor/autoload.php'],
         [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes,
     );
@@ -62,32 +63,41 @@ PHP_CASE;
 it('releases codec capacity when the request scope cancels mid-member', function (): void {
     $loop = new SelectLoop();
     $runtime = new CoroutineRuntime($loop);
-    $body = new StreamingRequestBody(8, 32, 256, static function (): void {});
+    $context = \Infocyph\Runwire\RequestContext::standalone();
+    $policy = new HttpCompressionPolicy(maxConcurrentContexts: 1);
+    $reservedDuringRead = false;
+    $body = new StreamingRequestBody(8, 32, 256, static function (): void {}, static function () use ($loop, $context, $policy, &$reservedDuringRead): void {
+        $loop->defer(static function () use ($context, $policy, &$reservedDuringRead): void {
+            try {
+                $release = $policy->reserveContext(ContentCoding::GZIP, false);
+                $release();
+            } catch (RuntimeException $error) {
+                $reservedDuringRead = str_contains($error->getMessage(), 'no free codec capacity');
+            } finally {
+                $context->cancel(CancellationReason::HOST_CANCELLED);
+            }
+        });
+    });
     $request = new HttpRequest(
-        'POST', '/upload', ProtocolVersion::HTTP_2, Headers::fromArray(['content-encoding' => 'gzip']), $body,
+        'POST', '/upload', ProtocolVersion::HTTP_2, Headers::fromArray(['content-encoding' => 'gzip']), $body, context: $context,
     );
     $gzip = gzencode('streamed data');
     Assert::assertIsString($gzip);
     $body->push(substr($gzip, 0, 11));
-    $policy = new HttpGzipPolicy(maxConcurrentContexts: 1);
-    $timer = $loop->delay(0.01, static function () use ($request, $policy): void {
-        try {
-            expect(fn() => $policy->reserveContext())->toThrow(RuntimeException::class, 'no free codec capacity');
-        } finally {
-            $request->context->cancel(CancellationReason::HOST_CANCELLED);
-        }
+    $timer = $loop->delay(1.0, static function () use ($context): void {
+        $context->cancel(CancellationReason::HOST_CANCELLED);
     });
 
     try {
         expect(static fn() => $runtime->runRequest(
             $request->context,
-            static fn(CoroutineScope $scope): ?Headers => HttpGzipRequest::consume($scope, $request, $policy, static function (): void {}),
+            static fn(CoroutineScope $scope): ?Headers => HttpCompressedRequest::consume($scope, $request, $policy, static function (): void {}),
         ))->toThrow(CancelledException::class);
     } finally {
         $loop->cancel($timer);
     }
-    $release = $policy->reserveContext();
+    $release = $policy->reserveContext(ContentCoding::GZIP, false);
     $release();
     $release();
-    expect($loop->diagnostics()->timersActive)->toBe(0);
+    expect($reservedDuringRead)->toBeTrue()->and($loop->diagnostics()->timersActive)->toBe(0);
 });

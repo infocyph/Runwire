@@ -8,8 +8,8 @@ use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
-use Infocyph\Runwire\Http\HttpGzipPolicy;
-use Infocyph\Runwire\Http\HttpGzipRequest;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
+use Infocyph\Runwire\Http\HttpCompressedRequest;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
@@ -38,7 +38,7 @@ it('consumes split gzip ingress under a request scope and returns validated trai
             });
         });
 
-        return HttpGzipRequest::consume($scope, $request, new HttpGzipPolicy(), static function (string $part) use (&$value): void {
+        return HttpCompressedRequest::consume($scope, $request, new HttpCompressionPolicy(), static function (string $part) use (&$value): void {
             $value .= $part;
         });
     });
@@ -55,12 +55,12 @@ it('rejects incomplete gzip and over-limit decoded input before successful reque
     \PHPUnit\Framework\Assert::assertIsString($data);
     $body = new BufferedRequestBody($incomplete ? substr($data, 0, -2) : $data);
     $request = new HttpRequest('POST', '/upload', ProtocolVersion::HTTP_1_1, Headers::fromArray(['content-encoding' => 'gzip']), $body);
-    $policy = new HttpGzipPolicy(minimumDecodedBytes: 0, maxDecodedBytes: 4096, maxDecodedTurnBytes: 4096, maxExpansionRatio: 2);
+    $policy = new HttpCompressionPolicy(minimumDecodedBytes: 0, maxDecodedBytes: 4096, maxDecodedTurnBytes: 4096, maxExpansionRatio: 2);
     $seen = 0;
 
     expect(static function () use ($runtime, $request, $policy, &$seen): void {
         $runtime->runRequest($request->context, static function (CoroutineScope $scope) use ($request, $policy, &$seen): ?Headers {
-            return HttpGzipRequest::consume($scope, $request, $policy, static function (string $bytes) use (&$seen): void {
+            return HttpCompressedRequest::consume($scope, $request, $policy, static function (string $bytes) use (&$seen): void {
                 $seen += strlen($bytes);
             });
         });

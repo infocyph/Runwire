@@ -6,7 +6,8 @@ namespace Infocyph\Runwire\Http\Internal;
 
 use Closure;
 use InflateContext;
-use Infocyph\Runwire\Http\HttpGzipPolicy;
+use Infocyph\Runwire\Http\Enum\ContentCoding;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
 use RuntimeException;
 use Throwable;
 
@@ -32,16 +33,15 @@ final class GzipDecoder
 
     /**
      * @param Closure(string): void $consumer
-     * @throws \InvalidArgumentException
      * @throws \RuntimeException
      */
     public function __construct(
         private readonly Closure $consumer,
         private readonly int $maxDecodedBytes,
         private readonly int $maxDecodedTurnBytes,
-        private readonly ?HttpGzipPolicy $policy = null,
+        private readonly ?HttpCompressionPolicy $policy = null,
     ) {
-        $this->release = $policy?->reserveContext();
+        $this->release = $policy?->reserveContext(ContentCoding::GZIP, false);
     }
 
     /** Release a decoder abandoned before terminal verification. */

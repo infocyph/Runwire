@@ -6,10 +6,11 @@ namespace Infocyph\Runwire\Http\Client;
 
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Http\Client\Internal\PendingOutboundUri;
+use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\Enum\OutboundUriSource;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
-use Infocyph\Runwire\Http\HttpGzipPolicy;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
 use Infocyph\Runwire\RequestDeadline;
 use InvalidArgumentException;
 
@@ -98,16 +99,17 @@ final readonly class ClientRequest
     }
 
     /**
-     * Advertise gzip when installed, preserving an explicit caller preference.
+     * Advertise available bounded decoders, preserving an explicit caller preference.
      * @throws \InvalidArgumentException
      */
-    public function withAcceptedGzip(HttpGzipPolicy $policy): self
+    public function withAcceptedCompression(HttpCompressionPolicy $policy): self
     {
-        if (!$policy->supportsGzip() || $this->headers->has('accept-encoding')) {
+        $codings = $policy->decodedCodings();
+        if ($codings === [] || $this->headers->has('accept-encoding')) {
             return $this;
         }
         $fields = $this->headers->fields();
-        $fields[] = new HeaderField('accept-encoding', 'gzip');
+        $fields[] = new HeaderField('accept-encoding', implode(', ', array_map(static fn(ContentCoding $coding): string => $coding->value, $codings)));
 
         return new self(
             $this->method,
@@ -140,6 +142,25 @@ final readonly class ClientRequest
     }
 
     /**
+     * Use the selected codec policy for an explicitly eligible upload without existing coding or length metadata.
+     * @throws \Throwable
+     */
+    public function withCompressedUpload(HttpCompressionPolicy $policy, bool $eligible, ?int $decodedLength = null, ContentCoding $coding = ContentCoding::GZIP): self
+    {
+        if ($decodedLength !== null && $decodedLength < 0) {
+            throw new InvalidArgumentException('HTTP upload representation length cannot be negative.');
+        }
+        if (!$eligible || $coding === ContentCoding::IDENTITY || ($decodedLength ?? 0) < $policy->minimumDecodedBytes
+            || ($decodedLength ?? 0) > $policy->maxDecodedBytes
+            || $this->body === null || $this->body instanceof ClientGzipUpload || $this->body instanceof ClientCompressedUpload
+            || $this->hasUploadRepresentationMetadata()) {
+            return $this;
+        }
+
+        return $this->withEncodedUpload(ClientCompressedUpload::forPolicy($this->body, $policy, $coding), $coding);
+    }
+
+    /**
      * Opt in to bounded gzip upload; existing coding or encoded length is not rewritten.
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
@@ -152,26 +173,7 @@ final readonly class ClientRequest
             throw new InvalidArgumentException('Gzip upload requires an uncoded streaming body without an encoded Content-Length.');
         }
 
-        return $this->withEncodedUpload(new ClientGzipUpload($this->body, $maxInputBytes));
-    }
-
-    /**
-     * Use the selected codec policy for an explicitly eligible upload without existing coding or length metadata.
-     * @throws \Throwable
-     */
-    public function withGzipUpload(HttpGzipPolicy $policy, bool $eligible, ?int $decodedLength = null): self
-    {
-        if ($decodedLength !== null && $decodedLength < 0) {
-            throw new InvalidArgumentException('HTTP upload representation length cannot be negative.');
-        }
-        if (!$eligible || ($decodedLength ?? 0) < $policy->minimumDecodedBytes
-            || ($decodedLength ?? 0) > $policy->maxDecodedBytes
-            || $this->body === null || $this->body instanceof ClientGzipUpload
-            || $this->hasUploadRepresentationMetadata()) {
-            return $this;
-        }
-
-        return $this->withEncodedUpload(ClientGzipUpload::forPolicy($this->body, $policy));
+        return $this->withEncodedUpload(new ClientGzipUpload($this->body, $maxInputBytes), ContentCoding::GZIP);
     }
 
     private function hasUploadRepresentationMetadata(): bool
@@ -183,10 +185,10 @@ final readonly class ClientRequest
     }
 
     /** @throws \InvalidArgumentException */
-    private function withEncodedUpload(ClientGzipUpload $body): self
+    private function withEncodedUpload(ClientBodyReadyInterface $body, ContentCoding $coding): self
     {
         $fields = $this->headers->fields();
-        $fields[] = new HeaderField('content-encoding', 'gzip');
+        $fields[] = new HeaderField('content-encoding', $coding->value);
 
         return new self(
             $this->method,

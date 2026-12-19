@@ -17,7 +17,7 @@ use Infocyph\Runwire\Http\Enum\ProtocolVersion;
 use Infocyph\Runwire\Http\Headers;
 use Infocyph\Runwire\Http\Http2\Enum\ErrorCode;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
-use Infocyph\Runwire\Http\HttpGzipPolicy;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\AsyncDnsResolver;
 use Infocyph\Runwire\Network\Connection;
@@ -170,8 +170,8 @@ foreach ([
                 deadline: $mode === 'retry-h2' ? \Infocyph\Runwire\RequestDeadline::afterSeconds(4.0, hrtime(true)) : null,
             );
             if ($gzip) {
-                $gzipPolicy = new HttpGzipPolicy(minimumDecodedBytes: 0);
-                $request = $request->withGzipUpload($gzipPolicy, eligible: true)->withAcceptedGzip($gzipPolicy);
+                $gzipPolicy = new HttpCompressionPolicy(minimumDecodedBytes: 0);
+                $request = $request->withCompressedUpload($gzipPolicy, eligible: true)->withAcceptedCompression($gzipPolicy);
             }
             $onHeaders = static function (int $code, Headers $headers) use (&$statusCode, &$type, &$reference, &$publishedStatuses): void {
                 $statusCode = $code;

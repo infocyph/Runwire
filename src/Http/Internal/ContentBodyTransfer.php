@@ -7,13 +7,13 @@ namespace Infocyph\Runwire\Http\Internal;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\Headers;
-use Infocyph\Runwire\Http\HttpGzipPolicy;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
 use Infocyph\Runwire\Http\RequestBodyInterface;
 use RuntimeException;
 use Throwable;
 
 /** @internal Pumps one selected representation through the scoped body reader. */
-final class GzipBodyTransfer
+final class ContentBodyTransfer
 {
     /**
      * Deliver bounded decoded chunks and return trailers after successful end of representation.
@@ -21,16 +21,23 @@ final class GzipBodyTransfer
      * @param callable(string): void $consume
      * @throws \Throwable
      */
-    public static function consume(CoroutineScope $scope, RequestBodyInterface $body, ContentCoding $coding, HttpGzipPolicy $policy, callable $consume): ?Headers
+    public static function consume(CoroutineScope $scope, RequestBodyInterface $body, ContentCoding $coding, HttpCompressionPolicy $policy, callable $consume): ?Headers
     {
-        $decoder = null;
-        if ($coding === ContentCoding::GZIP) {
-            $decoder = new GzipDecoder($consume(...), $policy->maxDecodedBytes, $policy->maxDecodedTurnBytes, $policy);
-        }
+        $scope->cancellation()->throwIfCancelled();
+        $deliver = static function (string $part) use ($scope, $consume): void {
+            $scope->cancellation()->throwIfCancelled();
+            $consume($part);
+            $scope->cancellation()->throwIfCancelled();
+        };
+        $decoder = match ($coding) {
+            ContentCoding::GZIP => new GzipDecoder($deliver, $policy->maxDecodedBytes, $policy->maxDecodedTurnBytes, $policy),
+            ContentCoding::BROTLI, ContentCoding::ZSTD => new NativeContentDecoder($coding, $policy, $deliver),
+            ContentCoding::IDENTITY => null,
+        };
 
         $reader = new BodyReader($scope, $body);
         $remaining = min($policy->maxWireBytes, $policy->maxDecodedBytes);
-        $chunkBytes = min(GzipDecoder::MAX_WIRE_TURN_BYTES, $policy->maxDecodedTurnBytes);
+        $chunkBytes = min(ContentEncoder::MAX_INPUT_SLICE, $policy->maxDecodedTurnBytes);
 
         try {
             while (($bytes = $reader->read($chunkBytes)) !== null) {
@@ -41,7 +48,7 @@ final class GzipBodyTransfer
                     if ($remaining < 0) {
                         throw new RuntimeException('Identity HTTP request exceeds the body byte budget.');
                     }
-                    $consume($bytes);
+                    $deliver($bytes);
                 }
                 $scope->yieldNow();
             }

@@ -8,9 +8,9 @@ use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
-use Infocyph\Runwire\Http\HttpGzipPolicy;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
 use Infocyph\Runwire\Http\Internal\AcceptEncoding;
-use Infocyph\Runwire\Http\Internal\GzipBodyTransfer;
+use Infocyph\Runwire\Http\Internal\ContentBodyTransfer;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use LogicException;
@@ -18,7 +18,7 @@ use RuntimeException;
 use Throwable;
 
 /** Owns consumption of one policy-selected representation returned by a pull exchange. */
-final class ClientGzipDownload
+final class ClientDecodedResponse
 {
     private readonly ContentCoding $coding;
 
@@ -33,7 +33,7 @@ final class ClientGzipDownload
     public function __construct(
         ClientRequest $request,
         private readonly ClientResponseInterface $response,
-        private readonly HttpGzipPolicy $policy,
+        private readonly HttpCompressionPolicy $policy,
     ) {
         $status = $response->status();
         $headers = $response->headers();
@@ -41,11 +41,10 @@ final class ClientGzipDownload
             ? ContentCoding::IDENTITY
             : ContentCoding::fromHeaders($headers);
 
-        if ($this->coding === ContentCoding::GZIP) {
-            $policy->requireGzip();
-            if ($status === 206 || $headers->has('content-range') || !AcceptEncoding::permitsGzip($request->headers)) {
-                throw new RuntimeException('The exchange did not authorize decoding this gzip representation.');
-            }
+        if ($this->coding !== ContentCoding::IDENTITY
+            && (!$policy->canDecode($this->coding) || $status === 206 || $headers->has('content-range')
+                || !AcceptEncoding::permits($request->headers, $this->coding))) {
+            throw new RuntimeException('The exchange did not authorize decoding this HTTP representation.');
         }
     }
 
@@ -58,12 +57,12 @@ final class ClientGzipDownload
     public function consume(CoroutineScope $scope, callable $consumer): ?Headers
     {
         if ($this->consumed) {
-            throw new LogicException('Gzip download is single-use.');
+            throw new LogicException('Decoded HTTP body is single-use.');
         }
         $this->consumed = true;
 
         try {
-            $trailers = GzipBodyTransfer::consume($scope, $this->response->body(), $this->coding, $this->policy, $consumer);
+            $trailers = ContentBodyTransfer::consume($scope, $this->response->body(), $this->coding, $this->policy, $consumer);
 
             return $trailers === null ? null : $this->decodedMetadata($trailers);
         } catch (Throwable $error) {

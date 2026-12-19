@@ -16,31 +16,35 @@ final class AcceptEncoding
     private const int MAX_MEMBERS = 64;
 
     /**
-     * Determine whether the outbound caller authorized the peer to select gzip.
+     * Determine whether the outbound caller authorized the peer to select the coding.
      * @throws \InvalidArgumentException
      */
-    public static function permitsGzip(Headers $headers): bool
+    public static function permits(Headers $headers, ContentCoding $coding): bool
     {
         $quality = self::quality($headers->all('accept-encoding'));
 
-        return ($quality['gzip'] ?? $quality['*'] ?? 0) > 0;
+        return ($quality[$coding->value] ?? $quality['*'] ?? 0) > 0;
     }
 
     /**
-     * Select a safe available representation. Null means the peer accepts neither option.
+     * Select using peer quality first and the configured order to resolve coding ties.
+     * @param list<ContentCoding> $codings
      * @throws \InvalidArgumentException
      */
-    public static function select(Headers $headers, bool $gzipEligible): ?ContentCoding
+    public static function select(Headers $headers, array $codings): ?ContentCoding
     {
         $quality = self::quality($headers->all('accept-encoding'));
-        $identity = $quality['identity'] ?? (($quality['*'] ?? null) === 0 ? 0 : 1000);
-        $gzip = $gzipEligible ? ($quality['gzip'] ?? $quality['*'] ?? 0) : 0;
-
-        if ($gzip > 0 && $gzip >= $identity) {
-            return ContentCoding::GZIP;
+        $best = $quality['identity'] ?? (($quality['*'] ?? null) === 0 ? 0 : 1000);
+        $selected = $best > 0 ? ContentCoding::IDENTITY : null;
+        foreach ($codings as $coding) {
+            $weight = $quality[$coding->value] ?? $quality['*'] ?? 0;
+            if ($weight > 0 && ($weight > $best || ($weight === $best && $selected === ContentCoding::IDENTITY))) {
+                $best = $weight;
+                $selected = $coding;
+            }
         }
 
-        return $identity > 0 ? ContentCoding::IDENTITY : null;
+        return $selected;
     }
 
     /**

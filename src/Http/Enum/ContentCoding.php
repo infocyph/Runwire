@@ -7,12 +7,16 @@ namespace Infocyph\Runwire\Http\Enum;
 use Infocyph\Runwire\Http\Headers;
 use RuntimeException;
 
-/** Representations available to the explicit HTTP gzip policy. */
+/** Representation codings available to the explicit HTTP policy. */
 enum ContentCoding: string
 {
+    case BROTLI = 'br';
+
     case GZIP = 'gzip';
 
     case IDENTITY = 'identity';
+
+    case ZSTD = 'zstd';
 
     /** @throws \RuntimeException */
     public static function fromHeaders(Headers $headers): self
