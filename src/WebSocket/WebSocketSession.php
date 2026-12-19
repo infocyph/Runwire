@@ -102,13 +102,20 @@ final class WebSocketSession
         WebSocketOptions $options,
         ?string $subprotocol,
     ): self {
-        // Only this final class is allocated here; no external type or constructor is bypassed.
-        $session = new ReflectionClass(self::class)->newInstanceWithoutConstructor();
-        new ReflectionProperty(self::class, 'selectedSubprotocol')->setValue($session, $subprotocol);
-        new ReflectionProperty(self::class, 'clientMode')->setValue($session, false);
-        $session->initialize($loop, $transport, $options, '');
+        return self::forHttp2Role($loop, $transport, $options, $subprotocol, false);
+    }
 
-        return $session;
+    /**
+     * @internal Drive the same frame and message state machine in the client role.
+     * @throws \Throwable
+     */
+    public static function forOutboundHttp2(
+        LoopInterface $loop,
+        Http2WebSocketTransport $transport,
+        WebSocketOptions $options,
+        ?string $subprotocol,
+    ): self {
+        return self::forHttp2Role($loop, $transport, $options, $subprotocol, true);
     }
 
     /**
@@ -348,6 +355,23 @@ final class WebSocketSession
     public function subprotocol(): ?string
     {
         return $this->selectedSubprotocol;
+    }
+
+    /** @throws \Throwable */
+    private static function forHttp2Role(
+        LoopInterface $loop,
+        Http2WebSocketTransport $transport,
+        WebSocketOptions $options,
+        ?string $subprotocol,
+        bool $client,
+    ): self {
+        // Only this final class is allocated here; no external type or constructor is bypassed.
+        $session = new ReflectionClass(self::class)->newInstanceWithoutConstructor();
+        new ReflectionProperty(self::class, 'selectedSubprotocol')->setValue($session, $subprotocol);
+        new ReflectionProperty(self::class, 'clientMode')->setValue($session, $client);
+        $session->initialize($loop, $transport, $options, '');
+
+        return $session;
     }
 
     /**

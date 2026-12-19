@@ -2,13 +2,18 @@
 
 declare(strict_types=1);
 
+use Infocyph\Runwire\Http\Client\ClientRequest;
+use Infocyph\Runwire\Http\Client\Http2MultiplexConnection;
 use Infocyph\Runwire\Http\Http2\Http2Connection;
 use Infocyph\Runwire\Http\Http2\Http2Limits;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Connection;
+use Infocyph\Runwire\Network\Dialer;
+use Infocyph\Runwire\Network\DialOptions;
 use Infocyph\Runwire\Network\TcpListener;
+use Infocyph\Runwire\Network\TlsClientOptions;
 use Infocyph\Runwire\Network\TlsOptions;
 use Infocyph\Runwire\WebSocket\WebSocketMessage;
 use Infocyph\Runwire\WebSocket\WebSocketOptions;
@@ -16,6 +21,119 @@ use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Infocyph\Runwire\WebSocket\WebSocketUpgrade;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+/** @throws \Throwable */
+function exerciseOutboundWebSocket(WebSocketSession $session, bool $compression, string $payload, string &$echo): void
+{
+    if ($session->subprotocol() !== 'reference' || $session->compressionNegotiated() !== $compression) {
+        throw new RuntimeException('Unexpected outbound WebSocket negotiation.');
+    }
+    $session->onMessage(static function (WebSocketSession $stream, WebSocketMessage $message) use (&$echo): void {
+        $echo = $message->data;
+        $stream->close();
+    });
+    $result = $compression ? $session->sendCompressedText($payload) : $session->sendText($payload);
+    if (!$result->accepted()) {
+        throw new RuntimeException('Outbound WebSocket rejected the test message.');
+    }
+}
+
+/**
+ * @param array<string,?Throwable> $completed
+ * @throws \RuntimeException
+ */
+function verifyOutboundWebSocket(?Http2MultiplexConnection $owner, array $completed, string $sibling, string $echo, string $payload): void
+{
+    if ($echo !== $payload || $sibling !== 'sibling' || count($completed) !== 2
+        || $completed['http'] !== null || $completed['websocket'] !== null || $owner?->activeCount() !== 0) {
+        throw new RuntimeException('Outbound WebSocket or sibling response did not complete.', previous: $completed['websocket'] ?? $completed['http'] ?? null);
+    }
+}
+
+/** @throws \Throwable */
+function qualifyOutboundWebSocket(string $certificate, int $port, bool $compress): void
+{
+    $loop = new SelectLoop();
+    $dialer = new Dialer($loop);
+    $watchdog = $loop->delay(6.0, $loop->stop(...));
+    $owner = null;
+    $sibling = '';
+    $echo = '';
+    $completed = [];
+    $record = static function (string $kind, ?Throwable $error) use (&$completed, $loop): void {
+        $completed[$kind] = $error;
+        if (count($completed) === 2) {
+            $loop->stop();
+        }
+    };
+    $origin = 'https://localhost:' . $port;
+    $payload = str_repeat('independent outbound echo ', 128);
+    $dialer->connect(
+        'tcp://127.0.0.1:' . $port,
+        static function (?Connection $connection, ?Throwable $failure) use (
+            $loop,
+            $origin,
+            $compress,
+            $record,
+            $payload,
+            &$owner,
+            &$sibling,
+            &$echo,
+        ): void {
+            if ($connection === null || $failure !== null) {
+                throw new RuntimeException('Independent WebSocket TLS dial failed.', previous: $failure);
+            }
+            $owner = new Http2MultiplexConnection(
+                $loop,
+                $connection,
+                static function (Http2MultiplexConnection $transport) use (
+                    $origin,
+                    $compress,
+                    $record,
+                    $payload,
+                    &$sibling,
+                    &$echo,
+                ): void {
+                    $transport->openWebSocket(
+                        new ClientRequest('CONNECT', $origin . '/echo'),
+                        static function (WebSocketSession $session) use ($compress, &$echo, $payload): void {
+                            exerciseOutboundWebSocket($session, $compress, $payload, $echo);
+                        },
+                        static fn(?Throwable $error) => $record('websocket', $error),
+                        ['reference'],
+                        new WebSocketOptions()->withCompression($compress),
+                    );
+                    $transport->request(
+                        new ClientRequest('GET', $origin . '/sibling'),
+                        static function (): void {},
+                        static function (string $bytes) use (&$sibling): void {
+                            $sibling .= $bytes;
+                        },
+                        static fn(?Throwable $error) => $record('http', $error),
+                    );
+                },
+            );
+            $owner->start();
+        },
+        new DialOptions(tls: new TlsClientOptions('localhost', caFile: $certificate, alpnProtocols: ['h2'])),
+    );
+
+    try {
+        $loop->run();
+        verifyOutboundWebSocket($owner, $completed, $sibling, $echo, $payload);
+    } finally {
+        $owner?->close();
+        $dialer->close();
+        $loop->cancel($watchdog);
+    }
+    fwrite(STDOUT, "PASS outbound h2 websocket\n");
+}
+
+if (($argv[1] ?? null) === 'outbound') {
+    qualifyOutboundWebSocket($argv[2] ?? '', (int) ($argv[3] ?? 0), ($argv[4] ?? '') === 'deflate');
+
+    return;
+}
 
 $loop = new SelectLoop();
 $listener = TcpListener::bind('127.0.0.1:0', tls: new TlsOptions($argv[1] ?? '', $argv[2] ?? '', alpnProtocols: ['h2']));

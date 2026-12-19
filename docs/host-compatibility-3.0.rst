@@ -104,7 +104,7 @@ Transport and workload features
      - Explicit scoped H1/H2 pooling and independent protocol acceptance; host-specific qualification and release benchmarking remain separate
    * - WebSocket
      - Native inbound H1 and opt-in H2 upgrade; outbound H1 ws/wss with shared session framing and optional compression
-     - H2 extended CONNECT is server-side only; ext-zlib is required for explicit deflate; host-managed response writers do not implement native upgrade
+     - Native server and verified outbound H2 support explicit RFC 8441; ext-zlib supports opt-in deflate; host-managed response writers have no native upgrade capability
    * - Asynchronous file I/O
      - Bounded off-loop operations, exclusive persistent worker handles, descriptor copy, opt-in same-directory replacement, native file fsync and scoped chunk adapters
      - Requires CLI/process pipes and qualified host filesystem; no race-free sandbox, directory durability, native kernel AIO or final throughput certification

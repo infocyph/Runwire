@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Infocyph\Runwire\WebSocket\Internal;
 
+use Infocyph\Runwire\Http\HeaderField;
+use Infocyph\Runwire\Http\Headers;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -63,6 +65,32 @@ final readonly class WebSocketClientHandshake
     }
 
     /**
+     * Add WebSocket negotiation to an RFC 8441 request owned by the H2 client.
+     * @param list<string> $protocols
+     * @throws \InvalidArgumentException
+     */
+    public static function extendedConnectHeaders(Headers $headers, array $protocols, bool $compression): Headers
+    {
+        self::validateProtocols($protocols);
+        $fields = $headers->fields();
+        foreach ($fields as $field) {
+            if (str_starts_with($field->name, 'sec-websocket-')
+                || in_array($field->name, ['host', 'content-length', 'content-encoding', 'te'], true)) {
+                throw new InvalidArgumentException('WebSocket CONNECT received a reserved request field.');
+            }
+        }
+        $fields[] = new HeaderField('sec-websocket-version', '13');
+        if ($protocols !== []) {
+            $fields[] = new HeaderField('sec-websocket-protocol', implode(', ', $protocols));
+        }
+        if ($compression) {
+            $fields[] = new HeaderField('sec-websocket-extensions', WebSocketDeflate::OFFER);
+        }
+
+        return new Headers($fields);
+    }
+
+    /**
      * Verify a full 101 response head from an already authenticated connection.
      *
      * @param list<string> $offered
@@ -72,6 +100,32 @@ final readonly class WebSocketClientHandshake
     public static function verify(string $head, string $key, array $offered = []): ?string
     {
         return self::verifyNegotiation($head, $key, $offered, false)[0];
+    }
+
+    /**
+     * Validate selected negotiation for a successful RFC 8441 tunnel.
+     * @param list<string> $offered
+     * @return array{?string,bool}
+     * @throws \RuntimeException
+     */
+    public static function verifyExtendedConnect(int $status, Headers $headers, array $offered, bool $compression): array
+    {
+        if ($status !== 200 || $headers->has('content-length') || $headers->has('content-encoding')
+            || $headers->has('sec-websocket-key') || $headers->has('sec-websocket-accept')) {
+            throw new RuntimeException('HTTP/2 peer did not accept WebSocket CONNECT.');
+        }
+        $selected = [];
+        foreach (['sec-websocket-protocol', 'sec-websocket-extensions'] as $name) {
+            $values = $headers->all($name);
+            if (count($values) > 1) {
+                throw new RuntimeException('Ambiguous HTTP/2 WebSocket negotiation.');
+            }
+            if ($values !== []) {
+                $selected[$name] = $values[0];
+            }
+        }
+
+        return self::selectedNegotiation($selected, $offered, $compression);
     }
 
     /**

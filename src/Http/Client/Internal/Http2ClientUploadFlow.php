@@ -89,6 +89,12 @@ final class Http2ClientUploadFlow
         return null;
     }
 
+    /** Report whether this upload still owns its slot and final frame. */
+    public function ownsStream(int $stream): bool
+    {
+        return isset($this->uploads[$stream]);
+    }
+
     /** Whether a request body still owns pending production. */
     public function pending(): bool
     {

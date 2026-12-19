@@ -40,19 +40,19 @@ Network, protocols and worker capabilities
    * - HTTP/2 outbound
      - Verified H2 request/response, bounded multiplex, flow control and peer GOAWAY; independent peer testing
      - Outgoing TLS with ALPN
-     - Independent TLS/ALPN hyper-h2 peer QA; no outbound H2 extended CONNECT
+     - Independent TLS/ALPN hyper-h2 peer QA; explicit client tunnels after peer SETTINGS
    * - WebSocket server
      - H1 upgrade and opt-in H2 extended CONNECT; optional per-message deflate
      - Native H1/H2 serving
      - Masking, frame and message limits; ext-zlib for compression
    * - WebSocket client
-     - Verified outbound ws/wss HTTP/1.1 handshake, subprotocols and masked framing; validated with focused tests
+     - Verified HTTP/1.1 ws/wss and explicit HTTP/2 extended CONNECT, with subprotocols and masked framing
      - Outbound TCP/TLS, Select loop
-     - Independent WSS/close/cancellation/multi-peer QA; outbound H1 only
+     - Independent WSS and RFC 8441 peer QA; transport is caller-selected
    * - H2 extended CONNECT
-     - Explicit native server support (RFC 8441)
+     - Explicit native server and verified outbound client support (RFC 8441)
      - HTTP/2 streams
-     - Disabled by default; server advertises SETTINGS 0x8 only when enabled; no outbound H2 WebSocket client
+     - Opt-in native server advertises SETTINGS 0x8; outbound requires that setting on its verified connection
    * - Streaming HTTP gzip
      - Explicit bounded outbound upload and response adapters
      - H1/H2 clients
@@ -112,7 +112,7 @@ Network, protocols and worker capabilities
    * - Inherited socket activation
      - Validated one-time adoption of service-manager TCP, Unix and UDP listeners
      - Linux non-thread-safe CLI only
-     - Optional native extension; canonical manifest; no inherited TLS
+     - Optional native extension; canonical manifest; explicit TLS configuration for inherited HTTPS sockets
    * - Native process supervision
      - Generation and recycle controls
      - Native fork/signal owner
