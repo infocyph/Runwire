@@ -37,6 +37,8 @@ final class WebSocketSession
 
     private const int MAX_DRAIN_OBSERVERS = 16;
 
+    private const int MIN_OPPORTUNISTIC_COMPRESSION_BYTES = 256;
+
     private ?ByteBudget $budget;
 
     /** @var Closure(self, int, string): void|null */
@@ -291,6 +293,20 @@ final class WebSocketSession
     public function sendCompressedText(string $payload): WriteResult
     {
         return $this->sendCompressedMessage(0x1, $payload);
+    }
+
+    /**
+     * Send a complete message, using negotiated deflate only when authorized for this payload.
+     * @throws \Throwable
+     */
+    public function sendMessage(WebSocketMessage $message, bool $compressionEligible = false): WriteResult
+    {
+        if ($compressionEligible && $this->compressionNegotiated()
+            && strlen($message->data) >= self::MIN_OPPORTUNISTIC_COMPRESSION_BYTES) {
+            return $this->sendCompressedMessage($message->binary ? 0x2 : 0x1, $message->data, preferSmaller: true);
+        }
+
+        return $message->binary ? $this->sendBinary($message->data) : $this->sendText($message->data);
     }
 
     /**
@@ -627,7 +643,7 @@ final class WebSocketSession
      * @throws \RuntimeException
      * @throws \Throwable
      */
-    private function sendCompressedMessage(int $opcode, string $payload): WriteResult
+    private function sendCompressedMessage(int $opcode, string $payload, bool $preferSmaller = false): WriteResult
     {
         if ($this->closed || $this->closing) {
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
@@ -637,6 +653,9 @@ final class WebSocketSession
         }
         $this->assertOutboundMessage($payload, $opcode === 0x1);
         $encoded = WebSocketDeflate::encode($payload);
+        if ($preferSmaller && strlen($encoded) >= strlen($payload)) {
+            return $this->sendFrame($opcode, $payload, false);
+        }
         if (strlen($encoded) > $this->options->maxFramePayloadBytes) {
             throw new InvalidArgumentException('Compressed WebSocket message exceeds the frame ceiling.');
         }

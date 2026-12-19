@@ -504,6 +504,37 @@ it('negotiates bounded deflate and handles a fragmented RFC message with interle
         ->and($frames[2]->opcode)->toBe(0x8);
 });
 
+it('compresses only opted-in complete messages when the peer negotiated deflate', function (bool $negotiated): void {
+    $payload = str_repeat('public websocket data ', 32);
+    $offer = $negotiated ? 'Sec-WebSocket-Extensions: ' . WebSocketDeflate::OFFER . "\r\n" : '';
+    $wire = runwireWsExchange(
+        runwireWsHandshake($offer, runwireWsClientFrame(0x8, pack('n', 1000))),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use ($payload, $negotiated): void {
+            $session = WebSocketUpgrade::accept($request, $writer, options: (new WebSocketOptions())->withCompression(true));
+            \PHPUnit\Framework\Assert::assertInstanceOf(WebSocketSession::class, $session);
+            expect($session->compressionNegotiated())->toBe($negotiated)
+                ->and($session->sendMessage(new WebSocketMessage($payload), compressionEligible: true)->accepted())->toBeTrue()
+                ->and($session->sendMessage(new WebSocketMessage($payload, binary: true))->accepted())->toBeTrue()
+                ->and($session->sendMessage(new WebSocketMessage('small'), compressionEligible: true)->accepted())->toBeTrue();
+        },
+    );
+    $headEnd = strpos($wire, "\r\n\r\n");
+    \PHPUnit\Framework\Assert::assertIsInt($headEnd);
+    $parser = new WebSocketFrameParser((new WebSocketOptions())->withCompression($negotiated), expectMasked: false);
+    $parser->append(substr($wire, $headEnd + 4));
+    $frames = $parser->parse(8);
+
+    expect($frames)->toHaveCount(4)
+        ->and($frames[0] instanceof WebSocketCompressedFrame)->toBe($negotiated)
+        ->and($frames[1])->not->toBeInstanceOf(WebSocketCompressedFrame::class)
+        ->and($frames[1]->opcode)->toBe(0x2)
+        ->and($frames[1]->payload)->toBe($payload)
+        ->and($frames[2])->not->toBeInstanceOf(WebSocketCompressedFrame::class)
+        ->and($frames[2]->payload)->toBe('small');
+    $received = $negotiated ? (new WebSocketDeflate(1024, 1024))->decode($frames[0]->payload, true) : $frames[0]->payload;
+    expect($received)->toBe($payload);
+})->with([true, false]);
+
 it('accepts raw RFC BFINAL framing and rejects native inflate expansion or corruption', function (): void {
     expect((new WebSocketDeflate(10, 32))->decode("\xf3\x48\xcd\xc9\xc9\x07\x00\x00", true))->toBe('Hello');
     expect((new WebSocketDeflate(0, 16))->decode("\x00", true))->toBe('');

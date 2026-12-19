@@ -164,3 +164,7 @@ Retain the explicitly offered RFC 7692 profile requiring both endpoints to reset
 ## P04-02 Shared WebSocket offer and acceptance
 
 Native H1 and H2 server upgrades share `WebSocketUpgrade` and `WebSocketDeflate::offered()`. The outbound H1 handshake applies the same exact profile parser when verifying the selected extension. The existing path refuses unsolicited or incompatible selections and keeps subprotocol, origin, TLS and destination checks at upgrade. An extension-free peer keeps the plain session.
+
+## P04-03 Explicitly eligible complete message sends
+
+Use `WebSocketSession::sendMessage($message, compressionEligible: true)` only for an eligible complete message. The raw path applies to small or non-beneficial messages and peers that declined the extension. Payload type and UTF-8 checking, client masking, RSV1 signaling, and unfinished-fragment protection stay with the existing session. Forced compression and incremental frame methods remain available.
