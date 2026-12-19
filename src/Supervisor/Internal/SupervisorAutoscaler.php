@@ -114,14 +114,7 @@ final class SupervisorAutoscaler
 
         try {
             foreach ($this->configurations as $name => $configuration) {
-                $this->timers[$name] = $this->loop->repeat(
-                    $configuration['policy']->sampleSeconds,
-                    function (int $timer) use ($name): void {
-                        if ($this->observing && ($this->timers[$name] ?? null) === $timer) {
-                            $this->sample($name);
-                        }
-                    },
-                );
+                $this->scheduleSample($name, $configuration['policy']->sampleSeconds);
             }
         } catch (Throwable $error) {
             try {
@@ -209,6 +202,11 @@ final class SupervisorAutoscaler
         }
     }
 
+    private function ownsObservation(string $name, int $timer): bool
+    {
+        return $this->observing && ($this->timers[$name] ?? null) === $timer;
+    }
+
     /**
      * @throws \InvalidArgumentException
      * @throws \Infocyph\Runwire\Exception\SupervisorException
@@ -253,5 +251,21 @@ final class SupervisorAutoscaler
         }
 
         $this->resize($group, $target);
+    }
+
+    /** @throws \Throwable */
+    private function scheduleSample(string $name, float $interval): void
+    {
+        // A fixed-rate tick can arrive too soon after a delayed observation.
+        $this->timers[$name] = $this->loop->delay($interval, function (int $timer) use ($name, $interval): void {
+            if (!$this->ownsObservation($name, $timer)) {
+                return;
+            }
+
+            $this->sample($name);
+            if ($this->ownsObservation($name, $timer)) {
+                $this->scheduleSample($name, $interval);
+            }
+        });
     }
 }

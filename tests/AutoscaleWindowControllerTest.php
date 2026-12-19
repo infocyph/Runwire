@@ -120,6 +120,48 @@ it('starts one autoscale observation timer per configured group across repeated 
     expect($loop->diagnostics()->timersActive)->toBe(0);
 });
 
+it('rearms a complete observation interval after the preceding sample', function (): void {
+    $reactor = new \Infocyph\Runwire\Tests\Fixtures\BatchOSwooleReactor();
+    $loop = new \Infocyph\Runwire\Loop\SwooleLoop($reactor);
+    $now = 1.25;
+    $group = new \Infocyph\Runwire\Supervisor\WorkerGroup('group', 2, static function (): void {});
+    $autoscaler = new \Infocyph\Runwire\Supervisor\Internal\SupervisorAutoscaler(
+        $loop,
+        static fn(): bool => false,
+        static function () use (&$group): \Infocyph\Runwire\Supervisor\WorkerGroup { return $group; },
+        static function (\Infocyph\Runwire\Supervisor\WorkerGroup $next) use (&$group): void { $group = $next; },
+        static fn(): bool => false,
+        static function (): void {},
+        static function (): void {},
+        static function () use (&$now): float { return $now; },
+    );
+    $timerCounts = [];
+    $autoscaler->configure(
+        'group',
+        new AutoscalePolicy(minWorkers: 1, maxWorkers: 2, sampleSeconds: 1.0),
+        static function () use ($loop, &$timerCounts): array {
+            $timerCounts[] = $loop->diagnostics()->timersActive;
+
+            return ['cpuRatio' => 0.0, 'queued' => 0, 'successfulRps' => 0.0, 'p99Milliseconds' => 0.0];
+        },
+    );
+
+    $autoscaler->start();
+    try {
+        expect($reactor->fireNextTimer())->toBeTrue()
+            ->and($group->count)->toBe(2)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+        $now = 2.25;
+        expect($reactor->fireNextTimer())->toBeTrue()
+            ->and($timerCounts)->toBe([0, 0])
+            ->and($group->count)->toBe(1)
+            ->and($loop->diagnostics()->timersActive)->toBe(1);
+    } finally {
+        $autoscaler->stop();
+    }
+    expect($reactor->fireNextTimer())->toBeFalse();
+});
+
 it('does not carry autoscale pressure votes across blocked transitions or timer restarts', function (bool $restart): void {
     $loop = new \Infocyph\Runwire\Loop\SelectLoop();
     $blocked = false;
@@ -328,8 +370,8 @@ it('rolls back partial autoscale timer admission and retries independent cancell
     $autoscaler->configure('alpha', new AutoscalePolicy(), $metrics);
     $autoscaler->configure('beta', new AutoscalePolicy(), $metrics);
     try {
-        $reactor->rejectRepeatIn = 2;
-        expect(fn() => $autoscaler->start())->toThrow(RuntimeException::class, 'Injected host repeat rejection.')
+        $reactor->rejectAfterIn = 2;
+        expect(fn() => $autoscaler->start())->toThrow(RuntimeException::class, 'Injected host timer rejection.')
             ->and($loop->diagnostics()->timersActive)->toBe(0);
         $autoscaler->start();
         expect($loop->diagnostics()->timersActive)->toBe(2);
