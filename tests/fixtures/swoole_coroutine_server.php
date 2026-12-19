@@ -46,15 +46,16 @@ $handler = CoroutineRequestHandler::forSwoole(
             if (!is_resource($listener)) {
                 throw \Infocyph\Runwire\Tests\Support\socketFailure($error, 'Socket operation failed.');
             }
-            $executor = null;
+            $executor = new ProcessExecutor($loop, 1, 4);
             $native = null;
             try {
-                if ($request->target === '/native-dial') {
-                    $native = new SwooleDnsResolver($loop, 4, 3.0);
-                    $resolver = $native;
-                } else {
-                    $executor = new ProcessExecutor($loop, 1, 4);
-                    $resolver = new AsyncDnsResolver($executor);
+                $preferNative = $request->target === '/native-dial';
+                $resolver = AsyncDnsResolver::forLoop($loop, $executor, preferNative: $preferNative);
+                if ($preferNative) {
+                    if (!$resolver instanceof SwooleDnsResolver) {
+                        throw new RuntimeException('Verified host did not select native coroutine DNS.');
+                    }
+                    $native = $resolver;
                 }
                 $address = stream_socket_get_name($listener, false);
                 if (!is_string($address)) {
@@ -79,7 +80,7 @@ $handler = CoroutineRequestHandler::forSwoole(
                 $writer->start(200, Headers::fromArray(['content-type' => 'text/plain']));
                 $writer->end($native === null ? 'runwire-swoole-dial-ok' : 'runwire-swoole-native-dial-ok');
             } finally {
-                $executor?->close();
+                $executor->close();
                 $native?->close();
                 fclose($listener);
             }

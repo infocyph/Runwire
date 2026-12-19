@@ -176,6 +176,12 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         );
     }
 
+    /** True at setup inside the extension-backed host coroutine. */
+    public function nativeCoroutineActive(): bool
+    {
+        return $this->reactor instanceof NativeSwooleReactor && $this->reactor->coroutineId() >= 0;
+    }
+
     /**
      * Return monotonic time in seconds.
      */

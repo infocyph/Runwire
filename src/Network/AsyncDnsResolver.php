@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Network;
 
 use Infocyph\Runwire\CancellationToken;
+use Infocyph\Runwire\Exception\RuntimeUnavailableException;
 use Infocyph\Runwire\Executor\ProcessExecutor;
+use Infocyph\Runwire\Loop\LoopInterface;
+use Infocyph\Runwire\Loop\SwooleLoop;
 use Infocyph\Runwire\RequestDeadline;
 use InvalidArgumentException;
 use RuntimeException;
@@ -21,6 +24,32 @@ final readonly class AsyncDnsResolver implements DnsResolverInterface
 {
     /** Reuse a loop-bound executor with explicit worker and queue limits. */
     public function __construct(private ProcessExecutor $executor) {}
+
+    /**
+     * Opt in at worker setup to native DNS when the supplied loop is in a verified host coroutine.
+     * The caller retains the supplied executor and any injected resolver.
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     */
+    public static function forLoop(
+        LoopInterface $loop,
+        ProcessExecutor $executor,
+        ?DnsResolverInterface $resolver = null,
+        bool $preferNative = true,
+    ): DnsResolverInterface {
+        if ($resolver !== null) {
+            return $resolver;
+        }
+        if ($preferNative && $loop instanceof SwooleLoop && $loop->nativeCoroutineActive()) {
+            try {
+                return new SwooleDnsResolver($loop);
+            } catch (RuntimeUnavailableException) {
+                // A host can provide a reactor without its coroutine DNS API.
+            }
+        }
+
+        return new self($executor);
+    }
 
     /**
      * Cancel one pending DNS operation, completing its callback exactly once.

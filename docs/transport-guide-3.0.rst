@@ -103,6 +103,18 @@ cancellation owner. An explicit ``SwooleDnsResolver`` is available on
 Swoole/OpenSwoole host reactors, with the same numeric dialing and
 address-policy boundary; see :doc:`outbound-handbook-3.0`.
 
+Applications can call ``AsyncDnsResolver::forLoop($loop, $executor)`` once
+when configuring a worker or host-owned runtime instance. It chooses native
+coroutine DNS inside an active extension-backed ``SwooleLoop`` when the
+native DNS API is available. Reuse the returned resolver for that owner.
+Pass ``preferNative: false`` to force the bounded worker resolver or supply
+``resolver:`` to use an existing resolver directly. The operator can require
+native DNS by constructing ``SwooleDnsResolver`` explicitly, which fails
+closed if the extension API is unavailable. A native query keeps its
+admission until both family calls return, including after caller timeout
+or cancellation. The host retains reactor ownership and the caller retires
+the resolver and any supplied executor.
+
 .. code-block:: php
 
    use Infocyph\Runwire\Executor\ProcessExecutor;
