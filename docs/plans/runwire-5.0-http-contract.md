@@ -54,3 +54,17 @@ The local batch does not need a breaking declaration or default delta. Reproduce
 | Processes and native handles | The process runner owns subprocess I/O and reaping, the supervisor owns worker slots, and explicit activation/terminal entry points own descriptors until one validated transfer. Hosted runtimes retain ownership of their workers and reactors. |
 
 For terminal observers, publish the terminal state before invoking callbacks and preserve the first causal failure. Repeated cleanup releases only resources still owned by the caller. Callbacks must not allow sibling operations to settle or free detached stream capacity.
+
+## P01-05 Admission and resource budgets
+
+Preserve the 4.2 defaults and hard limits until workload evidence supports an explicit change.
+
+| Boundary | Budget and settlement evidence |
+| --- | --- |
+| Native H1 ingress | `Http1Limits` bounds the default 16 MiB cumulative body and 1 MiB pending buffer. 256 KiB and 512 KiB are the pause/resume window boundaries. Preserve the 256 parser steps per tick and configured idle and header deadlines. |
+| Native H2 ingress and response | `Http2Limits` defaults to 65,535 pending body bytes per stream, 100 concurrent streams, 1 MiB pending response per stream, 8 MiB aggregate pending responses and 1 MiB wire queue. Flow windows account for entire DATA frames including padding. Returning local credit does not manufacture connection credit. |
+| Client pull and queue accounting | Keep 65,535 bytes per pull response and the existing low/high watermarks. Shared worker `ByteBudget` and connection limits remain authoritative where the current owner attaches them. Reject oversized values before allocation and preserve exact-accounting transfers within one budget. |
+| Codecs | Bound decoded and wire bytes separately, keep native input slices small, reuse existing context charges and reserve before activation. Newly opted-in policies must also bound expansion and cumulative work. Exhaustion terminates or declines only the scoped feature according to its explicit policy. |
+| Timers, file descriptors and processes | Use the existing deadlines, descriptor and session quotas and supervisor admission. Every new async waiter has at most one live reservation, with release or retryable retention shown under cancellation and startup failure. |
+
+Keep configurations finite, positive where required and internally ordered. Exercise zero, invalid and saturation inputs through the body/profile and resource admission tests rather than weakening bounds to admit a test case.
