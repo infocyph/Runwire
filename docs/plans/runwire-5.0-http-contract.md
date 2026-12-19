@@ -120,3 +120,7 @@ Host adapters expose the same buffered body or writer boundary permitted by the 
 ## P02-08 Metadata and retry ownership
 
 Shared outbound bodies are single-use producers and do not acquire replayability. The connected and pooled transports still decide framing and normalize response metadata. Outbound URI approval survives request enrichment and each redirect is authorized independently. Pull consumption preserves raw bytes and exposes trailers at successful completion. The existing retry, early-final and status-driven suppression rules remain at the transport boundaries.
+
+## P02-09 Shared flow pressure limits
+
+The adapters use the existing byte queues, low and high watermarks, per-peer credit, worker budgets and scheduler limits. They add no payload queue. Receive readiness sleeps until notification, transfer waits for observed write relief, and interruption wakes only the associated transfer. The existing optional diagnostics provide queue and retirement evidence without enabling a new default metrics path.
