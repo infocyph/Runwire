@@ -48,9 +48,9 @@ final readonly class HttpCompressionPolicy
             || $maxNativeContextBytes < 1 || $maxNativeContextBytes > 1_073_741_824) {
             throw new InvalidArgumentException('HTTP compression admission limits are invalid.');
         }
-        $this->contexts = new ByteBudget($maxConcurrentContexts);
-        $this->memory = new ByteBudget($maxNativeContextBytes);
-        [$this->encodable, $this->decodable] = self::availableCodings($codings, $maxNativeContextBytes);
+        $this->contexts = new ByteBudget($this->maxConcurrentContexts);
+        $this->memory = new ByteBudget($this->maxNativeContextBytes);
+        [$this->encodable, $this->decodable] = self::availableCodings($this->codings, $this->maxNativeContextBytes);
     }
 
     /** Report whether this policy has a bounded decoder for the coding. */

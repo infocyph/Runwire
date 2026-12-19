@@ -23,6 +23,8 @@ Authority: [public roadmap](../roadmap.rst), blob `30832a4ad1ce7d0bd0b03eda62729
 
 The P00–P04 implementation was pushed to [draft PR #27](https://github.com/infocyph/Runwire/pull/27) at `8b922b501b1edac8190c48c90dab30342ccca427`. The exact-head hosted suites passed [source audit](https://github.com/infocyph/Runwire/actions/runs/50478800735), [PHPForge](https://github.com/infocyph/Runwire/actions/runs/50478799831), [native HTTP codecs](https://github.com/infocyph/Runwire/actions/runs/50478800834), [HTTP/2 reference](https://github.com/infocyph/Runwire/actions/runs/50478841028), [WebSocket reference](https://github.com/infocyph/Runwire/actions/runs/50478843600), [portable native](https://github.com/infocyph/Runwire/actions/runs/50478800689), [real hosts](https://github.com/infocyph/Runwire/actions/runs/50478846408), [Swoole family](https://github.com/infocyph/Runwire/actions/runs/50478849201), and [native socket and PTY](https://github.com/infocyph/Runwire/actions/runs/50478800801). The 708,400-byte Composer archive included the optional codec build sources and installed into a local production-only consumer. The [published 4.2 A/A calibration](https://github.com/infocyph/Runwire/actions/runs/50478836208) passed in both directions using that batch’s tooling. The maintainer authorized P05–P08 work after scheduling the first batch qualification. Matched candidate performance and default promotion gates remain open.
 
+P05–P08 implementation was pushed at `d1e02b6542a05165efb3f2e58d1d9035b23fb26a`. Normal local PHPForge hooks passed and the independent TLS/WebSocket and Linux native fixtures ran locally. Exact-revision hosted results and workload qualification will be recorded as they finish. The maintainer authorized continued batches through P13.
+
 ### Progress accounting
 
 - Total: **125 unique tasks**, 14 phases. Current totals are in the master tracker.
@@ -397,3 +399,6 @@ P00 autoscale remediation. The [first PHP 8.4 prefer-lowest job](https://github.
 - Freeze comparator and candidate, publish reproducible exact-head qualification artifacts, release notes, migration, examples and support matrix. Archive tracker and remove temporary development artifacts before final certification.
 - The maintainer alone decides whether 5.0 is appropriate and authorizes merge/release. Keep `main` untouched by this branch; no auto-merge or publication.
 
+
+
+P03/P13 compression policy review. The first batch reported three Psalm unused-property findings on `HttpCompressionPolicy`. Context limits and coding lists now initialize codec admission directly from the public policy instance. All 33 focused compression cases passed locally (152 assertions). TYPE-01, COMPAT-02, MEM-09 and OPS-08 apply. The review remains open until the exact hosted analysis refreshes the findings.
