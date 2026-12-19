@@ -156,3 +156,7 @@ Keep the default identity response unless the route explicitly classifies the co
 ## P03-08 Optional codec capability and cleanup
 
 A subprocess disables the required inflate function and verifies identity, no common representation and explicit required-capability failure. A scoped cancellation during a partial member releases codec capacity and permits a subsequent request. Existing tests cover invalid native input, rejected writer framing and wire limits. No process-global codec or default negotiation is needed.
+
+## P04-01 WebSocket message policy
+
+Retain the explicitly offered RFC 7692 profile requiring both endpoints to reset their dictionaries after each message. An accepted session can decode messages from its peer, and compression of each complete outgoing message needs an application eligibility decision. Small, non-beneficial and caller-selected raw messages use ordinary frames. Existing raw, forced and incremental sends remain valid entry points.
