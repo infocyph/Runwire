@@ -6,10 +6,7 @@ namespace Infocyph\Runwire\Http;
 
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Http\Enum\ContentCoding;
-use Infocyph\Runwire\Http\Internal\BodyReader;
-use Infocyph\Runwire\Http\Internal\GzipDecoder;
-use RuntimeException;
-use Throwable;
+use Infocyph\Runwire\Http\Internal\GzipBodyTransfer;
 
 /** Explicitly consumes the current inbound HTTP representation inside its owning scope. */
 final class HttpGzipRequest
@@ -22,36 +19,12 @@ final class HttpGzipRequest
      */
     public static function consume(CoroutineScope $scope, HttpRequest $request, HttpGzipPolicy $policy, callable $consume): ?Headers
     {
-        $coding = ContentCoding::fromHeaders($request->headers);
-        $decoder = null;
-        if ($coding === ContentCoding::GZIP) {
-            $decoder = new GzipDecoder($consume(...), $policy->maxDecodedBytes, $policy->maxDecodedTurnBytes, $policy);
-        }
-
-        $reader = new BodyReader($scope, $request->body);
-        $remaining = min($policy->maxWireBytes, $policy->maxDecodedBytes);
-        $chunkBytes = min(GzipDecoder::MAX_WIRE_TURN_BYTES, $policy->maxDecodedTurnBytes);
-
-        try {
-            while (($bytes = $reader->read($chunkBytes)) !== null) {
-                if ($decoder !== null) {
-                    $decoder->push($bytes);
-                } else {
-                    $remaining -= strlen($bytes);
-                    if ($remaining < 0) {
-                        throw new RuntimeException('Identity HTTP request exceeds the body byte budget.');
-                    }
-                    $consume($bytes);
-                }
-                $scope->yieldNow();
-            }
-            $decoder?->finish();
-        } catch (Throwable $error) {
-            $decoder?->finish($error);
-
-            throw $error;
-        }
-
-        return $request->body->trailers();
+        return GzipBodyTransfer::consume(
+            $scope,
+            $request->body,
+            ContentCoding::fromHeaders($request->headers),
+            $policy,
+            $consume,
+        );
     }
 }

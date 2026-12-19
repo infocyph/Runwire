@@ -16,6 +16,17 @@ final class AcceptEncoding
     private const int MAX_MEMBERS = 64;
 
     /**
+     * Determine whether the outbound caller authorized the peer to select gzip.
+     * @throws \InvalidArgumentException
+     */
+    public static function permitsGzip(Headers $headers): bool
+    {
+        $quality = self::quality($headers->all('accept-encoding'));
+
+        return ($quality['gzip'] ?? $quality['*'] ?? 0) > 0;
+    }
+
+    /**
      * Select a safe available representation. Null means the peer accepts neither option.
      * @throws \InvalidArgumentException
      */

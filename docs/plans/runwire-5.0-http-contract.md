@@ -144,3 +144,7 @@ Call `HttpGzipRequest::consume()` after authenticating and authorizing the endpo
 ## P03-05 Single-use client gzip upload
 
 `ClientRequest::withGzipUpload()` opts an eligible single-use source into the shared encoder. A length hint is needed when the policy has a positive minimum. Explicit coding, length, ranges or representation integrity fields leave ownership with the caller. The transport controls readiness and retirement. An upload enforces both input and wire limits, releases native capacity on completion or failure, and delivers source trailers after encoded EOF.
+
+## P03-06 Bounded gzip download and wire metadata
+
+`ClientRequest::withAcceptedGzip()` preserves a caller-supplied preference. `ClientGzipDownload` selects the authorized coding once, consumes the existing pull body inside its scope and exposes validated wire headers on demand. Its decoded metadata omits representation coding, length, ranges and integrity fields when gzip is transformed. Bodyless responses keep the wire metadata. A partial or unrequested gzip response fails selection, with the caller still owning the original response until selection succeeds.

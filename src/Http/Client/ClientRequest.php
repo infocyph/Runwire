@@ -98,6 +98,30 @@ final readonly class ClientRequest
     }
 
     /**
+     * Advertise gzip when installed, preserving an explicit caller preference.
+     * @throws \InvalidArgumentException
+     */
+    public function withAcceptedGzip(HttpGzipPolicy $policy): self
+    {
+        if (!$policy->supportsGzip() || $this->headers->has('accept-encoding')) {
+            return $this;
+        }
+        $fields = $this->headers->fields();
+        $fields[] = new HeaderField('accept-encoding', 'gzip');
+
+        return new self(
+            $this->method,
+            $this->suppliedUri ?? new PendingOutboundUri($this->uri),
+            new Headers($fields),
+            $this->body,
+            $this->protocol,
+            $this->cancellation,
+            $this->deadline,
+            $this->uriSource,
+        );
+    }
+
+    /**
      * @internal Give a client-owned copy its linked cancellation token.
      * @throws \InvalidArgumentException
      */
