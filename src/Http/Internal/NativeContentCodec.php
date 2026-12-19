@@ -14,6 +14,9 @@ final class NativeContentCodec
 {
     public const int MAX_OUTPUT_SLICE = 16_384;
 
+    /** @var array<string,ReflectionFunction>|null */
+    private static ?array $functions = null;
+
     private readonly ReflectionFunction $step;
 
     /** @var resource|null */
@@ -22,7 +25,7 @@ final class NativeContentCodec
     /** @throws \Throwable */
     public function __construct(ContentCoding $coding, bool $encode)
     {
-        $functions = new ReflectionExtension('runwire_native')->getFunctions();
+        $functions = self::functions();
         $open = $functions['runwire_native_codec_open'] ?? throw new RuntimeException('Native HTTP codec cannot be opened.');
         $this->step = $functions['runwire_native_codec_step'] ?? throw new RuntimeException('Native HTTP codec cannot be advanced.');
         $owner = $open->invoke($coding->value, $encode);
@@ -42,7 +45,7 @@ final class NativeContentCodec
             || !function_exists('runwire_native_codec_open') || !function_exists('runwire_native_codec_step')) {
             return false;
         }
-        $functions = new ReflectionExtension('runwire_native')->getFunctions();
+        $functions = self::functions();
 
         return ($functions['runwire_native_codec_available'] ?? null)?->invoke($coding->value) === true;
     }
@@ -67,5 +70,15 @@ final class NativeContentCodec
         }
 
         return [$result[0], $result[1], $result[2], $result[3]];
+    }
+
+    /**
+     * Bind the extension's fixed function table on first use in the current PHP execution.
+     * @return array<string,ReflectionFunction>
+     * @throws \ReflectionException
+     */
+    private static function functions(): array
+    {
+        return self::$functions ??= new ReflectionExtension('runwire_native')->getFunctions();
     }
 }
