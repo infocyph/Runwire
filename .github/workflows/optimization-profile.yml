@@ -12,19 +12,22 @@ concurrency:
   group: optimization-profile-${{ github.event.pull_request.head.sha }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
+env:
+  BASELINE_TAG: '4.2'
+  BASELINE_SHA: '6c010c70601d0c9294f832cbee5905f19a393eea'
+
 jobs:
   profile:
     if: github.event.label.name == 'optimization-profile'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      BASELINE_SHA: '0576e233b99b67489e41258837f5ea01b1c6944d'
       CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Checkout published baseline
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/4.1.1
+          ref: refs/tags/${{ env.BASELINE_TAG }}
           path: baseline
           persist-credentials: false
 
@@ -46,6 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(jq -er '.revision' candidate/qa/release-baseline/runwire-4.2.json)" = "$BASELINE_SHA"
           test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_SHA"
           test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
           mkdir -p profile
@@ -109,7 +113,7 @@ jobs:
       - name: Checkout published baseline
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/4.1.1
+          ref: refs/tags/${{ env.BASELINE_TAG }}
           path: baseline
           persist-credentials: false
       - name: Checkout immutable candidate
@@ -129,7 +133,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C baseline rev-parse HEAD)" = "0576e233b99b67489e41258837f5ea01b1c6944d"
+          test "$(jq -er '.revision' candidate/qa/release-baseline/runwire-4.2.json)" = "$BASELINE_SHA"
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_SHA"
           test "$(git -C candidate rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
           for script in optimization_ownership_profile.php r0_host_profile.php r2_scheduler_pressure.php opcache_footprint.php; do
             cp "candidate/benchmarks/$script" "baseline/benchmarks/$script"
@@ -217,7 +222,7 @@ jobs:
       - name: Checkout published baseline
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/4.1.1
+          ref: refs/tags/${{ env.BASELINE_TAG }}
           path: baseline
           persist-credentials: false
       - name: Checkout immutable candidate
@@ -237,7 +242,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C baseline rev-parse HEAD)" = "0576e233b99b67489e41258837f5ea01b1c6944d"
+          test "$(jq -er '.revision' candidate/qa/release-baseline/runwire-4.2.json)" = "$BASELINE_SHA"
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_SHA"
           test "$(git -C candidate rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
           for script in http1_bench_workload.php http1_server.php http1_tls_server.php http1_sustained_bench.php u08_socket_syscall_trace.sh u08_socket_syscall_parse.py queued_write_profile.php; do
             cp "candidate/benchmarks/$script" "baseline/benchmarks/$script"
@@ -337,7 +343,7 @@ jobs:
       - name: Checkout published baseline
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/4.1.1
+          ref: refs/tags/${{ env.BASELINE_TAG }}
           path: baseline
           persist-credentials: false
       - name: Checkout immutable candidate
@@ -357,7 +363,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C baseline rev-parse HEAD)" = "0576e233b99b67489e41258837f5ea01b1c6944d"
+          test "$(jq -er '.revision' candidate/qa/release-baseline/runwire-4.2.json)" = "$BASELINE_SHA"
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_SHA"
           test "$(git -C candidate rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
           for script in worker_density_profile.sh http1_bench_workload.php http1_server.php http1_sustained_bench.php release_cpu_affinity.py c4_process_resource_sampler.py; do
             cp "candidate/benchmarks/$script" "baseline/benchmarks/$script"

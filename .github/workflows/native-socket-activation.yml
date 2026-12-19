@@ -29,6 +29,9 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates git openssl python3 $PHPIZE_DEPS
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - name: Install Composer
         shell: bash
         run: |

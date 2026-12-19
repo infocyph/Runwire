@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http;
 
 use Infocyph\Runwire\Coroutine\CoroutineScope;
+use Infocyph\Runwire\Http\Internal\BodyReader;
+use Infocyph\Runwire\Http\Internal\ResponseDrainWaiter;
 use Infocyph\Runwire\Network\WriteResult;
 use InvalidArgumentException;
 use RuntimeException;
@@ -17,6 +19,34 @@ final readonly class ResponseTransfer
     private const int DEFAULT_CHUNK_BYTES = 65_536;
 
     private const int DEFAULT_CHUNKS_PER_TURN = 8;
+
+    /**
+     * Stream received HTTP bytes into the writer using the current request scope.
+     * The caller retains ownership of the body and its validated trailers.
+     * @throws \Throwable
+     */
+    public static function body(
+        CoroutineScope $scope,
+        RequestBodyInterface $source,
+        ResponseWriterInterface $writer,
+        int $chunkBytes = self::DEFAULT_CHUNK_BYTES,
+        int $chunksPerTurn = self::DEFAULT_CHUNKS_PER_TURN,
+    ): int {
+        self::assertChunkPolicy($chunkBytes, $chunksPerTurn);
+        $reader = new BodyReader($scope, $source);
+        $reader->closeWhen($writer);
+        $transferred = 0;
+        $chunksThisTurn = 0;
+        $drainWaiter = null;
+
+        while (($chunk = $reader->read($chunkBytes)) !== null) {
+            $transferred += strlen($chunk);
+            self::writeChunk($scope, $writer, $chunk, $chunksPerTurn, $chunksThisTurn, $drainWaiter);
+        }
+        self::assertAccepted($scope, $writer->end());
+
+        return $transferred;
+    }
 
     /**
      * Transfer a stream into the response and end it at source EOF.
@@ -37,7 +67,8 @@ final readonly class ResponseTransfer
         int $chunksPerTurn = self::DEFAULT_CHUNKS_PER_TURN,
         bool $closeSource = true,
     ): int {
-        self::assertPolicy($source, $chunkBytes, $chunksPerTurn);
+        self::assertStream($source);
+        self::assertChunkPolicy($chunkBytes, $chunksPerTurn);
         $metadata = stream_get_meta_data($source);
         $wasBlocking = self::wasBlocking($metadata);
         if (!stream_set_blocking($source, false)) {
@@ -71,11 +102,8 @@ final readonly class ResponseTransfer
     /**
      * @throws \InvalidArgumentException
      */
-    private static function assertPolicy(mixed $source, int $chunkBytes, int $chunksPerTurn): void
+    private static function assertChunkPolicy(int $chunkBytes, int $chunksPerTurn): void
     {
-        if (!is_resource($source) || get_resource_type($source) !== 'stream') {
-            throw new InvalidArgumentException('Response transfer source must be a live stream resource.');
-        }
         if ($chunkBytes < 1 || $chunkBytes > 1_048_576) {
             throw new InvalidArgumentException('Response transfer chunk size must be between 1 and 1048576 bytes.');
         }
@@ -85,25 +113,13 @@ final readonly class ResponseTransfer
     }
 
     /**
-     * @throws \LogicException
-     * @throws \Throwable
-     * @throws \RuntimeException
+     * @throws \InvalidArgumentException
      */
-    private static function awaitDrain(CoroutineScope $scope, ResponseWriterInterface $writer): void
+    private static function assertStream(mixed $source): void
     {
-        $deferred = $scope->deferred();
-        $writer->onDrain(static function () use ($deferred): void {
-            if (!$deferred->future()->isComplete()) {
-                $deferred->resolve(null);
-            }
-        });
-
-        $scope->cancellation()->throwIfCancelled();
-        if ($writer->isEnded()) {
-            throw new RuntimeException('Response transfer became terminal while waiting for backpressure relief.');
+        if (!is_resource($source) || get_resource_type($source) !== 'stream') {
+            throw new InvalidArgumentException('Response transfer source must be a live stream resource.');
         }
-
-        $deferred->future()->await();
     }
 
     /**
@@ -119,6 +135,7 @@ final readonly class ResponseTransfer
     ): int {
         $transferred = 0;
         $chunksThisTurn = 0;
+        $drainWaiter = null;
 
         while (true) {
             $scope->cancellation()->throwIfCancelled();
@@ -139,7 +156,7 @@ final readonly class ResponseTransfer
             }
 
             $transferred += strlen($chunk);
-            self::writeChunk($scope, $writer, $chunk, $chunksPerTurn, $chunksThisTurn);
+            self::writeChunk($scope, $writer, $chunk, $chunksPerTurn, $chunksThisTurn, $drainWaiter);
         }
     }
 
@@ -176,12 +193,13 @@ final readonly class ResponseTransfer
         string $chunk,
         int $chunksPerTurn,
         int &$chunksThisTurn,
+        ?ResponseDrainWaiter &$drainWaiter,
     ): void {
         $result = $writer->write($chunk);
         self::assertAccepted($scope, $result);
 
         if ($result->pressured()) {
-            self::awaitDrain($scope, $writer);
+            ($drainWaiter ??= new ResponseDrainWaiter($writer))->await($scope);
             $chunksThisTurn = 0;
 
             return;

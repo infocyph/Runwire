@@ -11,6 +11,7 @@
 #include "SAPI.h"
 #include "ext/spl/spl_exceptions.h"
 #include "Zend/zend_exceptions.h"
+#include "content_codec.h"
 
 #if !defined(__linux__)
 # error "Runwire native capabilities currently require Linux"
@@ -493,6 +494,7 @@ static const zend_function_entry runwire_native_functions[] = {
     PHP_FE(runwire_native_pty_read, arginfo_pty_read)
     PHP_FE(runwire_native_pty_write, arginfo_pty_write)
     PHP_FE(runwire_native_pty_resize, arginfo_pty_resize)
+    RUNWIRE_CODEC_FUNCTIONS
     PHP_FE_END
 };
 
@@ -500,7 +502,7 @@ zend_module_entry runwire_native_module_entry = {
     STANDARD_MODULE_HEADER,
     "runwire_native",
     runwire_native_functions,
-    NULL, NULL, NULL, NULL, NULL,
+    RUNWIRE_CODEC_STARTUP, NULL, NULL, NULL, NULL,
     "0.2.0",
     STANDARD_MODULE_PROPERTIES
 };

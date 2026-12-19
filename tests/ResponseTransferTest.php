@@ -8,7 +8,9 @@ use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\Http2\Http2ResponseWriter;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
+use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Http\ResponseTransfer;
 use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Loop\LoopInterface;
@@ -70,6 +72,124 @@ it('transfers bounded chunks with backpressure and cooperative fairness', functi
         ->and($writer->isEnded())->toBeTrue()
         ->and($ticks)->toBeGreaterThan(0)
         ->and(get_resource_type($source))->toBe('Unknown');
+});
+
+it('wakes a blocked transfer when the H2 writer becomes terminal without a drain', function (): void {
+    $loop = new SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $context = RequestContext::standalone();
+    $source = responseTransferSource('first then second');
+    $writer = new Http2ResponseWriter(
+        'GET',
+        static fn(): WriteResult => new WriteResult(WriteState::ACCEPTED, 0),
+        static fn(string $data, bool $terminal): WriteResult => $terminal
+            ? new WriteResult(WriteState::ACCEPTED, 0)
+            : new WriteResult(WriteState::PRESSURED, strlen($data)),
+        static function (): void {},
+        static function (): void {},
+    );
+    $watchdog = $loop->delay(1.0, static function () use ($context): void {
+        $context->cancel(CancellationReason::HOST_CANCELLED);
+    });
+
+    try {
+        expect(static function () use ($runtime, $context, $source, $writer, $loop, $watchdog): void {
+            $runtime->runRequest($context, static function (CoroutineScope $scope) use ($source, $writer, $loop, $watchdog): int {
+                $loop->defer(static function () use ($writer): void {
+                    $writer->end();
+                });
+
+                try {
+                    return ResponseTransfer::stream($scope, $source, $writer, chunkBytes: 5);
+                } finally {
+                    $loop->cancel($watchdog);
+                }
+            });
+        })->toThrow(\RuntimeException::class, 'Response transfer became terminal while waiting for backpressure relief.');
+    } finally {
+        $loop->cancel($watchdog);
+    }
+    expect($writer->isEnded())->toBeTrue()
+        ->and($context->cancellation->isCancelled())->toBeFalse()
+        ->and(get_resource_type($source))->toBe('Unknown');
+});
+
+it('pumps incremental body bytes through sink pressure without consuming the trailers', function (): void {
+    $loop = new SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $writer = responseTransferWriter($loop, 1);
+    $body = new StreamingRequestBody(2, 6, 32, static function (): void {});
+    $trailers = Headers::fromArray(['x-checksum' => 'preserved']);
+
+    $bytes = $runtime->run(static function (CoroutineScope $scope) use ($loop, $body, $writer, $trailers): int {
+        $loop->defer(static function () use ($body, $trailers): void {
+            $body->push('abcde');
+            $body->finish($trailers);
+        });
+
+        return ResponseTransfer::body($scope, $body, $writer, chunkBytes: 2);
+    });
+
+    expect($bytes)->toBe(5)
+        ->and($writer->body)->toBe('abcde')
+        ->and($writer->isEnded())->toBeTrue()
+        ->and($body->eof())->toBeTrue()
+        ->and($body->trailers())->toBe($trailers);
+});
+
+it('releases a starved HTTP body transfer when the writer or native body becomes terminal', function (bool $writerEnds): void {
+    $loop = new SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $context = RequestContext::standalone();
+    $writer = responseTransferWriter($loop);
+    $body = new StreamingRequestBody(2, 6, 32, static function (): void {});
+    $watchdog = $loop->delay(1.0, static function () use ($context): void {
+        $context->cancel(CancellationReason::HOST_CANCELLED);
+    });
+
+    try {
+        expect(static function () use ($runtime, $context, $loop, $writer, $body, $writerEnds, $watchdog): void {
+            $runtime->runRequest($context, static function (CoroutineScope $scope) use ($loop, $writer, $body, $writerEnds, $watchdog): int {
+                $loop->defer(static function () use ($writer, $body, $writerEnds): void {
+                    if ($writerEnds) {
+                        $writer->end();
+                    } else {
+                        $body->cancel();
+                    }
+                });
+
+                try {
+                    return ResponseTransfer::body($scope, $body, $writer);
+                } finally {
+                    $loop->cancel($watchdog);
+                }
+            });
+        })->toThrow(\RuntimeException::class, 'HTTP body transfer closed while waiting for input.');
+    } finally {
+        $loop->cancel($watchdog);
+    }
+    expect($writer->isEnded())->toBe($writerEnds)
+        ->and($context->cancellation->isCancelled())->toBeFalse()
+        ->and($body->cancelled())->toBe(!$writerEnds);
+})->with([true, false]);
+
+it('does not deliver a read slice after a native body callback cancels its scope', function (): void {
+    $loop = new SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $context = RequestContext::standalone();
+    $writer = responseTransferWriter($loop);
+    $source = new StreamingRequestBody(2, 8, 32, static function (): void {}, static function () use ($context): void {
+        $context->cancel(CancellationReason::HOST_CANCELLED);
+    });
+    $source->push('retired bytes');
+    $source->finish();
+
+    expect(static fn() => $runtime->runRequest(
+        $context,
+        static fn(CoroutineScope $scope): int => ResponseTransfer::body($scope, $source, $writer),
+    ))->toThrow(CancelledException::class);
+    expect($writer->body)->toBe('')
+        ->and($writer->isEnded())->toBeFalse();
 });
 
 it('cancels a blocked transfer and closes its source', function (): void {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Http\Client\ClientRequest;
+use Infocyph\Runwire\Http\Client\ClientStreamingBody;
 use Infocyph\Runwire\Http\Client\Http2ConnectedExchange;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientMultiplexSession;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientSession;
@@ -15,6 +16,7 @@ use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Hpack\Decoder;
 use Infocyph\Runwire\Http\Http2\Http2Connection;
 use Infocyph\Runwire\Http\Http2\PeerSettings;
+use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Connection;
 use PHPUnit\Framework\Assert;
@@ -131,18 +133,26 @@ it('rotates simultaneously writable H2 producers and preserves sibling credit af
     $session->close();
 });
 
-it('wakes a paused connected H2 upload and releases its source observer on close', function (): void {
+it('wakes a paused connected H2 upload and releases its source observer on close', function (bool $shared): void {
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     Assert::assertIsArray($pair);
     [$socket, $peer] = $pair;
     stream_set_blocking($peer, false);
     $loop = new SelectLoop();
     $source = new Http2UploadProbe('', false);
+    $bodySource = $shared ? new StreamingRequestBody(2, 4, 64, static function (): void {}) : null;
+    $upload = $bodySource === null ? $source : new ClientStreamingBody($bodySource);
     $connection = new Connection($loop, $socket, negotiatedProtocol: 'h2', encrypted: true);
     $noop = static function (): void {};
-    $exchange = new Http2ConnectedExchange($loop, $connection, new ClientRequest('POST', 'https://example.test/upload', body: $source), $noop, $noop, $noop);
+    $exchange = new Http2ConnectedExchange($loop, $connection, new ClientRequest('POST', 'https://example.test/upload', body: $upload), $noop, $noop, $noop);
     $stop = $loop->delay(0.05, $loop->stop(...));
-    $release = $loop->delay(0.01, static function () use ($source): void {
+    $release = $loop->delay(0.01, static function () use ($source, $bodySource): void {
+        if ($bodySource !== null) {
+            $bodySource->push('ready');
+            $bodySource->finish();
+
+            return;
+        }
         $source->release('ready');
     });
 
@@ -157,7 +167,8 @@ it('wakes a paused connected H2 upload and releases its source observer on close
         $data = array_find($frames, static fn(Frame $frame): bool => $frame->knownType() === FrameType::DATA);
         Assert::assertNotNull($data);
         expect($data->payload)->toBe('ready')
-            ->and($source->observing())->toBeTrue();
+            ->and($bodySource?->eof() ?? true)->toBeTrue()
+            ->and($source->observing())->toBe(!$shared);
     } finally {
         $loop->cancel($stop);
         $loop->cancel($release);
@@ -167,7 +178,7 @@ it('wakes a paused connected H2 upload and releases its source observer on close
     }
     expect($source->observing())->toBeFalse()
         ->and($loop->diagnostics()->timersActive)->toBe(0);
-});
+})->with([true, false]);
 
 it('never publishes producer data or failures after a reentrant H2 stream cancellation', function (bool $throw): void {
     $session = new Http2ClientMultiplexSession(2);

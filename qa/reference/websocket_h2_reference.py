@@ -11,10 +11,12 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, ResponseReceived, RemoteSettingsChanged, StreamEnded, StreamReset
 from h2.settings import SettingCodes
+from websockets.extensions.permessage_deflate import PerMessageDeflate
 from websockets.frames import Frame, OP_BINARY, OP_TEXT, OP_CLOSE
 from websockets.protocol import Protocol, Side, State
 
 FIXTURE = Path(__file__).resolve().with_suffix(".php")
+DEFLATE = "permessage-deflate; server_no_context_takeover; client_no_context_takeover"
 
 
 class Peer:
@@ -64,12 +66,15 @@ class Peer:
                 raise TimeoutError("H2 WebSocket peer condition did not settle")
             self.poll()
 
-    def connect(self, stream, origin="https://localhost"):
-        self.h2.send_headers(stream, [
+    def connect(self, stream, origin="https://localhost", compression=False):
+        fields = [
             (":method", "CONNECT"), (":scheme", "https"), (":authority", "localhost"),
             (":path", "/echo"), (":protocol", "websocket"), ("sec-websocket-version", "13"),
             ("sec-websocket-protocol", "reference"), ("origin", origin),
-        ])
+        ]
+        if compression:
+            fields.append(("sec-websocket-extensions", DEFLATE))
+        self.h2.send_headers(stream, fields)
         self.flush()
         self.until(lambda: stream in self.headers)
 
@@ -80,8 +85,8 @@ class Peer:
         self.flush()
         self.until(lambda: stream in self.ended)
 
-    def send_ws(self, stream, frame, end=False):
-        self.h2.send_data(stream, frame.serialize(mask=True), end_stream=end)
+    def send_ws(self, stream, frame, end=False, extensions=None):
+        self.h2.send_data(stream, frame.serialize(mask=True, extensions=extensions), end_stream=end)
         self.flush()
 
 
@@ -115,8 +120,21 @@ def qualify(cert, key):
                 peer.until(lambda: len(peer.bodies[1]) >= 8196)
                 peer.send_ws(1, Frame(OP_TEXT, b"hello"))
                 peer.until(lambda: len(peer.bodies[1]) >= 8203)
-                peer.connect(5)
-                assert peer.headers[5][":status"] == "200"
+                peer.connect(5, compression=True)
+                assert peer.headers[5] == {
+                    ":status": "200", "sec-websocket-protocol": "reference",
+                    "sec-websocket-extensions": DEFLATE,
+                }, peer.headers[5]
+                deflate = PerMessageDeflate(True, True, 15, 15)
+                payload = b"independent public bytes " * 96
+                peer.send_ws(5, Frame(OP_TEXT, payload), extensions=[deflate])
+                peer.until(lambda: bool(peer.bodies.get(5)))
+                compressed = bytes(peer.bodies[5])
+                assert compressed[0] & 0x40 and len(compressed) < len(payload)
+                ws_deflate = Protocol(Side.CLIENT, state=State.OPEN)
+                ws_deflate.extensions = [deflate]
+                ws_deflate.receive_data(compressed)
+                assert [(frame.opcode, frame.data) for frame in ws_deflate.events_received()] == [(OP_TEXT, payload)]
                 peer.h2.reset_stream(5)
                 peer.flush()
                 peer.connect(7, "https://denied.test")
@@ -142,4 +160,4 @@ def qualify(cert, key):
 
 if __name__ == "__main__":
     qualify(*sys.argv[1:3])
-    print("Independent HTTP/2 extended CONNECT TLS, stream pressure, reset, origin and sibling exchange passed")
+    print("Independent HTTP/2 extended CONNECT TLS, stream pressure, deflate, reset, origin and sibling exchange passed")

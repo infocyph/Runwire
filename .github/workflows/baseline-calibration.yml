@@ -18,14 +18,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 65
     env:
-      RUNWIRE_BASELINE_BUILD: "0576e233b99b67489e41258837f5ea01b1c6944d"
+      RUNWIRE_BASELINE_BUILD: "6c010c70601d0c9294f832cbee5905f19a393eea"
       RUNWIRE_CANDIDATE_BUILD: ${{ github.event.pull_request.head.sha }}
       RUNWIRE_COMPARISON_MODE: aa
     steps:
-      - name: Checkout immutable published 4.1.1
+      - name: Checkout immutable published 4.2
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/4.1.1
+          ref: refs/tags/4.2
           path: baseline
           persist-credentials: false
 
@@ -48,6 +48,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(jq -er '.revision' candidate/qa/release-baseline/runwire-4.2.json)" = "$RUNWIRE_BASELINE_BUILD"
           test "$(git -C baseline rev-parse HEAD)" = "$RUNWIRE_BASELINE_BUILD"
           test "$(git -C candidate rev-parse HEAD)" = "$RUNWIRE_CANDIDATE_BUILD"
           mkdir -p baseline-evidence
@@ -84,7 +85,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: runwire-4.1.1-baseline-calibration
+          name: runwire-4.2-baseline-calibration
           path: baseline-evidence/
           if-no-files-found: error
           retention-days: 90

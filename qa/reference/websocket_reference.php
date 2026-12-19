@@ -18,6 +18,7 @@ use Infocyph\Runwire\Network\TcpListener;
 use Infocyph\Runwire\Network\TlsClientOptions;
 use Infocyph\Runwire\Network\TlsOptions;
 use Infocyph\Runwire\WebSocket\WebSocketClient;
+use Infocyph\Runwire\WebSocket\WebSocketMessage;
 use Infocyph\Runwire\WebSocket\WebSocketOptions;
 use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Infocyph\Runwire\WebSocket\WebSocketUpgrade;
@@ -84,7 +85,7 @@ function echoReferenceChunk(WebSocketSession $owner, string $bytes, bool $binary
         if (!$final) {
             return;
         }
-        $result = $binary ? $owner->sendCompressedBinary($message) : $owner->sendCompressedText($message);
+        $result = $owner->sendMessage(new WebSocketMessage($message, $binary), compressionEligible: true);
         $message = '';
     } else {
         $result = $owner->sendMessageFragment($bytes, $binary, $final);
@@ -161,7 +162,7 @@ function attachReferenceClient(?WebSocketSession $session, ?Throwable $error, Se
     });
     watchReferenceClose($session, $loop, $closed, $failure);
     $accepted = $compression
-        ? $session->sendCompressedBinary(str_repeat('b', 16_384))->accepted()
+        ? $session->sendMessage(new WebSocketMessage(str_repeat('b', 16_384), binary: true), compressionEligible: true)->accepted()
         : ($session->sendMessageFragment(str_repeat('b', 8192), true, false)->accepted()
             && $session->sendMessageFragment(str_repeat('b', 8192), true, true)->accepted());
     if (!$accepted) {

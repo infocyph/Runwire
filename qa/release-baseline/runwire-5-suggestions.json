@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "baselineRevision": "6c010c70601d0c9294f832cbee5905f19a393eea",
+  "decision": "Maintainer requested optional Brotli and Zstandard Composer suggestions during P03 on 2026-12-19.",
+  "addedSuggestions": {
+    "ext-brotli": "Enables optional Brotli encoding for streaming HTTP requests and responses.",
+    "ext-zstd": "Enables optional Zstandard encoding for streaming HTTP requests and responses."
+  }
+}
