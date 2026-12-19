@@ -41,3 +41,16 @@ Existing selector tests cover resolved driver snapshots and required OPcache fai
 | `WebSocketOptions`, `WebSocketClient`, `WebSocketUpgrade` and `WebSocketSession` | Retain constructor and extension negotiation signatures and ordinary, fragment and explicit compressed sends. Additional eligibility APIs require the caller to authorize compression of that message. |
 
 The local batch does not need a breaking declaration or default delta. Reproduce the comparisons with the 4.2 manifest and test both old and new paths. Removal of any 4.2 surface requires a separate explicit decision, migration example and reviewed declaration delta.
+
+## P01-04 Resource ownership and terminal state
+
+| Resource | Owner and lifecycle |
+| --- | --- |
+| Inbound body, response and request scope | Parser and concrete writer own protocol state. The request context carries cancellation and deadline. Stream completion publishes validated trailers once, and cleanup discards unread payload within the original bounds. Transfer helpers own only their attached byte pump and release it on terminal or cancellation. |
+| Outbound upload readiness | An exchange or specific multiplexed stream owns `ClientUploadWakeup`. Register before exposing a transport callback. Revoke callback authority before unsubscribe, so reentrant or late delivery does not revive a retired body. |
+| Outbound receive body and H2 credit | `ClientPullResponse` owns the application read and close boundary; `ClientReceiveFlow` holds the bounded buffer and authorized stream credit. The peer frame parser owns frame and connection credit. On terminal, retire protocol callbacks before delivering failure or EOF. |
+| Pooled connection and stream permits | The physical session belongs to its pool route/tenant/origin scope. Individual stream ownership is bounded per session. A failed release remains charged until retirement can be proven. |
+| Timers, tasks and byte queues | Reactor timers are retired by their registering scope or supervisor. Release reservations only when the underlying queue, callback or operation has settled. Reentrancy cannot transfer a previously revoked registration. |
+| Processes and native handles | The process runner owns subprocess I/O and reaping, the supervisor owns worker slots, and explicit activation/terminal entry points own descriptors until one validated transfer. Hosted runtimes retain ownership of their workers and reactors. |
+
+For terminal observers, publish the terminal state before invoking callbacks and preserve the first causal failure. Repeated cleanup releases only resources still owned by the caller. Callbacks must not allow sibling operations to settle or free detached stream capacity.
