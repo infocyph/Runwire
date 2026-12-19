@@ -80,7 +80,7 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | P00 | Rebaseline, inventory and release governance | 7 | 1 | 9 | Active |
 | P01 | Architecture and public contract consolidation | 8 | 0 | 8 | Implemented (QA pending) |
 | P02 | Shared HTTP streaming and backpressure | 9 | 0 | 10 | Active |
-| P03 | Policy-driven streaming HTTP compression | 6 | 0 | 9 | Active |
+| P03 | Policy-driven streaming HTTP compression | 7 | 0 | 9 | Active |
 | P04 | First-class negotiated WebSocket compression | 0 | 0 | 8 | Pending |
 | P05 | HTTP/2 extended CONNECT and WebSocket transport | 0 | 0 | 9 | Pending |
 | P06 | Native asynchronous DNS preference | 0 | 0 | 8 | Pending |
@@ -91,7 +91,7 @@ Public roadmap is directional, not a promise that all capabilities must become u
 | P11 | Protocol, platform and integration certification | 0 | 0 | 8 | Pending |
 | P12 | Comparative performance and release resource qualification | 0 | 0 | 10 | Pending |
 | P13 | Migration, documentation and release readiness | 0 | 0 | 10 | Pending |
-| **Total** | | **30** | **1** | **125** | **Active** |
+| **Total** | | **31** | **1** | **125** | **Active** |
 
 Dependency path: P00 → P01 → P02–P08 (P03/P04 use shared stream flow; P05 uses P02/P04; P06–P08 may advance independently once P01 is ready) → P09 → P10/P11 → P12 → P13. Apply security, documentation, source/analysis and applicable targeted evidence continuously, not only at the final phases. Within a phase work in dependency order unless proven independent. A phase gate checks already implemented results and completes any concrete missing qualification; does not reopen unrelated tasks.
 
@@ -148,7 +148,7 @@ Roadmap capability 2; depends on P02. Existing anchors: `ClientGzipUpload.php`, 
 - [x] **P03-04 — Integrate outbound response encoding.** Stream eligible server responses respecting HEAD, 1xx/204/304, ranges, already encoded/opaque bodies, trailers, Content-Length, content validators and cache semantics; correct framing for H1/H2 and supported hosts.
 - [x] **P03-05 — Integrate client request encoding.** Reuse 4.2 bounded gzip encoder and readiness; preserve producer/trailer/terminal state, single-use upload, replay restrictions, correct content metadata and cancellation. Do not recode already encoded input implicitly.
 - [x] **P03-06 — Integrate client response decoding.** Apply negotiated, policy-selected decoding to shared body flow; retain access to validated wire metadata without misleading decoded length/validators. Preserve raw/identity opt-out, failure and redirect/pool settlement semantics.
-- [ ] **P03-07 — Enforce security eligibility.** Never combine secrets and attacker-controlled content without a proven safe separation policy; default deny compression if eligibility cannot be established. Use bounded input slices and native context reservations; test mixed-secret, bomb, corrupt/truncated and expansion limits.
+- [x] **P03-07 — Enforce security eligibility.** Never combine secrets and attacker-controlled content without a proven safe separation policy; default deny compression if eligibility cannot be established. Use bounded input slices and native context reservations; test mixed-secret, bomb, corrupt/truncated and expansion limits.
 - [ ] **P03-08 — Qualify optional extension and failure modes.** Test zlib present/absent, explicit unsupported selection, allocation/initialization failure, cancellation mid-member, downstream failure and repeated cleanup; no process-global state or unsafe fallback.
 - [ ] **P03-09 — Compression promotion gate.** Use independent gzip-compatible peers, small/large/compressible/incompressible payloads, slow consumer and mixed workloads. Measure bytes saved, CPU, sustained successful RPM, tail latency and peak memory; default enable only within proven policy and budgets.
 
@@ -296,7 +296,7 @@ Depends on all implementation/qualification phases. Final certification follows 
 | ID | Decision, current status and required evidence | Owning phase |
 | --- | --- | --- |
 | D01 | Implemented, hosted verification pending. [Primary body contract](runwire-5.0-http-contract.md#p01-01-primary-streaming-contract) uses the existing read interface and protocol-owned writers. Existing callbacks stay supported. [Shared transfer settlement](runwire-5.0-http-contract.md#p02-07-scoped-body-transfer-settlement) covers cancellation and terminal ownership. | P01/P02 |
-| D02 | HTTP compression eligibility, raw representations, which directions may be automatic; safe default/opt-out. | P03 |
+| D02 | Implemented, hosted verification pending. [HTTP compression](runwire-5.0-http-contract.md#p03-07-compression-eligibility-boundary) selects gzip or identity by explicit route or client policy. Use raw HTTP for caller-owned Brotli or Zstandard representations. Default enablement remains open. | P03 |
 | D03 | WebSocket negotiated message policy, no-context-takeover, per-message compression eligibility. | P04 |
 | D04 | Inbound H2 default eligibility; outbound RFC 8441 feasibility, capabilities/fallback and support boundary. | P05 |
 | D05 | Native DNS preferred host and worker fallback; preserved admission under noninterruptible native work. | P06 |
@@ -342,6 +342,7 @@ The starting baseline is the published 4.2 tag and its matching main source. Eac
 | P03-04 | Implemented, hosted verification pending | Added bounded response encoding through the existing native and host writer APIs. | EXEC-01/02/03, REQUEST-03/05, DATA-02/05, SEC-06, MEM-01/07/09 and OPS-06. Set cache variation, preserve explicit metadata and honor transport pressure. | HttpGzipResponseTest checks H1 encoded framing, H2 writer completion and preserves identity for ineligible representations. | Real hosted adapters and performance qualification follow the batch push. |
 | P03-05 | Implemented, hosted verification pending | Integrated policy-selected uploads through 4.2 producer readiness and the shared native encoder. | EXEC-01/02/03, COMPAT-02, REQUEST-03/04, DATA-02/03 and MEM-01/07/09. Preserve clone authorization, trailers, retirement and no replay. | ClientGzipUploadPolicyTest checks raw preservation, readiness, bounded data and lease release after wire-budget failure. The legacy upload regression stays active. | Independent H1/H2 coverage is recorded with explicit receive advertising in P03-06. |
 | P03-06 | Implemented, hosted verification pending | Added opt-in gzip advertising and scoped pull decoding with accurate representation metadata. | EXEC-01/02/03, COMPAT-02, REQUEST-03/04/05, DATA-02/05, SEC-06 and MEM-01/09. Preserve request approval, raw mode, single-use delivery and first failure. | ClientGzipDownloadTest covers metadata, partial or unrequested gzip and truncated settlement. Independent h11/hyper-h2 TLS cases passed (2 cases, 37 assertions) with selected client upload and shared legacy decoding. | Exact batch hosting and resource comparisons remain pending. |
+| P03-07 | Implemented, hosted verification pending | Preserved the default identity path and documented the required per-representation authorization. | EXEC-01/02/03, SEC-01/05/06, CONFIG-01, REQUEST-03, MEM-01/07. Require explicit eligibility and bounded native admission. | Response guard, upload capacity and ingress decoded-limit cases cover classification and reservation retirement. | Independent hosted codec coverage and throughput remain pending. |
 
 P00 autoscale remediation. The [first PHP 8.4 prefer-lowest job](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155641092002) failed on `cf46d7d313c3eee5f74b0fe6620cbdfff8b437a2` when `SupervisorLiveAutoscaleTest` did not observe scale-in to one worker. The [unchanged-SHA rerun](https://github.com/infocyph/Runwire/actions/runs/50442214831/job/155643223673) passed, but the local P00-06 hook reproduced the failure. A fixed-rate tick may follow a delayed sample before a full observation window has elapsed. [The autoscaler](../../src/Supervisor/Internal/SupervisorAutoscaler.php) now arms a one-shot timer after each sample while preserving the existing window, cooldown, and stop/restart ownership. The focused scheduling regression failed before the fix, then 19 autoscale tests passed locally (824 assertions). EXEC-01/02/03, FLOW-02 and OPS-05/06 apply. Hosted verification remains pending at the batch SHA.
 

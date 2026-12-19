@@ -148,3 +148,7 @@ Call `HttpGzipRequest::consume()` after authenticating and authorizing the endpo
 ## P03-06 Bounded gzip download and wire metadata
 
 `ClientRequest::withAcceptedGzip()` preserves a caller-supplied preference. `ClientGzipDownload` selects the authorized coding once, consumes the existing pull body inside its scope and exposes validated wire headers on demand. Its decoded metadata omits representation coding, length, ranges and integrity fields when gzip is transformed. Bodyless responses keep the wire metadata. A partial or unrequested gzip response fails selection, with the caller still owning the original response until selection succeeds.
+
+## P03-07 Compression eligibility boundary
+
+Keep the default identity response unless the route explicitly classifies the complete representation as eligible. A route must decline compression whenever a message may combine sensitive data with request-controlled content, even if its headers appear eligible. The response path also declines transformation for authentication, cookies, private or no-transform cache controls, ranges, representation validators and opaque formats. Long-lived processes should reuse the policy per applicable owner so codec reservations bound concurrent work. The selectable coding is gzip, with identity as the uncompressed mode. The raw HTTP path can pass through caller-managed Brotli (`br`) and Zstandard (`zstd`) representations.

@@ -101,7 +101,7 @@ it('streams bounded gzip bytes and ends one native H2 response', function (): vo
         ->and(gzdecode($data))->toBe($payload);
 });
 
-it('keeps ineligible HTTP responses uncoded and preserves their framing', function (Headers $requestHeaders, Headers $responseHeaders): void {
+it('keeps ineligible HTTP responses uncoded and preserves their framing', function (Headers $requestHeaders, Headers $responseHeaders, bool $eligible = true): void {
     $runtime = new CoroutineRuntime(new SelectLoop());
     $captured = null;
     $output = '';
@@ -125,8 +125,12 @@ it('keeps ineligible HTTP responses uncoded and preserves their framing', functi
         $fields[] = new HeaderField('content-type', 'text/plain');
     }
     $headers = new Headers($fields);
-    $runtime->runRequest($request->context, static function (CoroutineScope $scope) use ($request, $writer, $payload, $headers): void {
-        HttpGzipResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpGzipPolicy(), true, headers: $headers);
+    $runtime->runRequest($request->context, static function (CoroutineScope $scope) use ($request, $writer, $payload, $headers, $eligible): void {
+        if ($eligible) {
+            HttpGzipResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpGzipPolicy(), true, headers: $headers);
+        } else {
+            HttpGzipResponse::send($scope, $request, $writer, new BufferedRequestBody($payload), new HttpGzipPolicy(), headers: $headers);
+        }
     });
 
     \PHPUnit\Framework\Assert::assertInstanceOf(Headers::class, $captured);
@@ -134,6 +138,7 @@ it('keeps ineligible HTTP responses uncoded and preserves their framing', functi
         ->and($captured->first('content-length'))->toBe((string) strlen($payload))
         ->and($output)->toBe($payload);
 })->with([
+    [new Headers(), new Headers(), false],
     [Headers::fromArray(['authorization' => 'example']), new Headers()],
     [Headers::fromArray(['cookie' => 'example=1']), new Headers()],
     [Headers::fromArray(['range' => 'bytes=0-49']), new Headers()],

@@ -19,7 +19,7 @@ final class HttpGzipResponse
 {
     /**
      * Negotiate and stream a response before any headers have been sent.
-     * Eligibility must be supplied by the application for each representation.
+     * Pass eligibility only after classifying the complete representation as safe to compress.
      * @throws \Throwable
      */
     public static function send(
@@ -28,7 +28,7 @@ final class HttpGzipResponse
         ResponseWriterInterface $writer,
         RequestBodyInterface $body,
         HttpGzipPolicy $policy,
-        bool $eligible,
+        bool $eligible = false,
         int $status = 200,
         Headers $headers = new Headers(),
     ): void {
