@@ -25,6 +25,9 @@ jobs:
     steps:
       - name: Checkout Runwire
         uses: actions/checkout@v7 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2 # v2
