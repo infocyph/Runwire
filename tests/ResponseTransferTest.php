@@ -173,6 +173,25 @@ it('releases a starved HTTP body transfer when the writer or native body becomes
         ->and($body->cancelled())->toBe(!$writerEnds);
 })->with([true, false]);
 
+it('does not deliver a read slice after a native body callback cancels its scope', function (): void {
+    $loop = new SelectLoop();
+    $runtime = new CoroutineRuntime($loop);
+    $context = RequestContext::standalone();
+    $writer = responseTransferWriter($loop);
+    $source = new StreamingRequestBody(2, 8, 32, static function (): void {}, static function () use ($context): void {
+        $context->cancel(CancellationReason::HOST_CANCELLED);
+    });
+    $source->push('retired bytes');
+    $source->finish();
+
+    expect(static fn() => $runtime->runRequest(
+        $context,
+        static fn(CoroutineScope $scope): int => ResponseTransfer::body($scope, $source, $writer),
+    ))->toThrow(CancelledException::class);
+    expect($writer->body)->toBe('')
+        ->and($writer->isEnded())->toBeFalse();
+});
+
 it('cancels a blocked transfer and closes its source', function (): void {
     $loop = new SelectLoop();
     $runtime = new CoroutineRuntime($loop);

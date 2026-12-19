@@ -115,7 +115,7 @@ Host adapters expose the same buffered body or writer boundary permitted by the 
 
 ## P02-07 Scoped body transfer settlement
 
-`ResponseTransfer::body()` moves bounded slices from a borrowed HTTP body into the existing writer. One scoped reader waits for data or EOF and wakes when the writer or native source retires. Writer terminal and drainage waiters are attached only as needed, and weak callbacks retain no retired coroutine. The existing request cancellation stays authoritative. The caller retains the source and reads validated trailers after the transfer.
+`ResponseTransfer::body()` moves bounded slices from a borrowed HTTP body into the existing writer. One scoped reader waits for data or EOF and wakes when the writer or native source retires. Writer terminal and drainage waiters are attached only as needed, and weak callbacks retain no retired coroutine. The existing request cancellation stays authoritative. The reader rechecks cancellation and terminal state after native read callbacks before handing a slice to any consumer. The caller retains the source and reads validated trailers after the transfer.
 
 ## P02-08 Metadata and retry ownership
 

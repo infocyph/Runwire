@@ -55,11 +55,9 @@ final class BodyReader
     public function read(int $maxBytes): ?string
     {
         while (true) {
-            $this->scope->cancellation()->throwIfCancelled();
-            if ($this->closed || ($this->body instanceof StreamingRequestBody && $this->body->cancelled())) {
-                throw new RuntimeException('HTTP body transfer closed while waiting for input.');
-            }
+            $this->assertActive();
             $part = $this->body->read($maxBytes);
+            $this->assertActive();
             if (strlen($part) > $maxBytes) {
                 throw new RuntimeException('HTTP body exceeded the requested read size.');
             }
@@ -71,6 +69,18 @@ final class BodyReader
             }
 
             $this->wait();
+        }
+    }
+
+    /**
+     * @throws \Infocyph\Runwire\Exception\CancelledException
+     * @throws \RuntimeException
+     */
+    private function assertActive(): void
+    {
+        $this->scope->cancellation()->throwIfCancelled();
+        if ($this->closed || ($this->body instanceof StreamingRequestBody && $this->body->cancelled())) {
+            throw new RuntimeException('HTTP body transfer closed while waiting for input.');
         }
     }
 
