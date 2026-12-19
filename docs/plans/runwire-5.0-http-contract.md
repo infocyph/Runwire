@@ -172,3 +172,7 @@ Use `WebSocketSession::sendMessage($message, compressionEligible: true)` only fo
 ## P04-04 Bounded per-message decode
 
 The existing receiver decodes small native input slices and limits encoded and decoded message sizes separately. Continuations reuse only the current message decoder. The parser forbids RSV1 on continuations or control frames, preserves control delivery interleaved with data and validates decoded UTF-8 before application delivery. Closing or resetting a stream clears its fragmented-message state and codec reservation.
+
+## P04-05 Outbound codec workspace and fairness
+
+The opportunistic send uses a bounded input range capped by both its 64 KiB ceiling and the session read-turn budget. On a worker-owned transport, both explicit and opportunistic compression reserve conservative native and frame workspace before encoding and release it after the synchronous write. The opportunistic path can use the normal raw write under workspace pressure. A forced write reports limit rejection. The underlying transport retains queue accounting and on-drain scheduling.

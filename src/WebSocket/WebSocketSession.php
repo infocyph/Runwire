@@ -37,7 +37,11 @@ final class WebSocketSession
 
     private const int MAX_DRAIN_OBSERVERS = 16;
 
+    private const int MAX_OPPORTUNISTIC_COMPRESSION_BYTES = 65_536;
+
     private const int MIN_OPPORTUNISTIC_COMPRESSION_BYTES = 256;
+
+    private const int OUTBOUND_DEFLATE_WORKSPACE_BYTES = 524_288;
 
     private ?ByteBudget $budget;
 
@@ -152,7 +156,7 @@ final class WebSocketSession
      */
     public function drain(): void
     {
-        if ($this->closed || $this->closing) {
+        if ($this->closing) {
             return;
         }
 
@@ -301,8 +305,10 @@ final class WebSocketSession
      */
     public function sendMessage(WebSocketMessage $message, bool $compressionEligible = false): WriteResult
     {
+        $length = strlen($message->data);
         if ($compressionEligible && $this->compressionNegotiated()
-            && strlen($message->data) >= self::MIN_OPPORTUNISTIC_COMPRESSION_BYTES) {
+            && $length >= self::MIN_OPPORTUNISTIC_COMPRESSION_BYTES
+            && $length <= min(self::MAX_OPPORTUNISTIC_COMPRESSION_BYTES, $this->options->maxReadBytesPerTurn)) {
             return $this->sendCompressedMessage($message->binary ? 0x2 : 0x1, $message->data, preferSmaller: true);
         }
 
@@ -578,7 +584,7 @@ final class WebSocketSession
      */
     private function sendApplicationFrame(int $opcode, string $payload): WriteResult
     {
-        if ($this->closed || $this->closing) {
+        if ($this->closing) {
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
         }
 
@@ -645,22 +651,26 @@ final class WebSocketSession
      */
     private function sendCompressedMessage(int $opcode, string $payload, bool $preferSmaller = false): WriteResult
     {
-        if ($this->closed || $this->closing) {
+        if ($this->closing) {
             return new WriteResult(WriteState::CLOSED, $this->connection->pendingWriteBytes());
         }
         if (!$this->options->compressionEnabled() || $this->outboundOpcode !== null) {
             throw new LogicException('Compressed messages require negotiated deflate and no unfinished message.');
         }
         $this->assertOutboundMessage($payload, $opcode === 0x1);
-        $encoded = WebSocketDeflate::encode($payload);
-        if ($preferSmaller && strlen($encoded) >= strlen($payload)) {
-            return $this->sendFrame($opcode, $payload, false);
-        }
-        if (strlen($encoded) > $this->options->maxFramePayloadBytes) {
-            throw new InvalidArgumentException('Compressed WebSocket message exceeds the frame ceiling.');
+        $budget = $this->budget;
+        $reservation = self::OUTBOUND_DEFLATE_WORKSPACE_BYTES + 4 * (strlen($payload) + 1_024);
+        if ($budget !== null && !$budget->reserve($reservation)) {
+            return $preferSmaller
+                ? $this->sendFrame($opcode, $payload, false)
+                : new WriteResult(WriteState::REJECTED_LIMIT, $this->connection->pendingWriteBytes());
         }
 
-        return $this->sendFrame($opcode, $encoded, false, compressed: true);
+        try {
+            return $this->writeCompressedFrame($opcode, $payload, $preferSmaller);
+        } finally {
+            $budget?->release($reservation);
+        }
     }
 
     /**
@@ -682,5 +692,23 @@ final class WebSocketSession
         }
 
         return $result;
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
+    private function writeCompressedFrame(int $opcode, string $payload, bool $preferSmaller): WriteResult
+    {
+        $encoded = WebSocketDeflate::encode($payload);
+        if ($preferSmaller && strlen($encoded) >= strlen($payload)) {
+            return $this->sendFrame($opcode, $payload, false);
+        }
+        if (strlen($encoded) > $this->options->maxFramePayloadBytes) {
+            throw new InvalidArgumentException('Compressed WebSocket message exceeds the frame ceiling.');
+        }
+
+        return $this->sendFrame($opcode, $encoded, false, compressed: true);
     }
 }

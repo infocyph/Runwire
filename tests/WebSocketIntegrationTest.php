@@ -11,6 +11,7 @@ use Infocyph\Runwire\Http\ResponseWriterInterface;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\ConnectionLimits;
+use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketCompressedFrame;
 use Infocyph\Runwire\WebSocket\Internal\WebSocketDeflate;
@@ -126,13 +127,14 @@ function runwireWsExchange(
     callable $handler,
     ?ConnectionLimits $connectionLimits = null,
     float $timeout = 0.25,
+    ?ByteBudget $budget = null,
 ): string {
     [$server, $client] = runwireWebSocketIntegrationTestSocketPair();
     \PHPUnit\Framework\Assert::assertSame('stream', get_resource_type($server));
     \PHPUnit\Framework\Assert::assertSame('stream', get_resource_type($client));
 
     $loop = new SelectLoop();
-    $connection = new Connection($loop, $server, $connectionLimits ?? new ConnectionLimits());
+    $connection = new Connection($loop, $server, $connectionLimits ?? new ConnectionLimits(), bufferBudget: $budget);
     new Http1Connection($loop, $connection, new Http1Limits(), $handler);
     $connection->onClose(static function () use ($loop): void {
         $loop->stop();
@@ -534,6 +536,31 @@ it('compresses only opted-in complete messages when the peer negotiated deflate'
     $received = $negotiated ? (new WebSocketDeflate(1024, 1024))->decode($frames[0]->payload, true) : $frames[0]->payload;
     expect($received)->toBe($payload);
 })->with([true, false]);
+
+it('bounds outbound codec workspace and preserves raw sends under worker pressure', function (bool $capacity): void {
+    $budget = new ByteBudget($capacity ? 1_048_576 : 65_536);
+    $payload = str_repeat('public websocket data ', 32);
+    $wire = runwireWsExchange(
+        runwireWsHandshake('Sec-WebSocket-Extensions: ' . WebSocketDeflate::OFFER . "\r\n", runwireWsClientFrame(0x8, pack('n', 1000))),
+        static function (HttpRequest $request, ResponseWriterInterface $writer) use ($payload, $capacity): void {
+            $session = WebSocketUpgrade::accept($request, $writer, options: (new WebSocketOptions())->withCompression(true));
+            \PHPUnit\Framework\Assert::assertInstanceOf(WebSocketSession::class, $session);
+            expect($session->sendCompressedText($payload)->state)->toBe($capacity ? WriteState::ACCEPTED : WriteState::REJECTED_LIMIT)
+                ->and($session->sendMessage(new WebSocketMessage($payload), compressionEligible: true)->accepted())->toBeTrue();
+        },
+        budget: $budget,
+    );
+    $headEnd = strpos($wire, "\r\n\r\n");
+    \PHPUnit\Framework\Assert::assertIsInt($headEnd);
+    $parser = new WebSocketFrameParser(new WebSocketOptions()->withCompression(true), expectMasked: false);
+    $parser->append(substr($wire, $headEnd + 4));
+    $frames = $parser->parse(8);
+    expect($frames)->toHaveCount($capacity ? 3 : 2)
+        ->and($budget->used())->toBe(0)
+        ->and($frames[0] instanceof WebSocketCompressedFrame)->toBe($capacity);
+    $decoded = $capacity ? new WebSocketDeflate(1024, 1024)->decode($frames[0]->payload, true) : $frames[0]->payload;
+    expect($decoded)->toBe($payload);
+})->with([false, true]);
 
 it('accepts raw RFC BFINAL framing and rejects native inflate expansion or corruption', function (): void {
     expect((new WebSocketDeflate(10, 32))->decode("\xf3\x48\xcd\xc9\xc9\x07\x00\x00", true))->toBe('Hello');
