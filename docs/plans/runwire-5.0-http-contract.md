@@ -136,3 +136,7 @@ The policy resolves gzip or identity with bounded field and member counts, stric
 ## P03-03 Authorized request decoding
 
 Call `HttpGzipRequest::consume()` after authenticating and authorizing the endpoint and selecting its limits. It uses the scoped body reader and releases a reservation per native decoder. Wire bytes, decoded bytes, expansion ratio, native work per slice, per-turn output and member count are bounded. Commit any application effects only after complete member integrity and trailer validation. The existing client callback decoder shares the native decoder while retaining its 4.2 entry point and limits.
+
+## P03-04 Policy-selected response encoding
+
+`HttpGzipResponse::send()` negotiates before starting a writer, then uses bounded slices, writer pressure and scoped cancellation. Identity preserves representation headers. Gzip uses transport framing for the encoded bytes and supplies the relevant `Vary` field. No safe representation yields 406. Bodyless, pre-coded, opaque, ranged and validator-bound representations retain their original representation. The helper requires a writer without response trailer emission because that is the current common writer contract.
