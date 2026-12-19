@@ -75,7 +75,7 @@ Current `source-audit.yml` uses the 4.1.1 comparator and rejects declaration cha
 
 | Phase | Scope | Implemented | Verified | Total | Status |
 | --- | --- | ---: | ---: | ---: | --- |
-| P00 | Rebaseline, inventory and release governance | 1 | 0 | 9 | Active |
+| P00 | Rebaseline, inventory and release governance | 2 | 0 | 9 | Active |
 | P01 | Architecture and public contract consolidation | 0 | 0 | 8 | Pending |
 | P02 | Shared HTTP streaming and backpressure | 0 | 0 | 10 | Pending |
 | P03 | Policy-driven streaming HTTP compression | 0 | 0 | 9 | Pending |
@@ -89,7 +89,7 @@ Current `source-audit.yml` uses the 4.1.1 comparator and rejects declaration cha
 | P11 | Protocol, platform and integration certification | 0 | 0 | 8 | Pending |
 | P12 | Comparative performance and release resource qualification | 0 | 0 | 10 | Pending |
 | P13 | Migration, documentation and release readiness | 0 | 0 | 10 | Pending |
-| **Total** | | **1** | **0** | **125** | **Active** |
+| **Total** | | **2** | **0** | **125** | **Active** |
 
 Dependency path: P00 → P01 → P02–P08 (P03/P04 use shared stream flow; P05 uses P02/P04; P06–P08 may advance independently once P01 is ready) → P09 → P10/P11 → P12 → P13. Apply security, documentation, source/analysis and applicable targeted evidence continuously, not only at the final phases. Within a phase work in dependency order unless proven independent. A phase gate checks already implemented results and completes any concrete missing qualification; does not reopen unrelated tasks.
 
@@ -99,7 +99,7 @@ Dependency path: P00 → P01 → P02–P08 (P03/P04 use shared stream flow; P05 
 Before any behavior changes; foundation for every later phase.
 
 - [x] **P00-01 — Freeze 4.2 and the candidate identity.** Record annotated tag target, dependency manifest, source tree and API manifest; prove the release baseline is immutable. Update versioned comparators and reject a mismatched SHA.
-- [ ] **P00-02 — Inventory seven roadmap capabilities.** Map 4.2 public APIs, configuration, all production entry points, native/host backends, tests and docs; classify true gaps versus already completed behavior. Record one disposition per current contract.
+- [x] **P00-02 — Inventory seven roadmap capabilities.** Map 4.2 public APIs, configuration, all production entry points, native/host backends, tests and docs; classify true gaps versus already completed behavior. Record one disposition per current contract.
 - [ ] **P00-03 — Inventory cross-cutting runtime and dependencies.** Enumerate server, client, pool, event-loop, executor, filesystem, process, supervisor and telemetry boundaries; capture source bytes, shipped artifact bytes, PHP/C LOC, file counts, autoload/OPcache and runtime/test dependencies without changing them.
 - [ ] **P00-04 — Rebase source audit onto 4.2.** Update `.github/workflows/source-audit.yml` and API/dependency fixtures/tools from the 4.1.1 comparator to the pinned 4.2 release. Retain historical evidence; add fail-closed explicit approved-delta checks rather than blanket bypasses.
 - [ ] **P00-05 — Unify ordinary CI entry points.** Audit all workflows; keep required QA/analysis (including source/security/standards, tests, types and documentation), avoid duplicate feature-branch push + PR executions, use `ubuntu-latest` for Linux lanes and concurrency cancellation. Verify workflow triggers and exact head.
@@ -310,7 +310,8 @@ Initial evidence: published tag/main alignment, roadmap and engineering-principl
 
 | Task | Status | Decision and affected boundary | Rules and required evidence | Hosted run and tested SHA | Remaining evidence |
 | --- | --- | --- | --- | --- | --- |
-| P00-01 | Implemented, hosted verification pending | [Frozen identity](../../qa/release-baseline/runwire-4.2.json) records the published annotated tag object, peeled commit, full tree, Composer blob and property-inclusive API fingerprint. [Source Audit](../../.github/workflows/source-audit.yml) rejects moved tags, mismatched baseline trees or candidate checkouts, and manifest drift. | EXEC-01/02/03, CORE-01, FLOW-01/02, COMPAT-02, CONFIG-01, OPS-08. Scope is CI-only. Preserve dependency/API contracts and the existing audit checks. Require the identity and API artifacts from the candidate SHA. | [Published Source Audit](https://github.com/infocyph/Runwire/actions/runs/50218935602), `6c010c70601d0c9294f832cbee5905f19a393eea`, supplied the 474-declaration manifest. [Planning-branch Source Audit](https://github.com/infocyph/Runwire/actions/runs/50337273288), `accba011e21a14c1ba64d1759442fa4f162b26ac`, supplied a cross-check against the identical source tree. | Exact new head checks pending on [draft PR #27](https://github.com/infocyph/Runwire/pull/27). P00-04 owns the declaration/dependency comparison against 4.2. P00-06 owns calibration and qualification comparators. |
+| P00-01 | Implemented, hosted verification pending | [Frozen identity](../../qa/release-baseline/runwire-4.2.json) records the published annotated tag object, peeled commit, full tree, Composer blob and property-inclusive API fingerprint. [Source Audit](../../.github/workflows/source-audit.yml) rejects moved tags, mismatched baseline trees or candidate checkouts, and manifest drift. | EXEC-01/02/03, CORE-01, FLOW-01/02, COMPAT-02, CONFIG-01, OPS-08. Scope is CI-only. Preserve dependency/API contracts and the existing audit checks. Require the identity and API artifacts from the candidate SHA. | [Published Source Audit](https://github.com/infocyph/Runwire/actions/runs/50218935602), `6c010c70601d0c9294f832cbee5905f19a393eea`, supplied the 474-declaration manifest. [Source Audit](https://github.com/infocyph/Runwire/actions/runs/50442214357) and [PHPForge QA](https://github.com/infocyph/Runwire/actions/runs/50442214831) started for `cf46d7d313c3eee5f74b0fe6620cbdfff8b437a2`. Local `composer ic:ci` passed through the installed pre-commit hook with ext-event and loopback enabled. | Workflow results pending on [draft PR #27](https://github.com/infocyph/Runwire/pull/27). P00-04 owns the declaration/dependency comparison against 4.2. P00-06 owns calibration and qualification comparators. |
+| P00-02 | Implemented, hosted verification pending | [4.2 capability inventory](runwire-5.0-baseline-inventory.md) traces the seven capabilities to their public APIs, backend owners, configuration, known gaps, tests and docs. | EXEC-01/02/03, CORE-01, COMPAT-01/02, REQUEST-01, SEC-01, DATA-03, OPS-08. Source-backed inventory only. Preserve all current selection, ownership and security rules and require release evidence before promotion. | [Published Source Audit](https://github.com/infocyph/Runwire/actions/runs/50218935602), `6c010c70601d0c9294f832cbee5905f19a393eea`, anchors the reviewed 4.2 source. Exact inventory commit checks pending. | P01–P08 own design decisions and behavioral verification. |
 
 ## Release definition of done
 
