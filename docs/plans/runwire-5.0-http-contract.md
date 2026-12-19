@@ -16,3 +16,16 @@ Use `RequestBodyInterface` for received representation bytes. Native handlers ge
 | Producer and sink | Keep `ClientBodySourceInterface` for uploads and its optional `ClientBodyReadyInterface` for detachable wakeups. Keep `ResponseWriterInterface` for server writes and terminal/drain signals. Transformations fit at the byte boundary without changing either transport’s terminal owner. |
 
 Keep immediate callback consumption as a supported outbound interface. An immediate consumer can accept the validated slice directly, while deferred consumption uses the bounded pull body. Both paths must retain the existing final-header, framing and settlement rules. The presence of a callback must never widen a queue, suspend a reactor or change the scoped failure behavior.
+
+## P01-02 Selection and capability semantics
+
+Use `RuntimeSelector` and `RuntimeCapabilities` to select the driver and report host ownership. Use `HttpTransportCapabilities` to describe native and host-dependent HTTP features. Keep capability decisions at the narrowest scope with sufficient facts.
+
+| Scope | Verified facts and resulting contract |
+| --- | --- |
+| Build and runtime startup | PHP and SAPI, optional extension availability and callable native APIs, selected driver and actual loop owner. `Runtime::selection()` identifies the accepted driver. Host adapters can expose request capabilities through the existing runtime context without starting a worker or reactor. |
+| Listener or route registration | The validated operator policy fixes bounds, permitted protocol variants and explicitly required capabilities. A required unavailable capability fails at the selecting owner. Disabled configuration continues through the ordinary path. |
+| Connection or upgrade | Verified TLS/ALPN, H2 settings, peer extension offer or acceptance and endpoint policy determine active capabilities. A runtime snapshot records known support and cannot report that an individual peer negotiated it. |
+| Request, exchange or message | Active owner, cancellation and deadline, role, metadata, current admission and caller authorization determine operation eligibility. A codec grant belongs to the current representation or message. Keep portable or raw fallback only when compatible with the caller’s intent. |
+
+Existing selector tests cover resolved driver snapshots and required OPcache failure. `HostOwnedWorkTest` covers caller-provided runtime ownership. Zlib-dependent paths are separately covered under P03 and P04 with present and absent qualification.
