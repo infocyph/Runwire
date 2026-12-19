@@ -82,3 +82,9 @@ Protocol references [HTTP content coding negotiation](https://www.rfc-editor.org
 ## P01-07 Shared transfer retirement
 
 `ResponseTransfer::stream()` lazily attaches one drain waiter on the first pressured write. It uses the existing terminal observer contract shared by native H1 and H2 writers. A terminal writer wakes the pending transfer even when the transport can no longer drain. The coroutine surfaces cancellation or terminal failure and releases its source. Each drain registration retains its own completion signal, so a late drain cannot resolve a subsequent wait. The unpressured transfer path does not allocate a waiter.
+
+## P01-08 Compatibility checkpoint
+
+The first batch retains 4.2 public declarations and defaults. The new surfaces are additive and explicitly invoked. The read contract and client body adapter bridge incoming bodies to H1 and H2 uploads. HTTP gzip remains an explicit policy at the authorized representation boundary. WebSocket compression uses the accepted no-context-takeover profile with an explicit eligibility choice for each message. Existing raw, explicit and callback operations remain supported.
+
+The 4.2 declaration gate continues to reject unapproved deltas. Recheck the exact batch with the public API, package, analyzer and hosted protocol gates. A default change, removal or incompatible protocol behavior remains gated on maintainer approval and migration evidence. The deferred A/A and promotion checks still apply.
