@@ -9,8 +9,8 @@ requirements and operational limits. Use the migration guide when
 upgrading an application from an earlier version. Start with :doc:`upgrade-4.0`
 for the breaking changes introduced in 4.0 and :doc:`process-supervision-4.1`
 for subprocess controls and the optional Linux native PTY. For the 4.2
-streaming, compression and extended CONNECT features, see :doc:`protocols-3.0`;
-for inherited listeners, see :doc:`transport-guide-3.0`. Historical 3.0 migration pages are retained
+streaming, compression and extended CONNECT features, see :doc:`protocols-3.0`.
+For changes to listener setup in 5.0, see :doc:`upgrade-5.0`. Historical 3.0 migration pages are retained
 for reference; existing chapter URLs remain stable.
 
 The handbook is written for application developers, native and
@@ -31,6 +31,7 @@ If this is your first visit, read :doc:`start` and
    roadmap
    handbook-3.0
    upgrade-4.0
+   upgrade-5.0
    quickstart-lab-3.0
    feature-workflows-3.0
    architecture

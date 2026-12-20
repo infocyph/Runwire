@@ -187,64 +187,10 @@ No implicit SSRF protection is asserted for dial calls without a policy;
 HTTP redirect and cross-origin credential policies remain independent.
 
 
-Explicit Linux socket activation
---------------------------------
+Direct listener configuration
+-----------------------------
 
-The optional small native extension in ``native/runwire_native`` supports
-service-manager-provided listening TCP, filesystem Unix stream, and
-unconnected UDP endpoints on Linux non-thread-safe CLI PHP. Build it with
-the deployed PHP toolchain; ordinary listeners do not require it.
-
-.. code-block:: console
-
-   cd native/runwire_native
-   phpize
-   ./configure --enable-runwire-native
-   make
-
-Load the resulting extension in the CLI configuration and use
-``SocketActivation::supported()`` before enabling the capability. Call
-``SocketActivation::fromEnvironment()`` immediately on process startup,
-before creating processes, threads or other descriptor owners. Pass the
-complete ordered canonical endpoint list; the original descriptors must
-be numbered from 3, with the exact active process ID and descriptor count
-in LISTEN_PID and LISTEN_FDS. Addresses are numeric IPv4/IPv6 or absolute
-filesystem Unix paths; scoped IPv6 and abstract Unix sockets are not
-supported. A manifest mismatch, connected UDP socket, duplicate socket,
-wrong protocol or non-listening descriptor fails closed. Once adopted,
-all descriptors are close-on-exec, original handles are closed, and
-each index can be transferred only once.
-
-.. code-block:: php
-
-   use Infocyph\Runwire\Network\SocketActivation;
-   use Infocyph\Runwire\Network\TcpListener;
-
-   $activation = SocketActivation::fromEnvironment(['tcp://127.0.0.1:8080']);
-   $listener = TcpListener::fromActivation($activation, 0);
-   $activation->close(); // closes only sockets not transferred
-   // Start and retire $listener using the existing listener lifecycle.
-
-Managed native Server, StreamServer and DatagramServer definitions can
-instead be registered using ``Runtime::listenActivated($server, $activation, $index)``.
-The registered endpoint must exactly match the manifest. Runtime retires unclaimed sockets in its registered activation owners
-before starting workers; close the owner if configuration or startup
-fails before listener binding.
-Service-manager ownership of bind options and Unix path permissions is
-preserved; set ``UnixListenerOptions(unlinkOnClose: false)`` for a managed
-Unix server. An inherited TCP socket can carry TLS with a ``tls://`` manifest
-entry, OpenSSL support and the listener's explicit ``TlsOptions``. The
-service manager binds the socket and the Runwire listener negotiates TLS
-on accepted connections. Use an explicit ``tcp://`` manifest entry for
-cleartext. Ordinary runtime and listener configuration also support binding
-a socket directly.
-
-Use ``SocketActivation::diagnostics()`` to report whether the process owns
-the activation manifest and how many descriptors are unclaimed, transferred
-or retired by the manifest. The diagnostic contains neither bound addresses
-nor environment data. A listener remains responsible for a transferred
-descriptor through its own shutdown lifecycle.
-
-The native build and real descriptor/exec, direct listener and managed
-portable and prefork runtime fixtures run in the dedicated GitHub Actions matrix.
-
+Register TCP, filesystem Unix stream, and UDP servers with
+``Runtime::listen()``. Direct TCP listeners can use explicit ``TlsOptions``
+for TLS. See :doc:`upgrade-5.0` for migration from an inherited socket
+activation manifest.

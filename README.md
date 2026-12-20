@@ -37,12 +37,12 @@ Optional runtime capabilities:
 | `ext-swoole` / `ext-openswoole` | Swoole/OpenSwoole host runtime integration; select `RuntimeDriver::SWOOLE` explicitly when using this host adapter |
 | `ext-sockets`                     | optional low-level socket features                                                                                   |
 | `ext-zlib`                        | explicit streaming HTTP gzip and bounded WebSocket per-message deflate                                                |
-| Optional `runwire_native` build   | Linux non-thread-safe CLI socket activation and native PTY; PTY also needs the trusted session executable             |
+| Optional `runwire_native` build   | Optional native HTTP codecs and Linux non-thread-safe CLI PTY; PTY also needs the trusted session executable             |
 | OPcache                             | persistent bytecode caching                                                                                          |
 
 Without PCNTL/POSIX, native CLI uses Runwire's portable single-process runtime. Prefork-only capabilities are not advertised there.
 
-Runwire 4.2 adds bounded pull HTTP streaming, explicit streaming gzip, opt-in WebSocket deflate and native inbound HTTP/2 extended CONNECT. The optional Linux native extension supports validated inherited TCP/Unix/UDP listeners and native PTY sessions; both are capability-gated and fail closed rather than silently falling back. See the [protocol guide](docs/protocols-3.0.rst), [outbound handbook](docs/outbound-handbook-3.0.rst) and [socket activation guide](docs/transport-guide-3.0.rst#explicit-linux-socket-activation).
+Runwire 4.2 adds bounded pull HTTP streaming, explicit streaming gzip, opt-in WebSocket deflate and native inbound HTTP/2 extended CONNECT. The Composer package contains the PHP runtime. For the 5.0 candidate, inherited socket activation is removed. See the [protocol guide](docs/protocols-3.0.rst), [outbound handbook](docs/outbound-handbook-3.0.rst) and [5.0 migration guide](docs/upgrade-5.0.rst).
 
 ## Native HTTP quick start
 

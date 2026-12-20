@@ -52,7 +52,7 @@ backward-compatible improvement can still ship in 4.x.
      - Prefer a verified native asynchronous resolver when appropriate, with a safe nonblocking alternative on other supported hosts
    * - Inherited socket activation
      - Explicit Linux capability with an optional native extension and validated descriptor adoption
-     - First-class service-manager integration while retaining explicit ownership and portable listener creation
+     - Removed for 5.0. Register listeners directly with the runtime.
    * - Native pseudo-terminal (PTY)
      - Explicit Linux capability with optional native extension and trusted session executable
      - First-class terminal session management where the host supports it, with explicit resize, cancellation and ownership semantics

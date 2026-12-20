@@ -109,10 +109,6 @@ Network, protocols and worker capabilities
      - Controlling terminal, resize and bounded process retirement
      - Linux non-thread-safe CLI only
      - Operator-installed native extension and trusted helper; capability check; no pipe fallback
-   * - Inherited socket activation
-     - Validated one-time adoption of service-manager TCP, Unix and UDP listeners
-     - Linux non-thread-safe CLI only
-     - Optional native extension; canonical manifest; explicit TLS configuration for inherited HTTPS sockets
    * - Native process supervision
      - Generation and recycle controls
      - Native fork/signal owner
@@ -206,9 +202,9 @@ validate the actual behavior. Start with
    * - Pull HTTP streaming and gzip
      - :doc:`outbound-handbook-3.0` and :doc:`protocols-3.0`
      - ``tests/ClientPullExchangeTest.php`` and ``tests/HttpClientCompressionTest.php``
-   * - Socket activation and PTY
-     - :doc:`transport-guide-3.0` and :doc:`process-supervision-4.1`
-     - Native socket activation and process platform workflows
+   * - Native PTY
+     - :doc:`process-supervision-4.1`
+     - Native terminal and process platform workflows
    * - TCP/Unix framed connections
      - :doc:`inbound-handbook-3.0` and :doc:`feature-workflows-3.0`
      - ``tests/fixtures/portable_native_acceptance.php``

@@ -46,11 +46,9 @@ Host selection matrix
 Do not assume an extension can be loaded merely because a protocol
 name is configured. Native HTTP/3 is no longer provided. Plain HTTP/1.1,
 portable TCP/UDP and host-owned features should be evaluated
-independently. Build optional native socket activation and PTY artifacts
-with the deployed non-thread-safe Linux CLI toolchain, keep them in trusted
-operator-controlled paths, and check the relevant capability before enabling
-those features. Require a matching TLS manifest entry and explicit TLS
-options when an inherited TCP socket serves HTTPS.
+independently. Optional native PTY deployments use a compatible Linux CLI
+extension and a helper in an operator-controlled path. For native HTTPS,
+configure the TCP listener with explicit TLS options.
 For deployment details see :doc:`transport-guide-3.0` and
 :doc:`process-supervision-4.1`.
 
@@ -246,28 +244,13 @@ not a dynamic descriptor lease, global system-wide limit, or guarantee
 against later descriptor exhaustion. No descriptor scan is performed in
 the connection accept path. Host-owned drivers must use their own limits.
 
-Externally activated listener descriptors
------------------------------------------
+Service-managed Runwire listeners
+---------------------------------
 
-Runwire can bind its own listeners or explicitly adopt an ordered socket
-activation manifest using the optional Linux NTS CLI native extension.
-``SocketActivation::fromEnvironment()`` validates the entire manifest against
-LISTEN_PID/FDS, bound addresses, families, socket identities and listening
-state, protects descriptors against exec, and transfers ownership exactly
-once. No environment auto-discovery or arbitrary php://fd adoption occurs.
-
-Use canonical tcp://, tls://, udp:// or filesystem unix:// endpoints and
-register each index using ``Runtime::listenActivated()`` or a corresponding
-listener factory. A tls:// manifest entry requires a TCP listener plus the
-native PHP OpenSSL transport and explicit TlsOptions; it cannot be claimed
-as plaintext and cannot silently downgrade. The service manager owns socket
-options and Unix paths. Runwire will not rebind or unlink those paths.
-Unclaimed descriptors retire before workers fork. The optional extension
-rejects threaded PHP and unsupported TLS transport ABIs before adopting
-descriptors.
-
-References: https://www.php.net/manual/en/wrappers.php.php and
-https://www.freedesktop.org/software/systemd/man/latest/sd_listen_fds.html
+Start Runwire as a regular service and configure its TCP, Unix or UDP
+endpoints through ``Runtime::listen()``. Review ownership of each bound
+endpoint and Unix socket path before replacing a 4.x deployment that uses
+a socket unit. See :doc:`upgrade-5.0`.
 
 Native error accounting
 -----------------------

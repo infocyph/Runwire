@@ -58,7 +58,7 @@ Portable Select, native prefork, FPM/FrankenPHP/RoadRunner and
 Swoole/OpenSwoole host-owned runtimes have distinct ownership
 contracts. Native prefork supervision requires appropriate PCNTL
 and POSIX support. TLS requires OpenSSL. Explicit HTTP gzip and WebSocket
-deflate require optional ext-zlib. Socket activation and native PTY require
+deflate require optional ext-zlib. Native PTY sessions require
 an optional Linux native build, with PTY also requiring a trusted executable.
 Native HTTP/3, QUIC and WebTransport remain excluded. Async file and
 off-loop DNS workers require process execution capability.

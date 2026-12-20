@@ -1,5 +1,46 @@
 {
     "schemaVersion": 1,
     "baselineRevision": "6c010c70601d0c9294f832cbee5905f19a393eea",
-    "changes": []
+    "changes": [
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Network\\DatagramListener::fromActivation"
+            },
+            "approval": "Maintainer approved removing inherited socket activation from Runwire 5.0 on 2026-12-20. See roadmap decision D06.",
+            "migration": "docs/upgrade-5.0.rst#inherited-socket-activation"
+        },
+        {
+            "delta": {
+                "type": "removed_type",
+                "symbol": "Infocyph\\Runwire\\Network\\SocketActivation"
+            },
+            "approval": "Maintainer approved removing inherited socket activation from Runwire 5.0 on 2026-12-20. See roadmap decision D06.",
+            "migration": "docs/upgrade-5.0.rst#inherited-socket-activation"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Network\\TcpListener::fromActivation"
+            },
+            "approval": "Maintainer approved removing inherited socket activation from Runwire 5.0 on 2026-12-20. See roadmap decision D06.",
+            "migration": "docs/upgrade-5.0.rst#inherited-socket-activation"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Network\\UnixListener::fromActivation"
+            },
+            "approval": "Maintainer approved removing inherited socket activation from Runwire 5.0 on 2026-12-20. See roadmap decision D06.",
+            "migration": "docs/upgrade-5.0.rst#inherited-socket-activation"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Runtime::listenActivated"
+            },
+            "approval": "Maintainer approved removing inherited socket activation from Runwire 5.0 on 2026-12-20. See roadmap decision D06.",
+            "migration": "docs/upgrade-5.0.rst#inherited-socket-activation"
+        }
+    ]
 }

@@ -1,4 +1,4 @@
-name: "Native Socket Activation"
+name: "Native Terminal"
 
 on:
   pull_request:
@@ -8,14 +8,14 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: native-activation-${{ github.event.pull_request.number || github.ref }}
+  group: native-terminal-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  activation:
+  terminal:
     runs-on: ubuntu-latest
     container: "php:${{ matrix.php-version }}-cli"
     strategy:
@@ -41,7 +41,6 @@ jobs:
           composer dump-autoload --no-dev --classmap-authoritative --no-interaction
       - name: Prove capability unavailable without extension
         run: |
-          php -n qa/native/socket_activation.php unavailable
           php -n -r 'require "vendor/autoload.php"; exit(\Infocyph\Runwire\Process\TerminalOptions::supported() ? 1 : 0);'
           php -n qa/native/terminal.php
       - name: Build optional Linux native extension
@@ -52,36 +51,14 @@ jobs:
           ./configure --enable-runwire-native CFLAGS="-O2 -Werror=implicit-function-declaration"
           make -j"$(nproc)"
           cc -O2 -Wall -Wextra -Werror runwire_pty.c -o runwire-pty
-      - name: Prove supported activation or strict thread-safe rejection
+      - name: Prove supported terminal or strict thread-safe rejection
         shell: bash
         run: |
           set -euo pipefail
           extension="$PWD/native/runwire_native/modules/runwire_native.so"
-          php -d extension="$extension" -r 'exit(extension_loaded("runwire_native") && function_exists("runwire_native_activation_take") ? 0 : 1);'
-          if php -r 'exit(PHP_ZTS ? 0 : 1);'; then
-            php -d extension="$extension" qa/native/socket_activation.php unavailable
-          else
-            python3 qa/native/socket_activation.py "$extension"
-          fi
           php -d extension="$extension" -r 'require "vendor/autoload.php"; exit(\Infocyph\Runwire\Process\TerminalOptions::supported() === !PHP_ZTS ? 0 : 1);'
           mkdir -p native-evidence
           php -d extension="$extension" qa/native/terminal.php | tee native-evidence/terminal.log
-      - name: Certify inherited TLS in the prefork supervisor
-        shell: bash
-        run: |
-          set -euo pipefail
-          if php -r 'exit(PHP_ZTS ? 0 : 1);'; then
-            exit 0
-          fi
-          if ! php -r 'exit(function_exists("pcntl_fork") ? 0 : 1);'; then
-            docker-php-ext-install pcntl
-          fi
-          if ! php -r 'exit(function_exists("posix_kill") ? 0 : 1);'; then
-            docker-php-ext-install posix
-          fi
-          mkdir -p native-evidence
-          python3 qa/native/socket_activation.py "$PWD/native/runwire_native/modules/runwire_native.so" prefork \
-            | tee native-evidence/activation.jsonl
       - name: Preserve exact native resource and lifecycle evidence
         if: always()
         uses: actions/upload-artifact@v7

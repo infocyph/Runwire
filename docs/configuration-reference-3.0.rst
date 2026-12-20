@@ -39,9 +39,9 @@ concerns on distinct value objects and immutable policies.
    * - ``Http2Limits::withWebSocketConnect()`` / ``WebSocketOptions::withCompression()``
      - Explicit native H2 WebSocket serving and bounded no-context-takeover compression (off by default)
      - Origin policy, stream/message limits and optional ext-zlib
-   * - ``SocketActivation`` / ``TerminalOptions``
-     - Optional Linux listener adoption and native interactive process terminal
-     - Capability detection, trusted manifests and installed native artifacts
+   * - ``TerminalOptions``
+     - Optional Linux native interactive process terminal
+     - Capability detection and an operator-installed extension and trusted helper
    * - `ProcessExecutor` / `AsyncFileSystem`
      - Off-reactor worker and queue limits
      - Worker exhaustion and cancellation
