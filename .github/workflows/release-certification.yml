@@ -588,6 +588,7 @@ jobs:
           test -f "$workspace/package/src/RuntimeOptions.php"
           test ! -e "$workspace/package/vendor"
           test ! -e "$workspace/package/tests"
+          test ! -e "$workspace/package/native"
           cat > "$workspace/consumer/composer.json" <<'JSON'
           {
             "name": "runwire/standalone-release-smoke",

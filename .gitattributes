@@ -14,6 +14,7 @@ build export-ignore
 coverage export-ignore
 docs export-ignore
 graphify-out export-ignore
+native export-ignore
 qa export-ignore
 tests export-ignore
 /tools export-ignore

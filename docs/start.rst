@@ -11,6 +11,9 @@ version appropriate for your application:
 
    composer require infocyph/runwire
 
+The Composer distribution contains the PHP runtime and package metadata.
+Installation does not require a C compiler or a Runwire native build.
+
 To contribute to Runwire or run repository examples, clone the source and
 install its development dependencies with ``composer install``.
 
