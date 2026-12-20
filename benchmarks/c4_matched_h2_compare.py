@@ -22,6 +22,7 @@ def summarize(name):
         r = json.loads((root / f"{name}-{trial}-resources.json").read_text())
         if (m.get("correctness_passed") is not True or m.get("errors") != 0
             or m.get("phase_seconds") != 180 or m.get("warmup_seconds") != 30
+            or m.get("protocol") != "h2-via-independent-hyper-h2" or m.get("concurrency") != 8
             or m.get("duration_seconds", 0) < 179 or m.get("requests", 0) <= 0
             or m.get("p99_ms", 0) <= 0 or r.get("rss_peak_bytes", 0) <= 0
             or r.get("fd_peak_count", 0) <= 0 or r.get("samples", 0) < 100):

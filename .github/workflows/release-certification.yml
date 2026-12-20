@@ -335,7 +335,7 @@ jobs:
           coverage: none
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.protocol == 'h2' && 'pypy3.11-v7.3.23' || '3.13' }}
       - name: Verify immutable checkouts and prepare matched runtime
         shell: bash
         run: |
@@ -348,18 +348,21 @@ jobs:
           php -v > "release-certification/$PROTOCOL/php.txt"
           php -m > "release-certification/$PROTOCOL/extensions.txt"
           if [ "$PROTOCOL" = h2 ]; then
-            python -m pip install --disable-pip-version-check --only-binary=:all: 'pycurl==7.49.1'
-            python -c 'import pycurl; assert pycurl.version_info()[4] & pycurl.VERSION_HTTP2; print(pycurl.version)' > "release-certification/$PROTOCOL/libcurl.txt"
+            python -m pip install --disable-pip-version-check --only-binary=:all: 'h2==4.3.0' 'hpack==4.2.0' 'hyperframe==6.1.0'
+            python -c 'import sys; assert sys.implementation.name == "pypy" and tuple(sys.pypy_version_info[:3]) == (7, 3, 23); print(sys.version)' > "release-certification/$PROTOCOL/python.txt"
+            python -m pip freeze > "release-certification/$PROTOCOL/peer-dependencies.txt"
           fi
           for tree in baseline candidate; do
             composer dump-autoload --working-dir="$tree" --no-dev --classmap-authoritative --no-interaction
           done
       - name: Calibrate the published workload in both directions
         env:
+          PYTHON_BIN: python
           RUNWIRE_COMPARISON_MODE: aa
         run: bash "candidate/benchmarks/c4_matched_${PROTOCOL}_180.sh" baseline candidate "release-certification/${PROTOCOL}/aa"
       - name: Measure matched sustained traffic
         env:
+          PYTHON_BIN: python
           RUNWIRE_COMPARISON_MODE: ab
         run: bash "candidate/benchmarks/c4_matched_${PROTOCOL}_180.sh" baseline candidate "release-certification/${PROTOCOL}/ab"
       - name: Preserve samples and comparisons
