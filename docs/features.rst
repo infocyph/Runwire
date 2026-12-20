@@ -36,7 +36,7 @@ Network, protocols and worker capabilities
    * - HTTP/1.1 outbound
      - Verified H1 exchange, bounded upload and opt-in safe redirect/retry
      - Outgoing TCP/TLS
-     - Explicit ALPN fallback only; optional gzip and bounded pull streaming
+     - Explicit ALPN policy, opt-in content coding and bounded pull streaming
    * - HTTP/2 outbound
      - Verified H2 request/response, bounded multiplex, flow control and peer GOAWAY; independent peer testing
      - Outgoing TLS with ALPN
@@ -53,10 +53,10 @@ Network, protocols and worker capabilities
      - Explicit native server and verified outbound client support (RFC 8441)
      - HTTP/2 streams
      - Opt-in native server advertises SETTINGS 0x8; outbound requires that setting on its verified connection
-   * - Streaming HTTP gzip
-     - Explicit bounded outbound upload and response adapters
-     - H1/H2 clients
-     - Optional ext-zlib; no implicit decoding, coding negotiation or retry
+   * - Streaming HTTP content coding
+     - Bounded upload, response decoding and response negotiation
+     - H1/H2 clients and response writers
+     - Opt-in gzip, Brotli and Zstandard where the required encoder or decoder is available
    * - Shared HTTP streaming
      - Bounded pull response owner and backpressure; incremental uploads
      - H1/H2 clients and native inbound protocol paths
@@ -199,7 +199,7 @@ validate the actual behavior. Start with
    * - WebSocket upgrade and backpressure
      - :doc:`inbound-handbook-3.0` and :doc:`protocols-3.0`
      - ``tests/WebSocketIntegrationTest.php`` and ``tests/Http2WebSocketConnectTest.php``
-   * - Pull HTTP streaming and gzip
+   * - Pull HTTP streaming and content coding
      - :doc:`outbound-handbook-3.0` and :doc:`protocols-3.0`
      - ``tests/ClientPullExchangeTest.php`` and ``tests/HttpClientCompressionTest.php``
    * - Native PTY

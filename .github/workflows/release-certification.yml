@@ -347,7 +347,10 @@ jobs:
           mkdir -p "release-certification/$PROTOCOL"
           php -v > "release-certification/$PROTOCOL/php.txt"
           php -m > "release-certification/$PROTOCOL/extensions.txt"
-          python -m pip install --disable-pip-version-check 'h2==4.3.0'
+          if [ "$PROTOCOL" = h2 ]; then
+            python -m pip install --disable-pip-version-check --only-binary=:all: 'pycurl==7.49.1'
+            python -c 'import pycurl; assert pycurl.version_info()[4] & pycurl.VERSION_HTTP2; print(pycurl.version)' > "release-certification/$PROTOCOL/libcurl.txt"
+          fi
           for tree in baseline candidate; do
             composer dump-autoload --working-dir="$tree" --no-dev --classmap-authoritative --no-interaction
           done

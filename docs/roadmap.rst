@@ -20,42 +20,41 @@ For current capabilities and operational constraints, consult :doc:`features`,
 :doc:`protocols-3.0`, :doc:`outbound-handbook-3.0`,
 :doc:`transport-guide-3.0` and :doc:`process-supervision-4.1`.
 
-Potential direction for the next major release
-----------------------------------------------
+Runwire 5.0 candidate
+---------------------
 
-A future 5.0 release may consolidate overlapping interfaces and promote
-qualified optional facilities to first-class or default behavior where doing
-so would otherwise introduce incompatible changes. An additive or
-backward-compatible improvement can still ship in 4.x.
+The candidate provides the following capabilities through explicit selection.
+See :doc:`upgrade-5.0` for the listener API removal, deployment prerequisites
+and rollback. Release qualification is in progress.
 
-.. list-table:: Capabilities under consideration
+.. list-table:: Candidate behavior
    :header-rows: 1
    :widths: 23 36 41
 
    * - Capability
      - Runwire 4.2 baseline
-     - Proposed direction
+     - Runwire 5.0 candidate
    * - Shared HTTP streaming and backpressure
      - Explicit pull response exchange over existing H1 and H2 clients, alongside callback streaming
-     - A consistent primary streaming contract for inbound and outbound use, with bounded queues, flow credit and deterministic cancellation
+     - Bounded request sources, pull responses and shared backpressure with the existing callback and pull APIs
    * - Streaming HTTP compression
      - Explicit outbound gzip adapters with optional zlib; representation decoding and negotiation are not automatic
-     - Policy-driven coding negotiation and streaming compression where safe, with explicit limits and an opt-out
+     - Explicit policy for gzip, Brotli and Zstandard within representation and host codec limits
    * - WebSocket compression
      - Opt-in per-message deflate and explicit compressed sends, with no context takeover
-     - First-class negotiated compression governed by message and security policy; uncompressed peers remain supported
+     - Explicit message eligibility after deflate negotiation, with uncompressed sends for ordinary peers and messages
    * - HTTP/2 extended CONNECT
      - Opt-in native inbound WebSocket serving; outbound WebSocket connects using H1
-     - First-class HTTP/2 WebSocket transport and evaluation of outbound RFC 8441 support; retain independent stream ownership
+     - Explicit outbound RFC 8441 on a verified same-origin H2 connection with peer support and independent stream ownership
    * - Native asynchronous DNS
      - Explicit Swoole/OpenSwoole native coroutine resolver; portable default uses bounded workers
-     - Prefer a verified native asynchronous resolver when appropriate, with a safe nonblocking alternative on other supported hosts
+     - Opt-in loop-scoped selection prefers verified native coroutine DNS and otherwise uses bounded worker DNS
    * - Inherited socket activation
      - Explicit Linux capability with an optional native extension and validated descriptor adoption
      - Removed for 5.0. Register listeners directly with the runtime.
    * - Native pseudo-terminal (PTY)
      - Explicit Linux capability with optional native extension and trusted session executable
-     - First-class terminal session management where the host supports it, with explicit resize, cancellation and ownership semantics
+     - Explicit Linux NTS CLI sessions with resize and bounded retirement. Use inherited terminal I/O on Composer-only deployments.
 
 Design and adoption principles
 ------------------------------

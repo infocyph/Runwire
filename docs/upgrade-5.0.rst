@@ -1,6 +1,44 @@
 Runwire 5.0 migration
 =====================
 
+This guide describes the 5.0 candidate. Use the documentation for your
+installed version in production. The package still requires PHP 8.4 or
+newer on a 64-bit build and ext-filter. Composer installs the PHP runtime
+without a build step. See :doc:`host-compatibility-3.0` for the requirements
+of individual features.
+
+Choosing each capability
+------------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 23 34 43
+
+   * - Capability
+     - Runwire 4.2
+     - Runwire 5.0 candidate
+   * - HTTP streaming
+     - Explicit callback and pull exchanges
+     - Continue using either interface. Use bounded body sources and pull exchanges for incremental transfer.
+   * - HTTP content coding
+     - Explicit gzip upload and response adapters
+     - Continue using the gzip adapters or opt in to ``HttpCompressionPolicy`` for negotiated responses and explicit client encoding or decoding.
+   * - WebSocket deflate
+     - Explicit negotiation and compressed send methods
+     - Continue using the existing sends or call ``sendMessage()`` with ``compressionEligible: true`` for an eligible message after negotiation.
+   * - HTTP/2 WebSocket
+     - Native inbound extended CONNECT and a separate HTTP/1.1 client
+     - Use ``Http2MultiplexConnection::openWebSocket()`` explicitly on a verified HTTPS connection that received the peer's extended CONNECT setting.
+   * - Asynchronous DNS
+     - Inject a resolver into the dialer
+     - Keep the injected resolver or opt in to ``AsyncDnsResolver::forLoop()`` at worker setup for native selection with a bounded worker alternative.
+   * - Inherited sockets
+     - Service-manager descriptors adopted through an explicit manifest
+     - Bind TCP, Unix and UDP directly.
+   * - Terminal I/O
+     - Inherited terminal or explicit native PTY on supported hosts
+     - Use the existing terminal through ``Command::interactive()`` or request a new controlling terminal through ``ProcessRunner::startTerminal()`` on a qualified native host.
+
 Inherited socket activation
 ---------------------------
 
@@ -15,11 +53,62 @@ Unix path policy for a filesystem Unix socket. Keep explicit ``TlsOptions``
 when binding HTTPS. Use :doc:`transport-guide-3.0` for configuration and
 :doc:`production-operations-3.0` for startup and shutdown.
 
-Composer installation
----------------------
+.. code-block:: php
 
-Composer installs the PHP runtime and package metadata. The distribution
-requires no build steps. Ordinary process I/O can use pipes or the caller's
-existing terminal through ``IoMode::INHERIT``. A new controlling terminal with
-resize still uses the optional host-installed native PTY capability described
-in :doc:`process-supervision-4.1`.
+   $runtime->listen($server);
+
+Optional protocol and DNS features
+----------------------------------
+
+HTTP responses qualify for coding only when the caller marks the entire
+representation eligible and the status, headers and length satisfy the
+policy. Server selection follows the client's quality weights and breaks
+ties in the order Zstandard, Brotli, gzip. A coding must also be available
+on the server. Composer suggests ``ext-zstd`` and ``ext-brotli`` for encoding
+with supported streaming APIs. Bounded decoding for those two formats
+requires the corresponding optional ``runwire_native`` codec capability.
+Gzip uses zlib. Use the ordinary response writer and client request to
+leave coding disabled. See :doc:`protocols-3.0` for wire and decoded limits.
+
+Keep WebSocket messages containing secrets ineligible for compression.
+For outbound extended CONNECT, use the same authority as the verified TLS
+dial. A rejected tunnel fails its own stream. Choose the HTTP/1.1 client
+explicitly for a deployment that uses H1. See :doc:`outbound-handbook-3.0`
+for peer verification and request configuration.
+
+Select DNS once at worker setup, within the actual host coroutine when
+using Swoole or OpenSwoole. An injected resolver takes precedence. Pass
+``preferNative: false`` to select bounded worker DNS explicitly. The caller
+continues to own the loop and executor.
+
+Terminal I/O
+------------
+
+For a command launched from an existing CLI terminal, grant inherited
+input explicitly.
+
+.. code-block:: php
+
+   $runner = new ProcessRunner(new ProcessPolicy(allowInheritedInput: true));
+   $result = $runner->run(Command::executable('/usr/bin/top')->interactive());
+
+A new controlling terminal with resize requires the optional Linux NTS CLI
+extension and trusted helper. Operators who need those capabilities install
+them separately using the matching Git source checkout. See
+:doc:`process-supervision-4.1` for platform checks and launcher policy.
+
+Deployment and rollback
+-----------------------
+
+Validate the exact Composer package on each worker configuration. Exercise
+TLS, framing, cancellation and cleanup against the deployment's actual peers.
+Check behavior with each optional extension present and absent where the
+application supports both.
+
+To roll back, restore the published 4.2 constraint and lock file, redeploy
+the resolved 4.2 package and restart workers through the host's normal
+lifecycle. Restore application calls to the 4.2 APIs before restarting.
+Hosts that return to service-manager socket activation must stop the direct
+bind first, restore the socket units and manifest, and then start the
+4.2 service. Use the matching 4.2 extension and helper for any retained
+native capabilities.

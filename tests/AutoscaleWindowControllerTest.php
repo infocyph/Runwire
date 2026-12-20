@@ -231,9 +231,15 @@ it('bounds memory-aware expansion and does not fall back to CPU-only scaling aft
         static function (string $name, int $slot) use (&$retired): void { $retired[] = [$name, $slot]; },
         static function () use (&$now): float { return $now; },
     );
+    $observe = /**
+     * @return array{cpuRatio: float, queued: int, successfulRps: float, p99Milliseconds: float, memoryHeadroomBytes?: int|null, workerMemoryBytes?: int|null}
+     */
+    static function () use ($metrics, &$memory): array {
+        return $metrics + $memory;
+    };
     $autoscaler->configure('group', new AutoscalePolicy(
         minWorkers: 1, maxWorkers: 8, sampleSeconds: 10, cooldownSeconds: 10, maxStepPerWindow: 3,
-    ), static function () use (&$metrics, &$memory): array { return $metrics + $memory; });
+    ), $observe);
     $sample = new \ReflectionMethod($autoscaler, 'sample');
 
     $sample->invoke($autoscaler, 'group');
@@ -273,9 +279,15 @@ it('does not lose memory opt-in when the first observation has invalid base tele
         static function (): void {},
         static function () use (&$now): float { return $now; },
     );
+    $observe = /**
+     * @return array{cpuRatio: float, queued: int, successfulRps: float, p99Milliseconds: float, memoryHeadroomBytes?: int|null, workerMemoryBytes?: int|null}
+     */
+    static function () use (&$metrics, &$memory): array {
+        return $metrics + $memory;
+    };
     $autoscaler->configure('group', new AutoscalePolicy(
         minWorkers: 1, maxWorkers: 8, sampleSeconds: 10, cooldownSeconds: 10,
-    ), static function () use (&$metrics, &$memory): array { return $metrics + $memory; });
+    ), $observe);
     $sample = new \ReflectionMethod($autoscaler, 'sample');
     $sample->invoke($autoscaler, 'group');
     $metrics['cpuRatio'] = 0.9;

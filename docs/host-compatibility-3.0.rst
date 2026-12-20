@@ -103,8 +103,11 @@ Transport and workload features
      - Verified H1/H2 clients with independent protocol acceptance
      - Explicit scoped H1/H2 pooling and independent protocol acceptance; host-specific qualification and release benchmarking remain separate
    * - WebSocket
-     - Native inbound H1 and opt-in H2 upgrade; outbound H1 ws/wss with shared session framing and optional compression
+     - Native inbound H1, outbound H1 ws/wss and opt-in inbound and outbound H2 WebSockets
      - Native server and verified outbound H2 support explicit RFC 8441; ext-zlib supports opt-in deflate; host-managed response writers have no native upgrade capability
+   * - Streaming HTTP content coding
+     - Explicit gzip, Brotli and Zstandard policy for H1/H2
+     - Gzip uses zlib. Brotli and Zstandard use optional streaming encoders and require the matching optional native codec for bounded decoding.
    * - Asynchronous file I/O
      - Bounded off-loop operations, exclusive persistent worker handles, descriptor copy, opt-in same-directory replacement, native file fsync and scoped chunk adapters
      - Requires CLI/process pipes and qualified host filesystem; no race-free sandbox, directory durability, native kernel AIO or final throughput certification

@@ -53,7 +53,7 @@ Frozen baseline protocol
 ------------------------
 
 The current release-certification workflow compares published Runwire **4.2**
-(tag ``4.1.1`` at commit ``0576e233b99b67489e41258837f5ea01b1c6944d``)
+(tag ``4.2`` at commit ``6c010c70601d0c9294f832cbee5905f19a393eea``)
 against one **frozen** candidate SHA. It first runs a full A/A control on the
 same runner, then A/B only if both directions of the A/A comparison pass.
 The maximum sustained successful-throughput regression is 2%. Run the same PHP major/minor,
@@ -65,8 +65,10 @@ The ``candidate-performance`` pull-request label schedules the exact
 candidate's matched HTTP/1.1, HTTP/2 and WebSocket runs and the 30-minute
 HTTP soak. Each protocol runs five alternating 180-second pairs after
 the appropriate warmup. The 4.2 A/A comparison must pass in both
-directions before the workload proceeds to A/B. The HTTP/2 peer verifies
-the fixture certificate and negotiated ALPN. The common throughput
+directions before the workload proceeds to A/B. The HTTP/2 load generator
+uses libcurl and verifies the fixture certificate, negotiated protocol and
+response body. The hyper-h2 interoperability workflow still checks the
+independent protocol fixtures. The common throughput
 regression budget is 2%. The final certification trigger also requires
 the cleaned release tree, production-only package smoke tests, and
 the PHPForge release guard.

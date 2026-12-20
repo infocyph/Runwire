@@ -39,6 +39,9 @@ concerns on distinct value objects and immutable policies.
    * - ``Http2Limits::withWebSocketConnect()`` / ``WebSocketOptions::withCompression()``
      - Explicit native H2 WebSocket serving and bounded no-context-takeover compression (off by default)
      - Origin policy, stream/message limits and optional ext-zlib
+   * - ``HttpCompressionPolicy``
+     - Opt-in coding preference, decoded and wire byte limits, expansion bounds, codec concurrency and native memory admission
+     - Peer quality weights, representation eligibility and actual host codec availability
    * - ``TerminalOptions``
      - Optional Linux native interactive process terminal
      - Capability detection and an operator-installed extension and trusted helper

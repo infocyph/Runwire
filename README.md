@@ -42,7 +42,7 @@ Optional runtime capabilities:
 
 Without PCNTL/POSIX, native CLI uses Runwire's portable single-process runtime. Prefork-only capabilities are not advertised there.
 
-Runwire 4.2 adds bounded pull HTTP streaming, explicit streaming gzip, opt-in WebSocket deflate and native inbound HTTP/2 extended CONNECT. The Composer package contains the PHP runtime. For the 5.0 candidate, inherited socket activation is removed. See the [protocol guide](docs/protocols-3.0.rst), [outbound handbook](docs/outbound-handbook-3.0.rst) and [5.0 migration guide](docs/upgrade-5.0.rst).
+Runwire 4.2 adds bounded pull HTTP streaming, explicit streaming gzip, opt-in WebSocket deflate and native inbound HTTP/2 extended CONNECT. The 5.0 candidate adds opt-in HTTP coding policy for Zstandard, Brotli and gzip, explicit outbound HTTP/2 WebSockets and loop-scoped DNS selection. Inherited socket activation has been removed. Composer installs the PHP runtime without a native build. See the [protocol guide](docs/protocols-3.0.rst), [outbound handbook](docs/outbound-handbook-3.0.rst) and [5.0 migration guide](docs/upgrade-5.0.rst).
 
 ## Native HTTP quick start
 

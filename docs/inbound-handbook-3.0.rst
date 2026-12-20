@@ -120,7 +120,8 @@ and ``$request->extendedProtocol()``, then call the same
 request remains an HTTP response; approval returns status 200 and transfers
 only the logical stream to the WebSocket owner. Closing/resetting that
 stream cannot close a sibling. The setting is disabled by default.
-The outbound WebSocket client remains HTTP/1.1.
+Outbound callers can use the HTTP/1.1 client or open an explicit extended
+CONNECT stream on verified H2. See :doc:`outbound-handbook-3.0`.
 
 Framed TCP and Unix streams
 ---------------------------

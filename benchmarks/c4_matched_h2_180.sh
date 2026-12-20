@@ -81,11 +81,13 @@ for trial in 1 2 3 4 5; do
     "$python_bin" "$candidate/benchmarks/c4_process_resource_sampler.py" \
       "$pid" "$flag" "$out/$group-$trial-resources.json" &
     sampler="$!"
-    (
-      cd "$candidate"
-      taskset -c "$client_cpu" "$python_bin" benchmarks/c4_matched_h2_peer.py \
-        "$port" "$pid" "$tmp/cert.pem" > "$out/$group-$trial.json"
-    ) || { tail -90 "$out/$group-$trial-server.log" >&2; exit 1; }
+    if [ "$published" = 6c010c70601d0c9294f832cbee5905f19a393eea ]; then
+      peer=("$python_bin" "$candidate/benchmarks/c4_matched_h2_curl.py" "$port" "$tmp/cert.pem" 30 180)
+    else
+      peer=("$python_bin" "$candidate/benchmarks/c4_matched_h2_peer.py" "$port" "$pid" "$tmp/cert.pem")
+    fi
+    taskset -c "$client_cpu" "${peer[@]}" > "$out/$group-$trial.json" ||
+      { tail -90 "$out/$group-$trial-server.log" >&2; exit 1; }
     rm -f "$flag"
     flag=""
     wait "$sampler"

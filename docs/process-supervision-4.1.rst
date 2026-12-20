@@ -189,9 +189,11 @@ Interactive input preserves terminal ownership rather than isolating a group.
 Native pseudo-terminal (optional Linux CLI)
 -------------------------------------------
 
-For interactive subprocesses, use the native PTY rather than independent
-pipes or an inherited terminal. Build the optional native extension and
-its small trusted session executable from the same revision::
+Use ``Command::interactive()`` with inherited input permission to run in
+the caller's existing terminal. Creating a separate controlling terminal
+with resize requires the optional native PTY. From a Git source checkout
+matching the Composer package revision, build the extension and its trusted
+session executable::
 
     cd native/runwire_native
     phpize

@@ -232,6 +232,23 @@ response. With the default null setting the existing idle/size protections
 remain unchanged. Host-owned ingress deadlines remain the host's responsibility.
 
 
+Policy-driven HTTP content coding
+---------------------------------
+
+``HttpCompressedResponse::send()`` uses an explicit ``HttpCompressionPolicy``
+to negotiate eligible responses with a known decoded length. A client
+uses ``ClientRequest::withAcceptedCompression()`` to advertise decoders
+available to ``ClientDecodedResponse``. It can also explicitly encode an
+eligible uncoded upload through ``ClientRequest::withCompressedUpload()``.
+
+Gzip requires zlib. Brotli and Zstandard encoders require the corresponding
+bounded streaming API from ``runwire_native`` or the suggested PHP extension.
+Bounded generic Brotli and Zstandard decoding requires the corresponding
+``runwire_native`` codec capability. Among equally weighted, mutually
+supported codings, selection prefers Zstandard, Brotli, then gzip.
+Response eligibility, identity handling, wire and decoded length limits,
+and codec admission apply regardless of the selected coding.
+
 Explicit outbound gzip streaming
 --------------------------------
 
