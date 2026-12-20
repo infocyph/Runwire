@@ -16,16 +16,21 @@ outbound HTTP/2 WebSocket API and opt-in host-native DNS selection. The
 listener and terminal API removals below require application changes
 when upgrading from 4.2.
 
-The PHP-only candidate at ``a36d735e`` passed the matched WebSocket
-workload against published 4.2. Median throughput was 0.375% lower and
-p99 moved from 0.479 to 0.481 ms on the same runner. In a separate
-30-minute fixed HTTP/1.1 soak it served 61,006,551 validated responses
-with zero errors, timeouts or payload failures. These results apply to
-their measured workloads. Sustained HTTP comparison is still in
-qualification. See the
-`matched WebSocket run <https://github.com/infocyph/Runwire/actions/runs/50597318126/job/156124403472>`_
-and the
-`HTTP soak run <https://github.com/infocyph/Runwire/actions/runs/50597318126/job/156124403486>`_.
+The PHP-only candidate at ``5792e130`` passed the matched sustained H1,
+TLS H2 and WebSocket workloads against published Runwire 4.2. Median
+validated throughput changed by +0.499%, −0.011% and −0.355%,
+respectively. These comparisons apply to the measured workloads and
+their runners. The fixed HTTP/1.1 and mixed persistent-worker soaks
+also passed. See the
+`candidate qualification run <https://github.com/infocyph/Runwire/actions/runs/50628636570>`_.
+
+The archived
+`implementation tracker <https://github.com/infocyph/Runwire/blob/fe41c988c07a4606164d3c5ff036c2f65cd88a32/docs/plans/runwire-5.0-roadmap.md>`_
+and
+`qualification evidence <https://github.com/infocyph/Runwire/blob/fe41c988c07a4606164d3c5ff036c2f65cd88a32/docs/plans/runwire-5.0-evidence-ledger.md>`_
+record the approved removals, capability limits and raw benchmark artifacts.
+The release certification workflow records the result for the exact
+release revision.
 
 Choosing each capability
 ------------------------
