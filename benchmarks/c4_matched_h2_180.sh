@@ -27,8 +27,9 @@ printf '%s\n' "$sha" > "$out/tooling-revision.txt"
 test -r "$candidate/vendor/autoload.php"
 test -r "$baseline/vendor/autoload.php"
 python_bin="${PYTHON_BIN:-python3}"
+host_python="${RUNWIRE_HOST_PYTHON:-python3}"
 unset RUNWIRE_ADAPTIVE_CASE
-"$python_bin" "$candidate/benchmarks/release_cpu_affinity.py" > "$out/affinity.json"
+"$host_python" "$candidate/benchmarks/release_cpu_affinity.py" > "$out/affinity.json"
 jq -e '.client_separate_physical_core == true' "$out/affinity.json" >/dev/null
 server_cpu="$(jq -er '.server_cpu' "$out/affinity.json")"
 client_cpu="$(jq -er '.client_cpu' "$out/affinity.json")"
@@ -79,7 +80,7 @@ for trial in 1 2 3 4 5; do
     test "$ready" -eq 1
     flag="$out/sampling-$group-$trial"
     touch "$flag"
-    "$python_bin" "$candidate/benchmarks/c4_process_resource_sampler.py" \
+    "$host_python" "$candidate/benchmarks/c4_process_resource_sampler.py" \
       "$pid" "$flag" "$out/$group-$trial-resources.json" &
     sampler="$!"
     taskset -c "$client_cpu" "$python_bin" "$candidate/benchmarks/c4_matched_h2_peer.py" \
@@ -97,4 +98,4 @@ for trial in 1 2 3 4 5; do
     pid=""
   done
 done
-"$python_bin" "$candidate/benchmarks/c4_matched_h2_compare.py" "$out" "$tested" "$published" "$mode"
+"$host_python" "$candidate/benchmarks/c4_matched_h2_compare.py" "$out" "$tested" "$published" "$mode"

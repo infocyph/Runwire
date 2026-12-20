@@ -7,6 +7,26 @@ newer on a 64-bit build and ext-filter. Composer installs the PHP runtime
 without a build step. See :doc:`host-compatibility-3.0` for the requirements
 of individual features.
 
+Candidate release notes
+-----------------------
+
+Runwire 5.0 adds shared bounded HTTP body transfer, opt-in HTTP content
+coding, per-message WebSocket compression eligibility, an explicit
+outbound HTTP/2 WebSocket API and opt-in host-native DNS selection. The
+listener and terminal API removals below require application changes
+when upgrading from 4.2.
+
+The PHP-only candidate at ``a36d735e`` passed the matched WebSocket
+workload against published 4.2. Median throughput was 0.375% lower and
+p99 moved from 0.479 to 0.481 ms on the same runner. In a separate
+30-minute fixed HTTP/1.1 soak it served 61,006,551 validated responses
+with zero errors, timeouts or payload failures. These results apply to
+their measured workloads. Sustained HTTP comparison is still in
+qualification. See the
+`matched WebSocket run <https://github.com/infocyph/Runwire/actions/runs/50597318126/job/156124403472>`_
+and the
+`HTTP soak run <https://github.com/infocyph/Runwire/actions/runs/50597318126/job/156124403486>`_.
+
 Choosing each capability
 ------------------------
 

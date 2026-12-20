@@ -313,6 +313,7 @@ jobs:
     env:
       RUNWIRE_BASELINE_BUILD: ${{ needs.release-preflight.outputs.baseline_sha }}
       RUNWIRE_CANDIDATE_BUILD: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
+      RUNWIRE_HOST_PYTHON: /usr/bin/python3
       PROTOCOL: ${{ matrix.protocol }}
     steps:
       - name: Checkout exact candidate
