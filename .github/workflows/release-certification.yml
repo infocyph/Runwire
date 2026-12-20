@@ -372,11 +372,15 @@ jobs:
           if-no-files-found: error
 
   candidate-soak:
-    name: "Candidate 30-minute HTTP soak - PHP 8.6"
+    name: "Candidate 30-minute ${{ matrix.workload }} soak - PHP 8.6"
     if: github.event_name == 'workflow_dispatch' || contains(fromJSON('["release-certification","candidate-performance"]'), github.event.label.name)
     needs: release-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [HTTP, mixed-worker]
 
     steps:
       - name: Checkout candidate exact head
@@ -404,13 +408,14 @@ jobs:
         with:
           php-version: "8.6"
           tools: composer:v2
-          extensions: pcntl, posix, event, opcache
+          extensions: pcntl, posix, event, opcache, openssl, sockets
           coverage: none
 
       - name: Install candidate dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
       - name: Run 30-minute sustained soak
+        if: matrix.workload == 'HTTP'
         shell: bash
         env:
           RUNWIRE_CANDIDATE_BUILD: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
@@ -527,12 +532,46 @@ jobs:
           server_pid=""
 
       - name: Upload soak evidence
-        if: always()
+        if: always() && matrix.workload == 'HTTP'
         uses: actions/upload-artifact@v7
         with:
           name: runwire-release-30m-soak
           path: release-certification/soak/
           retention-days: 90
+
+      - uses: actions/setup-python@v7
+        if: matrix.workload == 'mixed-worker'
+        with:
+          python-version: '3.13'
+      - name: Verify mixed persistent workers for at least 30 minutes
+        if: matrix.workload == 'mixed-worker'
+        shell: bash
+        env:
+          RUNWIRE_CANDIDATE_BUILD: ${{ inputs.candidate_sha || github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          output=release-certification/mixed-worker
+          mkdir -p "$output"
+          python -m pip install --disable-pip-version-check 'h2==4.3.0'
+          php -v > "$output/php.txt"
+          php -m > "$output/extensions.txt"
+          python --version > "$output/python.txt"
+          python -m pip freeze > "$output/peer-dependencies.txt"
+          python benchmarks/mixed_native_lifecycle.py --soak "$output" | tee "$output/result.json"
+          jq -e --arg sha "$RUNWIRE_CANDIDATE_BUILD" '
+            .revision == $sha and .correctness_passed == true and .seconds >= 1800
+            and [.layers[].concurrent_waves] == [1, 4, 8, 4, 1]
+            and .layers[2].elapsed_seconds >= 1400 and (.worker_pids | length) == 3
+          ' "$output/result.json" > /dev/null
+          jq -e '.passed == true' "$output/resource-analysis.json" > /dev/null
+      - name: Upload mixed persistent-worker evidence
+        if: always() && matrix.workload == 'mixed-worker'
+        uses: actions/upload-artifact@v7
+        with:
+          name: runwire-release-30m-mixed-workers
+          path: release-certification/mixed-worker/
+          retention-days: 90
+          if-no-files-found: error
 
   consumer-app:
     name: "Standalone Runwire package / native HTTP - PHP ${{ matrix.php-version }}"

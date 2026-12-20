@@ -15,6 +15,15 @@ Use the [roadmap tracker](runwire-5.0-roadmap.md) for task status, approval refe
 
 Security and cryptography rules apply when a task touches the corresponding trust or protocol boundary. Requirements for persistence, credential handling and background work apply only where the task changes the relevant ownership or configuration. Record any task-specific ruling in the roadmap when the source change is made.
 
+## P10 candidate acceptance boundaries
+
+| Boundary | Disposition and verification |
+| --- | --- |
+| Compression | HTTP content coding and compressed WebSocket sends require explicit eligibility. Keep secret-bearing representations ineligible. Decode gzip with bounded input, output and workspace controls and reject Brotli/Zstandard on decoded HTTP paths. The [independent HTTP coding](https://github.com/infocyph/Runwire/actions/runs/50598663495) and [WebSocket](https://github.com/infocyph/Runwire/actions/runs/50598663448) matrices cover negotiated and raw alternatives. |
+| Dialing and transport | Keep validated destinations and TLS identity at the original authority. RFC 8441 is explicit and requires a verified h2 connection and the peer setting. Use the direct listener path after D06. The [H2 reference](https://github.com/infocyph/Runwire/actions/runs/50598663507) and [portable runtimes](https://github.com/infocyph/Runwire/actions/runs/50598663514) cover independent peers and listener ownership. |
+| Host cancellation and processes | Native coroutine DNS may continue after logical cancellation. It keeps its bounded admission until retirement; bounded worker DNS is selectable at setup. Host adapters keep the host's worker and event-loop ownership. Dedicated PTY operations were removed under D07. The [Swoole family](https://github.com/infocyph/Runwire/actions/runs/50598663600), [real hosts](https://github.com/infocyph/Runwire/actions/runs/50598663570) and [process faults](https://github.com/infocyph/Runwire/actions/runs/50598663478) cover these boundaries. |
+| Analysis and review | [PHPForge QA and analysis](https://github.com/infocyph/Runwire/actions/runs/50598659172) and [source audit](https://github.com/infocyph/Runwire/actions/runs/50598663498) passed at `16d0d4a4d0b696da5e33356c4efd2f40c94fbed3`. Per-file sanitizer evidence and skip exceptions retain the reviewed Composer policy. All four review threads were resolved. The final-release gate repeats required QA after cleanup. |
+
 ## P00 calibration and comparison budgets
 
 Use the published 4.2 SHA and the batch’s exact tooling SHA. The first hosted A/A runs after the P00–P04 push. Existing gates remain in force during calibration and later comparisons. Additional workload-specific latency, CPU and peak-memory ceilings must be frozen from representative baseline data before their A/B runs.
