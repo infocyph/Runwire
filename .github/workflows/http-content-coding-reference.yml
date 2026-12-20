@@ -6,7 +6,6 @@ on:
     branches: ["main", "master", "develop", "development"]
     paths:
       - ".github/workflows/http-content-coding-reference.yml"
-      - "native/runwire_native/**"
       - "qa/reference/HttpContentCodingReferenceTest.php"
       - "qa/reference/http_content_coding.py"
       - "src/Http/**"
@@ -21,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  native-content-coding:
+  extension-content-coding:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
@@ -37,21 +36,11 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
-          extensions: pcntl, posix, sockets, zlib
+          extensions: pcntl, posix, sockets, zlib, brotli-0.21.1, zstd-0.19.1
           coverage: none
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
-      - name: Build the opt-in native codecs
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libbrotli-dev libzstd-dev
-          cd native/runwire_native
-          phpize
-          ./configure --enable-runwire-native --with-runwire-brotli --with-runwire-zstd CFLAGS="-O2 -Werror=implicit-function-declaration"
-          make -j2
       - name: Install Runwire and the independent Brotli peer
         shell: bash
         run: |
@@ -60,11 +49,11 @@ jobs:
           .ci/content-coding-reference/bin/python -m pip install --disable-pip-version-check 'Brotli==1.2.0'
           echo "$PWD/.ci/content-coding-reference/bin" >> "$GITHUB_PATH"
           composer install --prefer-dist --no-interaction --no-progress --ignore-platform-req=ext-event
-      - name: Verify negotiation and native codec interoperation
+      - name: Verify optional extension negotiation and independent decoding
         shell: bash
         run: |
           set -euo pipefail
-          extension="$PWD/native/runwire_native/modules/runwire_native.so"
-          php -d extension="$extension" -r 'exit(runwire_native_codec_available("zstd") && runwire_native_codec_available("br") ? 0 : 1);'
-          php -d extension="$extension" vendor/bin/pest --bootstrap vendor/autoload.php \
+          php --ri zstd
+          php --ri brotli
+          php vendor/bin/pest --bootstrap vendor/autoload.php \
             qa/reference/HttpContentCodingReferenceTest.php tests/HttpCompressionPolicyTest.php

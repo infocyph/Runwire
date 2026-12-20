@@ -25,8 +25,6 @@ final class ProcessIo
 
     private int $streamAccepted = 0;
 
-    private ?NativeTerminal $terminal = null;
-
     /** Creates the per-run pipe pump and its output budgets. */
     public function __construct(
         private readonly InputSource $input,
@@ -67,24 +65,6 @@ final class ProcessIo
         }
     }
 
-    /** Select native terminal reads and writes for the explicitly acquired invocation only. */
-    public function attachTerminal(NativeTerminal $terminal): void
-    {
-        $this->terminal = $terminal;
-    }
-
-    /**
-     * Check startup before delivering input/output, or discard status after cancellation wins.
-     * @param array<int, resource> $pipes
-     * @throws \Infocyph\Runwire\Exception\ProcessStartException
-     */
-    public function checkTerminalStartup(array &$pipes, bool $verify): void
-    {
-        if (isset($pipes[3]) && (!$verify || $this->terminal?->startupComplete($pipes[3]) === true)) {
-            self::closePipe($pipes, 3);
-        }
-    }
-
     /**
      * Discard pending stdin and close its pipe while leaving output pipes open.
      * @param array<int, resource> $pipes
@@ -101,13 +81,6 @@ final class ProcessIo
      */
     public function pump(array &$pipes, int $micros): bool
     {
-        if (isset($pipes[3])) {
-            $read = [$pipes[3]];
-            $write = [];
-            $this->waitForIo($read, $write, $micros);
-
-            return false;
-        }
         $this->primeInput($this->input, $this->stdinBuffer, $pipes);
         [$read, $write, $inputResourceId] = $this->selectSets($pipes, $this->input, $this->stdinBuffer);
         $this->waitForIo($read, $write, $micros);
@@ -125,28 +98,12 @@ final class ProcessIo
      */
     public function readiness(array $pipes, int $micros): array
     {
-        if (isset($pipes[3])) {
-            return ['read' => [$pipes[3]], 'write' => [], 'micros' => $micros];
-        }
         if ($micros === 0 || (isset($pipes[0]) && $this->stdinBuffer === '' && !$this->input->isResource())) {
             return ['read' => [], 'write' => [], 'micros' => 0];
         }
         [$read, $write] = $this->selectSets($pipes, $this->input, $this->stdinBuffer);
 
         return ['read' => $read, 'write' => $write, 'micros' => $micros];
-    }
-
-    /**
-     * Resize a live native terminal only; pipe processes never act as terminal substitutes.
-     * @param array<int, resource> $pipes
-     * @throws \Throwable
-     */
-    public function resizeTerminal(array $pipes, int $rows, int $columns): void
-    {
-        if ($this->terminal === null || !isset($pipes[1])) {
-            throw new ProcessException('No live native terminal is owned by this process.');
-        }
-        $this->terminal->resize($pipes[1], $rows, $columns);
     }
 
     /**
@@ -218,9 +175,6 @@ final class ProcessIo
      */
     private function outputChunk(mixed $pipe): ?string
     {
-        if ($this->terminal !== null) {
-            return $this->terminal->read($pipe, self::IO_CHUNK_BYTES);
-        }
         $chunk = fread($pipe, self::IO_CHUNK_BYTES);
         if ($chunk === false) {
             throw new ProcessException('Unable to read child-process output.');
@@ -374,7 +328,7 @@ final class ProcessIo
 
             return;
         }
-        $written = $this->terminal === null ? $input->write($pipes[0], $buffer) : $this->terminal->write($pipes[0], $buffer);
+        $written = $input->write($pipes[0], $buffer);
         if ($written === null) {
             self::closePipe($pipes, 0);
             $buffer = '';

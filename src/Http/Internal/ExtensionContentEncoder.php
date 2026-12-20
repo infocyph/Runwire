@@ -13,8 +13,6 @@ use Throwable;
 /** @internal One bounded encoder with an explicit policy reservation. */
 final class ExtensionContentEncoder implements ContentEncoder
 {
-    private ?NativeContentCodec $native = null;
-
     private ?PhpContentEncoder $php = null;
 
     /** @var Closure(): void|null */
@@ -32,11 +30,7 @@ final class ExtensionContentEncoder implements ContentEncoder
         $this->release = $policy->reserveContext($coding, true);
 
         try {
-            if (NativeContentCodec::available($coding)) {
-                $this->native = new NativeContentCodec($coding, true);
-            } else {
-                $this->php = new PhpContentEncoder($coding);
-            }
+            $this->php = new PhpContentEncoder($coding);
         } catch (Throwable $error) {
             $this->close();
 
@@ -54,8 +48,6 @@ final class ExtensionContentEncoder implements ContentEncoder
     #[\Override]
     public function close(): void
     {
-        $this->native?->close();
-        $this->native = null;
         $this->php?->close();
         $this->php = null;
         $release = $this->release;
@@ -68,14 +60,14 @@ final class ExtensionContentEncoder implements ContentEncoder
     public function push(string $input, bool $final = false): string
     {
         $bytes = strlen($input);
-        if ($this->release === null || $bytes > min(self::MAX_INPUT_SLICE, $this->remainingDecoded)) {
+        if ($this->php === null || $bytes > min(self::MAX_INPUT_SLICE, $this->remainingDecoded)) {
             $this->close();
 
             throw new RuntimeException('HTTP encoder input exceeds its budget or has already ended.');
         }
 
         try {
-            $encoded = $this->php?->push($input, $final) ?? $this->nativeSlice($input, $final);
+            $encoded = $this->php->push($input, $final);
             if ($bytes > 0 && $encoded === '') {
                 throw new RuntimeException('HTTP encoder did not flush its bounded input slice.');
             }
@@ -91,18 +83,6 @@ final class ExtensionContentEncoder implements ContentEncoder
         }
         if ($final) {
             $this->close();
-        }
-
-        return $encoded;
-    }
-
-    /** @throws \Throwable */
-    private function nativeSlice(string $input, bool $final): string
-    {
-        $native = $this->native ?? throw new RuntimeException('HTTP encoder has no native context.');
-        [$encoded, $consumed, $ended, $more] = $native->step($input, NativeContentCodec::MAX_OUTPUT_SLICE, $final);
-        if ($more || $ended !== $final || $consumed !== strlen($input)) {
-            throw new RuntimeException('Native HTTP encoder did not complete its bounded input slice.');
         }
 
         return $encoded;

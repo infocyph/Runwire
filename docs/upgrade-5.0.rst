@@ -37,7 +37,7 @@ Choosing each capability
      - Bind TCP, Unix and UDP directly.
    * - Terminal I/O
      - Inherited terminal or explicit native PTY on supported hosts
-     - Use the existing terminal through ``Command::interactive()`` or request a new controlling terminal through ``ProcessRunner::startTerminal()`` on a qualified native host.
+     - Use the existing terminal through ``Command::interactive()``. For programmable subprocess I/O, use pipes.
 
 Inherited socket activation
 ---------------------------
@@ -65,9 +65,8 @@ representation eligible and the status, headers and length satisfy the
 policy. Server selection follows the client's quality weights and breaks
 ties in the order Zstandard, Brotli, gzip. A coding must also be available
 on the server. Composer suggests ``ext-zstd`` and ``ext-brotli`` for encoding
-with supported streaming APIs. Bounded decoding for those two formats
-requires the corresponding optional ``runwire_native`` codec capability.
-Gzip uses zlib. Use the ordinary response writer and client request to
+with supported streaming APIs. Runwire's decoded HTTP paths accept gzip
+and identity. Gzip uses zlib. Use the ordinary response writer and client request to
 leave coding disabled. See :doc:`protocols-3.0` for wire and decoded limits.
 
 Keep WebSocket messages containing secrets ineligible for compression.
@@ -84,6 +83,10 @@ continues to own the loop and executor.
 Terminal I/O
 ------------
 
+Runwire 5.0 removes ``ProcessRunner::startTerminal()``, ``TerminalOptions``
+and ``AsyncProcess::resizeTerminal()``. The bundled native extension,
+its source and the terminal helper are removed.
+
 For a command launched from an existing CLI terminal, grant inherited
 input explicitly.
 
@@ -92,10 +95,10 @@ input explicitly.
    $runner = new ProcessRunner(new ProcessPolicy(allowInheritedInput: true));
    $result = $runner->run(Command::executable('/usr/bin/top')->interactive());
 
-A new controlling terminal with resize requires the optional Linux NTS CLI
-extension and trusted helper. Operators who need those capabilities install
-them separately using the matching Git source checkout. See
-:doc:`process-supervision-4.1` for platform checks and launcher policy.
+This uses the existing terminal's job control and window size. Use
+``ProcessRunner::startAsync()`` with pipes for application-driven I/O.
+Applications that require their own controlling terminal and resize API
+can keep using 4.2 with its corresponding extension and helper.
 
 Deployment and rollback
 -----------------------
@@ -110,5 +113,5 @@ the resolved 4.2 package and restart workers through the host's normal
 lifecycle. Restore application calls to the 4.2 APIs before restarting.
 Hosts that return to service-manager socket activation must stop the direct
 bind first, restore the socket units and manifest, and then start the
-4.2 service. Use the matching 4.2 extension and helper for any retained
-native capabilities.
+4.2 service. Restore the matching 4.2 extension and helper if rolling
+back to dedicated PTY sessions.

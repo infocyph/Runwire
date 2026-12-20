@@ -28,11 +28,13 @@ The maintainer approved removing the inherited listener capability from 5.0.
 Applications bind their configured listeners directly. See the
 [5.0 migration guide](../upgrade-5.0.rst#inherited-socket-activation).
 
-## P08 Native terminal ownership
+## P08 Dedicated terminal removal
 
-Use `ProcessRunner::startTerminal()` with explicit `TerminalOptions` for a controlling terminal, a trusted absolute helper and a command subject to ProcessPolicy. The native launcher exposes merged stdout and stderr and retains terminal line discipline. Closing the input source ends that producer. Terminal EOF is a terminal control operation. Resize acts on the owned PTY while the direct child is live. Terminal allocation, close-on-exec isolation and process-group establishment precede publishing readiness.
-
-The startup pipe reports terminal establishment and closes on exec. The helper retries interrupted marker writes and fails closed if readiness cannot be sent. The real terminal peer checks initial size, resize, interactive input, interrupt handling, output bounds, startup failure, timeout, token cancellation and repeated retirement. Ordinary process modes continue through their existing launch paths.
+D07 removes the bundled native PTY implementation, helper and dedicated
+terminal APIs. For an existing CLI terminal, invoke `Command::interactive()`
+under `ProcessPolicy(allowInheritedInput: true)`. Use bounded pipes for
+application-driven subprocess I/O. The portable workflow tests the
+inherited terminal path without loading a project-specific extension.
 
 ## P05-03 through P05-08 Outbound extended CONNECT
 

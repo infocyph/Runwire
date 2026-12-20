@@ -54,7 +54,7 @@ and rollback. Release qualification is in progress.
      - Removed for 5.0. Register listeners directly with the runtime.
    * - Native pseudo-terminal (PTY)
      - Explicit Linux capability with optional native extension and trusted session executable
-     - Explicit Linux NTS CLI sessions with resize and bounded retirement. Use inherited terminal I/O on Composer-only deployments.
+     - Dedicated PTY allocation and resize are removed. Use the existing CLI terminal via inherited I/O.
 
 Design and adoption principles
 ------------------------------

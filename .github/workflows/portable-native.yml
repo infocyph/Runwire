@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git unzip
+          apt-get install -y --no-install-recommends bsdutils ca-certificates git unzip
           rm -rf /var/lib/apt/lists/*
 
       - name: Checkout Runwire
@@ -92,6 +92,10 @@ jobs:
       - name: Run ProcessRunner without PCNTL
         shell: bash
         run: php tests/fixtures/no_pcntl_process_runner.php
+
+      - name: Verify inherited PHP terminal I/O with a real parent terminal
+        shell: bash
+        run: script --quiet --return --command 'php -n tests/fixtures/no_pcntl_process_runner.php terminal' /dev/null
 
       - name: Run portable-native transport and capability acceptance
         shell: bash

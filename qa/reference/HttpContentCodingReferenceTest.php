@@ -6,7 +6,6 @@ namespace Infocyph\Runwire\Tests;
 
 use Infocyph\Runwire\Coroutine\CoroutineRuntime;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
-use Infocyph\Runwire\Exception\CancelledException;
 use Infocyph\Runwire\Http\Client\ClientCompressedUpload;
 use Infocyph\Runwire\Http\Client\ClientDecodedResponse;
 use Infocyph\Runwire\Http\Client\ClientRequest;
@@ -23,7 +22,6 @@ use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
 use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Loop\SelectLoop;
-use Infocyph\Runwire\Runtime\Enum\CancellationReason;
 use PHPUnit\Framework\Assert;
 use RuntimeException;
 
@@ -126,68 +124,35 @@ it('keeps policy-selected compressed uploads single-use and publishes trailers a
         ->and(referenceHttpCoding($coding, 'decode', $wire))->toBe($payload);
 })->with([ContentCoding::ZSTD, ContentCoding::BROTLI]);
 
-it('decodes independent request and pull-response representations with valid terminal metadata', function (ContentCoding $coding): void {
+it('keeps encoding available without advertising or decoding an unbounded representation', function (ContentCoding $coding): void {
     $runtime = new CoroutineRuntime(new SelectLoop());
-    $policy = new HttpCompressionPolicy(maxExpansionRatio: 1024, codings: [$coding]);
-    $payload = str_repeat('public native decoder reference ', 640);
+    $policy = new HttpCompressionPolicy(codings: [$coding]);
+    $payload = str_repeat('public reference payload ', 256);
     $wire = referenceHttpCoding($coding, 'encode', $payload);
-    $metadata = Headers::fromArray(['content-encoding' => $coding->value, 'content-length' => (string) strlen($wire)]);
+    $metadata = Headers::fromArray(['content-encoding' => $coding->value]);
     $request = new HttpRequest('POST', '/ingress', ProtocolVersion::HTTP_2, $metadata, new BufferedRequestBody($wire));
-    $runtime->runRequest($request->context, static function (CoroutineScope $scope) use ($request, $policy, $payload): void {
-        $bytes = '';
-        HttpCompressedRequest::consume($scope, $request, $policy, static function (string $part) use (&$bytes): void {
-            $bytes .= $part;
-        });
-        expect($bytes)->toBe($payload);
-    });
-
-    $runtime->run(static function (CoroutineScope $scope) use ($metadata, $policy, $payload, $wire, $coding): void {
-        $response = new ClientPullResponse($scope);
-        $response->publishHeaders(200, $metadata);
-        $request = new ClientRequest('GET', 'https://example.test/')->withAcceptedCompression($policy);
-        expect($request->headers->first('accept-encoding'))->toBe($coding->value);
-        $download = new ClientDecodedResponse($request, $response, $policy);
-        $observer = $response->responseObserver();
-        $observer($wire);
-        $observer->trailers(Headers::fromArray(['x-end' => 'yes']));
-        $response->complete(null);
-        $bytes = '';
-        $trailers = $download->consume($scope, static function (string $part) use (&$bytes): void {
-            $bytes .= $part;
-        });
-        expect($bytes)->toBe($payload)
-            ->and($download->wireHeaders())->toBe($metadata)
-            ->and($download->headers()->first('content-length'))->toBeNull()
-            ->and($trailers?->first('x-end'))->toBe('yes');
-    });
-})->with([ContentCoding::ZSTD, ContentCoding::BROTLI]);
-
-it('rejects incomplete and over-budget native representations before successful settlement', function (ContentCoding $coding, bool $truncated): void {
-    $runtime = new CoroutineRuntime(new SelectLoop());
-    $wire = referenceHttpCoding($coding, 'encode', str_repeat('reference bytes ', 256));
-    $body = new BufferedRequestBody($truncated ? substr($wire, 0, -1) : $wire);
-    $policy = new HttpCompressionPolicy(
-        minimumDecodedBytes: 0,
-        maxDecodedBytes: $truncated ? 8192 : 2048,
-        maxDecodedTurnBytes: 2048,
-        maxExpansionRatio: 1024,
-        maxConcurrentContexts: 1,
-        codings: [$coding],
-    );
-    $request = new HttpRequest('POST', '/ingress', ProtocolVersion::HTTP_1_1, Headers::fromArray(['content-encoding' => $coding->value]), $body);
-    $delivered = 0;
-    $run = static function () use ($runtime, $request, $policy, &$delivered): void {
-        $runtime->runRequest($request->context, static function (CoroutineScope $scope) use ($request, $policy, &$delivered): void {
-            HttpCompressedRequest::consume($scope, $request, $policy, static function (string $part) use (&$delivered): void {
-                $delivered += strlen($part);
+    $consumerCalls = 0;
+    $consume = static function () use ($runtime, $request, $policy, &$consumerCalls): void {
+        $runtime->runRequest($request->context, static function (CoroutineScope $scope) use ($request, $policy, &$consumerCalls): void {
+            HttpCompressedRequest::consume($scope, $request, $policy, static function () use (&$consumerCalls): void {
+                ++$consumerCalls;
             });
         });
     };
-    expect($run)->toThrow(RuntimeException::class)
-        ->and($delivered)->toBeLessThanOrEqual($policy->maxDecodedBytes);
-    $release = $policy->reserveContext($coding, false);
-    $release();
-})->with([[ContentCoding::ZSTD, true], [ContentCoding::ZSTD, false], [ContentCoding::BROTLI, true], [ContentCoding::BROTLI, false]]);
+    $outbound = new ClientRequest('GET', 'https://example.test/')->withAcceptedCompression($policy);
+    expect($policy->canEncode($coding))->toBeTrue()
+        ->and($policy->canDecode($coding))->toBeFalse()
+        ->and($outbound->headers->first('accept-encoding'))->toBeNull()
+        ->and($consume)->toThrow(RuntimeException::class)
+        ->and($consumerCalls)->toBe(0);
+
+    $runtime->run(static function (CoroutineScope $scope) use ($metadata, $policy, $coding): void {
+        $response = new ClientPullResponse($scope);
+        $response->publishHeaders(200, $metadata);
+        $request = new ClientRequest('GET', 'https://example.test/', Headers::fromArray(['accept-encoding' => $coding->value]));
+        expect(fn() => new ClientDecodedResponse($request, $response, $policy))->toThrow(RuntimeException::class);
+    });
+})->with([ContentCoding::ZSTD, ContentCoding::BROTLI]);
 
 it('prefers Zstandard over Brotli and gzip only at equal client weights', function (): void {
     $policy = new HttpCompressionPolicy();
@@ -200,28 +165,3 @@ it('prefers Zstandard over Brotli and gzip only at equal client weights', functi
         ->and($policy->selectResponse($headers('zstd;q=0, br;q=0, gzip'), true, 4096))->toBe(ContentCoding::GZIP)
         ->and($policy->selectResponse($headers('zstd, br, gzip'), false, 4096))->toBe(ContentCoding::IDENTITY);
 });
-
-it('stops native decoder delivery when the consumer cancels during a bounded turn', function (ContentCoding $coding): void {
-    $runtime = new CoroutineRuntime(new SelectLoop());
-    $wire = referenceHttpCoding($coding, 'encode', str_repeat('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789|public data|', 650));
-    $policy = new HttpCompressionPolicy(maxExpansionRatio: 1024, maxConcurrentContexts: 1, codings: [$coding]);
-    $request = new HttpRequest(
-        'POST',
-        '/ingress',
-        ProtocolVersion::HTTP_2,
-        Headers::fromArray(['content-encoding' => $coding->value]),
-        new BufferedRequestBody($wire),
-    );
-    $calls = 0;
-    $run = static function () use ($runtime, $request, $policy, &$calls): void {
-        $runtime->runRequest($request->context, static function (CoroutineScope $scope) use ($request, $policy, &$calls): void {
-            HttpCompressedRequest::consume($scope, $request, $policy, static function () use ($request, &$calls): void {
-                ++$calls;
-                $request->context->cancel(CancellationReason::HOST_CANCELLED);
-            });
-        });
-    };
-    expect($run)->toThrow(CancelledException::class)->and($calls)->toBe(1);
-    $release = $policy->reserveContext($coding, false);
-    $release();
-})->with([ContentCoding::ZSTD, ContentCoding::BROTLI]);

@@ -11,7 +11,6 @@ use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Process\ProcessControl;
 use Infocyph\Runwire\Process\ProcessPolicy;
 use Infocyph\Runwire\Process\ProcessResult;
-use Infocyph\Runwire\Process\TerminalOptions;
 use Throwable;
 
 /** @internal Owns one validated subprocess and its complete I/O and cleanup state. */
@@ -36,16 +35,32 @@ final class ProcessInvocation
      */
     public static function open(PreparedCommand $prepared, ProcessPolicy $policy, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control, ?LoopInterface $loop = null): self
     {
-        return self::openInternal($prepared, $policy, $stdoutConsumer, $stderrConsumer, $control, $loop, null);
-    }
+        $command = $prepared->command;
+        $input = new InputSource($command->stdin, $policy->maxStdinBytes);
+        $handle = null;
+        $pipes = [];
+        $signals = null;
 
-    /**
-     * Launch a real controlling terminal using the same bounded invocation and retirement owners.
-     * @throws \Throwable
-     */
-    public static function openTerminal(PreparedCommand $prepared, ProcessPolicy $policy, TerminalOptions $options, ?callable $stdoutConsumer, ?ProcessControl $control, LoopInterface $loop): self
-    {
-        return self::openInternal($prepared, $policy, $stdoutConsumer, null, $control, $loop, new NativeTerminal($options));
+        try {
+            if ($control?->handleSignals === true) {
+                $signals = new ProcessSignals();
+                $signals->open();
+            }
+            $stdout = new OutputSink($command->stdoutMode, self::closure($stdoutConsumer));
+            $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
+            ProcessLauncher::start($prepared, $handle, $pipes);
+            $execution = new ProcessExecution($policy, $command, $handle, $control, $signals);
+            $io = $execution->createIo($input, $stdout, $stderr);
+
+            return new self($policy, $input, $handle, $signals, $execution, $io, $pipes);
+        } catch (Throwable $error) {
+            self::finishRun($input, $pipes, $handle, $signals, $error, $policy, $loop === null);
+            if ($loop !== null) {
+                DetachedProcessReaper::schedule($loop);
+            }
+
+            throw $error;
+        }
     }
 
     /** @throws \Throwable */
@@ -118,15 +133,6 @@ final class ProcessInvocation
     public function readiness(): array
     {
         return $this->io->readiness($this->pipes, $this->execution->nextWaitMicros());
-    }
-
-    /**
-     * Resize the owned native PTY, sending the kernel's terminal window-change notification.
-     * @throws \Throwable
-     */
-    public function resizeTerminal(int $rows, int $columns): void
-    {
-        $this->io->resizeTerminal($this->pipes, $rows, $columns);
     }
 
     /**
@@ -218,46 +224,6 @@ final class ProcessInvocation
         }
         if ($primary === null && $failure !== null) {
             throw $failure;
-        }
-    }
-
-    /**
-     * @throws \Throwable
-     */
-    private static function openInternal(PreparedCommand $prepared, ProcessPolicy $policy, ?callable $stdoutConsumer, ?callable $stderrConsumer, ?ProcessControl $control, ?LoopInterface $loop, ?NativeTerminal $terminal): self
-    {
-        $command = $prepared->command;
-        $input = new InputSource($command->stdin, $policy->maxStdinBytes);
-        $handle = null;
-        $pipes = [];
-        $signals = null;
-
-        try {
-            if ($control?->handleSignals === true) {
-                $signals = new ProcessSignals();
-                $signals->open();
-            }
-            $stdout = new OutputSink($command->stdoutMode, self::closure($stdoutConsumer));
-            $stderr = new OutputSink($command->stderrMode, self::closure($stderrConsumer));
-            if ($terminal === null) {
-                ProcessLauncher::start($prepared, $handle, $pipes);
-            } else {
-                ProcessLauncher::startTerminal($prepared, $terminal, $handle, $pipes);
-            }
-            $execution = new ProcessExecution($policy, $command, $handle, $control, $signals);
-            $io = $execution->createIo($input, $stdout, $stderr);
-            if ($terminal !== null) {
-                $io->attachTerminal($terminal);
-            }
-
-            return new self($policy, $input, $handle, $signals, $execution, $io, $pipes);
-        } catch (Throwable $error) {
-            self::finishRun($input, $pipes, $handle, $signals, $error, $policy, $loop === null);
-            if ($loop !== null) {
-                DetachedProcessReaper::schedule($loop);
-            }
-
-            throw $error;
         }
     }
 }

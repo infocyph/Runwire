@@ -7,7 +7,6 @@ namespace Infocyph\Runwire\Http;
 use Closure;
 use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\Internal\AcceptEncoding;
-use Infocyph\Runwire\Http\Internal\NativeContentCodec;
 use Infocyph\Runwire\Http\Internal\PhpContentEncoder;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use InvalidArgumentException;
@@ -175,9 +174,8 @@ final readonly class HttpCompressionPolicy
                     && function_exists('inflate_get_read_len') && function_exists('inflate_get_status'),
             ];
         }
-        $available = NativeContentCodec::available($coding);
 
-        return [$available || PhpContentEncoder::available($coding), $available];
+        return [PhpContentEncoder::available($coding), false];
     }
 
     private static function contextBytes(ContentCoding $coding): int

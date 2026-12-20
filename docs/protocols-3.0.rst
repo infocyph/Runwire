@@ -241,11 +241,11 @@ uses ``ClientRequest::withAcceptedCompression()`` to advertise decoders
 available to ``ClientDecodedResponse``. It can also explicitly encode an
 eligible uncoded upload through ``ClientRequest::withCompressedUpload()``.
 
-Gzip requires zlib. Brotli and Zstandard encoders require the corresponding
-bounded streaming API from ``runwire_native`` or the suggested PHP extension.
-Bounded generic Brotli and Zstandard decoding requires the corresponding
-``runwire_native`` codec capability. Among equally weighted, mutually
-supported codings, selection prefers Zstandard, Brotli, then gzip.
+Gzip uses zlib for encoding and bounded decoding. Brotli and Zstandard
+encoders require the streaming API of the corresponding suggested PHP
+extension. For explicit decoding, Runwire accepts gzip and identity.
+Among equally weighted, mutually supported encodings, selection prefers
+Zstandard, Brotli, then gzip.
 Response eligibility, identity handling, wire and decoded length limits,
 and codec admission apply regardless of the selected coding.
 

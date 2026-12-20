@@ -31,7 +31,7 @@ final class ContentBodyTransfer
         };
         $decoder = match ($coding) {
             ContentCoding::GZIP => new GzipDecoder($deliver, $policy->maxDecodedBytes, $policy->maxDecodedTurnBytes, $policy),
-            ContentCoding::BROTLI, ContentCoding::ZSTD => new NativeContentDecoder($coding, $policy, $deliver),
+            ContentCoding::BROTLI, ContentCoding::ZSTD => throw new RuntimeException('HTTP content coding has no bounded decoder.'),
             ContentCoding::IDENTITY => null,
         };
 

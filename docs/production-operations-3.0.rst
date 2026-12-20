@@ -46,8 +46,8 @@ Host selection matrix
 Do not assume an extension can be loaded merely because a protocol
 name is configured. Native HTTP/3 is no longer provided. Plain HTTP/1.1,
 portable TCP/UDP and host-owned features should be evaluated
-independently. Optional native PTY deployments use a compatible Linux CLI
-extension and a helper in an operator-controlled path. For native HTTPS,
+independently. Interactive subprocesses can use the caller's existing
+terminal with explicit inherited input permission. For native HTTPS,
 configure the TCP listener with explicit TLS options.
 For deployment details see :doc:`transport-guide-3.0` and
 :doc:`process-supervision-4.1`.

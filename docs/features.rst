@@ -105,10 +105,6 @@ Network, protocols and worker capabilities
      - Cancellation, heartbeat, idle deadlines, inherited terminal I/O and bounded capture/streaming
      - Blocking, cooperative and asynchronous ProcessRunner; separate from prefork Supervisor
      - POSIX pipes; Windows PHP 8.5+ output pipes only, 8.4 inherited/null; direct-child termination on Windows
-   * - Optional native PTY
-     - Controlling terminal, resize and bounded process retirement
-     - Linux non-thread-safe CLI only
-     - Operator-installed native extension and trusted helper; capability check; no pipe fallback
    * - Native process supervision
      - Generation and recycle controls
      - Native fork/signal owner
@@ -202,9 +198,9 @@ validate the actual behavior. Start with
    * - Pull HTTP streaming and content coding
      - :doc:`outbound-handbook-3.0` and :doc:`protocols-3.0`
      - ``tests/ClientPullExchangeTest.php`` and ``tests/HttpClientCompressionTest.php``
-   * - Native PTY
+   * - Inherited terminal I/O
      - :doc:`process-supervision-4.1`
-     - Native terminal and process platform workflows
+     - ``tests/ProcessRunnerTest.php`` and portable process workflows
    * - TCP/Unix framed connections
      - :doc:`inbound-handbook-3.0` and :doc:`feature-workflows-3.0`
      - ``tests/fixtures/portable_native_acceptance.php``

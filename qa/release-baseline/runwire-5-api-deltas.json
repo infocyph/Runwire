@@ -41,6 +41,126 @@
             },
             "approval": "Maintainer approved removing inherited socket activation from Runwire 5.0 on 2026-12-20. See roadmap decision D06.",
             "migration": "docs/upgrade-5.0.rst#inherited-socket-activation"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\AsyncProcess::resizeTerminal"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\ProcessRunner::startTerminal"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_type",
+                "symbol": "Infocyph\\Runwire\\Process\\TerminalOptions"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_type",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\NativeTerminal"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessHandle::enableTerminalGroup"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessHandle::isTerminal"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessHandle::trackTerminalDescendants"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessInvocation::openTerminal"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessInvocation::resizeTerminal"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessIo::attachTerminal"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessIo::checkTerminalStartup"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessIo::resizeTerminal"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessLauncher::startTerminal"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessTerminator::terminalSignallingAvailable"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
+        },
+        {
+            "delta": {
+                "type": "removed_method",
+                "symbol": "Infocyph\\Runwire\\Process\\Internal\\ProcessTerminator::track"
+            },
+            "approval": "Maintainer approved removing all bundled C sources and dedicated PTY support from Runwire 5.0 on 2026-12-20. See roadmap decision D07.",
+            "migration": "docs/upgrade-5.0.rst#terminal-i-o"
         }
     ]
 }

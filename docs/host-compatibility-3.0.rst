@@ -107,7 +107,7 @@ Transport and workload features
      - Native server and verified outbound H2 support explicit RFC 8441; ext-zlib supports opt-in deflate; host-managed response writers have no native upgrade capability
    * - Streaming HTTP content coding
      - Explicit gzip, Brotli and Zstandard policy for H1/H2
-     - Gzip uses zlib. Brotli and Zstandard use optional streaming encoders and require the matching optional native codec for bounded decoding.
+     - Gzip uses zlib for encoding and bounded decoding. Brotli and Zstandard use optional streaming PHP encoders.
    * - Asynchronous file I/O
      - Bounded off-loop operations, exclusive persistent worker handles, descriptor copy, opt-in same-directory replacement, native file fsync and scoped chunk adapters
      - Requires CLI/process pipes and qualified host filesystem; no race-free sandbox, directory durability, native kernel AIO or final throughput certification

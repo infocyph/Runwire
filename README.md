@@ -37,12 +37,12 @@ Optional runtime capabilities:
 | `ext-swoole` / `ext-openswoole` | Swoole/OpenSwoole host runtime integration; select `RuntimeDriver::SWOOLE` explicitly when using this host adapter |
 | `ext-sockets`                     | optional low-level socket features                                                                                   |
 | `ext-zlib`                        | explicit streaming HTTP gzip and bounded WebSocket per-message deflate                                                |
-| Optional `runwire_native` build   | Optional native HTTP codecs and Linux non-thread-safe CLI PTY; PTY also needs the trusted session executable             |
+| `ext-zstd` / `ext-brotli`         | optional bounded streaming HTTP response and upload encoding                                                        |
 | OPcache                             | persistent bytecode caching                                                                                          |
 
 Without PCNTL/POSIX, native CLI uses Runwire's portable single-process runtime. Prefork-only capabilities are not advertised there.
 
-Runwire 4.2 adds bounded pull HTTP streaming, explicit streaming gzip, opt-in WebSocket deflate and native inbound HTTP/2 extended CONNECT. The 5.0 candidate adds opt-in HTTP coding policy for Zstandard, Brotli and gzip, explicit outbound HTTP/2 WebSockets and loop-scoped DNS selection. Inherited socket activation has been removed. Composer installs the PHP runtime without a native build. See the [protocol guide](docs/protocols-3.0.rst), [outbound handbook](docs/outbound-handbook-3.0.rst) and [5.0 migration guide](docs/upgrade-5.0.rst).
+Runwire 4.2 adds bounded pull HTTP streaming, explicit streaming gzip, opt-in WebSocket deflate and native inbound HTTP/2 extended CONNECT. The 5.0 candidate adds opt-in HTTP coding policy for Zstandard, Brotli and gzip, explicit outbound HTTP/2 WebSockets and loop-scoped DNS selection. It removes inherited socket activation and dedicated PTY creation. Composer installs the PHP runtime without a native build. See the [protocol guide](docs/protocols-3.0.rst), [outbound handbook](docs/outbound-handbook-3.0.rst) and [5.0 migration guide](docs/upgrade-5.0.rst).
 
 ## Native HTTP quick start
 
@@ -407,7 +407,7 @@ Treat limit increases as capacity-planning decisions and verify them with soak/l
 
 Runwire 4.1 adds per-run cancellation, heartbeat and idle deadlines, inherited terminal I/O, opt-in parent signal handling, independent capture/stream budgets, and explicitly allowlisted executable lookup and environment inheritance. Known Linux descendants are tracked during termination. Windows PHP 8.5+ supports output capture and streaming; writable subprocess pipes and Windows descendant-tree ownership are not supported. Windows PHP 8.4 supports inherited or null descriptors only.
 
-Runwire 4.2 extends process execution with cooperative and asynchronous handles, plus optional Linux native PTY allocation and resize through `ProcessRunner::startTerminal()` and `TerminalOptions`. Native PTY support requires the installed native extension and session helper; inherited I/O and pipes remain separate modes.
+Runwire supports cooperative and asynchronous subprocesses with bounded pipes. For a CLI command using the caller's existing terminal, use `Command::interactive()` and a `ProcessPolicy` that allows inherited input. See the [process supervision guide](docs/process-supervision-4.1.rst).
 
 See the security guide before exposing process execution to application-controlled input, and the [process supervision handbook](docs/process-supervision-4.1.rst) for controls, migration and platform limits.
 

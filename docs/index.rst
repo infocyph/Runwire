@@ -8,7 +8,7 @@ This handbook documents the Runwire 5.0 candidate APIs, integration patterns, ru
 requirements and operational limits. Use the migration guide when
 upgrading an application from an earlier version. Start with :doc:`upgrade-4.0`
 for the breaking changes introduced in 4.0 and :doc:`process-supervision-4.1`
-for subprocess controls and the optional Linux native PTY. For the 4.2
+for subprocess controls and inherited terminal I/O. For the 4.2
 streaming, compression and extended CONNECT features, see :doc:`protocols-3.0`.
 For the 5.0 candidate's capabilities, listener setup and rollback, see
 :doc:`upgrade-5.0`. Historical 3.0 migration pages are retained
