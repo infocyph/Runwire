@@ -136,14 +136,18 @@ it('rearms a complete observation interval after the preceding sample', function
         static function () use (&$now): float { return $now; },
     );
     $timerCounts = [];
+    $observe = /**
+     * @return array{cpuRatio: float, queued: int, successfulRps: float, p99Milliseconds: float}
+     */
+    static function () use ($loop, &$timerCounts): array {
+        $timerCounts[] = $loop->diagnostics()->timersActive;
+
+        return ['cpuRatio' => 0.0, 'queued' => 0, 'successfulRps' => 0.0, 'p99Milliseconds' => 0.0];
+    };
     $autoscaler->configure(
         'group',
         new AutoscalePolicy(minWorkers: 1, maxWorkers: 2, sampleSeconds: 1.0),
-        static function () use ($loop, &$timerCounts): array {
-            $timerCounts[] = $loop->diagnostics()->timersActive;
-
-            return ['cpuRatio' => 0.0, 'queued' => 0, 'successfulRps' => 0.0, 'p99Milliseconds' => 0.0];
-        },
+        $observe,
     );
 
     $autoscaler->start();
@@ -231,15 +235,9 @@ it('bounds memory-aware expansion and does not fall back to CPU-only scaling aft
         static function (string $name, int $slot) use (&$retired): void { $retired[] = [$name, $slot]; },
         static function () use (&$now): float { return $now; },
     );
-    $observe = /**
-     * @return array{cpuRatio: float, queued: int, successfulRps: float, p99Milliseconds: float, memoryHeadroomBytes?: int|null, workerMemoryBytes?: int|null}
-     */
-    static function () use ($metrics, &$memory): array {
-        return $metrics + $memory;
-    };
     $autoscaler->configure('group', new AutoscalePolicy(
         minWorkers: 1, maxWorkers: 8, sampleSeconds: 10, cooldownSeconds: 10, maxStepPerWindow: 3,
-    ), $observe);
+    ), static function () use (&$metrics, &$memory): array { return $metrics + $memory; });
     $sample = new \ReflectionMethod($autoscaler, 'sample');
 
     $sample->invoke($autoscaler, 'group');
@@ -279,15 +277,9 @@ it('does not lose memory opt-in when the first observation has invalid base tele
         static function (): void {},
         static function () use (&$now): float { return $now; },
     );
-    $observe = /**
-     * @return array{cpuRatio: float, queued: int, successfulRps: float, p99Milliseconds: float, memoryHeadroomBytes?: int|null, workerMemoryBytes?: int|null}
-     */
-    static function () use (&$metrics, &$memory): array {
-        return $metrics + $memory;
-    };
     $autoscaler->configure('group', new AutoscalePolicy(
         minWorkers: 1, maxWorkers: 8, sampleSeconds: 10, cooldownSeconds: 10,
-    ), $observe);
+    ), static function () use (&$metrics, &$memory): array { return $metrics + $memory; });
     $sample = new \ReflectionMethod($autoscaler, 'sample');
     $sample->invoke($autoscaler, 'group');
     $metrics['cpuRatio'] = 0.9;

@@ -26,16 +26,18 @@ def main():
         print("READY", flush=True)
         time.sleep(60)
         return
-    signal.signal(signal.SIGWINCH, lambda *_: print("RESIZED:" + dimensions(), flush=True))
-    def interrupted(*_):
-        print("INTERRUPTED", flush=True)
-        sys.exit(0)
-    signal.signal(signal.SIGINT, interrupted)
+    # Block before announcing readiness so a resize arriving just before a
+    # blocking read stays pending for the synchronous wait.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGWINCH, signal.SIGINT})
     print("READY:" + dimensions(), flush=True)
     print("MERGED", file=sys.stderr, flush=True)
+    resize = signal.sigtimedwait({signal.SIGWINCH}, 3.0)
+    assert resize is not None and resize.si_signo == signal.SIGWINCH
+    print("RESIZED:" + dimensions(), flush=True)
     print("INPUT:" + sys.stdin.readline().strip(), flush=True)
-    while True:
-        signal.pause()
+    interrupt = signal.sigtimedwait({signal.SIGINT}, 3.0)
+    assert interrupt is not None and interrupt.si_signo == signal.SIGINT
+    print("INTERRUPTED", flush=True)
 
 
 if __name__ == "__main__":
