@@ -57,10 +57,23 @@ The [master tracker](runwire-5.0-roadmap.md#master-tracker) counts implementatio
 
 The PHP-only candidate at `5792e13022dfb94473f61d696f24f0040b42318a` passed [PHPForge](https://github.com/infocyph/Runwire/actions/runs/50628608365), [source audit](https://github.com/infocyph/Runwire/actions/runs/50628614589), [package acceptance](https://github.com/infocyph/Runwire/actions/runs/50628614562), and the [strict docs check](https://github.com/infocyph/Runwire/actions/runs/50628614486). The table records release qualification separately.
 
+## Candidate acceptance
+
+The [candidate performance run](https://github.com/infocyph/Runwire/actions/runs/50628636570) used published 4.2 at `6c010c70601d0c9294f832cbee5905f19a393eea` and the candidate at `5792e13022dfb94473f61d696f24f0040b42318a`. All three same-version controls and candidate comparisons passed within their matched runners. Each phase used five alternating paired samples, 30 seconds of warmup and 180 seconds of measurement per trial. The artifacts preserve the observed PHP environment, affinity, peers, individual samples and budget decisions.
+
+| Fixed workload | 4.2 median validated operations/s | 5.0 candidate median | Change | p99, 4.2 to candidate | Peak summed RSS, 4.2 to candidate | Evidence |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| Plaintext H1 | 8,952.487 | 8,997.181 | +0.499% | 3.20 to 3.16 ms | 136.36 to 135.96 MB | [Raw H1 artifact](https://github.com/infocyph/Runwire/actions/runs/50628636570/artifacts/17369398712) |
+| TLS H2 | 7,978.543 | 7,977.680 | −0.011% | 7.93 to 7.94 ms | 122.49 to 122.27 MB | [Raw H2 artifact](https://github.com/infocyph/Runwire/actions/runs/50628636570/artifacts/17370276595) |
+| Plain WebSocket | 47,945.127 | 47,774.960 | −0.355% | 0.291 to 0.295 ms | 110.67 to 111.22 MB | [Raw WebSocket artifact](https://github.com/infocyph/Runwire/actions/runs/50628636570/artifacts/17369538429) |
+
+The A/B throughput CVs stayed below 0.91%. The measured H2 client used 46.92% to 49.06% of its assigned CPU. H2 held one TLS connection with eight streams and validated every 768-byte response. The paired budgets and the original failed H1 observation remain in the record. Independent repeat H1 results passed with the same implementation and the same budgets. Unpaced optional codec and DNS rates remain workload diagnostics.
+
+The [fixed H1 soak](https://github.com/infocyph/Runwire/actions/runs/50628636570/artifacts/17367979188) validated 51,401,748 responses over 1,800.002 seconds with p99 2.01 ms and no validation failures or errors. The [mixed worker soak](https://github.com/infocyph/Runwire/actions/runs/50628636570/artifacts/17367469585) validated 2,105,565 responses and 191,415 deliberate H2 stream cancellations over 1,800.066 seconds. Three persistent workers completed the full concurrency curve and recovered without pending restarts. Both soak resource gates passed.
+
+## Final release closeout
+
 | Tasks | Current evidence | Requirement to close |
 | --- | --- | --- |
-| P09-10, P12-02 | The PHP-only candidate passed independent H1/H2 correctness and slow-peer diagnostics. The first fixed H1 A/B exceeded the 2% throughput budget at −3.014%. The corrected H2 control has passed. | Review A/B in the [unchanged H1 rerun](https://github.com/infocyph/Runwire/actions/runs/50597318126/job/156218827385) and the [matched H1/H2 run](https://github.com/infocyph/Runwire/actions/runs/50628636570). Resolve any reproducible regression before accepting the equivalent workload. |
-| P12-09 | The [matched run](https://github.com/infocyph/Runwire/actions/runs/50628636570) passed H1, H2 and WebSocket A/A at `5792e130`. All three candidate comparisons have started. | Collect the A/B decisions against the frozen throughput, variance, tail and memory limits. Keep raw artifacts and resolve any repeatable regression. |
-| P12-10, P13-06 | The roadmap records comparisons, raw artifact links, approved deltas and scope dispositions. All local diagnostics are identified as such. | Reconcile sustained evidence and the outstanding tasks above before certifying the candidate. |
 | P13-08, P13-09 | The [release workflow](../../.github/workflows/release-certification.yml) requires tracker cleanup for final certification and runs an immutable pinned SHA. | Preserve the approved decisions, open/closed evidence and migration links before removing the temporary plan. After qualification and cleanup, run the mandatory exact-head matrix. |
 | P13-10 | [PR #27](https://github.com/infocyph/Runwire/pull/27) remains a draft. | The release owner decides readiness, version, merge, tag and publication after the final evidence passes. |
