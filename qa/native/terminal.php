@@ -145,8 +145,11 @@ function testTerminalBounds(TerminalOptions $options): void
     verifyTerminal($result->terminationReason === TerminationReason::TIMEOUT, 'Native terminal timeout failed.');
 }
 
-/** @throws \Throwable */
-function testTerminalChurn(TerminalOptions $options): void
+/**
+ * @return array{iterations:int,elapsed_ns:list<int>,open_descriptors:int}
+ * @throws \Throwable
+ */
+function testTerminalChurn(TerminalOptions $options): array
 {
     $loop = new SelectLoop();
     $runner = new ProcessRunner();
@@ -154,13 +157,18 @@ function testTerminalChurn(TerminalOptions $options): void
     if ($initial === false) {
         throw new RuntimeException('Cannot inspect native process descriptors.');
     }
+    $elapsed = [];
     for ($session = 0; $session < 16; ++$session) {
+        $start = hrtime(true);
         $handle = $runner->startTerminal($loop, terminalCommand('short')->output(IoMode::CAPTURE, IoMode::NULL), $options);
         $result = completeTerminal($loop, $runner, $handle);
         verifyTerminal($result->exitCode === 0 && trim($result->stdout) === 'READY', 'Repeated native PTY exchange failed.');
+        $elapsed[] = hrtime(true) - $start;
     }
     $final = scandir('/proc/self/fd');
     verifyTerminal(is_array($final) && count($initial) === count($final), 'Terminal churn retained native descriptors.');
+
+    return ['iterations' => count($elapsed), 'elapsed_ns' => $elapsed, 'open_descriptors' => count($initial)];
 }
 
 /** @throws \Throwable */
@@ -195,10 +203,21 @@ function testUnavailableTerminal(): void
 
 if (TerminalOptions::supported()) {
     $options = new TerminalOptions(dirname(__DIR__, 2) . '/native/runwire_native/runwire-pty');
+    $start = hrtime(true);
     testTerminalSession($options);
+    $session = hrtime(true) - $start;
+    $start = hrtime(true);
     testTerminalBounds($options);
-    testTerminalChurn($options);
+    $bounds = hrtime(true) - $start;
+    $churn = testTerminalChurn($options);
     testTerminalStartupFailure();
+
+    fwrite(STDOUT, json_encode([
+        'php' => PHP_VERSION,
+        'interactive_resize_io_close_ns' => $session,
+        'output_limit_cancel_timeout_ns' => $bounds,
+        'churn' => $churn,
+    ], JSON_THROW_ON_ERROR) . PHP_EOL);
 } else {
     testUnavailableTerminal();
 }

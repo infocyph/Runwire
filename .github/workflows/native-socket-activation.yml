@@ -55,6 +55,7 @@ jobs:
       - name: Prove supported activation or strict thread-safe rejection
         shell: bash
         run: |
+          set -euo pipefail
           extension="$PWD/native/runwire_native/modules/runwire_native.so"
           php -d extension="$extension" -r 'exit(extension_loaded("runwire_native") && function_exists("runwire_native_activation_take") ? 0 : 1);'
           if php -r 'exit(PHP_ZTS ? 0 : 1);'; then
@@ -63,10 +64,12 @@ jobs:
             python3 qa/native/socket_activation.py "$extension"
           fi
           php -d extension="$extension" -r 'require "vendor/autoload.php"; exit(\Infocyph\Runwire\Process\TerminalOptions::supported() === !PHP_ZTS ? 0 : 1);'
-          php -d extension="$extension" qa/native/terminal.php
+          mkdir -p native-evidence
+          php -d extension="$extension" qa/native/terminal.php | tee native-evidence/terminal.log
       - name: Certify inherited TLS in the prefork supervisor
         shell: bash
         run: |
+          set -euo pipefail
           if php -r 'exit(PHP_ZTS ? 0 : 1);'; then
             exit 0
           fi
@@ -76,4 +79,14 @@ jobs:
           if ! php -r 'exit(function_exists("posix_kill") ? 0 : 1);'; then
             docker-php-ext-install posix
           fi
-          python3 qa/native/socket_activation.py "$PWD/native/runwire_native/modules/runwire_native.so" prefork
+          mkdir -p native-evidence
+          python3 qa/native/socket_activation.py "$PWD/native/runwire_native/modules/runwire_native.so" prefork \
+            | tee native-evidence/activation.jsonl
+      - name: Preserve exact native resource and lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runwire-native-lifecycle-${{ matrix.php-version }}
+          path: native-evidence/
+          if-no-files-found: error
+          retention-days: 90

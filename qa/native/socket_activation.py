@@ -1,6 +1,7 @@
 """Exercise real inherited kernel sockets via fork and exec, not simulated PHP resources."""
 
 import fcntl
+import json
 import os
 import re
 import socket
@@ -164,17 +165,36 @@ def exercise(extension, family, host, prefork=False):
                     time.sleep(0.02)
                 raise RuntimeError("inherited listeners did not replace their workers")
 
+            def descriptor_count(pid):
+                return len(list(Path(f"/proc/{pid}/fd").iterdir()))
+
+            def await_descriptor_count(pid, expected):
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    if descriptor_count(pid) == expected:
+                        return
+                    time.sleep(0.02)
+                raise RuntimeError("inherited activation leaked supervisor descriptors across worker generations")
+
             def prefork_reload(pid):
                 worker = managed_exchange(True)
                 active = children(pid)
                 assert len(active) >= 4 and worker in active, "fixture lacks its managed worker topology"
+                descriptors = descriptor_count(pid)
+                start = time.monotonic_ns()
                 os.kill(pid, signal.SIGHUP)
                 await_replacement(pid, active)
                 worker = managed_exchange(True)
+                await_descriptor_count(pid, descriptors)
+                reload_ns = time.monotonic_ns() - start
                 assert worker in children(pid), "reload exchange was not served by a managed worker"
+                start = time.monotonic_ns()
                 os.kill(worker, signal.SIGKILL)
                 await_replacement(pid, {worker})
                 managed_exchange(True)
+                await_descriptor_count(pid, descriptors)
+                print(json.dumps({"address_family": family_tag, "supervisor_descriptors": descriptors,
+                                  "reload_ns": reload_ns, "worker_replacement_ns": time.monotonic_ns() - start}))
 
             if prefork:
                 launch(extension, descriptors, parameters, "prefork-recycle-tls",
