@@ -556,7 +556,7 @@ jobs:
           set -euo pipefail
           output=release-certification/mixed-worker
           mkdir -p "$output"
-          python -m pip install --disable-pip-version-check 'h2==4.3.0'
+          python -m pip install --disable-pip-version-check --only-binary=:all: 'h2==4.3.0' 'hpack==4.2.0' 'hyperframe==6.1.0'
           php -v > "$output/php.txt"
           php -m > "$output/extensions.txt"
           python --version > "$output/python.txt"

@@ -42,7 +42,8 @@ jobs:
         shell: bash
         run: |
           python3 -m venv .ci/h2-reference-venv
-          .ci/h2-reference-venv/bin/python -m pip install --disable-pip-version-check 'h2==4.2.0' 'h11==0.16.0'
+          .ci/h2-reference-venv/bin/python -m pip install --disable-pip-version-check \
+            'h2==4.2.0' 'h11==0.16.0' 'hpack==4.2.0' 'hyperframe==6.1.0'
           echo "$PWD/.ci/h2-reference-venv/bin" >> "$GITHUB_PATH"
 
       - name: Install Runwire dev test dependencies (no native event backend)
