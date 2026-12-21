@@ -7,7 +7,7 @@ namespace Infocyph\Runwire\Http\Http2\Internal;
 use Infocyph\Runwire\Http\Http2\Enum\ErrorCode;
 use Infocyph\Runwire\Http\Http2\Frame;
 
-/** @internal Common HTTP/2 HEADERS and padded DATA payload validation. */
+/** @internal Common HTTP/2 frame field and payload validation. */
 final readonly class FramePayload
 {
     /**
@@ -50,6 +50,22 @@ final readonly class FramePayload
         $dataBytes = $length - 1 - $padding;
 
         return [substr($frame->payload, 1, $dataBytes), $length, 1 + $padding];
+    }
+
+    /**
+     * Read a four-byte unsigned network-order field on a 64-bit PHP build.
+     * @throws \Infocyph\Runwire\Http\Http2\Internal\ConnectionError
+     */
+    public static function unsigned32(string $bytes, int $offset = 0): int
+    {
+        if ($offset < 0 || $offset > strlen($bytes) - 4) {
+            throw new ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'HTTP/2 unsigned field requires four available bytes.');
+        }
+
+        return (ord($bytes[$offset]) << 24)
+            | (ord($bytes[$offset + 1]) << 16)
+            | (ord($bytes[$offset + 2]) << 8)
+            | ord($bytes[$offset + 3]);
     }
 
     /**

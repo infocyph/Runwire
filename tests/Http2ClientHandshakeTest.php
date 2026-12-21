@@ -178,9 +178,9 @@ function runwireOwnedHttp2ClientHandshakeTestCase05(): void
         ->and($h2->peerGoAwayErrorCode())->toBeNull();
     $h2->start();
     $h2->receive(FrameWriter::settings());
-    $h2->receive(new Frame(FrameType::GOAWAY->value, 0, 0, pack('NN', 3, 11) . 'diagnostic-secret'));
+    $h2->receive(new Frame(FrameType::GOAWAY->value, 0, 0, pack('NN', 0x8000_0003, 0xFEDC_BA98) . 'diagnostic-secret'));
     expect($h2->peerGoAwayLastStreamId())->toBe(3)
-        ->and($h2->peerGoAwayErrorCode())->toBe(11)
+        ->and($h2->peerGoAwayErrorCode())->toBe(0xFEDC_BA98)
         ->and($h2->ready())->toBeFalse();
 
     $hostile = new Http2ClientHandshake();

@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Http\Http2;
 
 use Infocyph\Runwire\Http\Http2\Enum\ErrorCode;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
+use Infocyph\Runwire\Http\Http2\Internal\FramePayload;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use Infocyph\Runwire\Network\Internal\ByteQueue;
 
@@ -112,17 +113,11 @@ final class FrameParser
             throw new ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'HTTP/2 frame exceeds the configured inbound frame limit.');
         }
 
-        $decoded = unpack('Nstream', substr($header, 5, 4));
-        $streamWord = $decoded === false ? null : ($decoded['stream'] ?? null);
-        if (!is_int($streamWord)) {
-            throw new ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Unable to decode HTTP/2 frame stream identifier.');
-        }
-
         $this->pending = [
             'length' => $length,
             'type' => ord($header[3]),
             'flags' => ord($header[4]),
-            'stream_id' => $streamWord & 0x7FFF_FFFF,
+            'stream_id' => FramePayload::unsigned32($header, 5) & 0x7FFF_FFFF,
         ];
 
         return true;

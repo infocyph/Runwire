@@ -13,6 +13,7 @@ use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Hpack\Encoder;
 use Infocyph\Runwire\Http\Http2\Http2Connection;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
+use Infocyph\Runwire\Http\Http2\Internal\FramePayload;
 use Infocyph\Runwire\Http\Http2\PeerSettings;
 use Infocyph\Runwire\Http\Internal\AuthorityValidator;
 use Infocyph\Runwire\Http\Internal\TrailerFieldPolicy;
@@ -275,19 +276,12 @@ final class Http2ClientHandshake
         if ($frame->streamId !== 0 || $frame->flags !== 0 || strlen($frame->payload) < 8) {
             throw new RuntimeException('HTTP/2 GOAWAY must contain the last stream and error.');
         }
-        $last = unpack('Nlast', substr($frame->payload, 0, 4));
-        $error = unpack('Nerror', substr($frame->payload, 4, 4));
-        $lastId = is_array($last) ? ($last['last'] ?? null) : null;
-        $errorCode = is_array($error) ? ($error['error'] ?? null) : null;
-        if (!is_int($lastId) || !is_int($errorCode)) {
-            throw new RuntimeException('HTTP/2 GOAWAY has invalid stream or error fields.');
-        }
-        $lastId &= 0x7FFF_FFFF;
+        $lastId = FramePayload::unsigned32($frame->payload) & 0x7FFF_FFFF;
         if ($this->peerGoAwayLastStreamId !== null && $lastId > $this->peerGoAwayLastStreamId) {
             throw new ConnectionError(ErrorCode::PROTOCOL_ERROR, 'HTTP/2 GOAWAY last stream ID cannot increase.');
         }
         $this->peerGoAwayLastStreamId = $lastId;
-        $this->peerGoAwayErrorCode = $errorCode;
+        $this->peerGoAwayErrorCode = FramePayload::unsigned32($frame->payload, 4);
         $this->closed = true;
 
         return '';

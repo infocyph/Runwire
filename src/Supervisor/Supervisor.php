@@ -86,7 +86,7 @@ final class Supervisor
     private ?DevelopmentWatchPolicy $developmentWatchPolicy = null;
 
     /** @var array<string, int> */
-    private array $exitReasonCounts;
+    private array $exitReasonCounts = [];
 
     private ?Throwable $failure = null;
 
@@ -117,7 +117,9 @@ final class Supervisor
         $this->shutdownCoordinator = new ShutdownCoordinator($this->loop);
         $this->signalBridge = new SignalBridge($this->loop);
         $this->events = new LifecycleEmitter();
-        $this->exitReasonCounts = self::reasonCounters();
+        foreach (WorkerExitReason::cases() as $reason) {
+            $this->exitReasonCounts[$reason->value] = 0;
+        }
         $this->reloadCoordinator = self::createReloadCoordinator($this, $reloadPolicy ?? new ReloadPolicy());
         $this->restartCoordinator = self::createRestartCoordinator($this);
         $this->workerLifecycleCoordinator = self::createWorkerLifecycleCoordinator($this);
@@ -537,17 +539,6 @@ final class Supervisor
             $owner->emitWorker(...),
             $owner->stopChild(...),
         );
-    }
-
-    /** @return array<string, int> */
-    private static function reasonCounters(): array
-    {
-        $counts = [];
-        foreach (WorkerExitReason::cases() as $reason) {
-            $counts[$reason->value] = 0;
-        }
-
-        return $counts;
     }
 
     private function cancelRestart(string $key): null

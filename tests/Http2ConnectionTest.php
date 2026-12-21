@@ -425,17 +425,17 @@ function runwireOwnedHttp2ConnectionTestCase10(): void
                 $data .= $frame->payload;
             }
             if ($frame->knownType() === FrameType::GOAWAY) {
-                $boundary = runwireH2ConnectionInteger(substr($frame->payload, 0, 4));
+                $boundary = substr($frame->payload, 0, 4);
             }
             if ($frame->knownType() === FrameType::RST_STREAM && $frame->streamId === 3) {
-                $refused = runwireH2ConnectionInteger($frame->payload);
+                $refused = $frame->payload;
             }
         }
 
         expect($data)->toBe('accepted-h2')
             ->and($requests)->toBe(['/first'])
-            ->and($boundary)->toBe(1)
-            ->and($refused)->toBe(ErrorCode::REFUSED_STREAM->value);
+            ->and($boundary)->toBe(pack('N', 1))
+            ->and($refused)->toBe(pack('N', ErrorCode::REFUSED_STREAM->value));
     } finally {
         fclose($client);
     }
@@ -453,20 +453,6 @@ function runwireHttp2ConnectionTestSocketPair(): array
     }
 
     return [$pair[0], $pair[1]];
-}
-
-/**
- *
- * @throws \PHPUnit\Framework\Exception
-  * @throws \PHPUnit\Framework\ExpectationFailedException
- */
-function runwireH2ConnectionInteger(string $payload): int
-{
-    $decoded = unpack('Nvalue', $payload);
-    \PHPUnit\Framework\Assert::assertIsArray($decoded);
-    \PHPUnit\Framework\Assert::assertIsInt($decoded['value']);
-
-    return $decoded['value'];
 }
 
 it('continues budget-limited HTTP/2 output without waiting for a new peer event', function (): void {
@@ -609,18 +595,18 @@ it('drains accepted HTTP/2 requests after peer GOAWAY and refuses later streams'
         $body = '';
         foreach (runwireH2Frames($wire) as $frame) {
             if ($frame->knownType() === FrameType::GOAWAY) {
-                $boundary = runwireH2ConnectionInteger(substr($frame->payload, 0, 4));
+                $boundary = substr($frame->payload, 0, 4);
             }
             if ($frame->knownType() === FrameType::RST_STREAM && $frame->streamId === 3) {
-                $refused = runwireH2ConnectionInteger($frame->payload);
+                $refused = $frame->payload;
             }
             if ($frame->knownType() === FrameType::DATA && $frame->streamId === 1) {
                 $body .= $frame->payload;
             }
         }
         expect($requests)->toBe(['/accepted'])
-            ->and($boundary)->toBe(1)
-            ->and($refused)->toBe(ErrorCode::REFUSED_STREAM->value)
+            ->and($boundary)->toBe(pack('N', 1))
+            ->and($refused)->toBe(pack('N', ErrorCode::REFUSED_STREAM->value))
             ->and($body)->toBe('accepted');
     } finally {
         $connection->abort();
