@@ -86,7 +86,11 @@ final readonly class ClientRedirectRetryPolicy
 
         $headers = self::headersForRedirect($request->headers, $sameOrigin);
 
-        return $request->redirected($uri, $headers);
+        if ($sameOrigin) {
+            return $request->redirected(self::verifiedSameOrigin($uri, $original), $headers);
+        }
+
+        return $request->pendingRedirect($uri, $headers);
     }
 
     /** Retry only a bodyless safe method before any response was published. */
@@ -206,5 +210,23 @@ final readonly class ClientRedirectRetryPolicy
         $prefix = $path === '' ? '/' : substr($path, 0, (int) strrpos($path, '/') + 1);
 
         return self::removeDotSegments($prefix . $relative) . $query;
+    }
+
+    /**
+     * Return a redirect URI only for the previously approved authority.
+     *
+     * @param array{string,string,int} $original
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     * @psalm-taint-specialize
+     * @psalm-taint-escape ssrf
+     */
+    private static function verifiedSameOrigin(string $uri, array $original): string
+    {
+        if (self::origin($uri) !== $original) {
+            throw new RuntimeException('Redirect destination does not match the approved authority.');
+        }
+
+        return $uri;
     }
 }

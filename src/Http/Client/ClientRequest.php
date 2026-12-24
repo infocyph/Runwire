@@ -20,7 +20,7 @@ final readonly class ClientRequest
     /** The requested URI. Use uriForSend() at outbound transport boundaries. */
     public string $uri;
 
-    /** The caller-owned URI is absent while a PSR destination awaits authorization. */
+    /** The caller-owned URI is absent while the destination awaits authorization. */
     private ?string $suppliedUri;
 
     /**
@@ -37,8 +37,12 @@ final readonly class ClientRequest
         public ?RequestDeadline $deadline = null,
         public OutboundUriSource $uriSource = OutboundUriSource::DIRECT,
     ) {
-        $this->suppliedUri = is_string($uri) ? $uri : null;
-        $uri = $uri instanceof PendingOutboundUri ? $uri->value : $uri;
+        if ($uri instanceof PendingOutboundUri) {
+            $this->suppliedUri = null;
+            $uri = $uri->value;
+        } else {
+            $this->suppliedUri = $uri;
+        }
         $this->uri = $uri;
         if (preg_match("/^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/D", $method) !== 1) {
             throw new InvalidArgumentException('Outbound HTTP method must be a valid token.');
@@ -63,23 +67,25 @@ final readonly class ClientRequest
     }
 
     /**
-     * @internal Carry the destination requirement to each redirect target.
+     * @internal Require destination approval before sending to a new origin.
+     * @throws \InvalidArgumentException
+     */
+    public function pendingRedirect(string $uri, Headers $headers): self
+    {
+        return $this->copyForRedirect(new PendingOutboundUri($uri), $headers);
+    }
+
+    /**
+     * @internal Carry the destination requirement to a verified same-origin target.
      * @throws \InvalidArgumentException
      */
     public function redirected(string $uri, Headers $headers): self
     {
-        $requiresApproval = $this->suppliedUri === null
-            || $this->uriSource === OutboundUriSource::PSR_APPROVAL_MATCH;
+        if ($this->suppliedUri === null || $this->uriSource === OutboundUriSource::PSR_APPROVAL_MATCH) {
+            return $this->pendingRedirect($uri, $headers);
+        }
 
-        return new self(
-            method: $this->method,
-            uri: $requiresApproval ? new PendingOutboundUri($uri) : $uri,
-            headers: $headers,
-            protocol: $this->protocol,
-            cancellation: $this->cancellation,
-            deadline: $this->deadline,
-            uriSource: OutboundUriSource::REDIRECT,
-        );
+        return $this->copyForRedirect($uri, $headers);
     }
 
     /**
@@ -92,7 +98,7 @@ final readonly class ClientRequest
             return $this->protocol->destinationPolicy->authorize($this->uri);
         }
         if ($this->suppliedUri === null) {
-            throw new InvalidArgumentException('PSR outbound requests need an approved URI or a configured destination policy.');
+            throw new InvalidArgumentException('Outbound requests need an approved URI or a configured destination policy.');
         }
 
         return $this->suppliedUri;
@@ -174,6 +180,20 @@ final readonly class ClientRequest
         }
 
         return $this->withEncodedUpload(new ClientGzipUpload($this->body, $maxInputBytes), ContentCoding::GZIP);
+    }
+
+    /** @throws \InvalidArgumentException */
+    private function copyForRedirect(string|PendingOutboundUri $uri, Headers $headers): self
+    {
+        return new self(
+            method: $this->method,
+            uri: $uri,
+            headers: $headers,
+            protocol: $this->protocol,
+            cancellation: $this->cancellation,
+            deadline: $this->deadline,
+            uriSource: OutboundUriSource::REDIRECT,
+        );
     }
 
     private function hasUploadRepresentationMetadata(): bool

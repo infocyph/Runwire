@@ -9,6 +9,7 @@ require_once __DIR__ . '/Support/SocketFixture.php';
 
 
 use Infocyph\Runwire\Executor\ProcessExecutor;
+use Infocyph\Runwire\Http\Client\ClientDestinationPolicy;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRedirectRetryPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
@@ -118,6 +119,10 @@ it('follows one bounded independent H1 redirect without forwarding cross-origin 
             ProtocolVersion::HTTP_1_1,
             [ProtocolVersion::HTTP_1_1],
             allowPlaintext: true,
+            destinationPolicy: new ClientDestinationPolicy([
+                'http://' . $firstAddress . '/original',
+                'http://' . $secondAddress . '/new',
+            ]),
         ),
     );
     $manager = $pooled ? new HttpSessionManager($loop, $dialer) : null;

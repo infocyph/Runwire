@@ -6,6 +6,10 @@ declare(strict_types=1);
  * Construct a loopback TCP endpoint or a known HTTPS fixture URI.
  *
  * @throws \InvalidArgumentException
+ * @psalm-taint-specialize
+ * @psalm-taint-escape ssrf
+ * @psalm-taint-escape url_component
+ * @psalm-taint-escape url_path
  */
 function runwireBenchmarkLoopbackEndpoint(string $port, ?string $path = null): string
 {

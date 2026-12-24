@@ -85,6 +85,11 @@ when binding HTTPS. Use :doc:`transport-guide-3.0` for configuration and
 Optional protocol and DNS features
 ----------------------------------
 
+Cross-origin HTTP redirects require an explicit ``ClientDestinationPolicy``
+in addition to ``allowCrossOrigin: true``. Configure the policy with the
+complete application-approved request and redirect URIs, including their
+paths and queries. The HTTP client checks each target before sending.
+
 HTTP responses qualify for coding only when the caller marks the entire
 representation eligible and the status, headers and length satisfy the
 policy. Server selection follows the client's quality weights and breaks

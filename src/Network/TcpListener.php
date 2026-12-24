@@ -113,10 +113,15 @@ final class TcpListener
             throw new ListenerException(sprintf('Unable to make TCP listener "%s" non-blocking.', $address));
         }
         $boundAddress = stream_socket_get_name($stream, false);
+        if (!is_string($boundAddress) || $boundAddress === '') {
+            fclose($stream);
+
+            throw new ListenerException('Unable to read the bound TCP listener address.');
+        }
 
         return new self(
             $stream,
-            is_string($boundAddress) ? $boundAddress : $address,
+            $boundAddress,
             $options,
             $connectionLimits,
             $tls,
