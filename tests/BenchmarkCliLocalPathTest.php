@@ -5,6 +5,16 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/benchmarks/cli_local_paths.php';
 require_once dirname(__DIR__) . '/benchmarks/comparative_evidence.php';
 
+it('builds only fixed loopback fixture endpoints with bounded decimal ports', function (): void {
+    expect(runwireBenchmarkLoopbackEndpoint('00001', '/echo'))->toBe('https://localhost:1/echo')
+        ->and(runwireBenchmarkLoopbackEndpoint('65535'))->toBe('tcp://127.0.0.1:65535');
+
+    foreach (['0', '65536', str_repeat('9', 30), '443/path', '443@peer.invalid'] as $port) {
+        expect(fn (): string => runwireBenchmarkLoopbackEndpoint($port))->toThrow(InvalidArgumentException::class);
+    }
+    expect(fn (): string => runwireBenchmarkLoopbackEndpoint('443', '/unknown'))->toThrow(InvalidArgumentException::class);
+});
+
 it('accepts regular local benchmark evidence and refuses stream wrappers', function (): void {
     $path = tempnam(sys_get_temp_dir(), 'runwire-cli-source-');
     \PHPUnit\Framework\Assert::assertIsString($path);

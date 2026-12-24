@@ -604,6 +604,9 @@ final class ProcessExecutor
         }
     }
 
+    /**
+     * @throws \Throwable If a completion callback or pump scheduling fails.
+     */
     private function settle(int $id, mixed $value, ?Throwable $error): void
     {
         $job = $this->jobs[$id] ?? null;

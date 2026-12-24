@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Infocyph\Runwire\Http\Client\ClientDestinationPolicy;
+use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Http2MultiplexConnection;
 use Infocyph\Runwire\Http\Http2\Http2Connection;
@@ -21,6 +23,7 @@ use Infocyph\Runwire\WebSocket\WebSocketSession;
 use Infocyph\Runwire\WebSocket\WebSocketUpgrade;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require_once dirname(__DIR__, 2) . '/benchmarks/cli_local_paths.php';
 
 /** @throws \Throwable */
 function exerciseOutboundWebSocket(WebSocketSession $session, bool $compression, string $payload, string &$echo): void
@@ -51,8 +54,12 @@ function verifyOutboundWebSocket(?Http2MultiplexConnection $owner, array $comple
 }
 
 /** @throws \Throwable */
-function qualifyOutboundWebSocket(string $certificate, int $port, bool $compress): void
+function qualifyOutboundWebSocket(string $certificate, string $port, bool $compress): void
 {
+    $webSocketUri = runwireBenchmarkLoopbackEndpoint($port, '/echo');
+    $siblingUri = runwireBenchmarkLoopbackEndpoint($port, '/sibling');
+    $endpoint = runwireBenchmarkLoopbackEndpoint($port);
+    $policy = new ClientProtocolPolicy(destinationPolicy: new ClientDestinationPolicy([$webSocketUri, $siblingUri]));
     $loop = new SelectLoop();
     $dialer = new Dialer($loop);
     $watchdog = $loop->delay(6.0, $loop->stop(...));
@@ -66,13 +73,14 @@ function qualifyOutboundWebSocket(string $certificate, int $port, bool $compress
             $loop->stop();
         }
     };
-    $origin = 'https://localhost:' . $port;
     $payload = str_repeat('independent outbound echo ', 128);
     $dialer->connect(
-        'tcp://127.0.0.1:' . $port,
+        $endpoint,
         static function (?Connection $connection, ?Throwable $failure) use (
             $loop,
-            $origin,
+            $webSocketUri,
+            $siblingUri,
+            $policy,
             $compress,
             $record,
             $payload,
@@ -87,7 +95,9 @@ function qualifyOutboundWebSocket(string $certificate, int $port, bool $compress
                 $loop,
                 $connection,
                 static function (Http2MultiplexConnection $transport) use (
-                    $origin,
+                    $webSocketUri,
+                    $siblingUri,
+                    $policy,
                     $compress,
                     $record,
                     $payload,
@@ -95,7 +105,7 @@ function qualifyOutboundWebSocket(string $certificate, int $port, bool $compress
                     &$echo,
                 ): void {
                     $transport->openWebSocket(
-                        new ClientRequest('CONNECT', $origin . '/echo'),
+                        new ClientRequest('CONNECT', $webSocketUri, protocol: $policy),
                         static function (WebSocketSession $session) use ($compress, &$echo, $payload): void {
                             exerciseOutboundWebSocket($session, $compress, $payload, $echo);
                         },
@@ -104,7 +114,7 @@ function qualifyOutboundWebSocket(string $certificate, int $port, bool $compress
                         new WebSocketOptions()->withCompression($compress),
                     );
                     $transport->request(
-                        new ClientRequest('GET', $origin . '/sibling'),
+                        new ClientRequest('GET', $siblingUri, protocol: $policy),
                         static function (): void {},
                         static function (string $bytes) use (&$sibling): void {
                             $sibling .= $bytes;
@@ -130,7 +140,7 @@ function qualifyOutboundWebSocket(string $certificate, int $port, bool $compress
 }
 
 if (($argv[1] ?? null) === 'outbound') {
-    qualifyOutboundWebSocket($argv[2] ?? '', (int) ($argv[3] ?? 0), ($argv[4] ?? '') === 'deflate');
+    qualifyOutboundWebSocket($argv[2] ?? '', $argv[3] ?? '', ($argv[4] ?? '') === 'deflate');
 
     return;
 }

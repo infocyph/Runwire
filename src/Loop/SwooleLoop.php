@@ -404,6 +404,9 @@ final class SwooleLoop implements LoopDiagnosticsProviderInterface, LoopInterfac
         return null;
     }
 
+    /**
+     * @throws \Throwable If the deferred callback or idle check scheduling fails.
+     */
     private function dispatchDeferred(int $id): void
     {
         $callback = $this->deferred[$id] ?? null;

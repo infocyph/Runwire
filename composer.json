@@ -91,7 +91,7 @@
                         "reason": "Reviewed bounded local evidence and validated Composer checkout boundaries, covered by CLI path and bootstrap regression tests.",
                         "security": {
                             "sanitizer": "benchmarks/cli_local_paths.php",
-                            "sha256": "fd5811d95e01b0ac80daae041d9b7d4f77ef848fd1032fc32637ada9144630ae",
+                            "sha256": "a5bb8d27bdc2aedc87163385227e27c8bbb979267a3d2402952483975210a97f",
                             "tests": [
                                 "tests/BenchmarkCliLocalPathTest.php"
                             ]
@@ -106,7 +106,7 @@
                         "reason": "Reviewed bounded local evidence and validated Composer checkout boundaries, covered by CLI path and bootstrap regression tests.",
                         "security": {
                             "sanitizer": "benchmarks/cli_local_paths.php",
-                            "sha256": "fd5811d95e01b0ac80daae041d9b7d4f77ef848fd1032fc32637ada9144630ae",
+                            "sha256": "a5bb8d27bdc2aedc87163385227e27c8bbb979267a3d2402952483975210a97f",
                             "tests": [
                                 "tests/BenchmarkCliLocalPathTest.php"
                             ]
@@ -121,7 +121,7 @@
                         "reason": "Reviewed bounded local evidence and validated Composer checkout boundaries, covered by CLI path and bootstrap regression tests.",
                         "security": {
                             "sanitizer": "benchmarks/cli_local_paths.php",
-                            "sha256": "fd5811d95e01b0ac80daae041d9b7d4f77ef848fd1032fc32637ada9144630ae",
+                            "sha256": "a5bb8d27bdc2aedc87163385227e27c8bbb979267a3d2402952483975210a97f",
                             "tests": [
                                 "tests/BenchmarkCliLocalPathTest.php"
                             ]
@@ -136,7 +136,7 @@
                         "reason": "Reviewed bounded local evidence and validated Composer checkout boundaries, covered by CLI path and bootstrap regression tests.",
                         "security": {
                             "sanitizer": "benchmarks/cli_local_paths.php",
-                            "sha256": "fd5811d95e01b0ac80daae041d9b7d4f77ef848fd1032fc32637ada9144630ae",
+                            "sha256": "a5bb8d27bdc2aedc87163385227e27c8bbb979267a3d2402952483975210a97f",
                             "tests": [
                                 "tests/BenchmarkCliLocalPathTest.php"
                             ]
@@ -151,7 +151,7 @@
                         "reason": "Reviewed bounded local evidence and validated Composer checkout boundaries, covered by CLI path and bootstrap regression tests.",
                         "security": {
                             "sanitizer": "benchmarks/cli_local_paths.php",
-                            "sha256": "fd5811d95e01b0ac80daae041d9b7d4f77ef848fd1032fc32637ada9144630ae",
+                            "sha256": "a5bb8d27bdc2aedc87163385227e27c8bbb979267a3d2402952483975210a97f",
                             "tests": [
                                 "tests/BenchmarkCliLocalPathTest.php"
                             ]

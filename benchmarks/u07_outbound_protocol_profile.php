@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/cli_local_paths.php';
 require_once __DIR__ . '/process_usage.php';
 
 use Infocyph\Runwire\Executor\ProcessExecutor;
+use Infocyph\Runwire\Http\Client\ClientDestinationPolicy;
 use Infocyph\Runwire\Http\Client\ClientProtocolPolicy;
 use Infocyph\Runwire\Http\Client\ClientRequest;
 use Infocyph\Runwire\Http\Client\Http1OutboundClient;
@@ -24,7 +26,7 @@ if (!isset($argc, $argv)) {
     throw new \RuntimeException('CLI arguments are unavailable.');
 }
 if ($argc !== 5 || !in_array($argv[1], ['h1', 'h2'], true)
-    || !ctype_digit($argv[2]) || !ctype_digit($argv[4]) || !is_file($argv[3])) {
+    || !ctype_digit($argv[4]) || !is_file($argv[3])) {
     throw new InvalidArgumentException('Expected H1/H2 protocol, TCP port, CA file and samples.');
 }
 $kind = $argv[1];
@@ -36,11 +38,11 @@ $version = match ($kind) {
     'h1' => ProtocolVersion::HTTP_1_1,
     'h2' => ProtocolVersion::HTTP_2,
 };
-$port = (int) $argv[2];
+$peerUri = runwireBenchmarkLoopbackEndpoint($argv[2], '/interop?q=1');
 $request = new ClientRequest(
     'GET',
-    'https://localhost:' . $port . '/interop?q=1',
-    protocol: new ClientProtocolPolicy($version, [$version]),
+    $peerUri,
+    protocol: new ClientProtocolPolicy($version, [$version], destinationPolicy: new ClientDestinationPolicy([$peerUri])),
 );
 $latencies = [];
 $warmups = 4;
