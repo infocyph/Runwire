@@ -51,6 +51,7 @@ class H2Bench:
         if self.case.get("scenario") == "pressure":
             raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
         context = ssl.create_default_context(cafile=self.ca_file)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         if self.ca_file is None:
             context.check_hostname = False
             context.verify_mode = ssl.CERT_NONE
