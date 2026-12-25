@@ -15,7 +15,6 @@ use Infocyph\Runwire\Protocol\FramedConnection;
 use Infocyph\Runwire\Protocol\LineCodec;
 use Infocyph\Runwire\Supervisor\Internal\ShutdownCoordinator;
 use Infocyph\Runwire\Supervisor\Supervisor;
-use Infocyph\Runwire\Supervisor\SupervisorStatus;
 use Infocyph\Runwire\Supervisor\WorkerStatus;
 use JsonException;
 use LogicException;
@@ -285,10 +284,11 @@ final class ControlServer
     /** @return array<string, mixed> */
     private function statusArray(): array
     {
-        $status = $this->supervisor?->status();
-        if (!$status instanceof SupervisorStatus) {
+        $supervisor = $this->supervisor;
+        if ($supervisor === null) {
             return [];
         }
+        $status = $supervisor->status();
 
         return [
             'runtime_id' => $status->runtimeId,
@@ -310,6 +310,7 @@ final class ControlServer
             'pending_restart_count' => $status->pendingRestartCount,
             'lifecycle_listener_failures' => $status->lifecycleListenerFailures,
             'lifecycle_listener_failure_counts' => $status->lifecycleListenerFailureCounts,
+            'lifecycle_log_dropped_events' => $supervisor->lifecycleLogDroppedEvents(),
             'exit_reason_counts' => $status->exitReasonCounts,
             'restart_reason_counts' => $status->restartReasonCounts,
             'health' => $status->health->toArray(),

@@ -14,6 +14,8 @@ use Throwable;
 /** Owns opt-in supervisor resource policy and explicit process memory diagnostics. */
 final class SupervisorResources
 {
+    private ?LifecycleLog $lifecycleLog = null;
+
     private int $observerFailures = 0;
 
     private ?PeriodicTaskRegistry $periodic = null;
@@ -25,6 +27,21 @@ final class SupervisorResources
 
     /** Bind observations to the owning supervisor process. */
     public function __construct(private readonly int $masterPid) {}
+
+    /**
+     * Configure the optional lifecycle log before startup.
+     * @param resource $stream
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function configureLifecycleLog(mixed $stream, LoopInterface $loop, string $runtimeId, bool $started): void
+    {
+        if ($started || $this->lifecycleLog !== null) {
+            throw new LogicException('Lifecycle logging must be configured once before supervisor startup.');
+        }
+
+        $this->lifecycleLog = new LifecycleLog($stream, $loop, $runtimeId);
+    }
 
     /**
      * Configure exactly one optional observer before startup, using the existing bounded periodic owner.
@@ -91,10 +108,22 @@ final class SupervisorResources
         ($this->watchdog ??= new WorkerWatchdog())->configure($group, $interval, $timeout, $children, $expire);
     }
 
+    /** Retire the optional log drain after the last supervisor lifecycle event. */
+    public function finishLifecycleLog(): void
+    {
+        $this->lifecycleLog?->finish();
+    }
+
     /** Return zero for groups without an enabled reactor watchdog. */
     public function heartbeatInterval(string $group): float
     {
         return $this->watchdog?->interval($group) ?? 0.0;
+    }
+
+    /** Return the number of dropped log records when a sink has been configured. */
+    public function lifecycleLogDroppedEvents(): ?int
+    {
+        return $this->lifecycleLog?->dropped();
     }
 
     /** Return the saturating count of observation or export failures. */
@@ -167,6 +196,12 @@ final class SupervisorResources
         }
 
         return ['memoryHeadroomBytes' => max(0, $headroom - $reserveBytes), 'workerMemoryBytes' => $cost];
+    }
+
+    /** Attach the optional logger before the first supervisor lifecycle event. */
+    public function startLifecycleLog(LifecycleEmitter $emitter): void
+    {
+        $this->lifecycleLog?->start($emitter);
     }
 
     /**

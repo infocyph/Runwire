@@ -63,6 +63,7 @@ If this is your first visit, read :doc:`start` and
    process-supervision-4.1
    host-compatibility-3.0
    production-operations-3.0
+   monitoring
    operations-exercises-3.0
    observability-handbook-3.0
    troubleshooting-handbook-3.0

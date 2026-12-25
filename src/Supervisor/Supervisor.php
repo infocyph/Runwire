@@ -227,6 +227,26 @@ final class Supervisor
         return $this;
     }
 
+    /** Return the cumulative lifecycle log drops, or null when logging is disabled. */
+    public function lifecycleLogDroppedEvents(): ?int
+    {
+        return $this->resources->lifecycleLogDroppedEvents();
+    }
+
+    /**
+     * Enable bounded newline-delimited lifecycle logging before startup.
+     * The caller owns the writable nonblocking pipe or socket.
+     * @param resource $stream
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function logTo(mixed $stream): self
+    {
+        $this->resources->configureLifecycleLog($stream, $this->loop, $this->runtimeId, $this->started);
+
+        return $this;
+    }
+
     /**
      * Schedule optional supervisor process-memory observation and export before startup.
      * @param callable(?array{total:array{processCount:int,rssBytes:int,pssBytes:int|null},workers:array<int,array{processCount:int,rssBytes:int,pssBytes:int|null}>}):void $observer
@@ -365,6 +385,7 @@ final class Supervisor
                 function (): void {
                     $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPED, $this->now()));
                 },
+                $this->resources->finishLifecycleLog(...),
             );
         }
 
@@ -872,6 +893,7 @@ final class Supervisor
     /** @throws \Throwable */
     private function runStarted(): void
     {
+        $this->resources->startLifecycleLog($this->events);
         $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STARTING, $this->now()));
         if ($this->stopping) {
             return;

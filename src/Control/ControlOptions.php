@@ -9,6 +9,8 @@ use InvalidArgumentException;
 /** Defines validated limits and socket settings for the runtime control server. */
 final readonly class ControlOptions
 {
+    public const int MAX_RESPONSE_BYTES = 8_388_608;
+
     /**
      * Creates and validates control socket limits, permissions, and timeouts.
      * @throws \InvalidArgumentException
@@ -31,7 +33,7 @@ final readonly class ControlOptions
         if ($maxRequestBytes < 256 || $maxRequestBytes > 65_536) {
             throw new InvalidArgumentException('Control request limit must be between 256 and 65536 bytes.');
         }
-        if ($maxResponseBytes < 1_024 || $maxResponseBytes > 8_388_608) {
+        if ($maxResponseBytes < 1_024 || $maxResponseBytes > self::MAX_RESPONSE_BYTES) {
             throw new InvalidArgumentException('Control response limit must be between 1024 and 8388608 bytes.');
         }
         if ($maxConnections < 1 || $maxConnections > 256) {

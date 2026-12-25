@@ -67,6 +67,9 @@
             "Infocyph\\Runwire\\Tests\\": "tests/"
         }
     },
+    "bin": [
+        "bin/runwire"
+    ],
     "config": {
         "allow-plugins": {
             "ergebnis/composer-normalize": true,

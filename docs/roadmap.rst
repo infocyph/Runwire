@@ -49,6 +49,9 @@ and rollback. Release qualification is in progress.
    * - Native asynchronous DNS
      - Explicit Swoole/OpenSwoole native coroutine resolver; portable default uses bounded workers
      - Opt-in loop-scoped selection prefers verified native coroutine DNS and otherwise uses bounded worker DNS
+   * - Native supervisor monitoring
+     - Programmatic supervisor status and lifecycle events over PHP APIs, with an optional local control socket
+     - Composer status command with text and JSON snapshots, bounded watch and opt-in structured lifecycle logs. See :doc:`monitoring`.
    * - Inherited socket activation
      - Explicit Linux capability with an optional native extension and validated descriptor adoption
      - Removed for 5.0. Register listeners directly with the runtime.
