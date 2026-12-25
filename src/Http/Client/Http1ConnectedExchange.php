@@ -67,6 +67,7 @@ final class Http1ConnectedExchange
      * @param callable(string):void $onBody
      * @param callable(?Connection, ?Throwable):void $onComplete
      * @throws \InvalidArgumentException
+     * @throws \Infocyph\Runwire\Exception\RuntimeUnavailableException
      */
     public function __construct(
         private readonly LoopInterface $loop,
