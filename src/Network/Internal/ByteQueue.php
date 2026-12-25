@@ -104,6 +104,12 @@ final class ByteQueue
 
             return;
         }
+        $available = strlen($this->chunks[$this->head]) - $this->headOffset;
+        if ($bytes <= $available) {
+            $this->consumeHead($bytes, $available);
+
+            return;
+        }
 
         $this->crlfScanIndex = 0;
         $remaining = $bytes;
@@ -263,11 +269,11 @@ final class ByteQueue
         }
 
         $remaining = min($maxBytes, $this->bytes);
-        // Reuse the existing audited accounting path for one-chunk reads:
-        // no temporary parts array, no duplicate budget/compaction logic.
-        if ($remaining <= strlen($this->chunks[$this->head]) - $this->headOffset) {
-            $result = $this->front($remaining);
-            $this->discard($remaining);
+        $chunk = $this->chunks[$this->head];
+        $available = strlen($chunk) - $this->headOffset;
+        if ($remaining <= $available) {
+            $result = substr($chunk, $this->headOffset, $remaining);
+            $this->consumeHead($remaining, $available);
 
             return $result;
         }
@@ -294,6 +300,30 @@ final class ByteQueue
         }
         $this->chunks = array_values($this->chunks);
         $this->head = 0;
+    }
+
+    /** Advance within the current chunk or retire it after an exact-length consumption. */
+    private function consumeHead(int $bytes, int $available): void
+    {
+        if ($bytes === $this->bytes) {
+            $this->clear();
+
+            return;
+        }
+
+        $this->crlfScanIndex = 0;
+        $this->bytes -= $bytes;
+        $this->budget?->release($bytes);
+        if ($bytes < $available) {
+            $this->headOffset += $bytes;
+
+            return;
+        }
+
+        unset($this->chunks[$this->head]);
+        ++$this->head;
+        $this->headOffset = 0;
+        $this->compact();
     }
 
     /** Consume a partial or offset chunk sequence with aggregate accounting. */
