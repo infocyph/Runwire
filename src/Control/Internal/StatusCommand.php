@@ -42,9 +42,12 @@ final class StatusCommand
     /** @param array<array-key, mixed> $status */
     private static function healthy(array $status): bool
     {
-        $health = $status['health'] ?? null;
+        if (!is_array($status['health'] ?? null)) {
+            return false;
+        }
+        $health = $status['health'];
 
-        return is_array($health) && $health['live'] === true && $health['ready'] === true
+        return $health['live'] === true && $health['ready'] === true
             && $health['healthy'] === true && $health['draining'] === false;
     }
 
@@ -95,12 +98,10 @@ final class StatusCommand
             self::text($status['worker_count'] ?? null),
             self::text($status['pending_restart_count'] ?? null),
         ));
-        $dropped = $status['lifecycle_log_dropped_events'] ?? null;
-        if (is_int($dropped)) {
-            fwrite($output, sprintf("Dropped lifecycle records %d\n", $dropped));
+        if (is_int($status['lifecycle_log_dropped_events'] ?? null)) {
+            fwrite($output, sprintf("Dropped lifecycle records %d\n", $status['lifecycle_log_dropped_events']));
         }
-        $workers = $status['workers'] ?? null;
-        foreach (is_array($workers) ? $workers : [] as $worker) {
+        foreach (is_array($status['workers'] ?? null) ? $status['workers'] : [] as $worker) {
             if (!is_array($worker)) {
                 continue;
             }

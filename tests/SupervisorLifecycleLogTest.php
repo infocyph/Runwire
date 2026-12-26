@@ -64,6 +64,7 @@ it('writes correlated supervisor events around a worker restart and shutdown', f
             $record = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
             Assert::assertIsArray($record);
             expect($record['runtime_id'])->toBe($runtimeId);
+            Assert::assertIsString($record['event']);
             $events[] = $record['event'];
         }
         expect($seen)->toBe(2)
