@@ -26,9 +26,10 @@ from adaptive_benchmark import Measurement, metadata, phase_plan, workload
 
 
 class H2Bench:
-    def __init__(self, port: int, server_pid: int, payload_bytes: int) -> None:
+    def __init__(self, port: int, server_pid: int, payload_bytes: int, ca_file: str | None = None) -> None:
         self.port, self.server_pid, self.payload_bytes = port, server_pid, payload_bytes
         self.case = workload()
+        self.ca_file = ca_file
         # The five-pair fixed workload sends identical immutable headers and
         # expected payloads; avoid allocating these on every client request.
         self.fixed_headers = [
@@ -49,9 +50,11 @@ class H2Bench:
         raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         if self.case.get("scenario") == "pressure":
             raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
-        context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
+        context = ssl.create_default_context(cafile=self.ca_file)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        if self.ca_file is None:
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
         context.set_alpn_protocols(["h2"])
         self.sock = context.wrap_socket(raw, server_hostname="localhost")
         self.sock.settimeout(0.2)

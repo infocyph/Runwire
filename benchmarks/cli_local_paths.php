@@ -3,6 +3,31 @@
 declare(strict_types=1);
 
 /**
+ * Construct a loopback TCP endpoint or a known HTTPS fixture URI.
+ *
+ * @throws \InvalidArgumentException
+ * @psalm-taint-specialize
+ * @psalm-taint-escape ssrf
+ * @psalm-taint-escape url_component
+ * @psalm-taint-escape url_path
+ */
+function runwireBenchmarkLoopbackEndpoint(string $port, ?string $path = null): string
+{
+    $number = (int) $port;
+    if (!ctype_digit($port) || $number < 1 || $number > 65_535) {
+        throw new InvalidArgumentException('The peer TCP port must be a decimal integer between 1 and 65535.');
+    }
+
+    return match ($path) {
+        null => 'tcp://127.0.0.1:' . $number,
+        '/echo' => 'https://localhost:' . $number . '/echo',
+        '/sibling' => 'https://localhost:' . $number . '/sibling',
+        '/interop?q=1' => 'https://localhost:' . $number . '/interop?q=1',
+        default => throw new InvalidArgumentException('Unknown HTTPS loopback fixture path.'),
+    };
+}
+
+/**
  * Accept only an existing regular local CLI evidence file. This intentionally
  * permits an operator-selected source, but no stream-wrapper network or
  * virtual-file source can cross the read boundary.

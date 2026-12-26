@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Infocyph\Runwire\Http\Http2\Internal;
 
 use Closure;
+use Infocyph\Runwire\Http\Client\Internal\Http2WebSocketUpload;
+use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Network\Enum\CloseReason;
 use Infocyph\Runwire\Network\Enum\WriteState;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
@@ -26,6 +28,11 @@ final class Http2WebSocketTransport
 
     private ?Closure $onEof = null;
 
+    private ?StreamingRequestBody $outboundBody = null;
+
+    /** @var (Closure():void)|null */
+    private ?Closure $outboundDrain = null;
+
     private ?object $owner = null;
 
     private bool $paused = false;
@@ -35,6 +42,8 @@ final class Http2WebSocketTransport
 
     /** @var (Closure(string, bool):WriteResult)|null */
     private ?Closure $send;
+
+    private ?Http2WebSocketUpload $upload = null;
 
     /**
      * @param callable(string,bool):WriteResult $send
@@ -48,6 +57,21 @@ final class Http2WebSocketTransport
     ) {
         $this->send = $send(...);
         $this->reset = $reset(...);
+    }
+
+    /** @param callable(CloseReason):void $reset */
+    public static function outbound(
+        StreamingRequestBody $body,
+        Http2WebSocketUpload $upload,
+        ?ByteBudget $budget,
+        callable $reset,
+    ): self {
+        $transport = new self(null, $budget, $upload->write(...), $reset);
+        $transport->outboundBody = $body;
+        $transport->upload = $upload;
+        $upload->transport = $transport;
+
+        return $transport;
     }
 
     /** Abort only the extended CONNECT stream. */
@@ -81,7 +105,7 @@ final class Http2WebSocketTransport
     /** Notify EOF after a bounded parser turn, not before its last buffered frame. */
     public function finishReadTurn(): void
     {
-        if (!$this->closed && $this->stream?->body->eof() === true && !$this->paused) {
+        if (!$this->closed && $this->body()?->eof() === true && !$this->paused) {
             $eof = $this->onEof;
             $this->onEof = null;
             $eof?->__invoke();
@@ -97,8 +121,8 @@ final class Http2WebSocketTransport
      */
     public function handoffCallbacks(object $owner, callable $onData, callable $onDrain, callable $onEof): void
     {
-        $stream = $this->stream;
-        if ($this->owner !== null || $stream === null || $this->closed) {
+        $body = $this->body();
+        if ($this->owner !== null || $body === null || $this->closed) {
             throw new LogicException('HTTP/2 WebSocket stream has no available callback ownership.');
         }
         $this->owner = $owner;
@@ -106,24 +130,35 @@ final class Http2WebSocketTransport
         $this->onEof = $onEof(...);
         $reference = WeakReference::create($this);
         $drain = $onDrain(...);
-        $stream->drainCallback = static function () use ($reference, $drain): void {
+        $callback = static function () use ($reference, $drain): void {
             try {
                 $drain();
             } catch (Throwable) {
                 $reference->get()?->abort(CloseReason::WRITE_ERROR);
             }
         };
+        if ($this->stream !== null) {
+            $this->stream->drainCallback = $callback;
+        } else {
+            $this->outboundDrain = $callback;
+        }
         $notify = static function () use ($reference): void {
             $reference->get()?->notifyData();
         };
-        $stream->body->onData($notify);
-        $stream->body->onEnd($notify);
+        $body->onData($notify);
+        $body->onEnd($notify);
     }
 
     /** Report stream-local write pressure. */
     public function isWritePressured(): bool
     {
-        return $this->stream->writePressured ?? false;
+        return $this->stream->writePressured ?? $this->upload?->pressured() ?? false;
+    }
+
+    /** Notify the outbound session after its upload queue falls below the low watermark. */
+    public function notifyOutboundDrain(): void
+    {
+        $this->outboundDrain?->__invoke();
     }
 
     /** @param callable():void $callback */
@@ -147,7 +182,7 @@ final class Http2WebSocketTransport
     /** Report bytes still owned by the stream scheduler. */
     public function pendingWriteBytes(): int
     {
-        return $this->stream?->outbound->bytes() ?? 0;
+        return $this->stream?->outbound->bytes() ?? $this->upload?->bytes() ?? 0;
     }
 
     /**
@@ -156,13 +191,13 @@ final class Http2WebSocketTransport
      */
     public function read(int $maxBytes = PHP_INT_MAX): string
     {
-        return $this->paused || $this->closed ? '' : ($this->stream?->body->read($maxBytes) ?? '');
+        return $this->paused || $this->closed ? '' : ($this->body()?->read($maxBytes) ?? '');
     }
 
     /** Report readable data, independently of the connection's other streams. */
     public function receivedBytes(): int
     {
-        return $this->paused || $this->closed ? 0 : ($this->stream?->body->bufferedBytes() ?? 0);
+        return $this->paused || $this->closed ? 0 : ($this->body()?->bufferedBytes() ?? 0);
     }
 
     /** Retire callbacks belonging to the exact WebSocket session. */
@@ -174,6 +209,7 @@ final class Http2WebSocketTransport
         $this->owner = null;
         $this->onData = null;
         $this->onEof = null;
+        $this->outboundDrain = null;
         if ($this->stream !== null) {
             $this->stream->drainCallback = null;
         }
@@ -203,6 +239,9 @@ final class Http2WebSocketTransport
         }
 
         $this->stream = null;
+        $this->upload = null;
+        $this->outboundBody = null;
+        $this->outboundDrain = null;
         $this->send = null;
         $this->reset = null;
 
@@ -221,6 +260,11 @@ final class Http2WebSocketTransport
         }
 
         return ($this->send)($data, false);
+    }
+
+    private function body(): ?StreamingRequestBody
+    {
+        return $this->stream->body ?? $this->outboundBody;
     }
 
     private function notifyData(): void

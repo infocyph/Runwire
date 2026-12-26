@@ -34,6 +34,12 @@ lengths. HTTP/2 additionally rejects surrounding whitespace in decoded
 field values. Hosted adapters can validate only the metadata exposed by
 the host. Raw framing remains the host's responsibility.
 
+Mark HTTP representations and WebSocket messages eligible for compression
+only after checking the complete payload. Leave secret-bearing messages
+ineligible when an untrusted peer can influence their contents. Reuse
+``HttpCompressionPolicy`` within the owning worker or route so its codec
+and native memory admission limits cover concurrent exchanges.
+
 Inbound defense in depth
 ------------------------
 

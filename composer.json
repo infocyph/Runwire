@@ -41,6 +41,7 @@
         "psr/http-server-middleware": "^1.0"
     },
     "suggest": {
+        "ext-brotli": "Enables optional Brotli encoding for streaming HTTP requests and responses.",
         "ext-event": "Enables the scalable native event-loop backend.",
         "ext-openssl": "Enables native TLS listeners and HTTP/2 ALPN negotiation.",
         "ext-openswoole": "Enables the OpenSwoole host runtime and coroutine/event-loop integration.",
@@ -50,6 +51,7 @@
         "ext-swoole": "Enables the Swoole host runtime and coroutine/event-loop integration.",
         "ext-zend-opcache": "Enables persistent bytecode caching for lower startup and runtime overhead.",
         "ext-zlib": "Enables explicit streaming gzip request and response compression.",
+        "ext-zstd": "Enables optional Zstandard encoding for streaming HTTP requests and responses.",
         "psr/http-factory": "Optional PSR-17 factories for constructing PHP-FIG response metadata and outbound requests.",
         "psr/http-message": "Optional PSR-7 message interfaces for header and bodyless client request interoperability."
     },
@@ -65,6 +67,9 @@
             "Infocyph\\Runwire\\Tests\\": "tests/"
         }
     },
+    "bin": [
+        "bin/runwire"
+    ],
     "config": {
         "allow-plugins": {
             "ergebnis/composer-normalize": true,
@@ -89,7 +94,7 @@
                         "reason": "Reviewed bounded local evidence and validated Composer checkout boundaries, covered by CLI path and bootstrap regression tests.",
                         "security": {
                             "sanitizer": "benchmarks/cli_local_paths.php",
-                            "sha256": "fd5811d95e01b0ac80daae041d9b7d4f77ef848fd1032fc32637ada9144630ae",
+                            "sha256": "0bbbc72a95ae5f64f6cc160abd812e3b21e3eefad869427e8d9f4f4544b78c01",
                             "tests": [
                                 "tests/BenchmarkCliLocalPathTest.php"
                             ]
@@ -101,10 +106,10 @@
                         "paths": [
                             "benchmarks/cli_local_paths.php"
                         ],
-                        "reason": "Reviewed bounded local evidence and validated Composer checkout boundaries, covered by CLI path and bootstrap regression tests.",
+                        "reason": "Local evidence inputs reject stream wrappers. Loopback fixture endpoints use a fixed scheme and host, a bounded port, and allowlisted HTTPS paths. CLI boundary regressions cover those constraints.",
                         "security": {
                             "sanitizer": "benchmarks/cli_local_paths.php",
-                            "sha256": "fd5811d95e01b0ac80daae041d9b7d4f77ef848fd1032fc32637ada9144630ae",
+                            "sha256": "0bbbc72a95ae5f64f6cc160abd812e3b21e3eefad869427e8d9f4f4544b78c01",
                             "tests": [
                                 "tests/BenchmarkCliLocalPathTest.php"
                             ]
@@ -116,10 +121,10 @@
                         "paths": [
                             "benchmarks/cli_local_paths.php"
                         ],
-                        "reason": "Reviewed bounded local evidence and validated Composer checkout boundaries, covered by CLI path and bootstrap regression tests.",
+                        "reason": "Local evidence inputs reject stream wrappers. Loopback fixture endpoints use a fixed scheme and host, a bounded port, and allowlisted HTTPS paths. CLI boundary regressions cover those constraints.",
                         "security": {
                             "sanitizer": "benchmarks/cli_local_paths.php",
-                            "sha256": "fd5811d95e01b0ac80daae041d9b7d4f77ef848fd1032fc32637ada9144630ae",
+                            "sha256": "0bbbc72a95ae5f64f6cc160abd812e3b21e3eefad869427e8d9f4f4544b78c01",
                             "tests": [
                                 "tests/BenchmarkCliLocalPathTest.php"
                             ]
@@ -131,10 +136,10 @@
                         "paths": [
                             "benchmarks/cli_local_paths.php"
                         ],
-                        "reason": "Reviewed bounded local evidence and validated Composer checkout boundaries, covered by CLI path and bootstrap regression tests.",
+                        "reason": "Local evidence inputs reject stream wrappers. Loopback fixture endpoints use a fixed scheme and host, a bounded port, and allowlisted HTTPS paths. CLI boundary regressions cover those constraints.",
                         "security": {
                             "sanitizer": "benchmarks/cli_local_paths.php",
-                            "sha256": "fd5811d95e01b0ac80daae041d9b7d4f77ef848fd1032fc32637ada9144630ae",
+                            "sha256": "0bbbc72a95ae5f64f6cc160abd812e3b21e3eefad869427e8d9f4f4544b78c01",
                             "tests": [
                                 "tests/BenchmarkCliLocalPathTest.php"
                             ]
@@ -149,7 +154,7 @@
                         "reason": "Reviewed bounded local evidence and validated Composer checkout boundaries, covered by CLI path and bootstrap regression tests.",
                         "security": {
                             "sanitizer": "benchmarks/cli_local_paths.php",
-                            "sha256": "fd5811d95e01b0ac80daae041d9b7d4f77ef848fd1032fc32637ada9144630ae",
+                            "sha256": "0bbbc72a95ae5f64f6cc160abd812e3b21e3eefad869427e8d9f4f4544b78c01",
                             "tests": [
                                 "tests/BenchmarkCliLocalPathTest.php"
                             ]
@@ -279,6 +284,22 @@
                             ]
                         },
                         "taint": "url_path"
+                    },
+                    {
+                        "directive": "@psalm-taint-escape",
+                        "paths": [
+                            "src/Http/Client/ClientRedirectRetryPolicy.php"
+                        ],
+                        "reason": "The same-origin redirect verifies scheme, host and effective port against the authorized request. Cross-origin targets require exact destination approval. Redirect regressions cover both boundaries.",
+                        "security": {
+                            "sanitizer": "src/Http/Client/ClientRedirectRetryPolicy.php",
+                            "sha256": "1d5b25665114211e860e190d94d607f2df8417173701b2cbec980ac29b32d29b",
+                            "tests": [
+                                "tests/ClientRedirectRetryPolicyTest.php",
+                                "tests/Http1PolicyClientTest.php"
+                            ]
+                        },
+                        "taint": "ssrf"
                     },
                     {
                         "directive": "@psalm-suppress",

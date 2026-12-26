@@ -6,9 +6,11 @@ namespace Infocyph\Runwire\Http\Client;
 
 use Infocyph\Runwire\CancellationToken;
 use Infocyph\Runwire\Http\Client\Internal\PendingOutboundUri;
+use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\Enum\OutboundUriSource;
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\HttpCompressionPolicy;
 use Infocyph\Runwire\RequestDeadline;
 use InvalidArgumentException;
 
@@ -18,7 +20,7 @@ final readonly class ClientRequest
     /** The requested URI. Use uriForSend() at outbound transport boundaries. */
     public string $uri;
 
-    /** The caller-owned URI is absent while a PSR destination awaits authorization. */
+    /** The caller-owned URI is absent while the destination awaits authorization. */
     private ?string $suppliedUri;
 
     /**
@@ -35,8 +37,12 @@ final readonly class ClientRequest
         public ?RequestDeadline $deadline = null,
         public OutboundUriSource $uriSource = OutboundUriSource::DIRECT,
     ) {
-        $this->suppliedUri = is_string($uri) ? $uri : null;
-        $uri = $uri instanceof PendingOutboundUri ? $uri->value : $uri;
+        if ($uri instanceof PendingOutboundUri) {
+            $this->suppliedUri = null;
+            $uri = $uri->value;
+        } else {
+            $this->suppliedUri = $uri;
+        }
         $this->uri = $uri;
         if (preg_match("/^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/D", $method) !== 1) {
             throw new InvalidArgumentException('Outbound HTTP method must be a valid token.');
@@ -61,23 +67,25 @@ final readonly class ClientRequest
     }
 
     /**
-     * @internal Carry the destination requirement to each redirect target.
+     * @internal Require destination approval before sending to a new origin.
+     * @throws \InvalidArgumentException
+     */
+    public function pendingRedirect(string $uri, Headers $headers): self
+    {
+        return $this->copyForRedirect(new PendingOutboundUri($uri), $headers);
+    }
+
+    /**
+     * @internal Carry the destination requirement to a verified same-origin target.
      * @throws \InvalidArgumentException
      */
     public function redirected(string $uri, Headers $headers): self
     {
-        $requiresApproval = $this->suppliedUri === null
-            || $this->uriSource === OutboundUriSource::PSR_APPROVAL_MATCH;
+        if ($this->suppliedUri === null || $this->uriSource === OutboundUriSource::PSR_APPROVAL_MATCH) {
+            return $this->pendingRedirect($uri, $headers);
+        }
 
-        return new self(
-            method: $this->method,
-            uri: $requiresApproval ? new PendingOutboundUri($uri) : $uri,
-            headers: $headers,
-            protocol: $this->protocol,
-            cancellation: $this->cancellation,
-            deadline: $this->deadline,
-            uriSource: OutboundUriSource::REDIRECT,
-        );
+        return $this->copyForRedirect($uri, $headers);
     }
 
     /**
@@ -90,10 +98,35 @@ final readonly class ClientRequest
             return $this->protocol->destinationPolicy->authorize($this->uri);
         }
         if ($this->suppliedUri === null) {
-            throw new InvalidArgumentException('PSR outbound requests need an approved URI or a configured destination policy.');
+            throw new InvalidArgumentException('Outbound requests need an approved URI or a configured destination policy.');
         }
 
         return $this->suppliedUri;
+    }
+
+    /**
+     * Advertise available bounded decoders, preserving an explicit caller preference.
+     * @throws \InvalidArgumentException
+     */
+    public function withAcceptedCompression(HttpCompressionPolicy $policy): self
+    {
+        $codings = $policy->decodedCodings();
+        if ($codings === [] || $this->headers->has('accept-encoding')) {
+            return $this;
+        }
+        $fields = $this->headers->fields();
+        $fields[] = new HeaderField('accept-encoding', implode(', ', array_map(static fn(ContentCoding $coding): string => $coding->value, $codings)));
+
+        return new self(
+            $this->method,
+            $this->suppliedUri ?? new PendingOutboundUri($this->uri),
+            new Headers($fields),
+            $this->body,
+            $this->protocol,
+            $this->cancellation,
+            $this->deadline,
+            $this->uriSource,
+        );
     }
 
     /**
@@ -115,9 +148,29 @@ final readonly class ClientRequest
     }
 
     /**
+     * Use the selected codec policy for an explicitly eligible upload without existing coding or length metadata.
+     * @throws \Throwable
+     */
+    public function withCompressedUpload(HttpCompressionPolicy $policy, bool $eligible, ?int $decodedLength = null, ContentCoding $coding = ContentCoding::GZIP): self
+    {
+        if ($decodedLength !== null && $decodedLength < 0) {
+            throw new InvalidArgumentException('HTTP upload representation length cannot be negative.');
+        }
+        if (!$eligible || $coding === ContentCoding::IDENTITY || ($decodedLength ?? 0) < $policy->minimumDecodedBytes
+            || ($decodedLength ?? 0) > $policy->maxDecodedBytes
+            || $this->body === null || $this->body instanceof ClientGzipUpload || $this->body instanceof ClientCompressedUpload
+            || $this->hasUploadRepresentationMetadata()) {
+            return $this;
+        }
+
+        return $this->withEncodedUpload(ClientCompressedUpload::forPolicy($this->body, $policy, $coding), $coding);
+    }
+
+    /**
      * Opt in to bounded gzip upload; existing coding or encoded length is not rewritten.
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
+     * @throws \Throwable
      */
     public function withGzipBody(int $maxInputBytes = 16_777_216): self
     {
@@ -125,14 +178,43 @@ final readonly class ClientRequest
             || $this->headers->has('content-encoding') || $this->headers->has('content-length')) {
             throw new InvalidArgumentException('Gzip upload requires an uncoded streaming body without an encoded Content-Length.');
         }
+
+        return $this->withEncodedUpload(new ClientGzipUpload($this->body, $maxInputBytes), ContentCoding::GZIP);
+    }
+
+    /** @throws \InvalidArgumentException */
+    private function copyForRedirect(string|PendingOutboundUri $uri, Headers $headers): self
+    {
+        return new self(
+            method: $this->method,
+            uri: $uri,
+            headers: $headers,
+            protocol: $this->protocol,
+            cancellation: $this->cancellation,
+            deadline: $this->deadline,
+            uriSource: OutboundUriSource::REDIRECT,
+        );
+    }
+
+    private function hasUploadRepresentationMetadata(): bool
+    {
+        return array_any(
+            ['content-encoding', 'content-length', 'content-range', 'content-digest', 'repr-digest', 'digest', 'content-md5'],
+            fn(string $field): bool => $this->headers->has($field),
+        );
+    }
+
+    /** @throws \InvalidArgumentException */
+    private function withEncodedUpload(ClientBodyReadyInterface $body, ContentCoding $coding): self
+    {
         $fields = $this->headers->fields();
-        $fields[] = new HeaderField('content-encoding', 'gzip');
+        $fields[] = new HeaderField('content-encoding', $coding->value);
 
         return new self(
             $this->method,
             $this->suppliedUri ?? new PendingOutboundUri($this->uri),
             new Headers($fields),
-            new ClientGzipUpload($this->body, $maxInputBytes),
+            $body,
             $this->protocol,
             $this->cancellation,
             $this->deadline,

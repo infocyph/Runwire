@@ -9,6 +9,7 @@ use Infocyph\Runwire\Http\Client\Internal\ClientExchangeDeadline;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientMultiplexSession;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientRequestOwnershipTrait;
 use Infocyph\Runwire\Http\Client\Internal\Http2ClientWritePumpTrait;
+use Infocyph\Runwire\Http\Client\Internal\Http2WebSocketTunnel;
 use Infocyph\Runwire\Http\Http2\FrameParser;
 use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
@@ -17,6 +18,8 @@ use Infocyph\Runwire\Network\Connection;
 use Infocyph\Runwire\Network\Enum\ConnectionState;
 use Infocyph\Runwire\Network\Internal\ConnectionCallbackDispatcher;
 use Infocyph\Runwire\Network\Internal\VerifiedOutboundTlsPeers;
+use Infocyph\Runwire\WebSocket\WebSocketOptions;
+use Infocyph\Runwire\WebSocket\WebSocketSession;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -155,6 +158,41 @@ final class Http2MultiplexConnection
     }
 
     /**
+     * Open one WebSocket stream with an explicit CONNECT request on this verified HTTPS origin.
+     * The request deadline covers admission and handshake. Its token also cancels an open tunnel.
+     * @param callable(WebSocketSession):void $onOpen
+     * @param callable(?Throwable):void $onComplete
+     * @param list<string> $protocols
+     * @throws \Throwable
+     */
+    public function openWebSocket(
+        ClientRequest $request,
+        callable $onOpen,
+        callable $onComplete,
+        array $protocols = [],
+        WebSocketOptions $options = new WebSocketOptions(),
+    ): int {
+        if ($request->method !== 'CONNECT' || $request->body !== null) {
+            throw new InvalidArgumentException('HTTP/2 WebSocket requires a bodyless CONNECT request.');
+        }
+        if (!$this->webSocketConnectAvailable()) {
+            throw new RuntimeException('HTTP/2 peer has no available WebSocket CONNECT admission.');
+        }
+        $tunnel = new Http2WebSocketTunnel($this->loop, $this->connection->bufferBudget(), $options, $protocols, $onOpen, $onComplete);
+        $connect = new ClientRequest(
+            'CONNECT',
+            $request->uriForSend(),
+            $tunnel->headers($request->headers),
+            $tunnel->upload,
+            $request->protocol,
+            $request->cancellation,
+            $request->deadline,
+        );
+
+        return $this->admit($connect, static function (): void {}, $tunnel->bodyObserver(), $tunnel->complete(...), $tunnel);
+    }
+
+    /**
      * Admit one verified same-origin request after the peer SETTINGS arrived.
      *
      * @param callable(int,\Infocyph\Runwire\Http\Headers):void $onHeaders
@@ -170,56 +208,7 @@ final class Http2MultiplexConnection
         callable $onBody,
         callable $onComplete,
     ): int {
-        if ($this->availableStreamSlots() === 0) {
-            throw new RuntimeException('H2 multiplex connection is not available for request admission.');
-        }
-        VerifiedOutboundTlsPeers::assertOrigin($this->connection, $request->uriForSend());
-        $seconds = ClientExchangeDeadline::seconds($request, 'HTTP/2');
-        $streamId = 0;
-        $watchers = $this->watchAdmission($request, $seconds, $streamId);
-
-        try {
-            $result = $this->session->request(
-                $request,
-                $onHeaders,
-                $onBody,
-                function (?Throwable $error) use (&$streamId, $onComplete): void {
-                    $failure = ConnectionCallbackDispatcher::retire(null, function () use (&$streamId): void {
-                        $this->releaseRequest($streamId);
-                    });
-                    $onComplete($error ?? $failure);
-                    if ($failure !== null) {
-                        throw $failure;
-                    }
-                },
-            );
-        } catch (Throwable $error) {
-            $this->rollbackAdmission($watchers, $error);
-            ConnectionCallbackDispatcher::retire($error, $this->retireDrained(...));
-
-            throw $error;
-        }
-
-        $streamId = $result['stream'];
-        $this->requestWatchers[$streamId] = $watchers;
-
-        try {
-            if ($onBody instanceof ClientResponseBodyObserver) {
-                $onBody->receiveFlow()?->attachH2(function (int $bytes) use ($streamId): void {
-                    $this->resumeReceiveCredit($streamId, $bytes);
-                });
-            }
-            $this->queue($result['wire']);
-        } catch (Throwable $error) {
-            // HPACK state has advanced; the transport cannot safely skip the block.
-            $this->close($error);
-
-            throw $error;
-        }
-        $this->attachUploadWakeup($streamId, $request);
-        $this->pump();
-
-        return $streamId;
+        return $this->admit($request, $onHeaders, $onBody, $onComplete);
     }
 
     /**
@@ -272,6 +261,95 @@ final class Http2MultiplexConnection
         } catch (Throwable $error) {
             $this->close($error);
         }
+    }
+
+    /** Whether the verified peer advertised RFC 8441 on this connection. */
+    public function webSocketConnectAvailable(): bool
+    {
+        return $this->availableStreamSlots() > 0 && $this->session->webSocketConnectAvailable();
+    }
+
+    /**
+     * @param callable(int,\Infocyph\Runwire\Http\Headers):void $onHeaders
+     * @param callable(string):void $onBody
+     * @param callable(?Throwable):void $onComplete
+     * @throws \Throwable
+     */
+    private function admit(
+        ClientRequest $request,
+        callable $onHeaders,
+        callable $onBody,
+        callable $onComplete,
+        ?Http2WebSocketTunnel $tunnel = null,
+    ): int {
+        if ($this->availableStreamSlots() === 0) {
+            throw new RuntimeException('H2 multiplex connection is not available for request admission.');
+        }
+        VerifiedOutboundTlsPeers::assertOrigin($this->connection, $request->uriForSend());
+        $seconds = ClientExchangeDeadline::seconds($request, 'HTTP/2');
+        $streamId = 0;
+        $watchers = $this->watchAdmission($request, $seconds, $streamId);
+
+        try {
+            $complete = function (?Throwable $error) use (&$streamId, $onComplete): void {
+                $failure = ConnectionCallbackDispatcher::retire(null, function () use (&$streamId): void {
+                    $this->releaseRequest($streamId);
+                });
+                $onComplete($error ?? $failure);
+                if ($failure !== null) {
+                    throw $failure;
+                }
+            };
+            $result = $tunnel === null
+                ? $this->session->request($request, $onHeaders, $onBody, $complete)
+                : $this->admitWebSocket(
+                    $request,
+                    $tunnel,
+                    $onBody,
+                    $complete,
+                );
+        } catch (Throwable $error) {
+            $this->rollbackAdmission($watchers, $error);
+            ConnectionCallbackDispatcher::retire($error, $this->retireDrained(...));
+
+            throw $error;
+        }
+
+        $streamId = $result['stream'];
+        $this->requestWatchers[$streamId] = $watchers;
+
+        try {
+            if ($onBody instanceof ClientResponseBodyObserver) {
+                $onBody->receiveFlow()?->attachH2(function (int $bytes) use ($streamId): void {
+                    $this->resumeReceiveCredit($streamId, $bytes);
+                });
+            }
+            $this->queue($result['wire']);
+        } catch (Throwable $error) {
+            // HPACK state has advanced; the transport cannot safely skip the block.
+            $this->close($error);
+
+            throw $error;
+        }
+        $this->attachUploadWakeup($streamId, $request);
+        $this->pump();
+
+        return $streamId;
+    }
+
+    /**
+     * @param callable(string):void $body
+     * @param callable(?Throwable):void $complete
+     * @return array{stream:int,wire:string}
+     * @throws \Throwable
+     */
+    private function admitWebSocket(ClientRequest $request, Http2WebSocketTunnel $tunnel, callable $body, callable $complete): array
+    {
+        if (!$body instanceof ClientResponseBodyObserver) {
+            throw new \LogicException('WebSocket CONNECT requires bounded H2 receive flow.');
+        }
+
+        return $this->session->openWebSocket($request, $tunnel, $body, $this->cancel(...), $this->releaseHandshakeDeadline(...), $complete);
     }
 
     /**
@@ -343,6 +421,8 @@ final class Http2MultiplexConnection
 
         try {
             $this->pumpTransport();
+            $this->session->finishWrittenTunnels();
+            $this->retireDrained();
         } catch (Throwable $error) {
             $this->close($error);
         } finally {
@@ -362,6 +442,16 @@ final class Http2MultiplexConnection
             throw new RuntimeException('H2 multiplex transport control queue exceeded its memory budget.');
         }
         $this->outgoing .= $bytes;
+    }
+
+    /** @throws \Throwable */
+    private function releaseHandshakeDeadline(int $stream): void
+    {
+        $timer = $this->requestWatchers[$stream]['timer'] ?? null;
+        if ($timer !== null) {
+            $this->loop->cancel($timer);
+            $this->requestWatchers[$stream]['timer'] = null;
+        }
     }
 
     /** @throws \Throwable */
@@ -387,9 +477,15 @@ final class Http2MultiplexConnection
      */
     private function retireDrained(): void
     {
-        if (!$this->settled && $this->session->retiring() && $this->session->activeCount() === 0) {
-            $this->close();
+        if ($this->settled || !$this->session->retiring() || $this->session->activeCount() !== 0 || $this->outgoing !== '') {
+            return;
         }
+        if ($this->connection->pendingWriteBytes() > 0) {
+            $this->connection->closeGracefully();
+
+            return;
+        }
+        $this->close();
     }
 
     /** @throws \Throwable */

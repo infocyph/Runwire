@@ -6,10 +6,10 @@ import platform
 import subprocess
 from pathlib import Path
 
-BASELINE = "0576e233b99b67489e41258837f5ea01b1c6944d"
-
 
 def main():
+    baseline_file = Path(__file__).resolve().parents[1] / "qa/release-baseline/runwire-4.2.json"
+    baseline = json.loads(baseline_file.read_text(encoding="utf-8"))
     affinity = json.loads(
         subprocess.check_output(
             ["python3", str(Path(__file__).with_name("release_cpu_affinity.py"))],
@@ -29,7 +29,7 @@ def main():
     }) if cpuinfo.exists() else []
     result = {
         "schema": "runwire-comparator-topology-v1",
-        "published_baseline": BASELINE,
+        "published_baseline": baseline["revision"],
         "candidate_source": os.environ.get("GITHUB_SHA", "local-unpinned"),
         "runner": {
             "machine": platform.machine(),

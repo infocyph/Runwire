@@ -13,7 +13,7 @@ use Infocyph\Runwire\Http\Http2\Frame;
 use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Hpack\Decoder;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
-use Infocyph\Runwire\Http\Http2\Internal\FramePayload;
+use Infocyph\Runwire\Http\Http2\Internal\StreamError;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -26,6 +26,9 @@ use Throwable;
  */
 final class Http2ClientMultiplexSession
 {
+    use Http2ClientMultiplexWebSocketTrait;
+    use Http2ClientRetiredStreamTrait;
+
     private readonly Decoder $decoder;
 
     private readonly Http2ClientHandshake $handshake;
@@ -39,9 +42,6 @@ final class Http2ClientMultiplexSession
     private ?int $continuationStreamId = null;
 
     private int $lastStreamId = -1;
-
-    /** @var array<int, Http2ClientResponseParser> */
-    private array $retired = [];
 
     private bool $started = false;
 
@@ -134,7 +134,13 @@ final class Http2ClientMultiplexSession
             return '';
         }
 
-        return $next['error'] === null ? $next['wire'] : $this->cancel($next['stream'], $next['error']);
+        $stream = $next['stream'];
+        if ($next['error'] !== null) {
+            return $this->cancel($stream, $next['error']);
+        }
+        $this->markUploadEnded($stream);
+
+        return $next['wire'];
     }
 
     /** Validated peer SETTINGS allow new requests on this verified socket. */
@@ -196,26 +202,11 @@ final class Http2ClientMultiplexSession
         if ($this->availableStreamSlots() === 0) {
             throw new RuntimeException('HTTP/2 multiplex request admission unavailable.');
         }
-        $parts = parse_url($request->uriForSend());
-        $host = is_array($parts) ? ($parts['host'] ?? null) : null;
-        if (!is_array($parts) || strtolower($parts['scheme'] ?? '') !== 'https'
-            || !is_string($host)
-            || ($request->body === null && !in_array($request->method, ['GET', 'HEAD'], true))
-            || $request->method === 'CONNECT'
-            || $request->protocol->negotiate('h2', true) !== ProtocolVersion::HTTP_2) {
+        if (($request->body === null && !in_array($request->method, ['GET', 'HEAD'], true))
+            || $request->method === 'CONNECT') {
             throw new InvalidArgumentException('HTTP/2 multiplex request requires a verified bodyless HTTPS origin.');
         }
-        $authority = strtolower($host);
-        if (isset($parts['port']) && $parts['port'] !== 443) {
-            $authority .= ':' . $parts['port'];
-        }
-        if ($this->authority !== null && $this->authority !== $authority) {
-            throw new InvalidArgumentException('HTTP/2 multiplex connection cannot change its verified origin.');
-        }
-        $path = $parts['path'] ?? '/';
-        if (isset($parts['query'])) {
-            $path .= '?' . $parts['query'];
-        }
+        [$authority, $path] = $this->requestTarget($request);
         $streamId = $this->lastStreamId + 2;
         $wire = $this->requestHead($streamId, $request, $authority, $path);
         $this->authority = $authority;
@@ -307,7 +298,7 @@ final class Http2ClientMultiplexSession
         if ($slot === null) {
             return;
         }
-        unset($this->streams[$streamId]);
+        unset($this->streams[$streamId], $this->tunnels[$streamId]);
         $this->uploads->remove($streamId);
         $error = $slot['consumer']->terminal($slot['response']->trailers(), $error);
         ($slot['complete'])($error);
@@ -361,39 +352,31 @@ final class Http2ClientMultiplexSession
     }
 
     /**
-     * Drain previously canceled response frames without publishing callbacks.
-     * @throws \RuntimeException
+     * @return array{string,string}
      * @throws \InvalidArgumentException
      */
-    private function retiredFrame(Frame $frame, Http2ClientResponseParser $response): string
+    private function requestTarget(ClientRequest $request): array
     {
-        if ($frame->knownType() === FrameType::RST_STREAM) {
-            if ($frame->flags !== 0 || strlen($frame->payload) !== 4) {
-                throw new RuntimeException('H2 retired stream RST_STREAM requires four bytes and no flags.');
-            }
-            unset($this->retired[$frame->streamId]);
-
-            return '';
+        $parts = parse_url($request->uriForSend());
+        $host = is_array($parts) ? ($parts['host'] ?? null) : null;
+        if (!is_array($parts) || strtolower($parts['scheme'] ?? '') !== 'https'
+            || !is_string($host)
+            || $request->protocol->negotiate('h2', true) !== ProtocolVersion::HTTP_2) {
+            throw new InvalidArgumentException('HTTP/2 multiplex request requires a verified HTTPS origin.');
         }
-        if ($frame->knownType() === FrameType::HEADERS || $frame->knownType() === FrameType::CONTINUATION) {
-            $this->trackHeaderBlock($frame);
-            if ($response->discardHeaders($frame)) {
-                unset($this->retired[$frame->streamId]);
-            }
-
-            return '';
+        $authority = strtolower($host);
+        if (isset($parts['port']) && $parts['port'] !== 443) {
+            $authority .= ':' . $parts['port'];
         }
-        if ($frame->knownType() !== FrameType::DATA || ($frame->flags & ~0x9) !== 0) {
-            throw new RuntimeException('H2 retired stream received an unsafe control/header frame.');
+        if ($this->authority !== null && $this->authority !== $authority) {
+            throw new InvalidArgumentException('HTTP/2 multiplex connection cannot change its verified origin.');
         }
-        if ($frame->hasFlag(0x8)) {
-            FramePayload::paddedData($frame);
-        }
-        if ($frame->hasFlag(0x1)) {
-            unset($this->retired[$frame->streamId]);
+        $path = $parts['path'] ?? '/';
+        if (isset($parts['query'])) {
+            $path .= '?' . $parts['query'];
         }
 
-        return self::credit($frame, false);
+        return [$authority, $path];
     }
 
     /** @throws \Throwable */
@@ -401,6 +384,10 @@ final class Http2ClientMultiplexSession
     {
         $failure = $consumer->failure();
         if ($response->done()) {
+            if ($failure === null && $this->finishTunnelRead($streamId)) {
+                return '';
+            }
+
             return $this->finishResponse($streamId, $failure);
         }
         if ($failure !== null && isset($this->streams[$streamId])) {
@@ -432,6 +419,8 @@ final class Http2ClientMultiplexSession
 
         try {
             $slot['response']->push($frame, $slot['headers'], $slot['body']);
+        } catch (StreamError $error) {
+            return $this->cancel($frame->streamId, $error);
         } catch (RuntimeException $error) {
             if ($frame->knownType() !== FrameType::RST_STREAM || !$slot['response']->done()) {
                 throw $error;
@@ -442,7 +431,7 @@ final class Http2ClientMultiplexSession
         }
         $reset = $this->settleFrame($frame->streamId, $slot['response'], $slot['consumer']);
 
-        $streamOpen = isset($this->streams[$frame->streamId]);
+        $streamOpen = isset($this->streams[$frame->streamId]) && !$slot['response']->done();
         if ($flow === null) {
             return $reset . self::credit($frame, $streamOpen);
         }

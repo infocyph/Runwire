@@ -89,6 +89,7 @@ final class Http1ClientResponseParser
 
     /**
      * Consume network data, delivering head/body/end incrementally.
+     * @throws \InvalidArgumentException If response header or trailer fields are invalid.
      * @throws \RuntimeException
      */
     public function push(string $bytes, callable $onHead, callable $onBody, callable $onEnd): void
@@ -125,6 +126,10 @@ final class Http1ClientResponseParser
         return $this->trailers;
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     */
     private function advance(callable $onHead, callable $onBody, callable $onEnd): void
     {
         switch ($this->state) {

@@ -126,21 +126,6 @@ final class DatagramListener
     }
 
     /**
-     * Take a validated unconnected UDP socket without rebinding or changing socket options.
-     * @throws \Infocyph\Runwire\Exception\ListenerException
-     */
-    public static function fromActivation(SocketActivation $activation, int $index, ?DatagramOptions $options = null): self
-    {
-        $options ??= new DatagramOptions();
-        if ($options->socketContext !== []) {
-            throw new ListenerException('Inherited UDP socket options belong to the service manager.');
-        }
-        [$stream, $address] = $activation->take($index, 'udp');
-
-        return new self($stream, $address, $options);
-    }
-
-    /**
      * Return the bound listener address.
      */
     public function address(): string

@@ -11,6 +11,9 @@ version appropriate for your application:
 
    composer require infocyph/runwire
 
+The Composer distribution contains the PHP runtime and package metadata.
+Installation does not require a C compiler or a Runwire native build.
+
 To contribute to Runwire or run repository examples, clone the source and
 install its development dependencies with ``composer install``.
 
@@ -55,8 +58,8 @@ Portable Select, native prefork, FPM/FrankenPHP/RoadRunner and
 Swoole/OpenSwoole host-owned runtimes have distinct ownership
 contracts. Native prefork supervision requires appropriate PCNTL
 and POSIX support. TLS requires OpenSSL. Explicit HTTP gzip and WebSocket
-deflate require optional ext-zlib. Socket activation and native PTY require
-an optional Linux native build, with PTY also requiring a trusted executable.
+deflate require optional ext-zlib. Brotli and Zstandard encoding require
+their optional streaming PHP extensions.
 Native HTTP/3, QUIC and WebTransport remain excluded. Async file and
 off-loop DNS workers require process execution capability.
 

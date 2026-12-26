@@ -77,6 +77,35 @@ jobs:
           php-version: '8.6'
           coverage: none
 
+      - name: Checkout published 4.2 comparator
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/4.2
+          path: published-4.2
+          persist-credentials: false
+
+      - name: Verify the immutable 4.2 baseline and capture its API manifest
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          pin=qa/release-baseline/runwire-4.2.json
+          ref="refs/tags/$(jq -er '.tag' "$pin")"
+          baseline="$(jq -er '.revision' "$pin")"
+          published="$(git ls-remote --exit-code origin "$ref" "${ref}^{}")"
+          test "$(awk -v ref="$ref" '$2 == ref { print $1 }' <<< "$published")" = "$(jq -er '.tagObject' "$pin")"
+          test "$(awk -v ref="${ref}^{}" '$2 == ref { print $1 }' <<< "$published")" = "$baseline"
+          test "$(git -C published-4.2 rev-parse HEAD)" = "$baseline"
+          test "$(git -C published-4.2 rev-parse 'HEAD^{tree}')" = "$(jq -er '.tree' "$pin")"
+          test "$(git -C published-4.2 hash-object composer.json)" = "$(jq -er '.composerBlob' "$pin")"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          mkdir -p api-baseline
+          php tools/public-api-manifest.php published-4.2/src "$baseline" --with-properties > api-baseline/published-4.2.json
+          printf '%s  %s\n' "$(jq -er '.apiManifestSha256' "$pin")" api-baseline/published-4.2.json | sha256sum --check
+          cp "$pin" api-baseline/baseline-identity.json
+          printf 'Frozen 4.2 baseline `%s` and candidate `%s`.\n' "$baseline" "$CANDIDATE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout published 3.1 comparator
         uses: actions/checkout@v7
         with:
@@ -84,7 +113,7 @@ jobs:
           path: published-3.1
           persist-credentials: false
 
-      - name: Validate enumerated 3.1 to 4.0 public API changes
+      - name: Reproduce the historical 3.1 migration through published 4.2
         shell: bash
         run: |
           set -euo pipefail
@@ -92,8 +121,7 @@ jobs:
           baseline="$(git -C published-3.1 rev-parse HEAD)"
           test "$baseline" = "$(jq -er '.baselineRevision' qa/release-baseline/runwire-4-api-removals.json)"
           php tools/public-api-manifest.php published-3.1/src "$baseline" --with-properties > api-baseline/published-3.1.json
-          php tools/public-api-manifest.php src "$(git rev-parse HEAD)" --with-properties > api-baseline/current.json
-          jq -cn --slurpfile baseline api-baseline/published-3.1.json --slurpfile candidate api-baseline/current.json '{baseline: $baseline[0], candidate: $candidate[0]}' | php tools/public-api-diff.php > api-baseline/migration-source-diff.json
+          jq -cn --slurpfile baseline api-baseline/published-3.1.json --slurpfile candidate api-baseline/published-4.2.json '{baseline: $baseline[0], candidate: $candidate[0]}' | php tools/public-api-diff.php > api-baseline/migration-source-diff.json
           jq --slurpfile policy qa/release-baseline/runwire-4-api-removals.json '
             {unexpectedRemoved: ([.breaking[] | select(.type == "removed_type") | .symbol] - $policy[0].removedTypes),
             missingRemoved: ($policy[0].removedTypes - [.breaking[] | select(.type == "removed_type") | .symbol]),
@@ -112,42 +140,35 @@ jobs:
             and ([.breaking[], .changed[] | select(.type != "removed_type" and .type != "source_changed")] | all(. as $actual | any($policy[0].declarations[]; .type == $actual.type and .symbol == $actual.symbol and ((has("before") | not) or .before == $actual.before) and ((has("after") | not) or .after == $actual.after))))
           ' api-baseline/migration-source-diff.json
           sha256sum api-baseline/*.json | tee api-baseline/sha256sums.txt
-          echo "Reviewed 4.0 source declarations; behavioral certification remains separate." >> "$GITHUB_STEP_SUMMARY"
+          echo "Reproduced the historical 3.1 migration through published 4.2." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Checkout immutable published 4.1.1 comparator
-        uses: actions/checkout@v7
-        with:
-          ref: refs/tags/4.1.1
-          path: published-4.1.1
-          persist-credentials: false
-
-      - name: Capture 4.1.1 declarations and enforce frozen package dependencies
+      - name: Compare the candidate API and frozen package dependencies against 4.2
         shell: bash
         run: |
           set -euo pipefail
-          baseline="$(git -C published-4.1.1 rev-parse HEAD)"
-          test "$baseline" = "0576e233b99b67489e41258837f5ea01b1c6944d"
-          test "$(git -C published-4.1.1 hash-object composer.json)" = "285e7113c98ed0c94161f7a07b9505fa4a014e25"
-          jq -S '{require, "require-dev": .["require-dev"], suggest: (.suggest + {"ext-zlib": "Enables explicit streaming gzip request and response compression."})}' published-4.1.1/composer.json > api-baseline/frozen-dependencies.json
+          jq -S '{require, "require-dev": .["require-dev"], suggest}' published-4.2/composer.json > api-baseline/frozen-dependencies.json
           jq -S '{require, "require-dev": .["require-dev"], suggest}' composer.json > api-baseline/current-dependencies.json
-          diff -u api-baseline/frozen-dependencies.json api-baseline/current-dependencies.json
-          php tools/public-api-manifest.php published-4.1.1/src "$baseline" --with-properties > api-baseline/published-4.1.1.json
-          jq -cn --slurpfile baseline api-baseline/published-4.1.1.json --slurpfile candidate api-baseline/current.json '{baseline: $baseline[0], candidate: $candidate[0]}' | php tools/public-api-diff.php > api-baseline/4.1.1-source-diff.json
-          jq -e --arg baseline "$baseline" --arg candidate "$(git rev-parse HEAD)" '
-            .baselineRevision == $baseline and .candidateRevision == $candidate and .propertyInventoryCompared
-          ' api-baseline/4.1.1-source-diff.json
-          sha256sum api-baseline/*.json | tee api-baseline/sha256sums.txt
-          echo "4.1.1 declaration comparison captured; explicit compatibility dispositions and behavior remain required." >> "$GITHUB_STEP_SUMMARY"
+          jq -eS --arg baseline "$(git -C published-4.2 rev-parse HEAD)" \
+            --slurpfile policy qa/release-baseline/runwire-5-suggestions.json '
+            $policy[0].addedSuggestions as $additions
+            | if ($policy | length) != 1 or $policy[0].schemaVersion != 1
+                or $policy[0].baselineRevision != $baseline
+                or ($policy[0].decision | type) != "string" or $policy[0].decision == ""
+                or ($additions | keys) != ["ext-brotli", "ext-zstd"]
+                or any($additions[]; type != "string" or length == 0)
+                or (((.suggest | keys) + ($additions | keys)) | length) != (((.suggest + $additions) | keys) | length)
+              then error("Invalid or overlapping approved 4.2 suggestion additions")
+              else .suggest += $additions end
+          ' api-baseline/frozen-dependencies.json > api-baseline/approved-dependencies.json
+          diff -u api-baseline/approved-dependencies.json api-baseline/current-dependencies.json
+          php tools/public-api-manifest.php src "$(git rev-parse HEAD)" --with-properties > api-baseline/current.json
+          jq -cn --slurpfile baseline api-baseline/published-4.2.json --slurpfile candidate api-baseline/current.json '{baseline: $baseline[0], candidate: $candidate[0]}' | php tools/public-api-diff.php > api-baseline/4.2-source-diff.json
 
-      - name: Reject unapproved changes to existing 4.1.1 declarations
+      - name: Require exact approval for each compatibility-sensitive 4.2 declaration delta
         shell: bash
         run: |
           set -euo pipefail
-          jq -e '
-            .breakingCount == 0 and
-            ([.changed[] | select(.type != "source_changed")] | length == 0)
-          ' api-baseline/4.1.1-source-diff.json
-          jq -n --slurpfile old api-baseline/published-4.1.1.json --slurpfile new api-baseline/current.json '
+          jq -n --slurpfile old api-baseline/published-4.2.json --slurpfile new api-baseline/current.json '
             [
               $old[0].symbols | to_entries[] |
               .key as $name | .value as $before |
@@ -161,10 +182,18 @@ jobs:
                 {symbol: $name, type: "added_enum_case", declaration: .}
               else empty end
             ]
-          ' > api-baseline/4.1.1-additive-contract-risks.json
-          cat api-baseline/4.1.1-additive-contract-risks.json
-          jq -e 'length == 0' api-baseline/4.1.1-additive-contract-risks.json
+          ' > api-baseline/4.2-additive-contract-risks.json
+          jq -e \
+            --arg baseline "$(git -C published-4.2 rev-parse HEAD)" \
+            --arg candidate "$(git rev-parse HEAD)" \
+            --slurpfile policy qa/release-baseline/runwire-5-api-deltas.json \
+            --slurpfile risks api-baseline/4.2-additive-contract-risks.json \
+            -f tools/public-api-approval-gate.jq \
+            api-baseline/4.2-source-diff.json > api-baseline/4.2-approval-check.json
+          cat api-baseline/4.2-approval-check.json
           sha256sum api-baseline/*.json | tee api-baseline/sha256sums.txt
+          jq -e '[.unexpected[], .missing[], .duplicateApprovals[]] | length == 0' api-baseline/4.2-approval-check.json
+          echo "4.2 declarations and approved deltas match. Behavioral qualification remains required." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Reject removed protocol references in production
         if: always()

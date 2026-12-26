@@ -8,6 +8,7 @@ require_once __DIR__ . '/Support/ProcessFixture.php';
 
 use Closure;
 use Infocyph\Runwire\Control\ControlOptions;
+use Infocyph\Runwire\Control\Internal\StatusClient;
 use Infocyph\Runwire\Internal\MonotonicTime;
 use Infocyph\Runwire\Loop\SelectLoop;
 use Infocyph\Runwire\Supervisor\Internal\ChildReaper;
@@ -123,6 +124,10 @@ it('serves bounded runtime control over a protected unix socket', function (int 
             $runtimeId = $status['runtime_id'] ?? null;
             if (!is_string($runtimeId)) {
                 throw new RuntimeException('Status did not return a runtime ID.');
+            }
+            $cliStatus = StatusClient::read($socket);
+            if (($cliStatus['runtime_id'] ?? null) !== $runtimeId) {
+                throw new RuntimeException('The status client did not observe the running supervisor.');
             }
             $stale = $request([
                 'version' => 1,

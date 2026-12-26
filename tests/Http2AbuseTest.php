@@ -271,6 +271,22 @@ it('enforces control work budget across deferred parser turns', function (): voi
         ->toBe(ErrorCode::ENHANCE_YOUR_CALM->value);
 });
 
+/**
+ * @throws \RuntimeException
+ */
+function runwireH2WindowCredit(string $payload): int
+{
+    if (strlen($payload) !== 4) {
+        throw new \RuntimeException('HTTP/2 WINDOW_UPDATE must contain four bytes.');
+    }
+    $credit = 0;
+    for ($index = 0; $index < 4; ++$index) {
+        $credit = $credit * 256 + ord($payload[$index]);
+    }
+
+    return $credit;
+}
+
 it('returns connection credit for rejected DATA on closed streams without affecting siblings', function (bool $retainStream): void {
     $wire = runwireH2ClientPrelude() . runwireH2Headers(1, '/closed')
         . FrameWriter::encode(new Frame(FrameType::DATA->value, 0, 1, str_repeat('x', 16_384)))
@@ -288,10 +304,7 @@ it('returns connection credit for rejected DATA on closed streams without affect
     $sibling = false;
     foreach (runwireH2Frames($response) as $frame) {
         if ($frame->knownType() === FrameType::WINDOW_UPDATE && $frame->streamId === 0) {
-            $increment = unpack('N', $frame->payload);
-            \PHPUnit\Framework\Assert::assertIsArray($increment);
-            \PHPUnit\Framework\Assert::assertIsInt($increment[1]);
-            $credited += $increment[1];
+            $credited += runwireH2WindowCredit($frame->payload);
         }
         $reset = $reset || ($frame->knownType() === FrameType::RST_STREAM && $frame->streamId === 1);
         $sibling = $sibling || ($frame->knownType() === FrameType::DATA && $frame->streamId === 3 && $frame->payload === 'ok');
@@ -322,10 +335,7 @@ it('restores connection receive credit when only the stream window is exceeded',
     $sibling = false;
     foreach (runwireH2Frames($response) as $frame) {
         if ($frame->knownType() === FrameType::WINDOW_UPDATE && $frame->streamId === 0) {
-            $increment = unpack('N', $frame->payload);
-            \PHPUnit\Framework\Assert::assertIsArray($increment);
-            \PHPUnit\Framework\Assert::assertIsInt($increment[1]);
-            $credited += $increment[1];
+            $credited += runwireH2WindowCredit($frame->payload);
         }
         $reset = $reset || ($frame->knownType() === FrameType::RST_STREAM && $frame->streamId === 1 && $frame->payload === pack('N', ErrorCode::FLOW_CONTROL_ERROR->value));
         $sibling = $sibling || ($frame->knownType() === FrameType::DATA && $frame->streamId === 3 && $frame->payload === 'ok');

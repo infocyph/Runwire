@@ -36,27 +36,27 @@ Network, protocols and worker capabilities
    * - HTTP/1.1 outbound
      - Verified H1 exchange, bounded upload and opt-in safe redirect/retry
      - Outgoing TCP/TLS
-     - Explicit ALPN fallback only; optional gzip and bounded pull streaming
+     - Explicit ALPN policy, opt-in content coding and bounded pull streaming
    * - HTTP/2 outbound
      - Verified H2 request/response, bounded multiplex, flow control and peer GOAWAY; independent peer testing
      - Outgoing TLS with ALPN
-     - Independent TLS/ALPN hyper-h2 peer QA; no outbound H2 extended CONNECT
+     - Independent TLS/ALPN hyper-h2 peer QA; explicit client tunnels after peer SETTINGS
    * - WebSocket server
      - H1 upgrade and opt-in H2 extended CONNECT; optional per-message deflate
      - Native H1/H2 serving
      - Masking, frame and message limits; ext-zlib for compression
    * - WebSocket client
-     - Verified outbound ws/wss HTTP/1.1 handshake, subprotocols and masked framing; validated with focused tests
+     - Verified HTTP/1.1 ws/wss and explicit HTTP/2 extended CONNECT, with subprotocols and masked framing
      - Outbound TCP/TLS, Select loop
-     - Independent WSS/close/cancellation/multi-peer QA; outbound H1 only
+     - Independent WSS and RFC 8441 peer QA; transport is caller-selected
    * - H2 extended CONNECT
-     - Explicit native server support (RFC 8441)
+     - Explicit native server and verified outbound client support (RFC 8441)
      - HTTP/2 streams
-     - Disabled by default; server advertises SETTINGS 0x8 only when enabled; no outbound H2 WebSocket client
-   * - Streaming HTTP gzip
-     - Explicit bounded outbound upload and response adapters
-     - H1/H2 clients
-     - Optional ext-zlib; no implicit decoding, coding negotiation or retry
+     - Opt-in native server advertises SETTINGS 0x8; outbound requires that setting on its verified connection
+   * - Streaming HTTP content coding
+     - Bounded upload, response decoding and response negotiation
+     - H1/H2 clients and response writers
+     - Opt-in gzip, Brotli and Zstandard where the required encoder or decoder is available
    * - Shared HTTP streaming
      - Bounded pull response owner and backpressure; incremental uploads
      - H1/H2 clients and native inbound protocol paths
@@ -105,14 +105,6 @@ Network, protocols and worker capabilities
      - Cancellation, heartbeat, idle deadlines, inherited terminal I/O and bounded capture/streaming
      - Blocking, cooperative and asynchronous ProcessRunner; separate from prefork Supervisor
      - POSIX pipes; Windows PHP 8.5+ output pipes only, 8.4 inherited/null; direct-child termination on Windows
-   * - Optional native PTY
-     - Controlling terminal, resize and bounded process retirement
-     - Linux non-thread-safe CLI only
-     - Operator-installed native extension and trusted helper; capability check; no pipe fallback
-   * - Inherited socket activation
-     - Validated one-time adoption of service-manager TCP, Unix and UDP listeners
-     - Linux non-thread-safe CLI only
-     - Optional native extension; canonical manifest; no inherited TLS
    * - Native process supervision
      - Generation and recycle controls
      - Native fork/signal owner
@@ -203,12 +195,12 @@ validate the actual behavior. Start with
    * - WebSocket upgrade and backpressure
      - :doc:`inbound-handbook-3.0` and :doc:`protocols-3.0`
      - ``tests/WebSocketIntegrationTest.php`` and ``tests/Http2WebSocketConnectTest.php``
-   * - Pull HTTP streaming and gzip
+   * - Pull HTTP streaming and content coding
      - :doc:`outbound-handbook-3.0` and :doc:`protocols-3.0`
      - ``tests/ClientPullExchangeTest.php`` and ``tests/HttpClientCompressionTest.php``
-   * - Socket activation and PTY
-     - :doc:`transport-guide-3.0` and :doc:`process-supervision-4.1`
-     - Native socket activation and process platform workflows
+   * - Inherited terminal I/O
+     - :doc:`process-supervision-4.1`
+     - ``tests/ProcessRunnerTest.php`` and portable process workflows
    * - TCP/Unix framed connections
      - :doc:`inbound-handbook-3.0` and :doc:`feature-workflows-3.0`
      - ``tests/fixtures/portable_native_acceptance.php``

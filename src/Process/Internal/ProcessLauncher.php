@@ -76,57 +76,6 @@ final class ProcessLauncher
     }
 
     /**
-     * Start through the trusted controlling-terminal helper, retaining the same process ownership budget.
-     * @param array<int, resource> $pipes
-     * @param-out array<int, resource> $pipes
-     * @param-out ProcessHandle $handle
-     * @throws \Throwable
-     */
-    public static function startTerminal(PreparedCommand $prepared, NativeTerminal $terminal, ?ProcessHandle &$handle, array &$pipes): void
-    {
-        $helper = $terminal->helper();
-        ProcessHandle::reserveSpawn();
-        $pipes = [];
-
-        try {
-            [$input, $output, $slave] = $terminal->allocate();
-            $pipes = [0 => $input, 1 => $output];
-
-            try {
-                $status = [];
-                $process = proc_open(
-                    [$helper, ...$prepared->argv],
-                    [0 => $slave, 1 => $slave, 2 => $slave, 3 => ['pipe', 'w']],
-                    $status,
-                    $prepared->cwd,
-                    $prepared->environment,
-                    ['bypass_shell' => true],
-                );
-                if (!is_resource($process)) {
-                    throw new ProcessStartException('Unable to start native terminal helper.');
-                }
-                if (isset($status[3])) {
-                    $pipes[3] = $status[3];
-                }
-                $handle = self::adopt($process, false);
-                $handle->enableTerminalGroup();
-                if (!isset($status[3])) {
-                    throw new ProcessStartException('Native terminal helper status pipe is missing.');
-                }
-            } finally {
-                fclose($slave);
-            }
-        } finally {
-            ProcessHandle::releaseSpawnReservation();
-        }
-        foreach ($pipes as $pipe) {
-            if (!stream_set_blocking($pipe, false)) {
-                throw new ProcessStartException('Unable to configure native terminal streams as nonblocking.');
-            }
-        }
-    }
-
-    /**
      * Transfer raw process ownership or retain it for bounded detached reaping.
      * @param resource $process
      * @throws \Throwable

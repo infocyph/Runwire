@@ -7,6 +7,7 @@ use Infocyph\Runwire\Process\Enum\TerminationReason;
 use Infocyph\Runwire\Process\Internal\ProcessHandle;
 use Infocyph\Runwire\Process\ProcessRunner;
 use Infocyph\Runwire\Process\ProcessControl;
+use Infocyph\Runwire\Process\ProcessPolicy;
 use Infocyph\Runwire\Exception\ProcessStartException;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -14,6 +15,21 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 $fail = static function (string $message): never {
     throw new RuntimeException($message);
 };
+
+if (($argv[1] ?? null) === 'terminal') {
+    $runner = new ProcessRunner(new ProcessPolicy(allowInheritedInput: true));
+    $command = Command::executable(PHP_BINARY, [
+        '-n',
+        '-r',
+        'exit(stream_isatty(STDIN) && stream_isatty(STDOUT) && stream_isatty(STDERR) ? 0 : 1);',
+    ])->interactive();
+    if (!$runner->run($command)->successful()) {
+        $fail('The child did not inherit a real terminal on all three standard descriptors.');
+    }
+    fwrite(STDOUT, "portable-inherited-terminal-ok\n");
+
+    return;
+}
 
 if (function_exists('pcntl_fork') || defined('SIGTERM') || defined('SIGKILL')) {
     $fail('Portable ProcessRunner acceptance requires PCNTL and signal constants to be unavailable.');

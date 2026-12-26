@@ -9,6 +9,7 @@ use Infocyph\Runwire\Control\ControlServer;
 use Infocyph\Runwire\Exception\SupervisorException;
 use Infocyph\Runwire\Loop\LoopInterface;
 use Infocyph\Runwire\Loop\SelectLoop;
+use Infocyph\Runwire\Network\Internal\StreamWriter;
 use Infocyph\Runwire\Runtime\CgroupMemoryPressureProbe;
 use Infocyph\Runwire\Runtime\DevelopmentWatchPolicy;
 use Infocyph\Runwire\Runtime\Internal\DevelopmentWatcher;
@@ -85,7 +86,7 @@ final class Supervisor
     private ?DevelopmentWatchPolicy $developmentWatchPolicy = null;
 
     /** @var array<string, int> */
-    private array $exitReasonCounts;
+    private array $exitReasonCounts = [];
 
     private ?Throwable $failure = null;
 
@@ -116,7 +117,9 @@ final class Supervisor
         $this->shutdownCoordinator = new ShutdownCoordinator($this->loop);
         $this->signalBridge = new SignalBridge($this->loop);
         $this->events = new LifecycleEmitter();
-        $this->exitReasonCounts = self::reasonCounters();
+        foreach (WorkerExitReason::cases() as $reason) {
+            $this->exitReasonCounts[$reason->value] = 0;
+        }
         $this->reloadCoordinator = self::createReloadCoordinator($this, $reloadPolicy ?? new ReloadPolicy());
         $this->restartCoordinator = self::createRestartCoordinator($this);
         $this->workerLifecycleCoordinator = self::createWorkerLifecycleCoordinator($this);
@@ -220,6 +223,26 @@ final class Supervisor
 
         $this->groups[$group->name] = $group;
         $this->restartCoordinator->register($group);
+
+        return $this;
+    }
+
+    /** Return the cumulative lifecycle log drops, or null when logging is disabled. */
+    public function lifecycleLogDroppedEvents(): ?int
+    {
+        return $this->resources->lifecycleLogDroppedEvents();
+    }
+
+    /**
+     * Enable bounded newline-delimited lifecycle logging before startup.
+     * The caller owns the writable nonblocking pipe or socket.
+     * @param resource $stream
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     */
+    public function logTo(mixed $stream): self
+    {
+        $this->resources->configureLifecycleLog($stream, $this->loop, $this->runtimeId, $this->started);
 
         return $this;
     }
@@ -362,6 +385,7 @@ final class Supervisor
                 function (): void {
                     $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STOPPED, $this->now()));
                 },
+                $this->resources->finishLifecycleLog(...),
             );
         }
 
@@ -536,17 +560,6 @@ final class Supervisor
             $owner->emitWorker(...),
             $owner->stopChild(...),
         );
-    }
-
-    /** @return array<string, int> */
-    private static function reasonCounters(): array
-    {
-        $counts = [];
-        foreach (WorkerExitReason::cases() as $reason) {
-            $counts[$reason->value] = 0;
-        }
-
-        return $counts;
     }
 
     private function cancelRestart(string $key): null
@@ -880,6 +893,7 @@ final class Supervisor
     /** @throws \Throwable */
     private function runStarted(): void
     {
+        $this->resources->startLifecycleLog($this->events);
         $this->emit(new SupervisorEvent(SupervisorEventType::SUPERVISOR_STARTING, $this->now()));
         if ($this->stopping) {
             return;
@@ -1025,7 +1039,7 @@ final class Supervisor
         $record->shutdownReason ??= $reason;
         if ($firstRequest) {
             if (is_resource($record->readyStream)) {
-                fwrite($record->readyStream, 'S:' . $record->shutdownReason->value . "\n");
+                StreamWriter::write($record->readyStream, 'S:' . $record->shutdownReason->value . "\n");
             }
             $this->emitWorker(SupervisorEventType::WORKER_STOP_REQUESTED, $record);
         }

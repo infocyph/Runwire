@@ -4,13 +4,14 @@
 Runwire developer handbook
 ===========================
 
-This handbook documents Runwire 4.2 APIs, integration patterns, runtime
+This handbook documents the Runwire 5.0 candidate APIs, integration patterns, runtime
 requirements and operational limits. Use the migration guide when
 upgrading an application from an earlier version. Start with :doc:`upgrade-4.0`
 for the breaking changes introduced in 4.0 and :doc:`process-supervision-4.1`
-for subprocess controls and the optional Linux native PTY. For the 4.2
-streaming, compression and extended CONNECT features, see :doc:`protocols-3.0`;
-for inherited listeners, see :doc:`transport-guide-3.0`. Historical 3.0 migration pages are retained
+for subprocess controls and inherited terminal I/O. For the 4.2
+streaming, compression and extended CONNECT features, see :doc:`protocols-3.0`.
+For the 5.0 candidate's capabilities, listener setup and rollback, see
+:doc:`upgrade-5.0`. Historical 3.0 migration pages are retained
 for reference; existing chapter URLs remain stable.
 
 The handbook is written for application developers, native and
@@ -31,6 +32,7 @@ If this is your first visit, read :doc:`start` and
    roadmap
    handbook-3.0
    upgrade-4.0
+   upgrade-5.0
    quickstart-lab-3.0
    feature-workflows-3.0
    architecture
@@ -61,6 +63,7 @@ If this is your first visit, read :doc:`start` and
    process-supervision-4.1
    host-compatibility-3.0
    production-operations-3.0
+   monitoring
    operations-exercises-3.0
    observability-handbook-3.0
    troubleshooting-handbook-3.0
@@ -81,8 +84,9 @@ If this is your first visit, read :doc:`start` and
 **Key capability exclusions:** Nested TLS for an HTTPS proxy plus HTTPS origin is unsupported,
 and the asynchronous filesystem implementation uses bounded
 process-worker I/O rather than qualified kernel-native AIO.
-Native HTTP/3, QUIC and WebTransport remain excluded. Outbound WebSocket
-connections use H1; the opt-in H2 extended CONNECT capability is server-side.
+Native HTTP/3, QUIC and WebTransport remain outside the supported protocols.
+Outbound WebSocket clients select HTTP/1.1 or use an explicit RFC 8441
+stream on a verified TLS+h2 connection.
 
 For precise class and method signatures, consult the PHP sources and the
 worked examples in each topic guide.

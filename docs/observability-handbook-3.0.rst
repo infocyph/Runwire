@@ -70,6 +70,9 @@ an operational control plane. Emit enough identity to correlate
 worker group, PID, slot and generation, but avoid unbounded
 high-cardinality labels such as arbitrary user IDs or full URLs.
 
+See :doc:`monitoring` for the installed status command, exit codes and
+structured supervisor lifecycle logging.
+
 Event-loop latency versus response latency
 ------------------------------------------
 

@@ -10,7 +10,6 @@ use Infocyph\Runwire\Exception\RuntimeUnavailableException;
 use Infocyph\Runwire\Network\DatagramListener;
 use Infocyph\Runwire\Network\Enum\StreamTransport;
 use Infocyph\Runwire\Network\ListenerOptions;
-use Infocyph\Runwire\Network\SocketActivation;
 use Infocyph\Runwire\Network\TcpListener;
 use Infocyph\Runwire\Network\UnixListener;
 use Infocyph\Runwire\Network\UnixListenerOptions;
@@ -51,9 +50,6 @@ use Throwable;
  */
 final class Runtime
 {
-    /** @var array<string, array{SocketActivation, int}> */
-    private array $activatedListeners = [];
-
     private ?ControlOptions $controlOptions = null;
 
     private ?int $descriptorReserve = null;
@@ -145,27 +141,6 @@ final class Runtime
         }
 
         $this->servers[$server->name] = $server;
-
-        return $this;
-    }
-
-    /**
-     * Register a native server using an explicitly adopted listener at its exact configured endpoint.
-     * @throws \LogicException
-     */
-    public function listenActivated(Server|StreamServer|DatagramServer $server, SocketActivation $activation, int $index): self
-    {
-        $endpoint = self::activatedEndpoint($server);
-        if (!$activation->matches($index, $endpoint)) {
-            throw new LogicException('Activated listener must match the configured server endpoint.');
-        }
-        foreach ($this->activatedListeners as [$owner, $claimedIndex]) {
-            if ($owner === $activation && $claimedIndex === $index) {
-                throw new LogicException('Activated listener is already registered.');
-            }
-        }
-        $this->listen($server);
-        $this->activatedListeners[$server->name] = [$activation, $index];
 
         return $this;
     }
@@ -367,20 +342,6 @@ final class Runtime
         return $this;
     }
 
-    private static function activatedEndpoint(Server|StreamServer|DatagramServer $server): string
-    {
-        $scheme = match (true) {
-            $server instanceof Server => $server->tls === null ? 'tcp' : 'tls',
-            $server instanceof StreamServer => $server->tls === null ? $server->transport->value : 'tls',
-            $server instanceof DatagramServer => 'udp',
-        };
-        $address = $scheme === 'tls' && str_starts_with($server->address, 'tcp://')
-            ? substr($server->address, 6)
-            : $server->address;
-
-        return str_starts_with($address, $scheme . '://') ? $address : $scheme . '://' . $address;
-    }
-
     /**
      * @throws \Throwable
      */
@@ -486,37 +447,6 @@ final class Runtime
     }
 
     /**
-     * @throws \Infocyph\Runwire\Exception\ListenerException
-     * @throws \InvalidArgumentException
-     */
-    private function bindActivatedServer(
-        Server|StreamServer|DatagramServer $server,
-        SocketActivation $activation,
-        int $index,
-        int $descriptorLimit,
-    ): BoundServer|BoundStreamServer|BoundDatagramServer {
-        if ($server instanceof DatagramServer) {
-            return new BoundDatagramServer($server, DatagramListener::fromActivation($activation, $index, $server->options));
-        }
-        $options = self::workerListenerOptions(
-            $server->listener,
-            $server->workerConnectionLimit,
-            $this->options->admission,
-            $descriptorLimit,
-        );
-        if ($server instanceof StreamServer && $server->transport === StreamTransport::UNIX) {
-            $unix = $server->unix === null
-                ? new UnixListenerOptions(listener: $options, unlinkOnClose: false)
-                : self::workerUnixOptions($server, $this->options->admission, $descriptorLimit);
-
-            return new BoundStreamServer($server, UnixListener::fromActivation($activation, $index, $unix, $server->connection));
-        }
-        $listener = TcpListener::fromActivation($activation, $index, $options, $server->connection, $server->tls);
-
-        return $server instanceof Server ? new BoundServer($server, $listener) : new BoundStreamServer($server, $listener);
-    }
-
-    /**
      * @return array<string, BoundServer|BoundStreamServer|BoundDatagramServer>
      * @throws \Throwable
      */
@@ -526,12 +456,6 @@ final class Runtime
 
         try {
             foreach ($this->servers as $name => $server) {
-                if (isset($this->activatedListeners[$name])) {
-                    [$activation, $index] = $this->activatedListeners[$name];
-                    $bound[$name] = $this->bindActivatedServer($server, $activation, $index, $descriptorLimit);
-
-                    continue;
-                }
                 $bound[$name] = match (true) {
                     $server instanceof Server => new BoundServer(
                         $server,
@@ -555,11 +479,9 @@ final class Runtime
                 };
             }
 
-            ApplicationShutdown::resolve(null, $this->retireActivationOwners());
-
             return $bound;
         } catch (Throwable $error) {
-            ApplicationShutdown::resolve($error, [...self::retireBound($bound, true), ...$this->retireActivationOwners()]);
+            ApplicationShutdown::resolve($error, self::retireBound($bound, true));
 
             throw $error;
         }
@@ -713,18 +635,6 @@ final class Runtime
         $selection = $this->selection ?? throw new LogicException('Runtime selection is unavailable before startup.');
 
         return $selection->capabilities->resources->resolveWorkerCount($configured);
-    }
-
-    /** @return list<Throwable> */
-    private function retireActivationOwners(): array
-    {
-        $failures = [];
-        foreach ($this->activatedListeners as [$activation]) {
-            ApplicationShutdown::collect($failures, $activation->close(...));
-        }
-        $this->activatedListeners = [];
-
-        return $failures;
     }
 
     /**

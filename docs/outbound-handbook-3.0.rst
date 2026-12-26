@@ -102,8 +102,8 @@ HTTP/2 outbound
 contract. A single-request path is not automatically multiplexing.
 The separate `Http2MultiplexConnection` supports shared-session
 behavior subject to stream limits, flow credit, GOAWAY and
-independently cancellable sibling requests. H2 server push and H2
-client WebSocket extended CONNECT are outside the outbound HTTP client contract.
+independently cancellable sibling requests. The same verified connection
+can explicitly open an RFC 8441 WebSocket stream. Server push is unsupported.
 
 Independent hyper-h2 reference tests provide stronger evidence than
 connecting two Runwire implementations. Do not share one H2 session
@@ -520,7 +520,7 @@ silent replay. See :doc:`protocols-3.0` for the adapters and wire semantics.
 WebSocket compression
 ---------------------
 
-Native HTTP/1 WebSocket clients and native HTTP/1 or opt-in HTTP/2 servers support explicit RFC 7692
+Native HTTP/1 and HTTP/2 WebSocket sessions support explicit RFC 7692
 per-message deflate with the optional native zlib extension.
 Set ``(new WebSocketOptions())->withCompression(true)`` on both roles to opt in.
 Only the profile with both ``server_no_context_takeover`` and
@@ -558,10 +558,42 @@ flow credit, cancellation and close. Sibling streams retain independent
 lifetimes. The same browser-Origin, subprotocol and authorization policies
 apply as in H1. See :doc:`protocols-3.0` for the server contract.
 
-``WebSocketClient::connect()`` still performs outbound HTTP/1.1 ws/wss.
-It neither initiates extended CONNECT nor implicitly downgrades from H2.
-HTTP/2 streaming uploads are separate from H2 WebSocket support. There is
-no WebTransport capability.
+``WebSocketClient::connect()`` performs outbound HTTP/1.1 ws/wss. For an
+established ``Http2MultiplexConnection`` on verified TLS with ALPN ``h2``,
+use ``openWebSocket()`` explicitly from the caller that owns the connection.
+Wait for its peer SETTINGS, and admit the tunnel only while
+``webSocketConnectAvailable()`` is true.
+
+.. code-block:: php
+
+   use Infocyph\Runwire\Http\Client\ClientRequest;
+   use Infocyph\Runwire\WebSocket\WebSocketSession;
+
+   // $multiplex owns a verified TLS+h2 connection and has peer SETTINGS.
+   $id = $multiplex->openWebSocket(
+       new ClientRequest('CONNECT', 'https://example.com/events'),
+       static function (WebSocketSession $session): void {
+           $session->sendText('subscribe');
+       },
+       static function (?Throwable $error): void {
+           if ($error !== null) {
+               error_log($error::class);
+           }
+       },
+       ['events'],
+   );
+
+The CONNECT target uses the connection's verified HTTPS origin, with an
+empty HTTP request body. Specify offered subprotocols and optional deflate
+during admission. The request deadline covers the handshake. Its
+cancellation token remains bound to the stream through retirement. The
+returned ID also supports an explicit ``$multiplex->cancel($id)``.
+HTTP and WebSocket streams share the connection's HPACK contexts and
+stream budget. Each stream retains its own flow credit, cancellation and
+completion. The caller supplies the connection and retains its lifetime
+and tenant/trust partition. This entry point sends one CONNECT on that
+connection. An unsupported peer fails admission and a rejected handshake
+completes with an error, without another dial or credential replay.
 
 Trailer fidelity and limits
 ---------------------------

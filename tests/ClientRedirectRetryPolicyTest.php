@@ -45,6 +45,22 @@ it('strips all confidential and origin-specific headers on an explicitly allowed
         ->and($next->headers->has('host'))->toBeFalse()
         ->and($next->headers->first('accept'))->toBe('application/json')
         ->and($next->headers->first('user-agent'))->toBe('runwire-test');
+    expect($next->uriForSend(...))->toThrow(InvalidArgumentException::class, 'destination policy');
+});
+
+it('requires exact destination approval to send a cross-origin redirect', function (): void {
+    $initial = 'https://one.example/start';
+    $approved = 'https://two.example/new?page=1';
+    $request = new ClientRequest(
+        'GET',
+        $initial,
+        protocol: new ClientProtocolPolicy(destinationPolicy: new ClientDestinationPolicy([$initial, $approved])),
+    );
+    $policy = new ClientRedirectRetryPolicy(allowCrossOrigin: true);
+    $candidate = $policy->redirect($request, 'https://two.example/new?page=2', 0);
+
+    expect($policy->redirect($request, $approved, 0)->uriForSend())->toBe($approved)
+        ->and($candidate->uriForSend(...))->toThrow(InvalidArgumentException::class, 'not approved');
 });
 
 it('requires a fresh destination policy match for each PSR redirect', function (): void {

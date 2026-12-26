@@ -113,51 +113,19 @@ final class TcpListener
             throw new ListenerException(sprintf('Unable to make TCP listener "%s" non-blocking.', $address));
         }
         $boundAddress = stream_socket_get_name($stream, false);
+        if (!is_string($boundAddress) || $boundAddress === '') {
+            fclose($stream);
+
+            throw new ListenerException('Unable to read the bound TCP listener address.');
+        }
 
         return new self(
             $stream,
-            is_string($boundAddress) ? $boundAddress : $address,
+            $boundAddress,
             $options,
             $connectionLimits,
             $tls,
         );
-    }
-
-    /**
-     * Take a validated inherited listener with explicit plaintext or TLS ownership, without rebinding.
-     * @throws \Infocyph\Runwire\Exception\ListenerException
-     */
-    public static function fromActivation(
-        SocketActivation $activation,
-        int $index,
-        ?ListenerOptions $options = null,
-        ?ConnectionLimits $connectionLimits = null,
-        ?TlsOptions $tls = null,
-    ): self {
-        $options ??= new ListenerOptions();
-        $connectionLimits ??= new ConnectionLimits();
-        if ($options->socketContext !== []) {
-            throw new ListenerException('Inherited TCP requires service-manager-owned socket options.');
-        }
-        [$stream, $address] = $activation->take($index, $tls === null ? 'tcp' : 'tls');
-        if ($tls !== null) {
-            try {
-                if (!extension_loaded('openssl') || stream_get_meta_data($stream)['stream_type'] !== 'tcp_socket/ssl') {
-                    throw new ListenerException('Inherited TLS requires a verified native OpenSSL transport.');
-                }
-                stream_context_set_options($stream, ['ssl' => $tls->context()]);
-            } catch (Throwable $error) {
-                try {
-                    fclose($stream);
-                } catch (Throwable) {
-                    // Preserve the TLS setup failure.
-                }
-
-                throw new ListenerException('Unable to configure inherited TLS listener.', previous: $error);
-            }
-        }
-
-        return new self($stream, $address, $options, $connectionLimits, $tls);
     }
 
     /**

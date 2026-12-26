@@ -10,5 +10,10 @@ it('requires an immutable candidate and plan-free release preflight', function (
         ->toContain('$precheck == "success"', 'certification_ready: (')
         ->not->toContain('task_open', 'open_tasks', 'docs/plans/runwire-3.0')
         ->not->toContain('gh release create');
-    expect(substr_count($workflow, '    needs: release-preflight'))->toBe(4);
+    expect(substr_count($workflow, '    needs: release-preflight'))->toBe(5);
+    expect($workflow)->toContain('    name: "Matched ${{ matrix.protocol }} baseline/candidate - PHP 8.6"', '      - matched-protocols')
+        ->toContain('$matched_protocols == "success"', 'test ! -d docs/plans');
+
+    $finalGate = explode('  release-evidence-gate:', $workflow, 2)[1] ?? '';
+    expect($finalGate)->not->toContain('candidate-performance');
 });

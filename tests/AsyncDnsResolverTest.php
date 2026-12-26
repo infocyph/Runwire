@@ -81,3 +81,16 @@ it('does not reinterpret a DNS completion callback exception as a second lookup 
         ->toThrow(\RuntimeException::class, 'consumer failed');
     expect($calls)->toBe(1);
 });
+
+
+it('selects the DNS resolver once at owner setup and preserves an explicit resolver', function (): void {
+    $loop = new SelectLoop();
+    $executor = new ProcessExecutor($loop, 1, 2);
+    $override = new AsyncDnsResolver($executor);
+
+    expect(AsyncDnsResolver::forLoop($loop, $executor, $override))->toBe($override)
+        ->and(AsyncDnsResolver::forLoop($loop, $executor))->toBeInstanceOf(AsyncDnsResolver::class)
+        ->and(AsyncDnsResolver::forLoop($loop, $executor, preferNative: false))->toBeInstanceOf(AsyncDnsResolver::class)
+        ->and($executor->diagnostics()['workers'])->toBe(0);
+    $executor->close();
+});

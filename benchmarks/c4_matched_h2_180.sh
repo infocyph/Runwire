@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Strict published 2.1.2 vs 3.0 independent verified-TLS h2, 5 x 180s pairs.
+# Five alternating 180-second HTTP/2 trials with an independent verified TLS peer.
 set -euo pipefail
 test "$#" -eq 3
 baseline="$(cd "$1" && pwd)"
@@ -7,11 +7,29 @@ candidate="$(cd "$2" && pwd)"
 mkdir -p "$3"
 out="$(cd "$3" && pwd)"
 sha="$(git -C "$candidate" rev-parse HEAD)"
-test "$(git -C "$baseline" rev-parse HEAD)" = 7e9bf20ad0737a187dfed77b723791b141b36378
+published="${RUNWIRE_BASELINE_BUILD:-7e9bf20ad0737a187dfed77b723791b141b36378}"
+case "$published" in
+  7e9bf20ad0737a187dfed77b723791b141b36378|6c010c70601d0c9294f832cbee5905f19a393eea) ;;
+  *) echo "Unsupported published comparator" >&2; exit 2 ;;
+esac
+test "$(git -C "$baseline" rev-parse HEAD)" = "$published"
+test "$sha" != "$published"
+test -z "${RUNWIRE_CANDIDATE_BUILD:-}" || test "$sha" = "$RUNWIRE_CANDIDATE_BUILD"
+mode="${RUNWIRE_COMPARISON_MODE:-ab}"
+candidate_server="$candidate"
+tested="$sha"
+case "$mode" in
+  aa) candidate_server="$baseline"; tested="$published" ;;
+  ab) ;;
+  *) echo "Invalid comparison mode" >&2; exit 2 ;;
+esac
+printf '%s\n' "$sha" > "$out/tooling-revision.txt"
 test -r "$candidate/vendor/autoload.php"
 test -r "$baseline/vendor/autoload.php"
 python_bin="${PYTHON_BIN:-python3}"
-"$python_bin" "$candidate/benchmarks/release_cpu_affinity.py" > "$out/affinity.json"
+host_python="${RUNWIRE_HOST_PYTHON:-python3}"
+unset RUNWIRE_ADAPTIVE_CASE
+"$host_python" "$candidate/benchmarks/release_cpu_affinity.py" > "$out/affinity.json"
 jq -e '.client_separate_physical_core == true' "$out/affinity.json" >/dev/null
 server_cpu="$(jq -er '.server_cpu' "$out/affinity.json")"
 client_cpu="$(jq -er '.client_cpu' "$out/affinity.json")"
@@ -38,7 +56,7 @@ for trial in 1 2 3 4 5; do
     if [ "$((trial % 2))" -eq 1 ] && [ "$slot" -eq 2 ]; then group=candidate; fi
     if [ "$((trial % 2))" -eq 0 ] && [ "$slot" -eq 1 ]; then group=candidate; fi
     root="$baseline"
-    if [ "$group" = candidate ]; then root="$candidate"; fi
+    if [ "$group" = candidate ]; then root="$candidate_server"; fi
     port="$(php -r '$s=stream_socket_server("tcp://127.0.0.1:0",$e,$m);if(!is_resource($s))throw new RuntimeException($m);$n=stream_socket_get_name($s,false);fclose($s);echo substr(strrchr($n,":"),1);')"
     (
       cd "$root"
@@ -62,14 +80,12 @@ for trial in 1 2 3 4 5; do
     test "$ready" -eq 1
     flag="$out/sampling-$group-$trial"
     touch "$flag"
-    "$python_bin" "$candidate/benchmarks/c4_process_resource_sampler.py" \
+    "$host_python" "$candidate/benchmarks/c4_process_resource_sampler.py" \
       "$pid" "$flag" "$out/$group-$trial-resources.json" &
     sampler="$!"
-    (
-      cd "$candidate"
-      taskset -c "$client_cpu" "$python_bin" benchmarks/c4_matched_h2_peer.py \
-        "$port" "$pid" > "$out/$group-$trial.json"
-    ) || { tail -90 "$out/$group-$trial-server.log" >&2; exit 1; }
+    taskset -c "$client_cpu" "$python_bin" "$candidate/benchmarks/c4_matched_h2_peer.py" \
+      "$port" "$pid" "$tmp/cert.pem" > "$out/$group-$trial.json" ||
+      { tail -90 "$out/$group-$trial-server.log" >&2; exit 1; }
     rm -f "$flag"
     flag=""
     wait "$sampler"
@@ -82,4 +98,4 @@ for trial in 1 2 3 4 5; do
     pid=""
   done
 done
-"$python_bin" "$candidate/benchmarks/c4_matched_h2_compare.py" "$out" "$sha"
+"$host_python" "$candidate/benchmarks/c4_matched_h2_compare.py" "$out" "$tested" "$published" "$mode"

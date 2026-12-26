@@ -1,0 +1,8 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require $GLOBALS['_composer_autoload_path'] ?? __DIR__ . '/../vendor/autoload.php';
+
+exit(\Infocyph\Runwire\Control\Internal\StatusCommand::run(array_slice($argv, 1), STDOUT, STDERR));

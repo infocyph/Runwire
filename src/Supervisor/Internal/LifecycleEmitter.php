@@ -75,4 +75,14 @@ final class LifecycleEmitter
     {
         return $this->listenerFailures;
     }
+
+    /**
+     * Register an internal observer ahead of listeners that can emit nested events.
+     *
+     * @param callable(SupervisorEvent): void $listener
+     */
+    public function listenFirst(callable $listener): void
+    {
+        array_unshift($this->listeners, Closure::fromCallable($listener));
+    }
 }

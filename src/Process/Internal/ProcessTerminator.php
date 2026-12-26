@@ -85,23 +85,6 @@ final readonly class ProcessTerminator
         );
     }
 
-    /** Native terminal-session ownership needs safe POSIX group signalling. */
-    public static function terminalSignallingAvailable(): bool
-    {
-        return function_exists('posix_getpgid') && function_exists('posix_kill');
-    }
-
-    /**
-     * Track live descendants using the existing identity-fenced Linux discovery.
-     * @param array<int, string> $tracked
-     * @param Closure(): bool $running
-     */
-    public static function track(int $pid, array &$tracked, Closure $running): void
-    {
-        self::hasLiveDescendants($tracked);
-        self::discover($pid, $tracked, $running);
-    }
-
     private static function childIdentity(int $child, int $parent): ?string
     {
         $stat = self::stat($child);

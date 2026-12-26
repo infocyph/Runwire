@@ -6,6 +6,7 @@ namespace Infocyph\Runwire\Http\Client\Internal;
 
 use Infocyph\Runwire\Http\HeaderField;
 use Infocyph\Runwire\Http\Headers;
+use Infocyph\Runwire\Http\Http2\Enum\ErrorCode;
 use Infocyph\Runwire\Http\Http2\Enum\FrameType;
 use Infocyph\Runwire\Http\Http2\Frame;
 use Infocyph\Runwire\Http\Http2\Hpack\Decoder;
@@ -30,6 +31,8 @@ final class Http2ClientResponseParser
     private int $bodyBytes = 0;
 
     private bool $done = false;
+
+    private bool $duplex = false;
 
     private bool $endStreamOnHeaders = false;
 
@@ -98,7 +101,8 @@ final class Http2ClientResponseParser
      */
     public function push(Frame $frame, callable $onHeaders, callable $onBody): void
     {
-        if ($this->done || $frame->streamId !== $this->streamId) {
+        $terminalControl = $this->duplex && in_array($frame->knownType(), [FrameType::RST_STREAM, FrameType::WINDOW_UPDATE], true);
+        if (($this->done && !$terminalControl) || $frame->streamId !== $this->streamId) {
             throw new RuntimeException('Unexpected terminal or foreign HTTP/2 response stream.');
         }
         if ($this->awaitingContinuation && $frame->knownType() !== FrameType::CONTINUATION) {
@@ -121,6 +125,12 @@ final class Http2ClientResponseParser
     public function trailers(): ?Headers
     {
         return $this->trailers;
+    }
+
+    /** Successful extended CONNECT switches from HTTP content to flow-controlled tunnel bytes. */
+    public function useDuplexBody(): void
+    {
+        $this->duplex = true;
     }
 
     /**
@@ -230,6 +240,9 @@ final class Http2ClientResponseParser
      */
     private function completeTrailers(array $pairs): void
     {
+        if ($this->duplex) {
+            throw new \Infocyph\Runwire\Http\Http2\Internal\StreamError($this->streamId, ErrorCode::PROTOCOL_ERROR, 'HTTP/2 WebSocket streams do not carry HTTP trailers.');
+        }
         $this->assertCompleteBody();
         $this->trailers = new RequestHeaderValidator('HTTP/2')->trailers($pairs);
         $this->done = true;
@@ -289,8 +302,10 @@ final class Http2ClientResponseParser
         }
         $data = $frame->hasFlag(0x8) ? FramePayload::paddedData($frame)[0] : $frame->payload;
         $bytes = strlen($data);
-        $this->assertDataLength($bytes);
-        $this->bodyBytes += $bytes;
+        if (!$this->duplex) {
+            $this->assertDataLength($bytes);
+            $this->bodyBytes += $bytes;
+        }
         if ($frame->hasFlag(0x1)) {
             $this->assertCompleteBody();
         }

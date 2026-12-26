@@ -13,6 +13,7 @@ use Infocyph\Runwire\Http\Http2\FrameWriter;
 use Infocyph\Runwire\Http\Http2\Hpack\Encoder;
 use Infocyph\Runwire\Http\Http2\Http2Connection;
 use Infocyph\Runwire\Http\Http2\Internal\ConnectionError;
+use Infocyph\Runwire\Http\Http2\Internal\FramePayload;
 use Infocyph\Runwire\Http\Http2\PeerSettings;
 use Infocyph\Runwire\Http\Internal\AuthorityValidator;
 use Infocyph\Runwire\Http\Internal\TrailerFieldPolicy;
@@ -32,6 +33,8 @@ final class Http2ClientHandshake
     private readonly PeerSettings $peerSettings;
 
     private bool $closed = false;
+
+    private bool $extendedConnect = false;
 
     private int $lastIssuedStreamId = 0;
 
@@ -208,12 +211,40 @@ final class Http2ClientHandshake
         return $this->encodeRequest($streamId, $method, $scheme, $authority, $path, $headers, true);
     }
 
+    /** Report RFC 8441 support confirmed by the peer's SETTINGS. */
+    public function webSocketConnectAvailable(): bool
+    {
+        return $this->ready() && $this->extendedConnect;
+    }
+
+    /**
+     * Open a WebSocket CONNECT stream on a peer that advertised RFC 8441.
+     * @throws \RuntimeException
+     * @throws \InvalidArgumentException
+     */
+    public function webSocketRequestOnStream(int $streamId, string $authority, string $path, Headers $headers): string
+    {
+        if (!$this->webSocketConnectAvailable()) {
+            throw new RuntimeException('HTTP/2 peer has not enabled extended CONNECT.');
+        }
+
+        return $this->encodeRequest($streamId, 'CONNECT', 'https', $authority, $path, $headers, true, 'websocket');
+    }
+
     /**
      * @throws \RuntimeException
      * @throws \InvalidArgumentException
      */
-    private function encodeRequest(int $streamId, string $method, string $scheme, string $authority, string $path, ?Headers $headers, bool $upload): string
-    {
+    private function encodeRequest(
+        int $streamId,
+        string $method,
+        string $scheme,
+        string $authority,
+        string $path,
+        ?Headers $headers,
+        bool $upload,
+        ?string $extendedProtocol = null,
+    ): string {
         if (!$this->receivedSettings || $this->closed
             || $streamId < 1 || $streamId > 0x7FFF_FFFF
             || $streamId % 2 === 0 || $streamId <= $this->lastIssuedStreamId
@@ -224,7 +255,7 @@ final class Http2ClientHandshake
             throw new RuntimeException('HTTP/2 request must be a valid bodyless HTTPS request on a verified connection.');
         }
 
-        $block = $this->encoder->encode($this->requestHeaders($method, $scheme, $authority, $path, $headers, $upload));
+        $block = $this->encoder->encode($this->requestHeaders($method, $scheme, $authority, $path, $headers, $upload, $extendedProtocol));
         if (strlen($block) > min($this->peerSettings->maxFrameSize, 16_384)) {
             // The encoder has advanced without publishing this block. Drain
             // accepted responses, but never issue another request on this encoder.
@@ -245,19 +276,12 @@ final class Http2ClientHandshake
         if ($frame->streamId !== 0 || $frame->flags !== 0 || strlen($frame->payload) < 8) {
             throw new RuntimeException('HTTP/2 GOAWAY must contain the last stream and error.');
         }
-        $last = unpack('Nlast', substr($frame->payload, 0, 4));
-        $error = unpack('Nerror', substr($frame->payload, 4, 4));
-        $lastId = is_array($last) ? ($last['last'] ?? null) : null;
-        $errorCode = is_array($error) ? ($error['error'] ?? null) : null;
-        if (!is_int($lastId) || !is_int($errorCode)) {
-            throw new RuntimeException('HTTP/2 GOAWAY has invalid stream or error fields.');
-        }
-        $lastId &= 0x7FFF_FFFF;
+        $lastId = FramePayload::unsigned32($frame->payload) & 0x7FFF_FFFF;
         if ($this->peerGoAwayLastStreamId !== null && $lastId > $this->peerGoAwayLastStreamId) {
             throw new ConnectionError(ErrorCode::PROTOCOL_ERROR, 'HTTP/2 GOAWAY last stream ID cannot increase.');
         }
         $this->peerGoAwayLastStreamId = $lastId;
-        $this->peerGoAwayErrorCode = $errorCode;
+        $this->peerGoAwayErrorCode = FramePayload::unsigned32($frame->payload, 4);
         $this->closed = true;
 
         return '';
@@ -282,8 +306,15 @@ final class Http2ClientHandshake
      * @throws \InvalidArgumentException
      * @throws \RuntimeException
      */
-    private function requestHeaders(string $method, string $scheme, string $authority, string $path, ?Headers $headers, bool $upload): array
-    {
+    private function requestHeaders(
+        string $method,
+        string $scheme,
+        string $authority,
+        string $path,
+        ?Headers $headers,
+        bool $upload,
+        ?string $extendedProtocol,
+    ): array {
         $fields = [
             [':method', $method],
             [':scheme', $scheme],
@@ -291,6 +322,9 @@ final class Http2ClientHandshake
             [':path', $path],
         ];
         $normalizedAuthority = null;
+        if ($extendedProtocol !== null) {
+            $fields[] = [':protocol', $extendedProtocol];
+        }
         foreach ($headers?->fields() ?? [] as $field) {
             if ($field->name === 'host') {
                 $normalizedAuthority ??= AuthorityValidator::normalize($authority, $scheme);
@@ -334,9 +368,7 @@ final class Http2ClientHandshake
             if ($setting === false) {
                 throw new ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'Unable to decode HTTP/2 setting.');
             }
-            if ($setting['identifier'] === PeerSettings::ENABLE_PUSH && $setting['value'] !== 0) {
-                throw new ConnectionError(ErrorCode::PROTOCOL_ERROR, 'HTTP/2 server ENABLE_PUSH must be zero.');
-            }
+            $this->validateServerSetting($setting['identifier'], $setting['value']);
         }
         $this->peerSettings->apply($frame->payload);
         $this->encoder->setPeerMaxDynamicTableBytes(min(4_096, $this->peerSettings->headerTableSize));
@@ -363,6 +395,21 @@ final class Http2ClientHandshake
         if ($field->name === 'content-length' && trim($field->value) !== '0') {
             throw new InvalidArgumentException('Nonzero Content-Length cannot be used without an upload body.');
         }
+    }
+
+    /** @throws \Infocyph\Runwire\Http\Http2\Internal\ConnectionError */
+    private function validateServerSetting(int $identifier, int $value): void
+    {
+        if ($identifier === PeerSettings::ENABLE_PUSH && $value !== 0) {
+            throw new ConnectionError(ErrorCode::PROTOCOL_ERROR, 'HTTP/2 server ENABLE_PUSH must be zero.');
+        }
+        if ($identifier !== PeerSettings::ENABLE_CONNECT_PROTOCOL) {
+            return;
+        }
+        if ($value > 1 || ($value === 0 && $this->extendedConnect)) {
+            throw new ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Invalid HTTP/2 extended CONNECT capability transition.');
+        }
+        $this->extendedConnect = $value === 1;
     }
 
     /**

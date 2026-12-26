@@ -186,53 +186,14 @@ parent start identity matches before and after its child enumeration. Unknown or
 descendants, reparenting before discovery, and PID identity races cannot be
 universally controlled by portable PHP. Do not treat this as sandboxing.
 Interactive input preserves terminal ownership rather than isolating a group.
-Native pseudo-terminal (optional Linux CLI)
--------------------------------------------
 
-For interactive subprocesses, use the native PTY rather than independent
-pipes or an inherited terminal. Build the optional native extension and
-its small trusted session executable from the same revision::
+Using an existing terminal
+--------------------------
 
-    cd native/runwire_native
-    phpize
-    ./configure --enable-runwire-native
-    make
-    cc -O2 -Wall -Wextra runwire_pty.c -o runwire-pty
-
-Load the resulting extension explicitly in non-thread-safe Linux CLI PHP
-and supply the absolute path to the built executable. The platform must
-provide /dev/ptmx, TIOCGPTPEER and close_range (Linux 5.9+), and PHP POSIX
-process signalling. Install both artifacts in operator-controlled paths;
-never choose the helper from client input. Check
-``TerminalOptions::supported()`` before offering terminal sessions. Actual
-descriptor allocation and controlling-session creation are verified during
-launch; an unavailable runtime fails closed, without a pipe fallback.
-
-.. code-block:: php
-
-    $loop = new SelectLoop();
-    $runner = new ProcessRunner();
-    $options = new TerminalOptions('/opt/runwire/bin/runwire-pty', 24, 80);
-    $command = Command::executable('/usr/bin/top')
-        ->output(IoMode::STREAM, IoMode::NULL)
-        ->stdin($input);
-    $process = $runner->startTerminal($loop, $command, $options, $onOutput);
-    $process->resizeTerminal(40, 100);
-    $process->onComplete(static fn () => $loop->stop());
-    $loop->run();
-    $result = $process->result();
-    $process->close();
-
-The command still passes the normal command policy. Standard output and
-standard error share one terminal stream, with the configured capture and
-streaming limits; the result's stderr is empty. Input is line-disciplined
-by the terminal, including control characters such as interrupt. Closing
-the input source does not simulate terminal EOF: send the configured EOF
-character or cancel explicitly. The async handle supports resize, timeout,
-cancellation and the existing bounded process retirement. Terminal job
-control is provided by the native controlling session. Descendant identity
-tracking and termination are best effort, not a sandbox for hostile
-processes. Ordinary pipe and inherited I/O modes remain unchanged.
+Use ``Command::interactive()`` with inherited-input permission to run
+in a CLI caller's terminal. The terminal continues to own terminal size
+and job control. Runwire 5.0 removes dedicated PTY creation and resize.
+See :doc:`upgrade-5.0` for the API replacements and rollback path.
 
 Windows PHP 8.4 supports only inherited or null standard descriptors.
 PHP 8.5 and newer provide read-only pipe readiness polling; Runwire uses
