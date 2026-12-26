@@ -20,6 +20,7 @@ use Infocyph\Runwire\Http\HttpCompressionPolicy;
 use Infocyph\Runwire\Http\HttpRequest;
 use Infocyph\Runwire\Http\Internal\BufferedRequestBody;
 use Infocyph\Runwire\Http\Internal\CallbackResponseWriter;
+use Infocyph\Runwire\Http\Internal\ContentEncoderFactory;
 use Infocyph\Runwire\Http\Internal\StreamingRequestBody;
 use Infocyph\Runwire\Loop\SelectLoop;
 use PHPUnit\Framework\Assert;
@@ -122,6 +123,22 @@ it('keeps policy-selected compressed uploads single-use and publishes trailers a
     expect($upload->eof())->toBeTrue()
         ->and($upload->trailers()?->first('x-end'))->toBe('yes')
         ->and(referenceHttpCoding($coding, 'decode', $wire))->toBe($payload);
+})->with([ContentCoding::ZSTD, ContentCoding::BROTLI]);
+
+it('returns the sole native codec reservation on byte-limit failure and final output', function (ContentCoding $coding): void {
+    $policy = new HttpCompressionPolicy(
+        maxDecodedBytes: 1_024,
+        maxDecodedTurnBytes: 1_024,
+        maxConcurrentContexts: 1,
+        codings: [$coding],
+    );
+    $encoder = ContentEncoderFactory::open($coding, $policy);
+    expect(static fn() => $encoder->push(str_repeat('x', 1_025)))
+        ->toThrow(RuntimeException::class, 'HTTP encoder input exceeds its budget or has already ended.');
+
+    $next = ContentEncoderFactory::open($coding, $policy);
+    expect(referenceHttpCoding($coding, 'decode', $next->push('ok', final: true)))->toBe('ok');
+    ContentEncoderFactory::open($coding, $policy)->close();
 })->with([ContentCoding::ZSTD, ContentCoding::BROTLI]);
 
 it('keeps encoding available without advertising or decoding an unbounded representation', function (ContentCoding $coding): void {

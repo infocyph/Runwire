@@ -7,7 +7,7 @@ namespace Infocyph\Runwire\Http;
 use Closure;
 use Infocyph\Runwire\Http\Enum\ContentCoding;
 use Infocyph\Runwire\Http\Internal\AcceptEncoding;
-use Infocyph\Runwire\Http\Internal\PhpContentEncoder;
+use Infocyph\Runwire\Http\Internal\ExtensionContentEncoder;
 use Infocyph\Runwire\Network\Internal\ByteBudget;
 use InvalidArgumentException;
 use RuntimeException;
@@ -175,7 +175,7 @@ final readonly class HttpCompressionPolicy
             ];
         }
 
-        return [PhpContentEncoder::available($coding), false];
+        return [ExtensionContentEncoder::available($coding), false];
     }
 
     private static function contextBytes(ContentCoding $coding): int

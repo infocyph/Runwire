@@ -11,7 +11,6 @@ use Infocyph\Runwire\Http\Internal\ContentEncoder;
 use Infocyph\Runwire\Http\Internal\ContentEncoderFactory;
 use Infocyph\Runwire\Http\Internal\ResponseDrainWaiter;
 use Infocyph\Runwire\Http\Internal\ResponseSemantics;
-use Infocyph\Runwire\Network\WriteResult;
 use LogicException;
 use RuntimeException;
 
@@ -43,8 +42,8 @@ final class HttpCompressedResponse
         ResponseSemantics::assertFinalStatus($status);
 
         if (ResponseSemantics::suppressesBody(strtoupper($request->method) === 'HEAD', $status)) {
-            self::assertWrite($writer->start($status, $headers));
-            self::assertWrite($writer->end());
+            ResponseDrainWaiter::assertAccepted($writer->start($status, $headers));
+            ResponseDrainWaiter::assertAccepted($writer->end());
 
             return;
         }
@@ -53,8 +52,8 @@ final class HttpCompressedResponse
         $mayEncode = $eligible && self::eligible($request, $status, $headers);
         $coding = $headers->has('content-encoding') ? ContentCoding::IDENTITY : $policy->selectResponse($request->headers, $mayEncode, $length);
         if ($coding === null) {
-            self::assertWrite($writer->start(406, self::vary(new Headers())));
-            self::assertWrite($writer->end());
+            ResponseDrainWaiter::assertAccepted($writer->start(406, self::vary(new Headers())));
+            ResponseDrainWaiter::assertAccepted($writer->end());
 
             return;
         }
@@ -70,7 +69,7 @@ final class HttpCompressedResponse
 
         try {
             $start = $writer->start($status, $headers);
-            self::assertWrite($start);
+            ResponseDrainWaiter::assertAccepted($start);
             $drain = null;
             if ($start->pressured()) {
                 $drain = new ResponseDrainWaiter($writer);
@@ -79,14 +78,6 @@ final class HttpCompressedResponse
             self::pump($scope, $writer, $body, $encoder, $length, $policy->maxWireBytes, $drain);
         } finally {
             $encoder?->close();
-        }
-    }
-
-    /** @throws \RuntimeException */
-    private static function assertWrite(WriteResult $result): void
-    {
-        if (!$result->accepted()) {
-            throw new RuntimeException('HTTP representation write failed with state ' . $result->state->value . '.');
         }
     }
 
@@ -138,21 +129,13 @@ final class HttpCompressedResponse
             if ($remainingWire < 0) {
                 throw new RuntimeException('HTTP representation exceeded its wire budget.');
             }
-            $result = $writer->write($wire);
-            self::assertWrite($result);
-            if ($result->pressured()) {
-                ($drain ??= new ResponseDrainWaiter($writer))->await($scope);
-                $turn = 0;
-            } elseif (++$turn >= 8) {
-                $scope->yieldNow();
-                $turn = 0;
-            }
+            $turn = ResponseDrainWaiter::writeChunk($scope, $writer, $wire, $turn, 8, $drain, representation: true);
         }
         if ($length !== null && $length !== 0) {
             throw new RuntimeException('HTTP representation ended before its declared Content-Length.');
         }
 
-        self::assertWrite($writer->end($encoder?->push('', final: true) ?? ''));
+        ResponseDrainWaiter::assertAccepted($writer->end($encoder?->push('', final: true) ?? ''));
     }
 
     /** @throws \InvalidArgumentException */

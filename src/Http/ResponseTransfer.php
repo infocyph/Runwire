@@ -7,7 +7,6 @@ namespace Infocyph\Runwire\Http;
 use Infocyph\Runwire\Coroutine\CoroutineScope;
 use Infocyph\Runwire\Http\Internal\BodyReader;
 use Infocyph\Runwire\Http\Internal\ResponseDrainWaiter;
-use Infocyph\Runwire\Network\WriteResult;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -41,9 +40,9 @@ final readonly class ResponseTransfer
 
         while (($chunk = $reader->read($chunkBytes)) !== null) {
             $transferred += strlen($chunk);
-            self::writeChunk($scope, $writer, $chunk, $chunksPerTurn, $chunksThisTurn, $drainWaiter);
+            $chunksThisTurn = ResponseDrainWaiter::writeChunk($scope, $writer, $chunk, $chunksThisTurn, $chunksPerTurn, $drainWaiter);
         }
-        self::assertAccepted($scope, $writer->end());
+        ResponseDrainWaiter::assertAccepted($writer->end(), $scope);
 
         return $transferred;
     }
@@ -80,23 +79,6 @@ final readonly class ResponseTransfer
         } finally {
             self::releaseSource($source, $closeSource, $wasBlocking);
         }
-    }
-
-    /**
-     * @throws \RuntimeException
-     */
-    private static function assertAccepted(CoroutineScope $scope, WriteResult $result): void
-    {
-        if ($result->accepted()) {
-            return;
-        }
-
-        $scope->cancellation()->throwIfCancelled();
-
-        throw new RuntimeException(sprintf(
-            'Response transfer write failed with state "%s".',
-            $result->state->value,
-        ));
     }
 
     /**
@@ -145,7 +127,7 @@ final readonly class ResponseTransfer
             }
             if ($chunk === '') {
                 if (feof($source)) {
-                    self::assertAccepted($scope, $writer->end());
+                    ResponseDrainWaiter::assertAccepted($writer->end(), $scope);
 
                     return $transferred;
                 }
@@ -156,7 +138,7 @@ final readonly class ResponseTransfer
             }
 
             $transferred += strlen($chunk);
-            self::writeChunk($scope, $writer, $chunk, $chunksPerTurn, $chunksThisTurn, $drainWaiter);
+            $chunksThisTurn = ResponseDrainWaiter::writeChunk($scope, $writer, $chunk, $chunksThisTurn, $chunksPerTurn, $drainWaiter);
         }
     }
 
@@ -181,34 +163,5 @@ final readonly class ResponseTransfer
         return array_key_exists('blocked', $metadata)
             ? (bool) $metadata['blocked']
             : true;
-    }
-
-    /**
-     * @throws \LogicException
-     * @throws \Throwable
-     */
-    private static function writeChunk(
-        CoroutineScope $scope,
-        ResponseWriterInterface $writer,
-        string $chunk,
-        int $chunksPerTurn,
-        int &$chunksThisTurn,
-        ?ResponseDrainWaiter &$drainWaiter,
-    ): void {
-        $result = $writer->write($chunk);
-        self::assertAccepted($scope, $result);
-
-        if ($result->pressured()) {
-            ($drainWaiter ??= new ResponseDrainWaiter($writer))->await($scope);
-            $chunksThisTurn = 0;
-
-            return;
-        }
-
-        ++$chunksThisTurn;
-        if ($chunksThisTurn >= $chunksPerTurn) {
-            $chunksThisTurn = 0;
-            $scope->yieldNow();
-        }
     }
 }
